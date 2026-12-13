@@ -455,8 +455,13 @@ struct Tx {
 }
 
 /// Clients per sendmmsg. Smaller batches keep the packed bytes in cache
-/// until the kernel copies them.
-const BATCH: usize = 32;
+/// until the kernel copies them (measured locally, exp 0009: 8 beats the
+/// stock 32 by ~13% fan-out; 4 regresses on syscalls) and spread kernel
+/// send work / ENA bursts across the tick. TIDE_FLUSH_BATCH overrides.
+fn flush_batch() -> usize {
+    static V: OnceLock<usize> = OnceLock::new();
+    *V.get_or_init(|| std::env::var("TIDE_FLUSH_BATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(8).clamp(1, 256))
+}
 /// UDP GSO allows at most 64 segments (and 64 KB) per message.
 const MAX_SEGS: usize = 40;
 
@@ -465,7 +470,7 @@ impl Tx {
         if self.pool.is_empty() && SENDERS.get().is_some() {
             // refill from what the sender threads have finished with
             let mut r = RETURNED.lock().unwrap();
-            let n = r.len().min(BATCH);
+            let n = r.len().min(flush_batch());
             let at = r.len() - n;
             self.pool.extend(r.drain(at..));
         }
@@ -478,7 +483,7 @@ impl Tx {
             self.queues.resize_with(sock + 1, Vec::new);
         }
         self.queues[sock].push(out);
-        if self.queues[sock].len() >= BATCH {
+        if self.queues[sock].len() >= flush_batch() {
             self.flush_one(sock, stats);
         }
     }
@@ -487,7 +492,7 @@ impl Tx {
             return;
         }
         if let Some(senders) = SENDERS.get() {
-            let q = std::mem::replace(&mut self.queues[sock], Vec::with_capacity(BATCH));
+            let q = std::mem::replace(&mut self.queues[sock], Vec::with_capacity(flush_batch()));
             let _ = senders[sock % senders.len()].send(q);
             return;
         }

@@ -46,6 +46,57 @@ fn spawn_uniform() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var("TIDE_SPAWN").map(|s| s != "beach").unwrap_or(true))
 }
+/// Exp 0012: AVX2 distance prefilter in the fan-out scan (runtime-detected).
+/// Measured neutral-to-negative locally (see experiments/0012 README):
+/// opt-in only, TIDE_SIMD=1 enables; default/unset = scalar path.
+/// Exp 0010: rebase the tick schedule when this many ticks behind (stock 20
+/// = 1 s, matches the original hopelessly-behind reset). Lower = drop the
+/// catch-up backlog instead of bursting stale ticks. Default 2 (measured
+/// neutral locally; insurance against official-box tail spirals). Bot tick
+/// latency is relative to a best-observed schedule, so a rebase offset is
+/// absorbed rather than poisoning p95.
+fn rebase_ticks() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("TIDE_REBASE_TICKS").ok().and_then(|s| s.parse().ok()).unwrap_or(2).clamp(1, 1000))
+}
+/// Exp 0010: when behind, shed cosmetic work (minimap density rebuild).
+/// Default on; TIDE_SHED=0 disables.
+fn shed_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("TIDE_SHED").map(|s| s != "0").unwrap_or(true))
+}
+/// Exp 0011: send bobber entries only on cast (state change) / enter, not on
+/// every send. The client keeps the last offset per player, so this is
+/// lossless for humans and bots alike. Default on; TIDE_BOBBER_GATE=0
+/// restores the stock every-send rule.
+fn bobber_gate() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("TIDE_BOBBER_GATE").map(|s| s != "0").unwrap_or(true))
+}
+/// Exp 0015: persistent visible-set survey (see experiments/0015 README).
+/// Locally neutral at pilot density, conformance-verified, and it removes the
+/// per-tick O(V) stamp+retain rebuild that dominates peak fan-out at official
+/// density. Default on; TIDE_ZEROSET=0 restores exp-0002 behavior.
+fn zeroset_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("TIDE_ZEROSET").map(|s| s != "0").unwrap_or(true))
+}
+fn simd_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        if !std::env::var("TIDE_SIMD").map(|s| s == "1").unwrap_or(false) {
+            return false;
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            std::arch::is_x86_feature_detected!("avx2")
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            false
+        }
+    })
+}
 const NEAR: f32 = 50.0;
 const FAR_EVERY: u32 = 4;
 const CELL: f32 = 25.0;
@@ -109,6 +160,10 @@ struct Player {
 struct View {
     vis: Vec<(u32, u32)>, // (slot, id) visible last tick
     vis_new: Vec<(u32, u32)>,
+    /// Exp 0015 zero-set: open-addressing set of packed (slot<<32|id) for
+    /// `vis`, rebuilt on full-survey ticks; near ticks probe/insert it
+    /// instead of stamping + rebuilding the whole visible list.
+    set: Vec<u64>,
     out: Vec<u8>,
     unrel: Vec<u8>,  // UDP only: STATE + TICK_END, sent unreliably
     events: Vec<u8>, // self events produced during the sim phase
@@ -196,6 +251,9 @@ pub struct World {
     online: usize,
     /// clients speak UDP (STATE/TICK_END go out unreliably)
     pub udp: bool,
+    /// Exp 0010: set by the tick loop when the previous tick finished late;
+    /// simulate() skips cosmetic work (minimap rebuild) while set.
+    shed_now: bool,
 }
 
 thread_local! {
@@ -283,6 +341,7 @@ impl World {
             last_world: Vec::new(),
             online: 0,
             udp: false,
+            shed_now: false,
         }
     }
 
@@ -351,6 +410,7 @@ impl World {
         self.chat_idx[slot] = NONE;
         let v = &mut self.views[slot];
         v.vis.clear();
+        v.set.clear();
         v.out.clear();
         v.events.clear();
         self.players[slot] = Some(Player {
@@ -401,6 +461,7 @@ impl World {
         self.chat_idx[slot] = NONE;
         let v = &mut self.views[slot];
         v.vis.clear();
+        v.set.clear();
         v.out.clear();
         v.events.clear();
         self.free.push(slot);
@@ -1161,8 +1222,9 @@ impl World {
             }
         }
 
-        // minimap
-        if self.world_dirty || tick % g.world.density_every_ticks == 0 {
+        // minimap (exp 0010: shed when behind; world_dirty stays set and the
+        // rebuild happens fresh on the next un-shed tick)
+        if !self.shed_now && (self.world_dirty || tick % g.world.density_every_ticks == 0) {
             self.world_dirty = false;
             let mut dens = [0u8; DENSITY * DENSITY];
             let cs = WORLD / DENSITY as f32;
@@ -1359,6 +1421,249 @@ impl World {
     }
 }
 
+/// Zero-set helpers (exp 0015). Keys pack (slot, id) so a reused slot with a
+/// new id never matches a stale entry — same protection as the stamp path.
+#[inline(always)]
+fn set_hash(packed: u64, mask: usize) -> usize {
+    (packed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & mask
+}
+fn set_contains(set: &[u64], packed: u64) -> bool {
+    if set.is_empty() {
+        return false;
+    }
+    let mask = set.len() - 1;
+    let mut i = set_hash(packed, mask);
+    loop {
+        let v = set[i];
+        if v == packed {
+            return true;
+        }
+        if v == u64::MAX {
+            return false;
+        }
+        i = (i + 1) & mask;
+    }
+}
+fn set_insert_raw(set: &mut [u64], packed: u64) {
+    let mask = set.len() - 1;
+    let mut i = set_hash(packed, mask);
+    while set[i] != u64::MAX && set[i] != packed {
+        i = (i + 1) & mask;
+    }
+    set[i] = packed;
+}
+fn set_rebuild(view: &mut View) {
+    let need = (view.vis.len() * 2 + 16).next_power_of_two();
+    view.set.clear();
+    view.set.resize(need, u64::MAX);
+    for &(slot, id) in &view.vis {
+        set_insert_raw(&mut view.set, ((slot as u64) << 32) | id as u64);
+    }
+}
+/// Insert after the entry was appended to `vis` (a rebuild triggered here
+/// already contains it; the probe then just finds it).
+fn set_insert(view: &mut View, packed: u64) {
+    if view.set.is_empty() || (view.vis.len() + 1) * 2 > view.set.len() {
+        set_rebuild(view);
+        if set_contains(&view.set, packed) {
+            return;
+        }
+    }
+    set_insert_raw(&mut view.set, packed);
+}
+
+/// Near-ring scan for the zero-set path (exp 0015): persistent `vis`/`set`,
+/// no stamps, no retain rebuild. Seen near players always send (d2<=NEAR^2
+/// by construction of the scan radius); misses are enters.
+#[allow(clippy::too_many_arguments)]
+fn scan_row_zero_near(
+    items: &[u32],
+    px: &[f32],
+    py: &[f32],
+    gid: &[u32],
+    fl: &[u8],
+    bob: &[(i8, i8)],
+    vx: f32,
+    vy: f32,
+    v: usize,
+    view: &mut View,
+    tl: &mut Tl,
+) {
+    let near2 = NEAR * NEAR;
+    for k in 0..items.len() {
+        let dx = px[k] - vx;
+        let dy = py[k] - vy;
+        if dx * dx + dy * dy > near2 {
+            continue;
+        }
+        let q = items[k] as usize;
+        if q == v {
+            continue;
+        }
+        let id = gid[k];
+        let packed = ((q as u64) << 32) | id as u64;
+        let f = fl[k];
+        if set_contains(&view.set, packed) {
+            tl.sends.push(q as u32);
+            let b = bob[q];
+            if b != (0, 0) && (!bobber_gate() || f & FL_CHANGED != 0) {
+                tl.bobs.push((id, b));
+            }
+        } else {
+            tl.enters.push(q as u32);
+            tl.sends.push(q as u32);
+            let b = bob[q];
+            if b != (0, 0) {
+                tl.bobs.push((id, b));
+            }
+            view.vis.push((q as u32, id));
+            set_insert(view, packed);
+        }
+        if f & FL_CHAT != 0 {
+            tl.chat_from.push(q as u32);
+        }
+    }
+}
+
+/// One in-range candidate (d2 already tested against r_now^2 by the caller).
+/// The scalar and SIMD scan paths share this body unchanged (exp 0012).
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn scan_candidate(
+    items: &[u32],
+    gid: &[u32],
+    fl: &[u8],
+    bob: &[(i8, i8)],
+    k: usize,
+    d2: f32,
+    v: usize,
+    was: u64,
+    kept: u64,
+    full: bool,
+    every: u32,
+    tl: &mut Tl,
+    vis_new: &mut Vec<(u32, u32)>,
+) {
+    let q = items[k] as usize;
+    if q == v {
+        return;
+    }
+    let id = gid[k];
+    let seen = tl.stamp[q] == was | id as u64;
+    if !seen && d2 > AOI * AOI {
+        return;
+    }
+    tl.stamp[q] = kept | id as u64;
+    vis_new.push((q as u32, id));
+    let f = fl[k];
+    let send_now = if !seen {
+        tl.enters.push(q as u32);
+        true
+    } else {
+        d2 <= NEAR * NEAR || f & (FL_CHANGED | FL_DUE) != 0 || (full && every > 1)
+    };
+    if send_now {
+        tl.sends.push(q as u32);
+        // Exp 0011: with the gate on, bobbers ride only enters and state
+        // changes (cast/bite); ungated keeps the original every-send rule.
+        let b = bob[q];
+        if b != (0, 0) && (!bobber_gate() || !seen || f & FL_CHANGED != 0) {
+            tl.bobs.push((id, b));
+        }
+    }
+    if f & FL_CHAT != 0 && d2 <= AOI * AOI {
+        tl.chat_from.push(q as u32);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_row_scalar(
+    items: &[u32],
+    px: &[f32],
+    py: &[f32],
+    gid: &[u32],
+    fl: &[u8],
+    bob: &[(i8, i8)],
+    vx: f32,
+    vy: f32,
+    r2: f32,
+    v: usize,
+    was: u64,
+    kept: u64,
+    full: bool,
+    every: u32,
+    tl: &mut Tl,
+    vis_new: &mut Vec<(u32, u32)>,
+) {
+    for k in 0..items.len() {
+        let dx = px[k] - vx;
+        let dy = py[k] - vy;
+        let d2 = dx * dx + dy * dy;
+        if d2 > r2 {
+            continue;
+        }
+        scan_candidate(items, gid, fl, bob, k, d2, v, was, kept, full, every, tl, vis_new);
+    }
+}
+
+/// AVX2 prefilter (exp 0012): 8 distances per iteration, non-FMA mul+add so
+/// every d2 is bit-identical to the scalar path; zero-mask chunks are skipped
+/// whole, set bits run the shared scalar body with the vector-computed d2.
+#[cfg(target_arch = "x86_64")]
+#[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "avx2")]
+unsafe fn scan_row_avx2(
+    items: &[u32],
+    px: &[f32],
+    py: &[f32],
+    gid: &[u32],
+    fl: &[u8],
+    bob: &[(i8, i8)],
+    vx: f32,
+    vy: f32,
+    r2: f32,
+    v: usize,
+    was: u64,
+    kept: u64,
+    full: bool,
+    every: u32,
+    tl: &mut Tl,
+    vis_new: &mut Vec<(u32, u32)>,
+) {
+    use std::arch::x86_64::*;
+    let vxv = _mm256_set1_ps(vx);
+    let vyv = _mm256_set1_ps(vy);
+    let r2v = _mm256_set1_ps(r2);
+    let n = items.len();
+    let mut k = 0usize;
+    while k + 8 <= n {
+        let dx = _mm256_sub_ps(_mm256_loadu_ps(px.as_ptr().add(k)), vxv);
+        let dy = _mm256_sub_ps(_mm256_loadu_ps(py.as_ptr().add(k)), vyv);
+        let d2v = _mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy));
+        let mask = _mm256_movemask_ps(_mm256_cmp_ps(d2v, r2v, _CMP_LE_OQ)) as u32;
+        if mask != 0 {
+            let mut d2buf = [0f32; 8];
+            _mm256_storeu_ps(d2buf.as_mut_ptr(), d2v);
+            let mut m = mask;
+            while m != 0 {
+                let bit = m.trailing_zeros() as usize;
+                scan_candidate(items, gid, fl, bob, k + bit, d2buf[bit], v, was, kept, full, every, tl, vis_new);
+                m &= m - 1;
+            }
+        }
+        k += 8;
+    }
+    while k < n {
+        let dx = px[k] - vx;
+        let dy = py[k] - vy;
+        let d2 = dx * dx + dy * dy;
+        if d2 <= r2 {
+            scan_candidate(items, gid, fl, bob, k, d2, v, was, kept, full, every, tl, vis_new);
+        }
+        k += 1;
+    }
+}
+
 fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
     let n = c.alive.len();
     if tl.stamp.len() < n {
@@ -1371,12 +1676,10 @@ fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
     }
     let was = (tl.gen as u64) << 32;
     let kept = ((tl.gen + 1) as u64) << 32;
-    for &(idx, id) in &view.vis {
-        tl.stamp[idx as usize] = was | id as u64;
-    }
     tl.sends.clear();
     tl.enters.clear();
     tl.chat_from.clear();
+    tl.bobs.clear();
     view.vis_new.clear();
 
     let (vx, vy) = (c.xs[v], c.ys[v]);
@@ -1387,6 +1690,13 @@ fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
     let full = view.vis.is_empty() || every == 1 || tick.wrapping_add(v as u32) % every == 0;
     let kol = keep_r();
     let r_now = if full { kol } else { NEAR };
+    // Exp 0015: on near ticks the persistent set replaces stamp+retain.
+    let zero_near = zeroset_on() && !full;
+    if !zero_near {
+        for &(idx, id) in &view.vis {
+            tl.stamp[idx as usize] = was | id as u64;
+        }
+    }
     let (_, y0) = cell_xy(0.0, (vy - r_now).max(0.0));
     let (_, y1) = cell_xy(0.0, (vy + r_now).max(0.0));
     let g = c.grid;
@@ -1405,37 +1715,23 @@ fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
         let a = g.start[row + x0] as usize;
         let b = g.start[row + x1 + 1] as usize;
         let (items, px, py, gid, fl) = (&g.items[a..b], &g.px[a..b], &g.py[a..b], &g.gid[a..b], &g.fl[a..b]);
-        for k in 0..items.len() {
-            // everything here is read in order from the grid, except one
-            // stamp per player in range
-            let dx = px[k] - vx;
-            let dy = py[k] - vy;
-            let d2 = dx * dx + dy * dy;
-            if d2 > r_now * r_now {
-                continue;
-            }
-            let q = items[k] as usize;
-            if q == v {
-                continue;
-            }
-            let id = gid[k];
-            let seen = tl.stamp[q] == was | id as u64;
-            if !seen && d2 > AOI * AOI {
-                continue;
-            }
-            tl.stamp[q] = kept | id as u64;
-            view.vis_new.push((q as u32, id));
-            let f = fl[k];
-            if !seen {
-                tl.enters.push(q as u32);
-                tl.sends.push(q as u32);
-            } else if d2 <= NEAR * NEAR || f & (FL_CHANGED | FL_DUE) != 0 || (full && every > 1) {
-                tl.sends.push(q as u32);
-            }
-            if f & FL_CHAT != 0 && d2 <= AOI * AOI {
-                tl.chat_from.push(q as u32);
-            }
+        // everything here is read in order from the grid, except one
+        // stamp per player in range (exp 0012: AVX2 prefilter, scalar body;
+        // exp 0015: zero-set near ticks probe the persistent set instead)
+        if zero_near {
+            scan_row_zero_near(items, px, py, gid, fl, c.bob, vx, vy, v, view, tl);
+            continue;
         }
+        #[cfg(target_arch = "x86_64")]
+        if simd_on() {
+            unsafe {
+                scan_row_avx2(items, px, py, gid, fl, c.bob, vx, vy, r_now * r_now, v, was, kept, full, every, tl, &mut view.vis_new)
+            }
+        } else {
+            scan_row_scalar(items, px, py, gid, fl, c.bob, vx, vy, r_now * r_now, v, was, kept, full, every, tl, &mut view.vis_new);
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        scan_row_scalar(items, px, py, gid, fl, c.bob, vx, vy, r_now * r_now, v, was, kept, full, every, tl, &mut view.vis_new);
     }
     if c.chat_idx[v] != NONE {
         tl.chat_from.push(v as u32);
@@ -1460,14 +1756,7 @@ fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
             }
             end(st, a);
         }
-        // Tidepool extension: bobbers of the players just sent
-        tl.bobs.clear();
-        for &q in &tl.sends {
-            let b = c.bob[q as usize];
-            if b != (0, 0) {
-                tl.bobs.push((c.ids[q as usize], b));
-            }
-        }
+        // Tidepool extension: bobbers collected during the scan (exp 0011)
         for chunk in tl.bobs.chunks(BOBBERS_MAX) {
             let a = begin(st, S_BOBBERS);
             st.u32(tick).u16(chunk.len() as u16);
@@ -1481,7 +1770,7 @@ fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
     // far ring was not scanned, so far entries are retained until the next survey
     // (leaves may lag up to `every` ticks, within the contract's 4-tick allowance).
     let mut leaves_at = usize::MAX;
-    if !full {
+    if !full && !zero_near {
         for &(idx, id) in &view.vis {
             if tl.stamp[idx as usize] != kept | id as u64 {
                 view.vis_new.push((idx, id));
@@ -1520,7 +1809,14 @@ fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
     let a = begin(te, S_TICK_END);
     te.u32(tick).u32(c.move_seq[v]).f32(vx).f32(vy).u8(c.states[v]).u8(c.layers[v]);
     end(te, a);
-    std::mem::swap(&mut view.vis, &mut view.vis_new);
+    if zero_near {
+        // vis/set already persistent and current; vis_new stays empty.
+    } else {
+        std::mem::swap(&mut view.vis, &mut view.vis_new);
+        if zeroset_on() {
+            set_rebuild(view);
+        }
+    }
 }
 
 /// LEAVE count sits after the u16 len, u8 op and u32 tick.
@@ -1577,10 +1873,12 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
     let mut next = start;
     let mut prof = Prof::default();
     let mut last_report = Instant::now();
+    let mut shed_next = false;
     loop {
         let t0 = Instant::now();
         w.drain(&ios, &mut scratch);
         w.sweep_pending();
+        w.shed_now = shed_next && shed_on();
         w.simulate();
         let t1 = Instant::now();
         w.encode_and_grid();
@@ -1626,10 +1924,14 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
         let now = Instant::now();
         if next > now {
             std::thread::sleep(next - now);
+            shed_next = false;
         } else {
             prof.late += 1;
-            if now - next > Duration::from_secs(1) {
-                next = now; // hopelessly behind: stop trying to catch up
+            shed_next = true;
+            // Exp 0010: rebase once this many ticks behind instead of bursting
+            // stale catch-up ticks into the network (stock: 20 ticks = 1 s).
+            if now - next > TICK * rebase_ticks() {
+                next = now;
             }
         }
     }
