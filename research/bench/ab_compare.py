@@ -161,8 +161,10 @@ def compare(base, cand, name_a="baseline", name_b="candidate"):
     # Traffic must be usable on both sides; missing/zero bytes skip the
     # drift check silently in delta_pct, so gate explicitly.
     _ba, _bb = med["bytes_per_player_s"]
-    if not _ba or not _bb or _ba["median"] == 0 or _bb["median"] == 0:
-        warns.append("bytes_per_player_s missing/zero on a side - traffic match unverifiable, cannot be a win")
+    import math as _math
+    if (not _ba or not _bb or _ba["median"] == 0 or _bb["median"] == 0
+            or not _math.isfinite(_ba["median"]) or not _math.isfinite(_bb["median"])):
+        warns.append("bytes_per_player_s missing/zero/non-finite on a side - traffic match unverifiable, cannot be a win")
     # Confounder warnings (loud).
     dbytes = delta_pct(*med["bytes_per_player_s"]) if med["bytes_per_player_s"][0] else None
     if dbytes is not None and abs(dbytes) > 3.0:

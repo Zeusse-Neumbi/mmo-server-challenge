@@ -17,8 +17,9 @@ pre-registered hypotheses, raw artifacts persisted per run, one variable at a ti
 
 - Seeds: hotspot `--seed 42`, bot `--bot-seed 12345`.
 - Load: count, secs, warmup (plain holds default to `ramp` warmup in
-  `run.sh`; pass `--warmup instant` to select `instant`), threads=2,
-  churn default 0.01.
+  `run.sh`; select `instant` with the env var, e.g.
+  `WARMUP=instant bash research/bench/run.sh ...` — there is no
+  `--warmup` flag), threads=2, churn default 0.01.
 - Binary: same build flags (`cargo build --release`); rebuild only between experiments.
 - CPU split: server on first half of cores, bot on second half (`taskset -c`).
 - Terrain file passed identically to server and bot.
