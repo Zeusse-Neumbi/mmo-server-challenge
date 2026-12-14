@@ -13,6 +13,7 @@
 //! `types` / `grid` / `aoi` / `sim` / `fishing` / `tests` submodules.
 
 mod aoi;
+mod casts;
 mod cells;
 mod fanout;
 mod fishing;
@@ -62,6 +63,7 @@ impl World {
         let mut rng = SplitMix64(frenzy_seed ^ 0xA5A5_5A5A_DEAD_BEEF ^ mix);
         let zf = |rng: &mut SplitMix64| ZoneFrenzy { active: None, next_start: 600 + rng.below(1200) };
         let zone_frenzy = [zf(&mut rng), zf(&mut rng)];
+        let archipelago = resolve_archipelago(&map, std::env::var("TIDE_RULES").ok().as_deref());
         World {
             tick: 0,
             rng,
@@ -106,6 +108,9 @@ impl World {
             world_dirty: true,
             last_world: Vec::new(),
             online: 0,
+            archipelago,
+            active_casts: Vec::new(),
+            cast_idx: Vec::new(),
             udp: false,
             shed_now: false,
         }
@@ -129,6 +134,7 @@ impl World {
             self.layers.push(0);
             self.dirs.push((0.0, 0.0));
             self.chat_idx.push(NONE);
+            self.cast_idx.push(NONE);
             self.changed.push(false);
             for m in 0..HIST_LEN {
                 self.hist_x[m].push(0.0);
@@ -146,7 +152,11 @@ impl World {
         // spawn somewhere random on the beach, on a cell that allows layer 0
         // (the core rule: everyone starts on foot)
         let (mut x, mut y) = (0.0, 0.0);
-        if spawn_uniform() && !self.spawn_cells.is_empty() {
+        if self.archipelago && !self.spawn_cells.is_empty() {
+            let (sx, sy) = self.archipelago_spawn();
+            x = sx;
+            y = sy;
+        } else if spawn_uniform() && !self.spawn_cells.is_empty() {
             // exp 0006: uniform over cells that allow layer 0 (guaranteed legal)
             let cell = self.spawn_cells[self.rng.below(self.spawn_cells.len() as u32) as usize];
             let (cx, cy) = ((cell % GRID as u32) as f64, (cell / GRID as u32) as f64);
@@ -172,6 +182,7 @@ impl World {
             }
         }
         self.alive[slot] = true;
+        self.cast_idx[slot] = NONE;
         self.ids[slot] = id;
         self.xs[slot] = x as f32;
         self.ys[slot] = y as f32;
@@ -233,6 +244,7 @@ impl World {
     }
 
     pub fn remove_player(&mut self, slot: usize) {
+        self.cast_remove(slot);
         // Phase 2.3 tombstone: snapshot the departed player's ring
         // BEFORE the slot is freed / possibly reused this same tick,
         // so surveys can still decide its exact LEAVE owed.

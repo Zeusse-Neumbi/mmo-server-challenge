@@ -27,6 +27,24 @@ fresh boxes, seed random, check→ramp→holds stepping down 1,000. Details: ups
   counting-sort grid, recvmmsg RX, uniform spawns, openwest terrain, native build,
   sysctl setup.sh. Local conformance 25/25 PASS.
 
+## Step 03A (0022, Dec 14) — Archipelago map + fair-play rules: KEPT (PR1 of 2 for #5)
+Branch `feat/step-03a-archipelago-map-server`. New `crates/common/src/archipelago.rs`
+(9 named atolls, zones/town/water helpers, `is_archipelago_map`: blocked0/layers2/
+free3/hot2) + `gen_archipelago` example + `data/archipelago_terrain.txt` (**S=7**:
+175u squares at origins [68,188,308], centres 1787.5/4787.5/7787.5; S=5 rejected,
+p0 snap fallback 16.6% vs S=7 2.8%, p1..14 0% both, jumps exactly 3000u).
+Server auto-detects mode → Tidepool map keeps stock rules/CI green. Archipelago:
+`S_WORLD` never built, no `S_WALLET` on `on_use`, no `FEED_FRENZY` on jumps,
+`active_casts` swap-remove (`game/casts.rs`), spawns ≥500u from atolls,
+radial cast zones by boat level, shop within 140u of an atoll, flags vessel
+0/1/2/3-anchored. Tests 34/34, file limits OK. Bench20k p50 ~31ms/allocs7
+(synthetic pack ~280 neighbors; local gates missed, host caveat as 0020/21).
+Real-bot: chase-hold periods 89.6/99.3/99.5%; ab-hold 6k arch 10,117 B/p/s
+valid vs openwest 18,402 (−45%) and tidepool 27,670 (VOID bot-saturated,
+indicative only); valid 3k pair arch 5,259 vs tidepool 13,875 (−62.1%).
+Check CONFORMANT on both maps (archipelago 24 applicable rows, locked-LAYER N/A).
+Details: `research/experiments/0022-step03a-archipelago-map/README.md`. PR2 = web client (Phase 3.3).
+
 ## Step 02 PR2 (0020, Dec 14) — zero-set prev4 + LPT direct packing: KEPT
 Branch `feat/step-02b-zeroset-gso` (Issue #4 PR 2/3, Refs #4). Deletes all
 per-viewer visibility sets (16 B/viewer AOI state): 8-tick hist ring +

@@ -32,6 +32,16 @@ pub(super) const HIST_MASK: usize = HIST_LEN - 1;
 
 /// Research experiments (research/INDEX.md): runtime-tunable knobs, swept via env.
 /// TIDE_SPAWN: "uniform" = whole-map layer-0 spawns (stock "beach" = coastline strip).
+/// Ruleset selection: `TIDE_RULES=legacy|archipelago` overrides the
+/// map-derived mode (benchmark comparability for Archipelago-shaped
+/// maps such as the exp-0007 Venue map); unset/invalid = auto-detect.
+pub(super) fn resolve_archipelago(map: &TerrainMap, rules: Option<&str>) -> bool {
+    match rules {
+        Some("legacy") => false,
+        Some("archipelago") => true,
+        _ => tide::archipelago::is_archipelago_map(map),
+    }
+}
 pub(super) fn spawn_uniform() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var("TIDE_SPAWN").map(|s| s != "beach").unwrap_or(true))
@@ -337,6 +347,12 @@ pub struct World {
     pub(crate) world_dirty: bool,
     pub(crate) last_world: Vec<u8>,
     pub(crate) online: usize,
+    /// Archipelago mode (auto-detected from the map): fair-play rules apply.
+    pub archipelago: bool,
+    /// Slots with an active cast/bite/fight; simulate() iterates only these.
+    pub(crate) active_casts: Vec<usize>,
+    /// Per-slot index into `active_casts` (NONE when not casting).
+    pub(crate) cast_idx: Vec<u32>,
     /// clients speak UDP (STATE/TICK_END go out unreliably)
     pub udp: bool,
     /// Exp 0010: set by the tick loop when the previous tick finished late;
