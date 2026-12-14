@@ -174,20 +174,19 @@ impl IoThread {
             std::mem::swap(&mut pending, &mut still);
             still.clear();
             let now = Instant::now();
-            // Sweep ONLY once every socket is drained (`pending`
-            // empty): between budget rounds, queued datagrams may
-            // still hold CONNECT retries or keepalives for sessions
-            // this sweep would remove (kill-flagged or just-idle) —
-            // the pre-budget loop drained fully before sweeping, and
-            // that invariant is preserved here. Under a sustained
-            // flood the sweep waits for a drain moment; game-side
-            // pending-login expiry still bounds login resources.
-            if pending.is_empty() && now - last_sweep >= Duration::from_millis(50) {
+            // Per-socket sweep eligibility: a session is removed only
+            // once ITS socket has drained (`pending` excludes it) —
+            // between budget rounds its queue may still hold CONNECT
+            // retries/keepalives that must be processed first (the
+            // pre-budget loop drained fully before sweeping). Sockets
+            // outside `pending` sweep normally, so one flooding port
+            // cannot block cleanup (kill/idle) on its siblings.
+            if now - last_sweep >= Duration::from_millis(50) {
                 last_sweep = now;
                 let dead: Vec<SessionKey> = self
                     .sessions
                     .iter()
-                    .filter(|(_, l)| l.s.kill.load(Ordering::Relaxed) || now - l.last_rx > IDLE_TIMEOUT)
+                    .filter(|((_, sl), l)| !pending.contains(sl) && (l.s.kill.load(Ordering::Relaxed) || now - l.last_rx > IDLE_TIMEOUT))
                     .map(|(k, _)| *k)
                     .collect();
                 for (a, sock_local) in dead {
