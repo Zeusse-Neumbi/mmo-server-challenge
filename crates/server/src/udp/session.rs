@@ -50,6 +50,10 @@ pub struct SessState {
     pub(super) out_bytes: usize,
     pub(super) recv_next: u32,
     pub(super) ooo: BTreeMap<u32, Vec<u8>>,
+    /// Pooled reliable-chunk buffers (Phase 2.4): acked `Body::Own`
+    /// allocations are recycled here (capacity kept, contents cleared)
+    /// instead of freed, so `send_tick` stops allocating per frame.
+    pub(super) spare_rel: Vec<Vec<u8>>,
 }
 
 pub struct Session {
@@ -232,6 +236,14 @@ impl IoThread {
                     while st.out.front().is_some_and(|m| m.seq < data.ack) {
                         let m = st.out.pop_front().unwrap();
                         st.out_bytes -= m.body.bytes().len();
+                        // Recycle the chunk buffer for the next reliable
+                        // frame (Phase 2.4 pooled staging; cap the pool).
+                        if let Body::Own(mut v) = m.body {
+                            if st.spare_rel.len() < 8 {
+                                v.clear();
+                                st.spare_rel.push(v);
+                            }
+                        }
                     }
                     for (seq, body) in data.rel {
                         if seq < st.recv_next {

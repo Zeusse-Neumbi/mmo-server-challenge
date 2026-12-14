@@ -1,13 +1,14 @@
-//! Unit tests for the Phase 2.2 dirty-cell grid and the Phase 2.1
-//! chat-speaker delivery path.
+//! Unit tests for the Phase 2.2 dirty-cell grid, the Phase 2.3
+//! zero-set `prev4` AOI (chat path), and grid generation wrap.
+//! The full O(N^2) visibility oracle lives in `oracle_tests.rs`.
 
-use super::aoi::build_view_with;
+use super::aoi::build_view;
 use super::types::*;
 use crate::net::{ConnShared, Outbox, Peer};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tide::map::TerrainMap;
-use tide::proto::{for_each_frame, S_CHAT};
+use tide::proto::{for_each_frame, S_CHAT, S_INFO};
 
 fn peer() -> Peer {
     Peer::Tcp(Arc::new(ConnShared { out: Mutex::new(Outbox::default()), kill: AtomicBool::new(false) }))
@@ -22,6 +23,16 @@ fn world_with(n: usize) -> (World, Vec<usize>) {
         slots.push(slot);
     }
     (w, slots)
+}
+
+fn ctx_of<'a>(w: &'a World, bcast: &'a Arc<Vec<u8>>) -> FanCtx<'a> {
+    FanCtx {
+        tick: w.tick, alive: &w.alive, ids: &w.ids, xs: &w.xs, ys: &w.ys, states: &w.states,
+        layers: &w.layers, move_seq: &w.move_seq, names: &w.names, chat_idx: &w.chat_idx,
+        chats: &w.chats, bob: &w.bob, grid: &w.grid, bcast, udp: false,
+        hist_x: &w.hist_x, hist_y: &w.hist_y, hist_id: &w.hist_id, join_tick: &w.join_tick,
+        dead_ring: &w.dead_ring, chat_ring: &w.chat_ring,
+    }
 }
 
 #[test]
@@ -69,49 +80,47 @@ fn chat_speaker_delivered_on_near_tick() {
     w.ys[v] = 5000.0;
     w.xs[q] = 5120.0; // 120u away: inside AOI, outside NEAR
     w.ys[q] = 5000.0;
-    w.tick = 0;
-    w.encode_and_grid();
     let bcast = Arc::new(Vec::new());
     let mut tl = Tl::default();
+    w.tick = 0;
+    w.encode_and_grid();
     {
-        let ctx = FanCtx {
-            tick: w.tick, alive: &w.alive, ids: &w.ids, xs: &w.xs, ys: &w.ys, states: &w.states,
-            layers: &w.layers, move_seq: &w.move_seq, names: &w.names, chat_idx: &w.chat_idx,
-            chats: &w.chats, bob: &w.bob, grid: &w.grid, bcast: &bcast, udp: false,
-        };
-        let view = &mut w.views[v];
-        // Pinned survey interval 4: near-tick behavior must not depend
-        // on a TIDE_SURVEY_EVERY env override leaking into the test.
-        build_view_with(v, view, &ctx, &mut tl, 4);
-        assert_eq!(view.vis.len(), 1, "full first survey sees the speaker");
-        view.out.clear();
+        let ctx = ctx_of(&w, &bcast);
+        // SAFETY: ctx borrows world fields other than `views`.
+        let view = unsafe { &mut *w.views.as_ptr().add(v).cast_mut() };
+        assert_eq!(view.last_survey_tick, NONE, "fresh viewer has not surveyed");
+        build_view(v, view, &ctx, &mut tl);
+        assert_eq!(view.last_survey_tick, 0, "first tick is a full survey");
+        assert_eq!(tl.enters, vec![q as u32], "first survey introduces the speaker");
     }
-    // Speaker chats; viewer's next tick is a near tick (tick+v)%4 != 0.
+    w.end_tick(); // tick 1; v's phase is 0, so tick 1 is a near tick
     w.chats.push("hello".to_string());
     w.chat_idx[q] = 0;
-    w.tick = 1;
     w.encode_and_grid();
     assert_eq!(w.grid.chat_speakers.len(), 1);
     assert_eq!(w.grid.chat_speakers[0].0, q);
     {
-        let ctx = FanCtx {
-            tick: w.tick, alive: &w.alive, ids: &w.ids, xs: &w.xs, ys: &w.ys, states: &w.states,
-            layers: &w.layers, move_seq: &w.move_seq, names: &w.names, chat_idx: &w.chat_idx,
-            chats: &w.chats, bob: &w.bob, grid: &w.grid, bcast: &bcast, udp: false,
-        };
-        let view = &mut w.views[v];
-        build_view_with(v, view, &ctx, &mut tl, 4);
+        let ctx = ctx_of(&w, &bcast);
+        // SAFETY: ctx borrows world fields other than `views`.
+        let view = unsafe { &mut *w.views.as_ptr().add(v).cast_mut() };
+        build_view(v, view, &ctx, &mut tl);
+        assert!(tl.enters.is_empty(), "speaker already known: no duplicate INFO, got {:?}", tl.enters);
         let mut saw_chat = false;
+        let mut saw_info = false;
         let _ = for_each_frame(&view.out, |op, _| {
             if op == S_CHAT {
                 saw_chat = true;
             }
+            if op == S_INFO {
+                saw_info = true;
+            }
             true
         });
         assert!(saw_chat, "chat delivered on the near tick inside AOI, got out={:?}", view.out);
+        assert!(!saw_info, "no spurious INFO on the near tick");
+        assert_eq!(view.last_survey_tick, 0, "near tick does not move the survey");
     }
 }
-
 
 #[test]
 fn gen_wrap_restarts_at_one_and_counts_both_cells() {

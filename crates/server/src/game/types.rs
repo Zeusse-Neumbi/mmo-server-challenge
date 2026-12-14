@@ -20,20 +20,18 @@ use tide::core::HotspotPath;
 pub const TICK_HZ: u32 = 20;
 pub const TICK: Duration = Duration::from_millis(50);
 pub(super) const AOI: f32 = 150.0;
-pub(super) const AOI_KEEP: f32 = 155.0;
+/// Phase 2.3 true zero-set `prev4` AOI (Issue #4 PR2): no per-viewer
+/// visibility set exists any more. A viewer's whole AOI state is its
+/// survey phase plus the tick/position of its last full survey
+/// (~16 bytes). Survey interval is fixed at 4 ticks (the ring-buffer
+/// proofs in `history.rs` assume it); enter == exit radius == AOI.
+pub(super) const SURVEY_EVERY: u32 = 4;
+/// Per-slot position/id history, indexed by `tick & HIST_MASK`.
+pub(super) const HIST_LEN: usize = 8;
+pub(super) const HIST_MASK: usize = HIST_LEN - 1;
 
 /// Research experiments (research/INDEX.md): runtime-tunable knobs, swept via env.
-/// TIDE_SURVEY_EVERY: full AOI survey every N ticks per viewer (1 = stock behavior).
-/// TIDE_KEEP_R: radius at which a seen player leaves view (150 or 155; stock 155).
 /// TIDE_SPAWN: "uniform" = whole-map layer-0 spawns (stock "beach" = coastline strip).
-pub(super) fn survey_every() -> u32 {
-    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("TIDE_SURVEY_EVERY").ok().and_then(|s| s.parse().ok()).unwrap_or(4).clamp(1, 8))
-}
-pub(super) fn keep_r() -> f32 {
-    static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("TIDE_KEEP_R").ok().and_then(|s| s.parse().ok()).unwrap_or(AOI).clamp(AOI, AOI_KEEP))
-}
 pub(super) fn spawn_uniform() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var("TIDE_SPAWN").map(|s| s != "beach").unwrap_or(true))
@@ -121,13 +119,32 @@ pub(crate) struct Player {
     pub(crate) last_use: Option<u32>,
 }
 
+/// Per-viewer AOI state: 16 bytes total (Phase 2.3 zero-set). `events`
+/// and `out` are output scratch only, reallocated never per tick once
+/// warm. For UDP the reliable `out` holds INFO/LEAVE/CHAT frames while
+/// STATE records stream from grid-order spans `Tl.state_spans` straight
+/// into the `Packer` (Phase 2.4 single-copy); for TCP everything lands
+/// in `out` in wire order.
 #[derive(Default)]
 pub struct View {
-    pub vis: Vec<(u32, u32)>, // (slot, id) visible last tick
-    pub vis_new: Vec<(u32, u32)>,
+    pub phase: u8, // 0..4 survey slot, round-robin per join
+    pub last_survey_tick: u32, // NONE before the first survey
+    pub last_survey_x: f32,
+    pub last_survey_y: f32,
     pub out: Vec<u8>,
-    pub unrel: Vec<u8>,  // UDP only: STATE + TICK_END, sent unreliably
     pub events: Vec<u8>, // self events produced during the sim phase
+}
+
+/// Tombstone for a disconnected player (Phase 2.3): a snapshot of the
+/// departed slot's 8-tick ring taken in `remove_player` BEFORE the slot
+/// can be reused, so a viewer's next survey can decide exactly whether
+/// the departed player was visible (and therefore owed a `LEAVE`).
+pub struct DeadEntry {
+    pub id: u32,
+    pub join_tick: u32,
+    pub hx: [f32; HIST_LEN], // indexed by tick & HIST_MASK
+    pub hy: [f32; HIST_LEN],
+    pub hid: [u32; HIST_LEN],
 }
 
 pub struct Grid {
@@ -148,6 +165,23 @@ pub struct Grid {
     pub fl: Vec<u8>,   // FL_* flags for this tick
     pub rec: Vec<[u8; STATE_RECORD]>, // packed STATE record per k
     pub slot_to_grid: Vec<u32>,       // per slot: its grid-order index k
+    /// Grid-order position/id at `tick - 4` (Phase 2.3 `prev4` fast
+    /// path; all zero when `tick < 4`).
+    pub prev4_x: Vec<f32>,
+    pub prev4_y: Vec<f32>,
+    pub prev4_id: Vec<u32>,
+    pub join_tick: Vec<u32>, // spawn tick of the player at k
+    /// Per-cell metadata (dirty cells only; reset each encode):
+    /// max spawn tick, OR of per-entity FL_CHANGED|FL_BOB (+FL_BOBCHANGED
+    /// when some entity has both), and the AABB of members' `tick-4`
+    /// positions `[min_x, max_x, min_y, max_y]` for cell classification.
+    pub cell_max_join: Vec<u32>,
+    pub cell_fl: Vec<u8>,
+    pub cell_prev4_aabb: Vec<[f32; 4]>,
+    /// Reused parallel-counting scratch (one Vec per worker).
+    pub dirty_parts: Vec<Vec<u32>>,
+    /// Reused LPT work-unit scratch for the spatial-order fan-out.
+    pub work_cells: Vec<u32>,
     /// (slot, x, y) of players who chatted this tick; empty in bot runs.
     /// (slot, x, y, cell), sorted ascending by cell each tick.
     pub chat_speakers: Vec<(usize, f32, f32, u32)>,
@@ -161,6 +195,10 @@ pub(super) const LEAVE_UDP_IDS: usize = 300;
 pub(super) const FL_CHANGED: u8 = 1; // state byte changed: send to every viewer this tick
 pub(super) const FL_BOB: u8 = 2; // bobber in the water (bob[q] != (0,0) this tick)
 pub(super) const FL_DUE: u8 = 4; // this player's 5 Hz far-ring turn
+/// Cell-level only (`Grid.cell_fl`): some entity in the cell has both
+/// FL_BOB and FL_CHANGED, so a near-tick bulk copy would drop its
+/// bobber update and must fall back to the per-entity loop.
+pub(super) const FL_BOBCHANGED: u8 = 8;
 
 /// Per-cell counting-sort metadata packed in one struct so count /
 /// prefix / scatter / scan touch a single cache line per cell instead
@@ -195,6 +233,15 @@ impl Grid {
             fl: Vec::new(),
             rec: Vec::new(),
             slot_to_grid: Vec::new(),
+            prev4_x: Vec::new(),
+            prev4_y: Vec::new(),
+            prev4_id: Vec::new(),
+            join_tick: Vec::new(),
+            cell_max_join: vec![0; cells],
+            cell_fl: vec![0; cells],
+            cell_prev4_aabb: vec![[0.0; 4]; cells],
+            dirty_parts: Vec::new(),
+            work_cells: Vec::new(),
             chat_speakers: Vec::new(),
             active_bobbers: 0,
         }
@@ -239,6 +286,23 @@ pub struct World {
     pub dirs: Vec<(f32, f32)>, // movement direction (hot copy of Player::dir)
     pub chat_idx: Vec<u32>,
     pub(crate) changed: Vec<bool>,
+    /// 8-tick per-slot history ring (Phase 2.3), rows `tick & 7`:
+    /// position/id AFTER that tick's movement. `join_tick[slot]` is
+    /// when the slot's current player spawned (distinguishes reuse).
+    pub hist_x: [Vec<f32>; HIST_LEN],
+    pub hist_y: [Vec<f32>; HIST_LEN],
+    pub hist_id: [Vec<u32>; HIST_LEN],
+    pub join_tick: Vec<u32>,
+    /// Disconnect tombstones by disconnect tick & 7 (cleared in
+    /// `end_tick` for the incoming tick's bucket).
+    pub dead_ring: [Vec<DeadEntry>; HIST_LEN],
+    /// Chat-speaker snapshots `(id, x, y)` by chat tick & 7. A speaker
+    /// can force an INFO on a near tick without ever entering the 50u
+    /// near ring; this ring lets the next survey/dead checks recompute
+    /// that introduction deterministically (no per-viewer state).
+    /// Bucket `t & 7` is cleared+refilled in `encode_and_grid`.
+    pub chat_ring: [Vec<(u32, f32, f32)>; HIST_LEN],
+    pub(crate) next_phase: u32,
     // cold
     pub(crate) players: Vec<Option<Player>>,
     pub views: Vec<View>,
@@ -273,17 +337,24 @@ thread_local! {
     pub(super) static TL: RefCell<Tl> = RefCell::new(Tl::default());
 }
 
+/// Thread-local fan-out scratch (Phase 2.3/2.4): reused every tick,
+/// never allocated in steady state. `state_spans` are contiguous
+/// grid-order ranges `[a, b)` into `grid.rec` to stream into the
+/// Packer (bulk cells push one span; partial cells push/coalesce
+/// per-entity spans) — STATE records are copied exactly once.
 #[derive(Default)]
 pub struct Tl {
-    // per slot: (generation << 32) | player id, so one read tells whether
-    // this exact player was visible last tick (a reused slot can't match)
-    pub stamp: Vec<u64>,
-    pub gen: u32,
-    /// Grid-order indices k into `grid.rec` (contiguous STATE copies).
-    pub sends: Vec<u32>,
-    pub enters: Vec<u32>,
+    pub enters: Vec<u32>, // slots owed an INFO frame this tick
+    pub leaves: Vec<u32>,  // ids owed a LEAVE frame this tick
     pub chat_from: Vec<u32>,
+    pub state_spans: Vec<(u32, u32)>,
     pub bobs: Vec<(u32, (i8, i8))>,
+    /// Serialized reliable frames (INFO/LEAVE/CHAT) for UDP; for TCP
+    /// `build_view` writes the full wire stream into `view.out` and
+    /// leaves this empty.
+    pub rel_buf: Vec<u8>,
+    /// Serialized S_BOBBERS frames for the UDP unreliable tail.
+    pub bob_buf: Vec<u8>,
 }
 
 /// Bobber entries per S_BOBBERS frame (keeps a frame inside one datagram).
@@ -306,4 +377,11 @@ pub struct FanCtx<'a> {
     pub grid: &'a Grid,
     pub bcast: &'a Arc<Vec<u8>>,
     pub udp: bool,
+    // Phase 2.3 history rings (rows indexed by tick & HIST_MASK).
+    pub hist_x: &'a [Vec<f32>],
+    pub hist_y: &'a [Vec<f32>],
+    pub hist_id: &'a [Vec<u32>],
+    pub join_tick: &'a [u32],
+    pub dead_ring: &'a [Vec<DeadEntry>],
+    pub chat_ring: &'a [Vec<(u32, f32, f32)>],
 }

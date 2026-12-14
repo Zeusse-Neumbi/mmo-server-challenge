@@ -2,8 +2,6 @@
 //! formatting (JSON with the exact 41-key schema, plus human table).
 
 use tide::core::core;
-use tide::proto::{S_INFO, S_LEAVE};
-use tide::udp::DGRAM_MAX;
 
 use crate::cli::Args;
 
@@ -53,54 +51,6 @@ pub fn rusage() -> (f64, f64, i64, i64, i64) {
         let ms = |t: libc::timeval| t.tv_sec as f64 * 1000.0 + t.tv_usec as f64 / 1000.0;
         (ms(ru.ru_utime), ms(ru.ru_stime), ru.ru_minflt as i64, ru.ru_nvcsw as i64, ru.ru_nivcsw as i64)
     }
-}
-
-// ------------------------------------------------------------ wire accounting
-
-pub fn count_frames(out: &[u8]) -> (u64, u64) {
-    let (mut enters, mut leaves) = (0u64, 0u64);
-    let mut p = 0usize;
-    while p + 2 <= out.len() {
-        let len = 2 + u16::from_le_bytes([out[p], out[p + 1]]) as usize;
-        if len < 3 || p + len > out.len() {
-            break;
-        }
-        match out[p + 2] {
-            S_INFO => enters += 1,
-            S_LEAVE => {
-                if len >= 9 {
-                    leaves += u16::from_le_bytes([out[p + 7], out[p + 8]]) as u64;
-                }
-            }
-            _ => {}
-        }
-        p += len;
-    }
-    (enters, leaves)
-}
-
-/// Wire estimate without packing (`--mode cpu`): frame bytes + REL_HDR per
-/// reliable frame, rounded up to `DGRAM_MAX` datagrams. Returns
-/// `(wire_bytes, datagrams)`.
-pub fn cpu_wire(events: &[u8], out: &[u8], unrel: &[u8], bcast_len: usize) -> (u64, u64) {
-    let mut rel_frames = 0u64;
-    for src in [events, out] {
-        let mut p = 0usize;
-        while p + 2 <= src.len() {
-            let len = 2 + u16::from_le_bytes([src[p], src[p + 1]]) as usize;
-            if len < 2 || p + len > src.len() { break; }
-            rel_frames += 1;
-            p += len;
-        }
-    }
-    if bcast_len > 0 {
-        rel_frames += 1;
-    }
-    let payload = events.len() + out.len() + unrel.len() + bcast_len
-        + (rel_frames as usize) * 6
-        + tide::udp::DATA_HDR;
-    let dg = ((payload + DGRAM_MAX - 1) / DGRAM_MAX).max(1) as u64;
-    (payload as u64 + dg * 28, dg)
 }
 
 // ------------------------------------------------------------ formatting
@@ -188,8 +138,8 @@ pub fn build_report(
         rss: rss_mib(),
         allocs_pt, alloc_bytes_pt,
         ru_user, ru_sys, ru_minflt, ru_vol, ru_invol,
-        // Phase 2.1-2.2: stamp-based AOI, no hash set; true zero-set prev4 lands in Phase 2.3.
-        zeroset: 0,
+        // Phase 2.3: true zero-set prev4 AOI (no per-viewer set at all).
+        zeroset: 1,
     }
 }
 

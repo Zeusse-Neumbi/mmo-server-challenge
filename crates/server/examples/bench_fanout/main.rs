@@ -22,10 +22,10 @@ use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
 use tide::udp::{split_frames, DGRAM_MAX};
 use tide_server::game::{build_view, FanCtx, Tl, World};
-use tide_server::udp::{chunk_broadcast, Packer};
+use tide_server::udp::{chunk_broadcast, Packer, StateOut};
 
 use cli::parse_args;
-use metrics::{build_report, count_frames, cpu_wire};
+use metrics::build_report;
 use scenario::{apply_jump, churn_step, seed_population, should_jump, think_step};
 
 // ------------------------------------------------------------ counting allocator
@@ -165,7 +165,16 @@ fn main() {
         let t2 = Instant::now();
 
         let bcast_arc = Arc::new(std::mem::take(&mut world.bcast));
-        let bchunks = if args.mode == "cpu" { Vec::new() } else { chunk_broadcast(&bcast_arc) };
+        let bchunks = chunk_broadcast(&bcast_arc);
+        world.grid.work_cells.clear();
+        world.grid.work_cells.extend_from_slice(&world.grid.dirty);
+        {
+            let cells = &world.grid.cells;
+            world
+                .grid
+                .work_cells
+                .par_sort_unstable_by_key(|&c| std::cmp::Reverse(cells[c as usize].len));
+        }
         let ctx = FanCtx {
             tick: tick_no,
             alive: &world.alive,
@@ -182,118 +191,107 @@ fn main() {
             grid: &world.grid,
             bcast: &bcast_arc,
             udp: true,
+            hist_x: &world.hist_x,
+            hist_y: &world.hist_y,
+            hist_id: &world.hist_id,
+            join_tick: &world.join_tick,
+            dead_ring: &world.dead_ring,
+            chat_ring: &world.chat_ring,
         };
-        world
-            .views
-            .par_iter_mut()
-            .enumerate()
-            .with_min_len(64)
-            .for_each(|(v, view)| {
-                if !ctx.alive[v] {
-                    return;
-                }
-                BENCH_TL.with(|tl| build_view(v, view, &ctx, &mut tl.borrow_mut()));
-            });
-
-        let mut wire: u64 = 0;
-        let mut dgrams: u64 = 0;
-        let mut enters: u64 = 0;
-        let mut leaves: u64 = 0;
-        let mut neigh_sum: u64 = 0;
-        let mut neigh_n: u64 = 0;
-        let mut neigh_max_tick: u32 = 0;
-
-        if args.mode == "cpu" {
-            for slot in 0..world.views.len() {
-                if !world.alive[slot] {
-                    continue;
-                }
-                let view = &mut world.views[slot];
-                let (e, l) = count_frames(&view.out);
-                enters += e;
-                leaves += l;
-                let nv = view.vis.len() as u32;
-                neigh_sum += nv as u64;
-                neigh_n += 1;
-                neigh_max_tick = neigh_max_tick.max(nv);
-                let (w, dg) = cpu_wire(&view.events, &view.out, &view.unrel, bcast_arc.len());
-                wire += w;
-                dgrams += dg;
-                view.events.clear();
-                view.out.clear();
-                view.unrel.clear();
-            }
-        } else {
-            // Pack in parallel (production send_tick runs inside the
-            // parallel viewer closure): per-slot seq/buffer state is
-            // disjoint via zip, totals are reduced after the workers join.
-            if seqs.len() < world.views.len() {
-                seqs.resize(world.views.len(), 1);
-                pack_bufs.resize_with(world.views.len(), Vec::new);
-            }
-            let alive_snap = &world.alive;
-            let ids_snap = &world.ids;
-            // Reduce in parallel: no per-player results container may be
-            // allocated inside the measured (count-allocs) window.
-            let (w_tot, dg_tot, e_tot, l_tot, ns_tot, nn_tot, nm_tot) = world
-                .views
-                .par_iter_mut()
-                .zip(seqs.par_iter_mut())
-                .zip(pack_bufs.par_iter_mut())
-                .enumerate()
-                .with_min_len(64)
-                .map(|(slot, ((view, seq_slot), buf_slot))| {
-                    if !alive_snap[slot] {
-                        return (0, 0, 0, 0, 0, 0, 0);
-                    }
-                    let (e, l) = count_frames(&view.out);
-                    let nv = view.vis.len() as u32;
-                    // Reliable-queue copies, mirroring send_tick's
-                    // Body::Own(c.to_vec()): the alloc baseline must
-                    // include these per-frame copies (the queue/ack
-                    // machinery itself has no syscall-free bench sink).
-                    let mut ev_owned: Vec<Vec<u8>> = Vec::new();
-                    split_frames(&view.events, |c| ev_owned.push(c.to_vec()));
-                    let mut out_owned: Vec<Vec<u8>> = Vec::new();
-                    split_frames(&view.out, |c| out_owned.push(c.to_vec()));
-                    let mut seq = *seq_slot;
-                    let id = ids_snap[slot];
-                    let mut buf = std::mem::take(buf_slot);
-                    buf.clear();
-                    let mut pk = Packer::new(buf, (id, 1, tick_no, seq));
-                    for c in &ev_owned { pk.rel(seq, c); seq += 1; }
-                    for chunk in &bchunks { pk.rel(seq, chunk); seq += 1; }
-                    for c in &out_owned { pk.rel(seq, c); seq += 1; }
-                    pk.unrel(&view.unrel);
-                    let (buf, segs) = pk.finish();
-                    let w = buf.len() as u64 + (segs as u64) * 28; // +28 IPv4/UDP header per datagram
-                    *seq_slot = seq;
-                    if let Some(sock) = &null_sock {
-                        for chunk in buf.chunks(DGRAM_MAX) {
-                            let _ = sock.send_to(chunk, discard);
-                        }
-                    }
-                    *buf_slot = buf;
-                    view.events.clear();
-                    view.out.clear();
-                    view.unrel.clear();
-                    (w, segs as u64, e, l, nv as u64, 1, nv)
-                })
-                .reduce(
-                    || (0, 0, 0, 0, 0, 0, 0),
-                    |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3 + b.3, a.4 + b.4, a.5 + b.5, a.6.max(b.6)),
-                );
-            wire += w_tot;
-            dgrams += dg_tot;
-            enters += e_tot;
-            leaves += l_tot;
-            neigh_sum += ns_tot;
-            neigh_n += nn_tot;
-            neigh_max_tick = neigh_max_tick.max(nm_tot);
+        // Phase 2.4: spatial-order LPT scheduling + single-copy direct
+        // packing, mirroring production `fanout()`/`send_tick` exactly:
+        // viewers in grid-cell order (densest first) pulled through an
+        // atomic cursor; per viewer, build_view fills thread-local
+        // spans and the Packer streams STATE records from grid order.
+        if seqs.len() < world.views.len() {
+            seqs.resize(world.views.len(), 1);
+            pack_bufs.resize_with(world.views.len(), Vec::new);
         }
+        use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+        let (wire_a, dg_a, e_a, l_a, ns_a, nn_a) =
+            (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+        let nm_a = AtomicU32::new(0);
+        let cursor = AtomicUsize::new(0);
+        let units: &[u32] = &world.grid.work_cells;
+        let items: &[u32] = &world.grid.items;
+        let cells_meta = &world.grid.cells;
+        // SAFETY: grid.items is a permutation of the alive slots, cell
+        // units partition it and are claimed once via the cursor, so
+        // views/seqs/pack_bufs slot accesses below are disjoint.
+        let views_ptr = world.views.as_mut_ptr() as usize;
+        let seqs_ptr = seqs.as_mut_ptr() as usize;
+        let bufs_ptr = pack_bufs.as_mut_ptr() as usize;
+        let null_sock_ref = &null_sock;
+        (0..args.workers.max(1) * 2).into_par_iter().for_each(|_| {
+            loop {
+                let i = cursor.fetch_add(1, Ordering::Relaxed);
+                if i >= units.len() {
+                    break;
+                }
+                let meta = &cells_meta[units[i] as usize];
+                let (a, b) = (meta.off, meta.off + meta.len);
+                for k in a..b {
+                    let slot = items[k as usize] as usize;
+                    if !ctx.alive[slot] {
+                        continue;
+                    }
+                    BENCH_TL.with(|tl| {
+                        let tl = &mut *tl.borrow_mut();
+                        // SAFETY: see views_ptr note above.
+                        let view = unsafe { &mut *(views_ptr as *mut tide_server::game::View).add(slot) };
+                        let nsent = build_view(slot, view, &ctx, tl);
+                        e_a.fetch_add(tl.enters.len() as u64, Ordering::Relaxed);
+                        l_a.fetch_add(tl.leaves.len() as u64, Ordering::Relaxed);
+                        ns_a.fetch_add(nsent as u64, Ordering::Relaxed);
+                        nn_a.fetch_add(1, Ordering::Relaxed);
+                        nm_a.fetch_max(nsent, Ordering::Relaxed);
+                        // SAFETY: disjoint per-slot bench state.
+                        let seq = unsafe { &mut *(seqs_ptr as *mut u32).add(slot) };
+                        let buf_slot = unsafe { &mut *(bufs_ptr as *mut Vec<u8>).add(slot) };
+                        let mut buf = std::mem::take(buf_slot);
+                        buf.clear();
+                        let id = ctx.ids[slot];
+                        let mut pk = Packer::new(buf, (id, 1, tick_no, *seq));
+                        split_frames(&view.events, |c| { pk.rel(*seq, c); *seq += 1; });
+                        for chunk in &bchunks { pk.rel(*seq, chunk); *seq += 1; }
+                        split_frames(&view.out, |c| { pk.rel(*seq, c); *seq += 1; });
+                        let out = StateOut {
+                            spans: &tl.state_spans,
+                            rec: &ctx.grid.rec,
+                            bob_frames: &tl.bob_buf,
+                            tick: tick_no,
+                            move_seq: ctx.move_seq[slot],
+                            x: ctx.xs[slot],
+                            y: ctx.ys[slot],
+                            state: ctx.states[slot],
+                            layer: ctx.layers[slot],
+                        };
+                        pk.push_state_spans(out.tick, out.spans, out.rec);
+                        pk.unrel(out.bob_frames);
+                        pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
+                        let (buf, segs) = pk.finish();
+                        let w = buf.len() as u64 + (segs as u64) * 28; // +28 IPv4/UDP header per datagram
+                        wire_a.fetch_add(w, Ordering::Relaxed);
+                        dg_a.fetch_add(segs as u64, Ordering::Relaxed);
+                        if let Some(sock) = null_sock_ref {
+                            for chunk in buf.chunks(DGRAM_MAX) {
+                                let _ = sock.send_to(chunk, discard);
+                            }
+                        }
+                        *buf_slot = buf;
+                        view.events.clear();
+                        view.out.clear();
+                    });
+                }
+            }
+        });
+        let (mut wire, mut dgrams, mut enters, mut leaves, mut neigh_sum, mut neigh_n, mut neigh_max_tick) = (
+            wire_a.into_inner(), dg_a.into_inner(), e_a.into_inner(), l_a.into_inner(),
+            ns_a.into_inner(), nn_a.into_inner(), nm_a.into_inner(),
+        );
+        let _ = (&mut wire, &mut dgrams, &mut enters, &mut leaves, &mut neigh_sum, &mut neigh_n, &mut neigh_max_tick);
         world.end_tick();
         let t3 = Instant::now();
-
         #[cfg(feature = "count-allocs")]
         {
             let (a, b) = counting::snapshot();

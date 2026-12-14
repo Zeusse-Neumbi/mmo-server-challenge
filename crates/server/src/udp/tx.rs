@@ -4,7 +4,7 @@
 //! allocations per call in steady state), and `send_tick` releases the
 //! per-session `s.st` lock before packing unreliable frames / sending.
 
-use super::pack::Packer;
+use super::pack::{Packer, StateOut};
 use super::session::{Body, RelOut, Session, SessState, NEVER, RESEND_TICKS};
 use crate::net::{NetStats, MAX_BACKLOG};
 use std::cell::RefCell;
@@ -213,6 +213,16 @@ fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {
     (dropped, bytes)
 }
 
+/// Take a recycled staging buffer from the session pool (Phase 2.4):
+/// acked reliable chunks return their allocations here, so steady
+/// state copies frame bytes into pooled buffers with zero heap allocs.
+fn pooled(st: &mut SessState, chunk: &[u8]) -> Vec<u8> {
+    let mut v = st.spare_rel.pop().unwrap_or_default();
+    v.clear();
+    v.extend_from_slice(chunk);
+    v
+}
+
 /// Queue one tick's output for a client and send it: reliable messages
 /// (`events`, the shared broadcast chunks, `rel`) are added to the client's
 /// resend queue, then everything due goes out with the unreliable snapshot.
@@ -220,9 +230,11 @@ fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {
 ///
 /// Phase 2.1: `s.st` is held only to enqueue, snapshot the header, pack
 /// due reliable messages and stamp `sent_tick`; it is dropped before
-/// `unrel` packing, `finish` and the `tx.push`/`sendmmsg` send, so no
+/// STATE streaming, `finish` and the `tx.push`/`sendmmsg` send, so no
 /// fan-out worker ever blocks on a session lock across kernel TX work.
-pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], rel: &[u8], unrel: &[u8], tick: u32, stats: &NetStats) -> u64 {
+/// Phase 2.4: reliable frame copies reuse pooled buffers and STATE
+/// records stream single-copy from grid-order spans into the Packer.
+pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], rel: &[u8], tick: u32, stats: &NetStats, out: &StateOut) -> u64 {
     let mut pk;
     {
         let mut guard = s.st.lock().unwrap();
@@ -233,11 +245,11 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
             st.next_seq += 1;
             st.out.push_back(RelOut { seq, body, sent_tick: NEVER });
         };
-        split_frames(events, |c| add(st, Body::Own(c.to_vec())));
+        split_frames(events, |c| { let b = pooled(st, c); add(st, Body::Own(b)); });
         for b in bcast {
             add(st, Body::Shared(b.clone()));
         }
-        split_frames(rel, |c| add(st, Body::Own(c.to_vec())));
+        split_frames(rel, |c| { let b = pooled(st, c); add(st, Body::Own(b)); });
         if st.out_bytes > MAX_BACKLOG {
             // the client stopped acking: drop it
             stats.slow_kicks.fetch_add(1, Ordering::Relaxed);
@@ -259,8 +271,12 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
         });
         drop(guard);
     }
-    // Lock-free from here: unreliable snapshot, finish, inline send.
-    pk.unrel(unrel);
+    // Lock-free from here: direct STATE streaming, finish, inline send.
+    // Wire order inside the datagrams: reliable (packed above), then
+    // STATE spans, bobber frames, TICK_END.
+    pk.push_state_spans(out.tick, out.spans, out.rec);
+    pk.unrel(out.bob_frames);
+    pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
     let (buf, segs) = pk.finish();
     let total = buf.len() as u64;
     TX.with(|tx| {

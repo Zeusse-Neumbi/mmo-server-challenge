@@ -4,6 +4,12 @@
 //! `build_view` reads `&g.rec[k]` sequentially instead of gathering
 //! `world.recs[slot]` randomly; `slot_to_grid` is filled during scatter.
 //!
+//! Phase 2.3/2.4 additions: the per-slot 8-tick history row for this
+//! tick is written first (positions after movement), the fused pass
+//! also fills grid-order `prev4_*`/`join_tick`, and the scatter pass
+//! maintains per-cell `max_join`/`cell_fl`/prev4-AABB used by the
+//! cell-classification fast paths in `aoi.rs`.
+//!
 //! Only occupied cells are touched (`O(occupied)`, not 160,000):
 //! per-cell metadata (`len`/`off`/`cursor`/`gen`, packed in `CellMeta`
 //! so one cache line serves count+prefix+scatter for a cell) uses a
@@ -38,6 +44,27 @@ impl super::World {
                 && self.grid.cells.len() >= GRID * GRID,
             "encode_and_grid: slot arrays shorter than alive (n={n})"
         );
+        // Phase 2.3: write this tick's history row (post-movement
+        // positions) before anything reads `tick - 4`. Sequential over
+        // slots; dead slots record id 0 so stale occupants never match.
+        let tick0 = self.tick;
+        let hm = (tick0 as usize) & HIST_MASK;
+        for m in 0..HIST_LEN {
+            if self.hist_x[m].len() < n {
+                self.hist_x[m].resize(n, 0.0);
+                self.hist_y[m].resize(n, 0.0);
+                self.hist_id[m].resize(n, 0);
+            }
+        }
+        if self.join_tick.len() < n {
+            self.join_tick.resize(n, 0);
+        }
+        self.chat_ring[hm].clear();
+        for i in 0..n {
+            self.hist_x[hm][i] = self.xs[i];
+            self.hist_y[hm][i] = self.ys[i];
+            self.hist_id[hm][i] = if self.alive[i] { self.ids[i] } else { 0 };
+        }
         let gr = &mut self.grid;
         if gr.slot_cell.len() < n {
             gr.slot_cell.resize(n, 0);
@@ -91,6 +118,7 @@ impl super::World {
             let cell = (cy * GRID + cx) as u32;
             if has_chats && self.chat_idx[i] != NONE {
                 gr.chat_speakers.push((i, x, y, cell));
+                self.chat_ring[hm].push((self.ids[i], x, y));
             }
             gr.slot_cell[i] = cell;
             nalive += 1;
@@ -117,12 +145,19 @@ impl super::World {
         // only metas in its range, reads slot_cell/alive immutably.
         // Address passed as usize so the closure is Send.
         let cells_ptr = gr.cells.as_mut_ptr() as usize;
-        let dirty_parts: Vec<Vec<u32>> = (0..nth)
-            .into_par_iter()
-            .map(|t| {
+        // Reused per-worker dirty lists (Phase 2.4 alloc gate): no
+        // per-tick Vec allocation after warmup.
+        if gr.dirty_parts.len() < nth {
+            gr.dirty_parts.resize_with(nth, Vec::new);
+        }
+        for p in &mut gr.dirty_parts[..nth] {
+            p.clear();
+        }
+        {
+            let parts = &mut gr.dirty_parts[..nth];
+            parts.par_iter_mut().enumerate().for_each(|(t, mine)| {
                 let lo = (t as u32) * range;
                 let hi = ((t + 1) as u32 * range).min(total_cells);
-                let mut mine: Vec<u32> = Vec::new();
                 if lo < hi {
                     let cells = cells_ptr as *mut CellMeta;
                     for i in 0..slot_cell.len() {
@@ -144,32 +179,65 @@ impl super::World {
                         }
                     }
                 }
-                mine
-            })
-            .collect();
-        for part in dirty_parts {
-            gr.dirty.extend_from_slice(&part);
+            });
+        }
+        for i in 0..nth {
+            let part = &gr.dirty_parts[i];
+            gr.dirty.extend_from_slice(part);
         }
 
         // Step 3: prefix-sum over dirty cells only, then scatter slots
-        // (filling slot_to_grid, indexed by slot so sized to n).
+        // (filling slot_to_grid, indexed by slot so sized to n). The
+        // same pass maintains the Phase 2.4 per-cell classification
+        // metadata (reset here for dirty cells only).
+        let has_prev4 = tick0 >= 4;
+        let t4m = (tick0.wrapping_sub(4) as usize) & HIST_MASK;
         let mut off = 0u32;
         for &c in &gr.dirty {
             let meta = &mut gr.cells[c as usize];
             meta.off = off;
             meta.cursor = off;
             off += meta.len;
+            gr.cell_max_join[c as usize] = 0;
+            gr.cell_fl[c as usize] = 0;
+            gr.cell_prev4_aabb[c as usize] = [f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY];
         }
         debug_assert_eq!(off as usize, nalive);
         gr.items.resize(nalive, 0);
         gr.slot_to_grid.resize(n, 0);
         for i in 0..n {
             if self.alive[i] {
-                let meta = &mut gr.cells[gr.slot_cell[i] as usize];
+                let cell = gr.slot_cell[i] as usize;
+                let meta = &mut gr.cells[cell];
                 let at = meta.cursor;
                 meta.cursor += 1;
                 gr.items[at as usize] = i as u32;
                 gr.slot_to_grid[i] = at;
+                let jt = self.join_tick[i];
+                if jt > gr.cell_max_join[cell] {
+                    gr.cell_max_join[cell] = jt;
+                }
+                let ch = self.changed[i];
+                let bobbing = self.bob[i] != (0, 0);
+                let mut cf = 0u8;
+                if ch {
+                    cf |= FL_CHANGED;
+                }
+                if bobbing {
+                    cf |= FL_BOB;
+                    if ch {
+                        cf |= FL_BOBCHANGED;
+                    }
+                }
+                gr.cell_fl[cell] |= cf;
+                if has_prev4 {
+                    let (xp, yp) = (self.hist_x[t4m][i], self.hist_y[t4m][i]);
+                    let a = &mut gr.cell_prev4_aabb[cell];
+                    if xp < a[0] { a[0] = xp; }
+                    if xp > a[1] { a[1] = xp; }
+                    if yp < a[2] { a[2] = yp; }
+                    if yp > a[3] { a[3] = yp; }
+                }
             }
         }
 
@@ -180,9 +248,19 @@ impl super::World {
         gr.gid.resize(nalive, 0);
         gr.fl.resize(nalive, 0);
         gr.rec.resize(nalive, [0; STATE_RECORD]);
+        gr.prev4_x.resize(nalive, 0.0);
+        gr.prev4_y.resize(nalive, 0.0);
+        gr.prev4_id.resize(nalive, 0);
+        gr.join_tick.resize(nalive, 0);
         let tick = self.tick;
-        let (ids, xs, ys, states, changed, bob) =
-            (&self.ids, &self.xs, &self.ys, &self.states, &self.changed, &self.bob);
+        let (ids, xs, ys, states, changed, bob, joins) =
+            (&self.ids, &self.xs, &self.ys, &self.states, &self.changed, &self.bob, &self.join_tick);
+        let (empty_f, empty_u): (&[f32], &[u32]) = (&[], &[]);
+        let (hist4x, hist4y, hist4id): (&[f32], &[f32], &[u32]) = if tick >= 4 {
+            (&self.hist_x[t4m], &self.hist_y[t4m], &self.hist_id[t4m])
+        } else {
+            (empty_f, empty_f, empty_u)
+        };
         // SAFETY: par_iter().enumerate() invokes the closure exactly once
         // per k, so raw writes to distinct k are disjoint; q = items[k]
         // is a live slot (< n, the length of every slot array read).
@@ -191,6 +269,11 @@ impl super::World {
         let gid_ptr = gr.gid.as_mut_ptr() as usize;
         let fl_ptr = gr.fl.as_mut_ptr() as usize;
         let rec_ptr = gr.rec.as_mut_ptr() as usize;
+        let p4x_ptr = gr.prev4_x.as_mut_ptr() as usize;
+        let p4y_ptr = gr.prev4_y.as_mut_ptr() as usize;
+        let p4id_ptr = gr.prev4_id.as_mut_ptr() as usize;
+        let join_ptr = gr.join_tick.as_mut_ptr() as usize;
+        let has_p4 = tick >= 4;
         gr.items
             .par_iter()
             .enumerate()
@@ -217,6 +300,12 @@ impl super::World {
                         f |= FL_DUE;
                     }
                     *px_ptr_as(fl_ptr, k) = f;
+                    *px_ptr_as(join_ptr, k) = *joins.get_unchecked(q);
+                    if has_p4 {
+                        *px_ptr_as(p4x_ptr, k) = *hist4x.get_unchecked(q);
+                        *px_ptr_as(p4y_ptr, k) = *hist4y.get_unchecked(q);
+                        *px_ptr_as(p4id_ptr, k) = *hist4id.get_unchecked(q);
+                    }
                 }
             });
     }

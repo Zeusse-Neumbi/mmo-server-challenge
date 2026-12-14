@@ -213,16 +213,21 @@ impl super::World {
             let b = &mut self.bcast;
             let a = begin(b, S_WORLD);
             b.u32(tick);
-            let mut fr: Vec<(u8, f32, f32, f32, u32)> = Vec::new();
+            // Fixed-size scratch (alloc gate): big frenzy + 2 zone frenzies.
+            let mut fr: [(u8, f32, f32, f32, u32); 3] = [(0, 0.0, 0.0, 0.0, 0); 3];
+            let mut nfr = 0usize;
             let bk = self.big_k as u32;
-            fr.push((0, self.big.x as f32, self.big.y as f32, g.world.big_frenzy_radius as f32, (bk + 1) * g.world.big_frenzy_every_ticks));
+            fr[nfr] = (0, self.big.x as f32, self.big.y as f32, g.world.big_frenzy_radius as f32, (bk + 1) * g.world.big_frenzy_every_ticks);
+            nfr += 1;
             for z in 0..2 {
                 if let Some((x, y, e)) = self.zone_frenzy[z].active {
-                    fr.push((z as u8 + 1, x, y, g.world.zone_frenzy_radius as f32, e));
+                    fr[nfr] = (z as u8 + 1, x, y, g.world.zone_frenzy_radius as f32, e);
+                    nfr += 1;
                 }
             }
+            let fr = &fr[..nfr];
             b.u8(fr.len() as u8);
-            for (z, x, y, r, e) in fr {
+            for &(z, x, y, r, e) in fr {
                 b.u8(z).f32(x).f32(y).f32(r).u32(e);
             }
             b.extend_from_slice(&dens);
