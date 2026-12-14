@@ -1903,6 +1903,10 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
         // (end_tick clears it), independent of the reduced near-tick survey
         // radius. Collect FL_CHAT speakers across the full AOI disc;
         // position/enter/send decisions above are unchanged.
+        // The pass below re-collects every FL_CHAT speaker in the AOI disc
+        // (each grid slot once), so reset the near-scan list instead of
+        // dedup-searching it per speaker.
+        tl.chat_from.clear();
         let (_, cy0) = cell_xy(0.0, (vy - AOI).max(0.0));
         let (_, cy1) = cell_xy(0.0, (vy + AOI).max(0.0));
         for gy in cy0..=cy1 {
@@ -1928,8 +1932,26 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
                         continue;
                     }
                     let q = g.items[k] as usize;
-                    if q != v && !tl.chat_from.contains(&(q as u32)) {
-                        tl.chat_from.push(q as u32);
+                    if q == v {
+                        continue;
+                    }
+                    tl.chat_from.push(q as u32);
+                    // A speaker first encountered via chat (outside the
+                    // near scan) still needs enter/INFO handling and
+                    // visibility membership before its S_CHAT is emitted.
+                    let packed = ((q as u64) << 32) | g.gid[k] as u64;
+                    if zero_near {
+                        if !set_contains(&view.set, packed) {
+                            tl.enters.push(q as u32);
+                            tl.sends.push(q as u32);
+                            view.vis.push((q as u32, g.gid[k]));
+                            set_insert(view, packed);
+                        }
+                    } else if tl.stamp[q] != was | g.gid[k] as u64 {
+                        tl.enters.push(q as u32);
+                        tl.sends.push(q as u32);
+                        view.vis_new.push((q as u32, g.gid[k]));
+                        tl.stamp[q] = kept | g.gid[k] as u64;
                     }
                 }
             }

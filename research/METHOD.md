@@ -69,17 +69,19 @@ just the last-5 median), `governor`, `preset`.
 For A/B verdicts run **ABBA×3**: alternate baseline/candidate (`A B B A`,
 ×3 pairs). Note `--preset ab-hold --reps 3` runs all reps of one side in
 sequence (`AAA`), *not* an interleaved ABBA order, so host drift can be
-confused with a treatment effect. Interleave individual runs in time, e.g.
-candidate env via `SERVER_ARGS=...` on the B runs:
+confused with a treatment effect. Interleave individual runs in time;
+pass the candidate flag via `--server-args` **before** `--preset` on the
+B runs (so the preset still appends `--workers 2`), and use one shared
+label per side (`a`/`b`) so the CSV comparator selects every rep:
 
 ```bash
-A1: bash research/bench/run.sh --preset ab-hold --label a1
-B1: SERVER_ARGS="--candidate-flag" bash research/bench/run.sh --preset ab-hold --label b1
-B2: SERVER_ARGS="--candidate-flag" bash research/bench/run.sh --preset ab-hold --label b2
-A2: bash research/bench/run.sh --preset ab-hold --label a2
+bash research/bench/run.sh --exp 0019 --preset ab-hold --label a
+bash research/bench/run.sh --exp 0019 --server-args "--candidate-flag" --preset ab-hold --label b
+bash research/bench/run.sh --exp 0019 --server-args "--candidate-flag" --preset ab-hold --label b
+bash research/bench/run.sh --exp 0019 --preset ab-hold --label a
 # repeat the ABBA block to reach 3 pairs per side, then:
 python3 research/bench/ab_compare.py --a <a-dirs...> --b <b-dirs...>
-# (or --csv results_v2.csv --a-label X --b-label Y)
+# (or --csv research/results_v2.csv --a-label a --b-label b)
 ```
 
 The win rule above applies to the medians. For sign consistency, record

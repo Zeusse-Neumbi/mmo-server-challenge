@@ -336,7 +336,11 @@ do_apply() {
 
     if [ "$ok" -eq 1 ]; then
         echo "applied. Verify with:  bash research/bench/host_prep.sh --check"
-        echo "Restore originals with: bash research/bench/host_prep.sh --restore"
+        if [ -O "$SAVED_ENV" ]; then
+            echo "Restore originals with: bash research/bench/host_prep.sh --restore"
+        else
+            echo "Restore originals with: sudo bash research/bench/host_prep.sh --restore"
+        fi
     else
         echo "ERROR: some settings could not be applied (see above)." >&2
         echo "Originals are saved in $SAVED_ENV for --restore." >&2
@@ -368,7 +372,7 @@ do_restore() {
                 SAVED_GOVERNOR_CPU[0-9]*)
                     _n="${_k#SAVED_GOVERNOR_CPU}"
                     case "$_v" in *[!A-Za-z0-9_-]*|'') ;; *) saved_cpu_govs[$_n]="$_v" ;; esac ;;
-                SAVED_PERF_EVENT_PARANOID) case "$_v" in *[!0-9]*|'') ;; *) paranoid="$_v" ;; esac ;;
+                SAVED_PERF_EVENT_PARANOID) case "$_v" in -1) paranoid="$_v" ;; *[!0-9]*|'') ;; *) paranoid="$_v" ;; esac ;;
                 SAVED_KPTR_RESTRICT) case "$_v" in *[!0-9]*|'') ;; *) kptr="$_v" ;; esac ;;
                 SAVED_RMEM_MAX) case "$_v" in *[!0-9]*|'') ;; *) rmem="$_v" ;; esac ;;
                 SAVED_WMEM_MAX) case "$_v" in *[!0-9]*|'') ;; *) wmem="$_v" ;; esac ;;

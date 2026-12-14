@@ -132,6 +132,13 @@ fn main() {
         let m_idx = if warm { None } else { Some(iter - args.warmup) };
         let tick_no = world.tick;
 
+        // Keep the bench mirror in sync with the world's hotspot schedule:
+        // simulate() advances world.big on its own period boundary (also
+        // during warmup), which the mirror must follow even in `steady`.
+        while path.k < world.big_k {
+            path.advance(&bench_map);
+            spots.push((path.x as f32, path.y as f32));
+        }
         // Scenario hotspot jumps (bench mirror path + world's active hotspot).
         let jump = should_jump(&args.scenario, m_idx, args.ticks);
         if jump {
@@ -227,7 +234,9 @@ fn main() {
             }
             let alive_snap = &world.alive;
             let ids_snap = &world.ids;
-            let results: Vec<(u64, u64, u64, u64, u64, u64, u32)> = world
+            // Reduce in parallel: no per-player results container may be
+            // allocated inside the measured (count-allocs) window.
+            let (w_tot, dg_tot, e_tot, l_tot, ns_tot, nn_tot, nm_tot) = world
                 .views
                 .par_iter_mut()
                 .zip(seqs.par_iter_mut())
@@ -271,16 +280,17 @@ fn main() {
                     view.unrel.clear();
                     (w, segs as u64, e, l, nv as u64, 1, nv)
                 })
-                .collect();
-            for (w, dg, e, l, ns, nn, nm) in results {
-                wire += w;
-                dgrams += dg;
-                enters += e;
-                leaves += l;
-                neigh_sum += ns;
-                neigh_n += nn;
-                neigh_max_tick = neigh_max_tick.max(nm);
-            }
+                .reduce(
+                    || (0, 0, 0, 0, 0, 0, 0),
+                    |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3 + b.3, a.4 + b.4, a.5 + b.5, a.6.max(b.6)),
+                );
+            wire += w_tot;
+            dgrams += dg_tot;
+            enters += e_tot;
+            leaves += l_tot;
+            neigh_sum += ns_tot;
+            neigh_n += nn_tot;
+            neigh_max_tick = neigh_max_tick.max(nm_tot);
         }
         world.end_tick();
         let t3 = Instant::now();

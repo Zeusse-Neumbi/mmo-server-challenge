@@ -64,7 +64,9 @@ def load_one(path):
                 "input_p95": "", "input_p99": "",
                 "bytes_per_player_s": d.get("avg_bytes_per_player_s"),
                 "server_fanout_ms": d.get("fanout_pack_ms_p50"),
-                "server_peak_fanout_ms": d.get("total_tick_ms_max"),
+                # No fanout-maximum field exists; total_tick_ms_max is
+                # the whole tick (t3-t0), not fanout (t3-t2) - keep blank.
+                "server_peak_fanout_ms": "",
                 "cpu_total_tick_ms_p99": d.get("total_tick_ms_p99"),
                 "cpu_allocs_per_tick": d.get("allocs_per_tick"),
             }
@@ -92,8 +94,8 @@ def _normalize_cpu_row(r):
         r["bytes_per_player_s"] = r.get("avg_bytes_per_player_s", "")
     if not r.get("server_fanout_ms"):
         r["server_fanout_ms"] = r.get("fanout_pack_ms_p50", "")
-    if not r.get("server_peak_fanout_ms"):
-        r["server_peak_fanout_ms"] = r.get("total_tick_ms_max", "")
+    # server_peak_fanout_ms intentionally left blank for CPU rows:
+    # total_tick_ms_max measures the whole tick, not the fanout phase.
     if not r.get("valid"):
         r["valid"] = "true"  # a recorded CPU row is a completed measurement
     return r
