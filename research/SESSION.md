@@ -27,6 +27,21 @@ fresh boxes, seed random, check→ramp→holds stepping down 1,000. Details: ups
   counting-sort grid, recvmmsg RX, uniform spawns, openwest terrain, native build,
   sysctl setup.sh. Local conformance 25/25 PASS.
 
+## Step 02 PR2 (0020, Dec 14) — zero-set prev4 + LPT direct packing: KEPT
+Branch `feat/step-02b-zeroset-gso` (Issue #4 PR 2/3, Refs #4). Deletes all
+per-viewer visibility sets (16 B/viewer AOI state): 8-tick hist ring +
+`join_tick` + `dead_ring` tombstones + `chat_ring` introductions recompute
+INFO/LEAVE exactly; O(N²) oracle (400 players×80 ticks, 5% churn) = 0
+violations (caught 2 real chat bugs). Spatial-order LPT fan-out by cell,
+INSIDE_BOTH/INSIDE_NOW/INSIDE_NEAR bulk spans (~65% of sent records),
+single-copy Packer streaming + pooled reliable buffers. Local (powersave,
+noisy ±40%): venue20k mixed total p50 70.4→~28.9ms, RSS 1508→333MiB,
+allocs 8/tick; 18/25ms gate NOT met on this host (re-measure on c6in).
+grid_ms regressed 0.77→~1.5 (hist+AABB upkeep). check 25/25 both terrains;
+ab-hold openwest 6k×2 both PASS (tick p99 39–43ms vs 0019 82/126).
+Details: `research/experiments/0020-step02b-zeroset-gso/README.md`.
+PR3 (2.5 RX consolidation + 2.6 optional SIMD) closes #4.
+
 ## Experiments done (all in `research/`, data in `results.csv`, 29 runs)
 Local box: 4 vCPU laptop, server 2 cores / bot 2 cores via taskset, seeds 42/12345.
 Local numbers are A/B deltas only — NOT official-comparable.

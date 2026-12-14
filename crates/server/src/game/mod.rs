@@ -13,11 +13,17 @@
 //! `types` / `grid` / `aoi` / `sim` / `fishing` / `tests` submodules.
 
 mod aoi;
+mod cells;
+mod fanout;
 mod fishing;
 mod grid;
+mod history;
+mod ser;
 mod sim;
 mod types;
 
+#[cfg(test)]
+mod oracle_tests;
 #[cfg(test)]
 mod tests;
 
@@ -25,7 +31,6 @@ pub use aoi::build_view;
 pub use types::*;
 
 use crate::net::{IoHandle, NetStats, Peer};
-use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -74,6 +79,13 @@ impl World {
             dirs: Vec::new(),
             chat_idx: Vec::new(),
             changed: Vec::new(),
+            hist_x: Default::default(),
+            hist_y: Default::default(),
+            hist_id: Default::default(),
+            join_tick: Vec::new(),
+            dead_ring: Default::default(),
+            chat_ring: Default::default(),
+            next_phase: 0,
             players: Vec::new(),
             views: Vec::new(),
             free: Vec::new(),
@@ -117,6 +129,12 @@ impl World {
             self.dirs.push((0.0, 0.0));
             self.chat_idx.push(NONE);
             self.changed.push(false);
+            for m in 0..HIST_LEN {
+                self.hist_x[m].push(0.0);
+                self.hist_y[m].push(0.0);
+                self.hist_id[m].push(0);
+            }
+            self.join_tick.push(0);
             self.players.push(None);
             self.views.push(View::default());
             self.alive.len() - 1
@@ -166,8 +184,13 @@ impl World {
         self.layers[slot] = terrain::LAYER_FOOT;
         self.dirs[slot] = (0.0, 0.0);
         self.chat_idx[slot] = NONE;
+        self.join_tick[slot] = self.tick;
         let v = &mut self.views[slot];
-        v.vis.clear();
+        v.phase = (self.next_phase & 3) as u8;
+        self.next_phase = self.next_phase.wrapping_add(1);
+        v.last_survey_tick = NONE;
+        v.last_survey_x = 0.0;
+        v.last_survey_y = 0.0;
         v.out.clear();
         v.events.clear();
         self.players[slot] = Some(Player {
@@ -209,6 +232,24 @@ impl World {
     }
 
     pub fn remove_player(&mut self, slot: usize) {
+        // Phase 2.3 tombstone: snapshot the departed player's ring
+        // BEFORE the slot is freed / possibly reused this same tick,
+        // so surveys can still decide its exact LEAVE owed.
+        if slot < self.hist_id[0].len() {
+            let mut e = DeadEntry {
+                id: self.ids[slot],
+                join_tick: self.join_tick[slot],
+                hx: [0.0; HIST_LEN],
+                hy: [0.0; HIST_LEN],
+                hid: [0; HIST_LEN],
+            };
+            for m in 0..HIST_LEN {
+                e.hx[m] = self.hist_x[m][slot];
+                e.hy[m] = self.hist_y[m][slot];
+                e.hid[m] = self.hist_id[m][slot];
+            }
+            self.dead_ring[(self.tick as usize) & HIST_MASK].push(e);
+        }
         if let Some(p) = self.players[slot].take() {
             self.conn_slot.remove(&p.conn);
         }
@@ -217,83 +258,12 @@ impl World {
         self.next_event[slot] = NONE;
         self.chat_idx[slot] = NONE;
         let v = &mut self.views[slot];
-        v.vis.clear();
         v.out.clear();
         v.events.clear();
         self.free.push(slot);
         self.online -= 1;
     }
 
-
-    fn fanout(&mut self, stats: &NetStats) -> u64 {
-        // the tick's broadcast bytes, shared by every connection without copying
-        let bcast = Arc::new(std::mem::take(&mut self.bcast));
-        let bchunks = if self.udp { crate::udp::chunk_broadcast(&bcast) } else { Vec::new() };
-        let ctx = FanCtx {
-            tick: self.tick,
-            alive: &self.alive,
-            ids: &self.ids,
-            xs: &self.xs,
-            ys: &self.ys,
-            states: &self.states,
-            layers: &self.layers,
-            move_seq: &self.move_seq,
-            names: &self.names,
-            chat_idx: &self.chat_idx,
-            chats: &self.chats,
-            bob: &self.bob,
-            grid: &self.grid,
-            bcast: &bcast,
-            udp: self.udp,
-        };
-        let players = &self.players;
-        let bytes = self.views
-            .par_iter_mut()
-            .enumerate()
-            .with_min_len(64)
-            .map(|(v, view)| {
-                if !ctx.alive[v] {
-                    return 0u64;
-                }
-                TL.with(|tl| build_view(v, view, &ctx, &mut tl.borrow_mut()));
-                let p = players[v].as_ref().unwrap();
-                let sh = match &p.shared {
-                    Peer::Udp(s) => {
-                        let n = crate::udp::send_tick(s, &view.events, &bchunks, &view.out, &view.unrel, ctx.tick, stats);
-                        view.events.clear();
-                        view.out.clear();
-                        view.unrel.clear();
-                        return n;
-                    }
-                    Peer::Tcp(sh) => sh,
-                };
-                // hand the bytes to the IO thread, in order: own events, the
-                // shared broadcast, then this client's view
-                let mut o = sh.out.lock().unwrap();
-                if o.bytes > crate::net::MAX_BACKLOG {
-                    // the IO thread can't drain this client: drop it
-                    sh.kill.store(true, Ordering::Relaxed);
-                }
-                let mut n = view.out.len() as u64;
-                if !view.events.is_empty() {
-                    n += view.events.len() as u64;
-                    let fresh = o.take_spare();
-                    o.push_own(std::mem::replace(&mut view.events, fresh));
-                }
-                if !ctx.bcast.is_empty() {
-                    n += ctx.bcast.len() as u64;
-                    o.push_shared(ctx.bcast);
-                }
-                let fresh = o.take_spare();
-                o.push_own(std::mem::replace(&mut view.out, fresh));
-                n
-            })
-            .sum::<u64>();
-        if self.udp {
-            crate::udp::flush_workers(stats);
-        }
-        bytes
-    }
 
     pub fn end_tick(&mut self) {
         for i in 0..self.chat_idx.len() {
@@ -302,6 +272,9 @@ impl World {
         self.chats.clear();
         self.bcast.clear();
         self.tick += 1;
+        // Start-of-tick cleanup for the incoming bucket: tombstones
+        // from `tick - 8` are unreachable (surveys look back <= 4).
+        self.dead_ring[(self.tick as usize) & HIST_MASK].clear();
     }
 }
 
