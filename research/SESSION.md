@@ -141,6 +141,21 @@ Patch snapshot: `research/candidates/stack-v1.patch`. *kept on scaling/proven-pa
   `cargo test --release` 20/20. Details:
   `research/experiments/0019-step02a-quickwins-grid/README.md`.
 
+- **Exp 0021 Step 02c (Issue #4 PR3)**: DONE Dec 14 — Phase 2.5: 16 RX
+  threads -> 2 epoll threads (8 ports each, recvmmsg batch 128, drain to
+  EAGAIN; verified thread list + --ports 1/3/16 HELLO probes), lazy
+  CURRENT_TICK rate-limit windows (per-tick O(N) tick_flush scan deleted;
+  unit-tested incl. kick), zero-dep FxHasher session map (no Cargo.lock
+  change), clock_nanosleep(TIMER_ABSTIME) tick pacing. Phase 2.6: breakdown
+  probes (search vs pack), non-FMA AVX2/AVX512 PARTIAL+LEAVE SIMD kept
+  (bit-exact tests + oracle; non-native A/B -15% fanout p50, native -4%),
+  near/INSIDE_NOW SIMD extensions reverted (net loss), Step-5 cell metadata
+  (grid 1.5->1.13ms). venue20k mixed medians total 31.4/p99 45.2ms, 22k
+  transit p99 med 45.8, allocs 5. check 25/25 x2 terrains; ab-openwest x3
+  valid, tick p95/p99 med 31/41 (0018: 27/73; 0020: 32.5/41 - no strict win,
+  inputs ~equal). 27/27 tests. Details:
+  `research/experiments/0021-step02c-rx-pacing-simd/README.md`.
+
 ## NEXT (in order, benchmark each locally with research/bench/run.sh first)
 **STATUS: 0009–0012 + 0015 implemented and shipped in v2. Remaining queue below.**
 1. ~~0012 SIMD~~ done — rejected. ~~Zero-set~~ done (0015, shipped in v2).

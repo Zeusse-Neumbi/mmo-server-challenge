@@ -6,9 +6,9 @@ use mio::net::UdpSocket as MioUdp;
 use mio::{Interest, Poll, Token, Waker};
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::hash::{BuildHasher, Hash, Hasher};
+use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tide::proto::{for_each_frame, parse_client, CMsg};
@@ -22,6 +22,68 @@ pub(super) const RESEND_TICKS: u32 = 5;
 pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const NEVER: u32 = u32::MAX;
 const SOCK_BUF: usize = 32 << 20;
+
+/// Current server tick, stored once per tick by the game loop
+/// (`game::run`). RX threads read it lazily per datagram to roll the
+/// per-session rate-limit window, replacing the old O(N) `tick_flush`
+/// scan of every session on every tick.
+pub(crate) static CURRENT_TICK: AtomicU32 = AtomicU32::new(0);
+
+/// Zero-dependency FxHasher (the rustc-hash algorithm): rotate-left-5,
+/// xor the word in, multiply by K. Far cheaper than SipHash on the
+/// per-datagram session lookup; keys are `SocketAddr`, so IPv4 fast
+/// path and IPv6 fallback share one map with no extra crate.
+#[derive(Default)]
+pub(super) struct FxHasher {
+    hash: u64,
+}
+
+const FX_SEED: u64 = 0x517c_c1b7_2722_0a95;
+
+impl FxHasher {
+    #[inline]
+    fn add(&mut self, word: u64) {
+        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(FX_SEED);
+    }
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.hash
+    }
+    // Default `write_u*` forward here as little-endian bytes; SocketAddr
+    // hashing is a handful of words, so no per-width overrides needed.
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for c in &mut chunks {
+            self.add(u64::from_le_bytes(c.try_into().unwrap()));
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            let mut tail = 0u64;
+            for (i, &b) in rem.iter().enumerate() {
+                tail |= (b as u64) << (8 * i);
+            }
+            self.add(tail);
+        }
+    }
+}
+
+/// Roll a session's rate-limit window to `now` if it is stale. Called
+/// lazily on each datagram (Phase 2.5), semantically identical to the
+/// deleted per-tick reset of every session: counters are only ever
+/// read/accumulated on datagram arrival, so resetting on first use in
+/// a new tick yields the same counts.
+#[inline]
+fn rl_roll(rl_tick: &mut u32, rl_count: &mut u16, bytes: &mut usize, now: u32) {
+    if *rl_tick != now {
+        *rl_tick = now;
+        *rl_count = 0;
+        *bytes = 0;
+    }
+}
 
 pub(super) enum Body {
     Own(Vec<u8>),
@@ -83,20 +145,34 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, _senders: usize, stats: Ar
         socks.push(s);
     }
     let clones: Vec<UdpSocket> = socks.iter().map(|s| s.try_clone()).collect::<Result<_, _>>()?;
+    let nports = clones.len();
     SOCKETS.set(socks).map_err(|_| std::io::Error::other("udp already started"))?;
+    // Phase 2.5: collapse one-thread-per-port RX onto `min(ports, 2)`
+    // epoll threads (mio `Poll` is `epoll_create1(EPOLL_CLOEXEC)` on
+    // Linux), each owning a contiguous chunk of ports — 8 sockets per
+    // thread at the default 16 ports, and `--ports 1` gets one thread.
+    // Eliminates 14 kernel RX threads of wakeups/scheduler contention
+    // with the fan-out workers; clients still talk to exactly one
+    // thread (the one owning their port) and replies leave that port.
+    let num_rx = nports.min(2);
+    let chunk = if num_rx == 0 { 0 } else { nports.div_ceil(num_rx) };
     let secret = RandomState::new();
     let mut handles = Vec::new();
-    for (i, s) in clones.into_iter().enumerate() {
+    let mut clones = clones.into_iter();
+    for rx_id in 0..num_rx {
+        let base = rx_id * chunk;
+        let mut group: Vec<MioUdp> = clones.by_ref().take(chunk).map(MioUdp::from_std).collect();
         let poll = Poll::new()?;
         let waker = Waker::new(poll.registry(), Token(usize::MAX))?;
-        let mut sock = MioUdp::from_std(s);
-        poll.registry().register(&mut sock, Token(0), Interest::READABLE)?;
+        for (local, sock) in group.iter_mut().enumerate() {
+            poll.registry().register(sock, Token(local), Interest::READABLE)?;
+        }
         let h = Arc::new(IoHandle::new(waker));
         handles.push(h.clone());
         let (st, secret) = (stats.clone(), secret.clone());
         std::thread::Builder::new()
-            .name(format!("udp-{i}"))
-            .spawn(move || IoThread::new(i, sock, h, st, secret).run(poll))?;
+            .name(format!("udp-rx-{rx_id}"))
+            .spawn(move || IoThread::new(base, group, h, st, secret).run(poll))?;
     }
     Ok(handles)
 }
@@ -125,25 +201,34 @@ pub(super) struct Local {
     pub(super) s: Arc<Session>,
     conn: u32,
     nonce: u64,
+    /// Index into this thread's `socks` (replies leave the port the
+    /// client contacted); `s.sock` holds the global socket index.
+    sock_local: usize,
     pub(super) last_rx: Instant,
-    pub(super) msgs: u32,
-    pub(super) bytes: usize,
+    /// Lazy rate-limit window (Phase 2.5): reset on first datagram of
+    /// a new tick instead of by a per-tick scan of all sessions.
+    rl_tick: u32,
+    rl_count: u16,
+    bytes: usize,
 }
 
+pub(super) type SessionMap = HashMap<SocketAddr, Local, BuildHasherDefault<FxHasher>>;
+
 pub(super) struct IoThread {
-    pub(super) idx: usize,
-    pub(super) sock: MioUdp,
+    /// Global socket index of `socks[0]` (this thread's port chunk).
+    pub(super) base: usize,
+    pub(super) socks: Vec<MioUdp>,
     pub(super) h: Arc<IoHandle>,
     pub(super) stats: Arc<NetStats>,
     pub(super) secret: RandomState,
-    pub(super) sessions: HashMap<SocketAddr, Local>,
+    pub(super) sessions: SessionMap,
     pub(super) inbox: Vec<NetEv>,
     pub(super) t0: Instant,
 }
 
 impl IoThread {
-    pub(super) fn new(idx: usize, sock: MioUdp, h: Arc<IoHandle>, stats: Arc<NetStats>, secret: RandomState) -> Self {
-        IoThread { idx, sock, h, stats, secret, sessions: HashMap::new(), inbox: Vec::new(), t0: Instant::now() }
+    pub(super) fn new(base: usize, socks: Vec<MioUdp>, h: Arc<IoHandle>, stats: Arc<NetStats>, secret: RandomState) -> Self {
+        IoThread { base, socks, h, stats, secret, sessions: SessionMap::default(), inbox: Vec::new(), t0: Instant::now() }
     }
 
     fn cookie(&self, addr: SocketAddr, nonce: u64, epoch: u64) -> u64 {
@@ -156,8 +241,10 @@ impl IoThread {
         self.t0.elapsed().as_secs() / 10
     }
 
-    fn reply(&self, addr: SocketAddr, d: &[u8]) {
-        let _ = self.sock.send_to(d, addr);
+    fn reply(&self, sock_local: usize, addr: SocketAddr, d: &[u8]) {
+        if let Some(sock) = self.socks.get(sock_local) {
+            let _ = sock.send_to(d, addr);
+        }
     }
 
     pub(super) fn close(&mut self, addr: SocketAddr, say_bye: bool) {
@@ -165,7 +252,7 @@ impl IoThread {
             if say_bye {
                 let mut d = vec![K_BYE];
                 d.extend_from_slice(&l.s.id.to_le_bytes());
-                self.reply(addr, &d);
+                self.reply(l.sock_local, addr, &d);
             }
             l.s.kill.store(true, Ordering::Relaxed);
             self.inbox.push(NetEv::Close { conn: l.conn });
@@ -173,7 +260,7 @@ impl IoThread {
         }
     }
 
-    pub(super) fn on_datagram(&mut self, d: &[u8], addr: SocketAddr) {
+    pub(super) fn on_datagram(&mut self, d: &[u8], addr: SocketAddr, sock_local: usize) {
         if d.is_empty() {
             return;
         }
@@ -184,7 +271,7 @@ impl IoThread {
                 let mut r = vec![K_CHALLENGE];
                 r.extend_from_slice(&nonce.to_le_bytes());
                 r.extend_from_slice(&self.cookie(addr, nonce, self.epoch()).to_le_bytes());
-                self.reply(addr, &r);
+                self.reply(sock_local, addr, &r);
             }
             K_CONNECT if d.len() >= 17 => {
                 let (nonce, cookie) = (u64at(1), u64at(9));
@@ -198,7 +285,7 @@ impl IoThread {
                         let mut r = vec![K_ACCEPT];
                         r.extend_from_slice(&nonce.to_le_bytes());
                         r.extend_from_slice(&l.s.id.to_le_bytes());
-                        self.reply(addr, &r);
+                        self.reply(sock_local, addr, &r);
                         return;
                     }
                     self.close(addr, false); // a new connection from the same address
@@ -208,17 +295,21 @@ impl IoThread {
                 let s = Arc::new(Session {
                     id,
                     addr,
-                    sock: self.idx,
+                    sock: self.base + sock_local,
                     kill: AtomicBool::new(false),
                     st: Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
                 });
-                self.sessions.insert(addr, Local { s: s.clone(), conn, nonce, last_rx: Instant::now(), msgs: 0, bytes: 0 });
+                let now_tick = CURRENT_TICK.load(Ordering::Relaxed);
+                self.sessions.insert(
+                    addr,
+                    Local { s: s.clone(), conn, nonce, sock_local, last_rx: Instant::now(), rl_tick: now_tick, rl_count: 0, bytes: 0 },
+                );
                 self.stats.accepted.fetch_add(1, Ordering::Relaxed);
                 self.inbox.push(NetEv::Open { conn, shared: Peer::Udp(s) });
                 let mut r = vec![K_ACCEPT];
                 r.extend_from_slice(&nonce.to_le_bytes());
                 r.extend_from_slice(&id.to_le_bytes());
-                self.reply(addr, &r);
+                self.reply(sock_local, addr, &r);
             }
             K_DATA => {
                 let Some(data) = parse_data(d) else { return };
@@ -226,6 +317,9 @@ impl IoThread {
                 if data.session != l.s.id {
                     return;
                 }
+                // Phase 2.5 lazy window roll: replaces the per-tick
+                // O(N) reset scan; identical counts (see `rl_roll`).
+                rl_roll(&mut l.rl_tick, &mut l.rl_count, &mut l.bytes, CURRENT_TICK.load(Ordering::Relaxed));
                 l.last_rx = Instant::now();
                 l.bytes += d.len();
                 let conn = l.conn;
@@ -265,8 +359,8 @@ impl IoThread {
                         }
                     }
                 }
-                l.msgs += count;
-                if !ok || l.msgs > MAX_MSGS_PER_TICK {
+                l.rl_count = l.rl_count.saturating_add(count.min(u16::MAX as u32) as u16);
+                if !ok || u32::from(l.rl_count) > MAX_MSGS_PER_TICK {
                     self.close(addr, true);
                 }
             }
@@ -296,5 +390,103 @@ fn deliver(body: &[u8], conn: u32, inbox: &mut Vec<NetEv>, count: &mut u32) -> b
     }) {
         Ok(used) => used == body.len(),
         Err(()) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, SocketAddrV4};
+    use tide::udp::{put_data_header, put_rel, set_nrel};
+
+    /// One reliable Ext frame (op 0xA0): `deliver` counts it as 1 msg.
+    const EXT_FRAME: [u8; 3] = [1, 0, 0xA0];
+
+    fn data_dgram(session_id: u32, seq: u32) -> Vec<u8> {
+        let mut d = Vec::new();
+        let at = put_data_header(&mut d, session_id, 0, 0, 0, 0, 0);
+        set_nrel(&mut d, at, 1);
+        put_rel(&mut d, seq, &EXT_FRAME);
+        d
+    }
+
+    fn test_thread() -> (IoThread, SocketAddr) {
+        let std_sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        std_sock.set_nonblocking(true).unwrap();
+        let poll = Poll::new().unwrap();
+        let waker = Waker::new(poll.registry(), Token(usize::MAX)).unwrap();
+        let mut th = IoThread::new(0, vec![MioUdp::from_std(std_sock)], Arc::new(IoHandle::new(waker)), Arc::new(NetStats::default()), RandomState::new());
+        let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 54321));
+        let s = Arc::new(Session {
+            id: 43,
+            addr,
+            sock: 0,
+            kill: AtomicBool::new(false),
+            st: Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
+        });
+        th.sessions.insert(
+            addr,
+            Local { s, conn: 7, nonce: 9, sock_local: 0, last_rx: Instant::now(), rl_tick: 0, rl_count: 0, bytes: 0 },
+        );
+        (th, addr)
+    }
+
+    #[test]
+    fn rl_roll_resets_only_on_tick_change() {
+        let (mut tick, mut count, mut bytes) = (5u32, 3u16, 100usize);
+        rl_roll(&mut tick, &mut count, &mut bytes, 5);
+        assert_eq!((count, bytes), (3, 100), "same tick: no reset");
+        rl_roll(&mut tick, &mut count, &mut bytes, 6);
+        assert_eq!((tick, count, bytes), (6, 0, 0), "new tick: reset");
+        rl_roll(&mut tick, &mut count, &mut bytes, 9);
+        assert_eq!((tick, count, bytes), (9, 0, 0), "skipped ticks: reset once");
+    }
+
+    /// Phase 2.5 lazy window, end to end through `on_datagram`: counts
+    /// accumulate within a tick, roll over on the first datagram of
+    /// the next tick, and exceeding the per-tick cap still kicks.
+    #[test]
+    fn lazy_rate_limit_window() {
+        let (mut th, addr) = test_thread();
+        CURRENT_TICK.store(10, Ordering::Relaxed);
+        let dlen = data_dgram(43, 1).len();
+        for seq in 1..=3 {
+            th.on_datagram(&data_dgram(43, seq), addr, 0);
+        }
+        {
+            let l = th.sessions.get(&addr).unwrap();
+            assert_eq!((l.rl_tick, l.rl_count, l.bytes), (10, 3, 3 * dlen));
+        }
+        // Next tick: first datagram rolls the window (no tick_flush scan).
+        CURRENT_TICK.store(11, Ordering::Relaxed);
+        th.on_datagram(&data_dgram(43, 4), addr, 0);
+        {
+            let l = th.sessions.get(&addr).unwrap();
+            assert_eq!((l.rl_tick, l.rl_count, l.bytes), (11, 1, dlen));
+        }
+        // Flooding within tick 12 past MAX_MSGS_PER_TICK kicks the session.
+        CURRENT_TICK.store(12, Ordering::Relaxed);
+        for seq in 5..5 + MAX_MSGS_PER_TICK + 2 {
+            th.on_datagram(&data_dgram(43, seq), addr, 0);
+        }
+        assert!(!th.sessions.contains_key(&addr), "over-limit session must be closed");
+        assert!(th.inbox.iter().any(|e| matches!(e, NetEv::Close { conn: 7 })), "kick enqueues Close: {:?}", th.inbox.len());
+        CURRENT_TICK.store(0, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn fx_map_keys_by_socket_addr() {
+        let (mut th, addr) = test_thread();
+        // Lookup by equal-but-distinct SocketAddr value (FxHash path).
+        let copy = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 54321));
+        assert!(th.sessions.get(&copy).is_some());
+        let other = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 7000));
+        assert!(th.sessions.get(&other).is_none());
+        let mut h1 = FxHasher::default();
+        addr.hash(&mut h1);
+        let mut h2 = FxHasher::default();
+        other.hash(&mut h2);
+        assert_ne!(h1.finish(), h2.finish());
+        assert!(th.sessions.remove(&copy).is_some());
     }
 }

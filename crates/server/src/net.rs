@@ -101,10 +101,6 @@ impl IoHandle {
     pub(crate) fn new(waker: Waker) -> Self {
         IoHandle { inbox: Mutex::new(Vec::new()), newconns: Mutex::new(Vec::new()), flush: AtomicBool::new(false), waker }
     }
-    /// True once per `tick_flush` (the IO thread starts a new per-tick window).
-    pub(crate) fn take_flush(&self) -> bool {
-        self.flush.swap(false, Ordering::AcqRel)
-    }
     pub fn wake(&self) {
         let _ = self.waker.wake();
     }

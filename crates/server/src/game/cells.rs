@@ -147,17 +147,39 @@ impl<'a> Viewer<'a> {
             // SAFETY: equal-length grid-order slices (see cell_first).
             if fast_prev && !self.window_chat && !spawned_after(g.cell_max_join[cell], self.prev_t, self.delta) {
                 // Old-gen + no chats: known == in_prev exactly.
-                for (i, &q) in g.items[a8..b8].iter().enumerate() {
-                    if q as usize == self.v {
-                        continue;
+                if super::simd::level() > 0 && len >= 8 {
+                    // Phase 2.6 LEAVE_ONLY vector path: non-FMA prev
+                    // masks (bit-identical to scalar, see simd.rs);
+                    // emits only for mask lanes, in lane order.
+                    let (p4xs, p4ys) = (&g.prev4_x[a8..b8], &g.prev4_y[a8..b8]);
+                    let (p4ids, gids) = (&g.prev4_id[a8..b8], &g.gid[a8..b8]);
+                    let mut i = 0usize;
+                    while i < p4xs.len() {
+                        let (n, mut mp) = super::simd::mask_prev(&p4xs[i..], &p4ys[i..], &p4ids[i..], &gids[i..], self.pvx, self.pvy, AOI2);
+                        while mp != 0 {
+                            let bit = mp.trailing_zeros() as usize;
+                            mp &= mp - 1;
+                            let kk = a8 + i + bit;
+                            let q = g.items[kk];
+                            if q as usize != self.v {
+                                self.tl.leaves.push(gids[i + bit]);
+                            }
+                        }
+                        i += n;
                     }
-                    let kk = a8 + i;
-                    unsafe {
-                        let id = *g.gid.get_unchecked(kk);
-                        if *g.prev4_id.get_unchecked(kk) == id
-                            && in_disc(*g.prev4_x.get_unchecked(kk), *g.prev4_y.get_unchecked(kk), self.pvx, self.pvy, AOI2)
-                        {
-                            self.tl.leaves.push(id);
+                } else {
+                    for (i, &q) in g.items[a8..b8].iter().enumerate() {
+                        if q as usize == self.v {
+                            continue;
+                        }
+                        let kk = a8 + i;
+                        unsafe {
+                            let id = *g.gid.get_unchecked(kk);
+                            if *g.prev4_id.get_unchecked(kk) == id
+                                && in_disc(*g.prev4_x.get_unchecked(kk), *g.prev4_y.get_unchecked(kk), self.pvx, self.pvy, AOI2)
+                            {
+                                self.tl.leaves.push(id);
+                            }
                         }
                     }
                 }
@@ -206,17 +228,47 @@ impl<'a> Viewer<'a> {
             // PARTIAL_PERIMETER: exact both-disc test.
             // SAFETY: equal-length grid-order slices (see cell_first).
             if fast_prev {
-                for (i, &q) in g.items[a8..b8].iter().enumerate() {
-                    let kk = a8 + i;
-                    unsafe {
-                        let id = *g.gid.get_unchecked(kk);
-                        let in_now = in_disc(*g.px.get_unchecked(kk), *g.py.get_unchecked(kk), self.vx, self.vy, AOI2);
-                        let in_prev = *g.prev4_id.get_unchecked(kk) == id
-                            && in_disc(*g.prev4_x.get_unchecked(kk), *g.prev4_y.get_unchecked(kk), self.pvx, self.pvy, AOI2);
-                        if in_now {
-                            self.survey_in_ent(a + i as u32, q, id, *g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk), in_prev);
-                        } else {
-                            self.survey_leave_ent(q, id, *g.join_tick.get_unchecked(kk), in_prev);
+                if super::simd::level() > 0 && len >= 8 {
+                    // Phase 2.6 PARTIAL_PERIMETER vector path: both-disc
+                    // masks computed 8/16 lanes at a time (non-FMA,
+                    // bit-identical to scalar); per-lane emit logic is
+                    // exactly the scalar loop's, driven by mask bits.
+                    let (pxs, pys) = (&g.px[a8..b8], &g.py[a8..b8]);
+                    let (p4xs, p4ys) = (&g.prev4_x[a8..b8], &g.prev4_y[a8..b8]);
+                    let (p4ids, gids) = (&g.prev4_id[a8..b8], &g.gid[a8..b8]);
+                    let mut i = 0usize;
+                    while i < pxs.len() {
+                        let (n, mn, mp) =
+                            super::simd::masks_both(&pxs[i..], &pys[i..], &p4xs[i..], &p4ys[i..], &p4ids[i..], &gids[i..], self.vx, self.vy, self.pvx, self.pvy, AOI2);
+                        let mut todo = mn | mp;
+                        while todo != 0 {
+                            let bit = todo.trailing_zeros() as usize;
+                            todo &= todo - 1;
+                            let kk = a8 + i + bit;
+                            let q = g.items[kk];
+                            let id = gids[i + bit];
+                            let (fl, join) = unsafe { (*g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk)) };
+                            if (mn >> bit) & 1 == 1 {
+                                self.survey_in_ent(a + (i + bit) as u32, q, id, fl, join, (mp >> bit) & 1 == 1);
+                            } else {
+                                self.survey_leave_ent(q, id, join, true);
+                            }
+                        }
+                        i += n;
+                    }
+                } else {
+                    for (i, &q) in g.items[a8..b8].iter().enumerate() {
+                        let kk = a8 + i;
+                        unsafe {
+                            let id = *g.gid.get_unchecked(kk);
+                            let in_now = in_disc(*g.px.get_unchecked(kk), *g.py.get_unchecked(kk), self.vx, self.vy, AOI2);
+                            let in_prev = *g.prev4_id.get_unchecked(kk) == id
+                                && in_disc(*g.prev4_x.get_unchecked(kk), *g.prev4_y.get_unchecked(kk), self.pvx, self.pvy, AOI2);
+                            if in_now {
+                                self.survey_in_ent(a + i as u32, q, id, *g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk), in_prev);
+                            } else {
+                                self.survey_leave_ent(q, id, *g.join_tick.get_unchecked(kk), in_prev);
+                            }
                         }
                     }
                 }

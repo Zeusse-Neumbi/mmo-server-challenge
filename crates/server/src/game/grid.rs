@@ -67,11 +67,9 @@ impl super::World {
             self.join_tick.resize(n, 0);
         }
         self.chat_ring[hm].clear();
-        for i in 0..n {
-            self.hist_x[hm][i] = self.xs[i];
-            self.hist_y[hm][i] = self.ys[i];
-            self.hist_id[hm][i] = if self.alive[i] { self.ids[i] } else { 0 };
-        }
+        // (The history row itself is written inside the Step 1 serial
+        // pass below, reusing its slot-array reads instead of a second
+        // full pass over xs/ys/alive/ids.)
         let gr = &mut self.grid;
         if gr.slot_cell.len() < n {
             gr.slot_cell.resize(n, 0);
@@ -111,6 +109,11 @@ impl super::World {
                     _mm_prefetch(self.changed.as_ptr().add(j) as *const i8, 0);
                 }
             }
+            // Phase 2.3 history row for this tick (post-movement),
+            // written here so dead slots record id 0 for every i.
+            self.hist_x[hm][i] = self.xs[i];
+            self.hist_y[hm][i] = self.ys[i];
+            self.hist_id[hm][i] = if self.alive[i] { self.ids[i] } else { 0 };
             if !self.alive[i] {
                 continue;
             }
@@ -198,9 +201,12 @@ impl super::World {
 
         // Step 3: prefix-sum over dirty cells only, then scatter slots
         // (filling slot_to_grid, indexed by slot so sized to n). The
-        // same pass maintains the Phase 2.4 per-cell classification
-        // metadata (reset here for dirty cells only).
-        let has_prev4 = tick0 >= 4;
+        // Phase 2.4 per-cell classification metadata (max_join /
+        // cell_fl / prev4 AABB) is computed in Step 5 below over
+        // contiguous grid-order ranges — doing it here cost random
+        // writes into three cell-indexed arrays per player plus
+        // history-ring gathers, a measurable part of the 0020
+        // grid_ms regression (0.77 -> ~1.5 ms).
         let t4m = (tick0.wrapping_sub(4) as usize) & HIST_MASK;
         let mut off = 0u32;
         for &c in &gr.dirty {
@@ -208,9 +214,6 @@ impl super::World {
             meta.off = off;
             meta.cursor = off;
             off += meta.len;
-            gr.cell_max_join[c as usize] = 0;
-            gr.cell_fl[c as usize] = 0;
-            gr.cell_prev4_aabb[c as usize] = [f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY];
         }
         debug_assert_eq!(off as usize, nalive);
         gr.items.resize(nalive, 0);
@@ -223,31 +226,6 @@ impl super::World {
                 meta.cursor += 1;
                 gr.items[at as usize] = i as u32;
                 gr.slot_to_grid[i] = at;
-                let jt = self.join_tick[i];
-                if jt > gr.cell_max_join[cell] {
-                    gr.cell_max_join[cell] = jt;
-                }
-                let ch = self.changed[i];
-                let bobbing = self.bob[i] != (0, 0);
-                let mut cf = 0u8;
-                if ch {
-                    cf |= FL_CHANGED;
-                }
-                if bobbing {
-                    cf |= FL_BOB;
-                    if ch {
-                        cf |= FL_BOBCHANGED;
-                    }
-                }
-                gr.cell_fl[cell] |= cf;
-                if has_prev4 {
-                    let (xp, yp) = (self.hist_x[t4m][i], self.hist_y[t4m][i]);
-                    let a = &mut gr.cell_prev4_aabb[cell];
-                    if xp < a[0] { a[0] = xp; }
-                    if xp > a[1] { a[1] = xp; }
-                    if yp < a[2] { a[2] = yp; }
-                    if yp > a[3] { a[3] = yp; }
-                }
             }
         }
 
@@ -318,6 +296,70 @@ impl super::World {
                     }
                 }
             });
+
+        // Step 5: per-cell classification metadata (max join tick,
+        // OR-ed FL_CHANGED|FL_BOB|FL_BOBCHANGED, prev4 AABB) from the
+        // contiguous grid-order ranges just filled. Dirty cells are
+        // ascending, so the cell-indexed writes are near-sequential
+        // and the payload reads are L1/L2-hot from Step 4 — unlike the
+        // old scatter-time maintenance (random cell writes + history
+        // gathers per player). Reductions (max/OR/minmax over finite
+        // values) are order-independent, so results are identical.
+        {
+            let cells_meta: &[CellMeta] = &gr.cells;
+            let fl_g: &[u8] = &gr.fl;
+            let join_g: &[u32] = &gr.join_tick;
+            let (p4x_g, p4y_g): (&[f32], &[f32]) = (&gr.prev4_x, &gr.prev4_y);
+            let has_p4 = tick0 >= 4;
+            let mj_ptr = gr.cell_max_join.as_mut_ptr() as usize;
+            let cf_ptr = gr.cell_fl.as_mut_ptr() as usize;
+            let aabb_ptr = gr.cell_prev4_aabb.as_mut_ptr() as usize;
+            // SAFETY: `par_iter` visits each dirty cell exactly once and
+            // every write targets that cell's own slot in disjoint arrays;
+            // reads stay within the cell's [off, off+len) grid range.
+            gr.dirty.par_iter().for_each(|&cell| {
+                let meta = &cells_meta[cell as usize];
+                let (a, b) = (meta.off as usize, (meta.off + meta.len) as usize);
+                let (mut mj, mut cf) = (0u32, 0u8);
+                let (mut x0, mut x1, mut y0, mut y1) =
+                    (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
+                for k in a..b {
+                    unsafe {
+                        let jt = *join_g.get_unchecked(k);
+                        if jt > mj {
+                            mj = jt;
+                        }
+                        let f = *fl_g.get_unchecked(k);
+                        let mut e = f & (FL_CHANGED | FL_BOB);
+                        if e == FL_CHANGED | FL_BOB {
+                            e |= FL_BOBCHANGED;
+                        }
+                        cf |= e;
+                        if has_p4 {
+                            let xp = *p4x_g.get_unchecked(k);
+                            let yp = *p4y_g.get_unchecked(k);
+                            if xp < x0 {
+                                x0 = xp;
+                            }
+                            if xp > x1 {
+                                x1 = xp;
+                            }
+                            if yp < y0 {
+                                y0 = yp;
+                            }
+                            if yp > y1 {
+                                y1 = yp;
+                            }
+                        }
+                    }
+                }
+                unsafe {
+                    *(mj_ptr as *mut u32).add(cell as usize) = mj;
+                    *(cf_ptr as *mut u8).add(cell as usize) = cf;
+                    *(aabb_ptr as *mut [f32; 4]).add(cell as usize) = [x0, x1, y0, y1];
+                }
+            });
+        }
     }
 }
 
