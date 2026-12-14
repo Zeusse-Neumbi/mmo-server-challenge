@@ -20,6 +20,7 @@ mod grid;
 mod history;
 mod ser;
 mod sim;
+mod simd;
 mod types;
 
 #[cfg(test)]
@@ -321,9 +322,51 @@ struct Prof {
     bytes: u64,
 }
 
+/// `CLOCK_MONOTONIC` sample paired with `Instant::now()` at loop start,
+/// so absolute tick deadlines can be expressed as `clock_nanosleep`
+/// timespecs (Phase 2.5): sleeping until an absolute monotonic deadline
+/// avoids the overshoot drift of repeated relative `thread::sleep`
+/// calls, keeping tick jitter (`tick_p95/p99` at the bot) razor-flat.
+#[cfg(target_os = "linux")]
+fn mono_timespec() -> libc::timespec {
+    unsafe {
+        let mut ts: libc::timespec = std::mem::zeroed();
+        libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
+        ts
+    }
+}
+
+/// Absolute deadline timespec for schedule instant `next`, given the
+/// `(mono0, start)` pair sampled together at loop start.
+#[cfg(target_os = "linux")]
+fn deadline_timespec(base: libc::timespec, start: Instant, next: Instant) -> libc::timespec {
+    let off = next.duration_since(start);
+    let mut sec = base.tv_sec + off.as_secs() as libc::time_t;
+    let mut nsec = base.tv_nsec + off.subsec_nanos() as libc::c_long;
+    if nsec >= 1_000_000_000 {
+        nsec -= 1_000_000_000;
+        sec += 1;
+    }
+    libc::timespec { tv_sec: sec, tv_nsec: nsec }
+}
+
+/// Sleep until an absolute `CLOCK_MONOTONIC` deadline, retrying on
+/// `EINTR`. A deadline already in the past returns immediately.
+#[cfg(target_os = "linux")]
+fn sleep_until_abs(ts: &libc::timespec) {
+    loop {
+        let r = unsafe { libc::clock_nanosleep(libc::CLOCK_MONOTONIC, libc::TIMER_ABSTIME, ts, std::ptr::null_mut()) };
+        if r == 0 || r != libc::EINTR {
+            break;
+        }
+    }
+}
+
 pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
     let mut scratch = Vec::new();
     let start = Instant::now();
+    #[cfg(target_os = "linux")]
+    let mono0 = mono_timespec();
     let mut next = start;
     let mut prof = Prof::default();
     let mut last_report = Instant::now();
@@ -338,8 +381,18 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
         w.encode_and_grid();
         let t2 = Instant::now();
         let bytes = w.fanout(&stats);
-        for io in &ios {
-            io.tick_flush();
+        if w.udp {
+            // Phase 2.5: UDP RX threads roll rate-limit windows lazily
+            // from CURRENT_TICK — no per-tick wake/scan of all sessions.
+            // Publish tick+1 so the FIRST boundary advances the
+            // generation past the initial 0 (sessions that connected
+            // and sent during startup get their counters reset after
+            // fanout 0, exactly like the old tick_flush did).
+            crate::udp::CURRENT_TICK.store(w.tick.wrapping_add(1), Ordering::Relaxed);
+        } else {
+            for io in &ios {
+                io.tick_flush();
+            }
         }
         w.end_tick();
         let t3 = Instant::now();
@@ -377,6 +430,11 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
         next += TICK;
         let now = Instant::now();
         if next > now {
+            // Phase 2.5: absolute monotonic pacing (no relative-sleep
+            // drift). The late/rebase logic below is unchanged.
+            #[cfg(target_os = "linux")]
+            sleep_until_abs(&deadline_timespec(mono0, start, next));
+            #[cfg(not(target_os = "linux"))]
             std::thread::sleep(next - now);
             shed_next = false;
         } else {

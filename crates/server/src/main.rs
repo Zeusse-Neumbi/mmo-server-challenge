@@ -8,7 +8,7 @@
 //!   --io N        IO threads, default = 2 x cores (more threads sending in
 //!                 parallel shortens the time to reach the last client)
 //!   --workers N   fan-out threads, default = cores
-//!   --transport T udp (default, as in official runs; see tide::udp) or tcp; UDP uses one IO thread per port
+//!   --transport T udp (default, as in official runs; see tide::udp) or tcp; UDP RX uses 2 epoll threads for all ports (Phase 2.5)
 //!   --senders N   accepted for CLI compatibility; ignored since Step 02 Phase 2.1 (TX is always inline on fan-out workers)
 //!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default data/tidepool_terrain.txt;
 //!                 `none` = the open map. Pass the same file to tide-bot --terrain.
