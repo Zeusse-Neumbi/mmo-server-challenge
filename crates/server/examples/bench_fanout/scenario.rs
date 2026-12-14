@@ -1,9 +1,14 @@
 //! Bot role mix, `HotspotPath` tracking, and steady/transit/mixed kinematics.
 //!
-//! Role mix mirrors `crates/bot/src/shard.rs`: 45% Swarmers chasing the
-//! seeded `HotspotPath`, 25% Campers (stationary, periodic USE), 20%
+//! Role mix (bench stress mix, recorded in exp 0018): 45% Swarmers chasing
+//! the seeded `HotspotPath`, 25% Campers (stationary, periodic USE), 20%
 //! Roamers (waypoint walking at 5 u/tick via `step_terrain`), 5% Churners
 //! (leave + rejoin on a rotating schedule), 5% lock/layer/use testers.
+//! NOTE: this intentionally differs from the bot's role draw in
+//! `crates/bot/src/shard.rs` (~40% Wanderer / 40% Swarmer / 20% User, with
+//! tester probes as subsets) — the extra Churner/Tester load is deliberate
+//! bench coverage. A bot-equivalent mix is a Step 02 scenario candidate;
+//! changing it here would invalidate the recorded Step 01 baselines.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -51,24 +56,32 @@ pub fn disc_legal(map: &TerrainMap, rng: &mut SplitMix64, centre: (f32, f32), ra
             return p;
         }
     }
-    // Fallback: nearest layer-0 cell centre within the disc's bounding box.
+    // Fallback: nearest legal cell centre, widening the search box until
+    // one is found. Never return the (possibly illegal) centre itself: an
+    // unreachable target would strand the swarmer for the whole run.
     let cell = 25.0f32;
-    let (mut best, mut bd) = (centre, f32::INFINITY);
-    let x0 = (((centre.0 - radius) / cell).floor().max(0.0) as i32).min(399);
-    let x1 = (((centre.0 + radius) / cell).ceil().min(399.0) as i32).max(x0);
-    let y0 = (((centre.1 - radius) / cell).floor().max(0.0) as i32).min(399);
-    let y1 = (((centre.1 + radius) / cell).ceil().min(399.0) as i32).max(y0);
-    for cy in y0..=y1 {
-        for cx in x0..=x1 {
-            let idx = (cy * 400 + cx) as usize;
-            if map.allowed(idx, layer) {
-                let c = ((cx as f32 + 0.5) * cell, (cy as f32 + 0.5) * cell);
-                let d = (c.0 - centre.0).powi(2) + (c.1 - centre.1).powi(2);
-                if d < bd { bd = d; best = c; }
+    for widen in [radius, radius * 4.0, radius * 16.0, 10000.0f32] {
+        let (mut best, mut bd): (Option<(f32, f32)>, f32) = (None, f32::INFINITY);
+        let x0 = (((centre.0 - widen) / cell).floor().max(0.0) as i32).min(399);
+        let x1 = (((centre.0 + widen) / cell).ceil().min(399.0) as i32).max(x0);
+        let y0 = (((centre.1 - widen) / cell).floor().max(0.0) as i32).min(399);
+        let y1 = (((centre.1 + widen) / cell).ceil().min(399.0) as i32).max(y0);
+        for cy in y0..=y1 {
+            for cx in x0..=x1 {
+                let idx = (cy * 400 + cx) as usize;
+                if map.allowed(idx, layer) {
+                    let c = ((cx as f32 + 0.5) * cell, (cy as f32 + 0.5) * cell);
+                    let d = (c.0 - centre.0).powi(2) + (c.1 - centre.1).powi(2);
+                    if d < bd { bd = d; best = Some(c); }
+                }
             }
         }
+        if let Some(b) = best {
+            return b;
+        }
     }
-    best
+    // No cell allows this layer anywhere; map centre is the last resort.
+    (5000.0, 5000.0)
 }
 
 pub fn random_legal(map: &TerrainMap, cells: &[u32], rng: &mut SplitMix64) -> (f32, f32) {

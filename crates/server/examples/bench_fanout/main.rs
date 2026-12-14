@@ -92,7 +92,9 @@ fn main() {
     let bench_map = map.clone();
     let legal_cells: Vec<u32> = bench_map.cells.iter().enumerate().filter(|(_, c)| **c & 1 == 1).map(|(i, _)| i as u32).collect();
 
-    let mut world = World::new(args.seed, map);
+    // Deterministic: seed every world RNG stream from --seed (production
+    // World::new keeps its wall-clock mixing).
+    let mut world = World::new_seeded(args.seed, map);
     world.udp = true;
 
     let mut rng = SplitMix64(args.seed ^ 0xB3_4D_C0DE_1234_5678);
@@ -216,47 +218,68 @@ fn main() {
                 view.unrel.clear();
             }
         } else {
-            for slot in 0..world.views.len() {
-                if !world.alive[slot] {
-                    continue;
-                }
-                let (e, l) = count_frames(&world.views[slot].out);
+            // Pack in parallel (production send_tick runs inside the
+            // parallel viewer closure): per-slot seq/buffer state is
+            // disjoint via zip, totals are reduced after the workers join.
+            if seqs.len() < world.views.len() {
+                seqs.resize(world.views.len(), 1);
+                pack_bufs.resize_with(world.views.len(), Vec::new);
+            }
+            let alive_snap = &world.alive;
+            let ids_snap = &world.ids;
+            let results: Vec<(u64, u64, u64, u64, u64, u64, u32)> = world
+                .views
+                .par_iter_mut()
+                .zip(seqs.par_iter_mut())
+                .zip(pack_bufs.par_iter_mut())
+                .enumerate()
+                .with_min_len(64)
+                .map(|(slot, ((view, seq_slot), buf_slot))| {
+                    if !alive_snap[slot] {
+                        return (0, 0, 0, 0, 0, 0, 0);
+                    }
+                    let (e, l) = count_frames(&view.out);
+                    let nv = view.vis.len() as u32;
+                    // Reliable-queue copies, mirroring send_tick's
+                    // Body::Own(c.to_vec()): the alloc baseline must
+                    // include these per-frame copies (the queue/ack
+                    // machinery itself has no syscall-free bench sink).
+                    let mut ev_owned: Vec<Vec<u8>> = Vec::new();
+                    split_frames(&view.events, |c| ev_owned.push(c.to_vec()));
+                    let mut out_owned: Vec<Vec<u8>> = Vec::new();
+                    split_frames(&view.out, |c| out_owned.push(c.to_vec()));
+                    let mut seq = *seq_slot;
+                    let id = ids_snap[slot];
+                    let mut buf = std::mem::take(buf_slot);
+                    buf.clear();
+                    let mut pk = Packer::new(buf, (id, 1, tick_no, seq));
+                    for c in &ev_owned { pk.rel(seq, c); seq += 1; }
+                    for chunk in &bchunks { pk.rel(seq, chunk); seq += 1; }
+                    for c in &out_owned { pk.rel(seq, c); seq += 1; }
+                    pk.unrel(&view.unrel);
+                    let (buf, segs) = pk.finish();
+                    let w = buf.len() as u64 + (segs as u64) * 28; // +28 IPv4/UDP header per datagram
+                    *seq_slot = seq;
+                    if let Some(sock) = &null_sock {
+                        for chunk in buf.chunks(DGRAM_MAX) {
+                            let _ = sock.send_to(chunk, discard);
+                        }
+                    }
+                    *buf_slot = buf;
+                    view.events.clear();
+                    view.out.clear();
+                    view.unrel.clear();
+                    (w, segs as u64, e, l, nv as u64, 1, nv)
+                })
+                .collect();
+            for (w, dg, e, l, ns, nn, nm) in results {
+                wire += w;
+                dgrams += dg;
                 enters += e;
                 leaves += l;
-                let nv = world.views[slot].vis.len() as u32;
-                neigh_sum += nv as u64;
-                neigh_n += 1;
-                neigh_max_tick = neigh_max_tick.max(nv);
-
-                let mut seq = seqs[slot];
-                let id = world.ids[slot];
-                let mut buf = std::mem::take(&mut pack_bufs[slot]);
-                buf.clear();
-                let (buf, segs) = {
-                    let view = &world.views[slot];
-                    let mut pk = Packer::new(buf, (id, 1, tick_no, seq));
-                    split_frames(&view.events, |c| { pk.rel(seq, c); seq += 1; });
-                    for chunk in &bchunks {
-                        pk.rel(seq, chunk);
-                        seq += 1;
-                    }
-                    split_frames(&view.out, |c| { pk.rel(seq, c); seq += 1; });
-                    pk.unrel(&view.unrel);
-                    pk.finish()
-                };
-                wire += buf.len() as u64 + (segs as u64) * 28; // +28 IPv4/UDP header per datagram
-                dgrams += segs as u64;
-                seqs[slot] = seq;
-                if let Some(sock) = &null_sock {
-                    for chunk in buf.chunks(DGRAM_MAX) {
-                        let _ = sock.send_to(chunk, discard);
-                    }
-                }
-                pack_bufs[slot] = buf;
-                let view = &mut world.views[slot];
-                view.events.clear();
-                view.out.clear();
-                view.unrel.clear();
+                neigh_sum += ns;
+                neigh_n += nn;
+                neigh_max_tick = neigh_max_tick.max(nm);
             }
         }
         world.end_tick();

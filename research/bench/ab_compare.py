@@ -72,8 +72,35 @@ def load_one(path):
     raise FileNotFoundError(path)
 
 
+def _normalize_cpu_row(r):
+    """Map cpu_results.csv fields onto the compare() metric names.
+
+    CPU rows have no bot latencies or `valid` flag; they are reported
+    descriptively here and never fed to the bot-latency WIN rule fields
+    except through the mapped server/wire metrics (input_* stay blank).
+    """
+    if "total_tick_ms_p50" not in r:
+        return r
+    r = dict(r)
+    r.setdefault("tick_p95", r.get("total_tick_ms_p95", ""))
+    r.setdefault("tick_p99", r.get("total_tick_ms_p99", ""))
+    if not r.get("tick_p95"):
+        r["tick_p95"] = r.get("total_tick_ms_p95", "")
+    if not r.get("tick_p99"):
+        r["tick_p99"] = r.get("total_tick_ms_p99", "")
+    if not r.get("bytes_per_player_s"):
+        r["bytes_per_player_s"] = r.get("avg_bytes_per_player_s", "")
+    if not r.get("server_fanout_ms"):
+        r["server_fanout_ms"] = r.get("fanout_pack_ms_p50", "")
+    if not r.get("server_peak_fanout_ms"):
+        r["server_peak_fanout_ms"] = r.get("total_tick_ms_max", "")
+    if not r.get("valid"):
+        r["valid"] = "true"  # a recorded CPU row is a completed measurement
+    return r
+
+
 def load_csv_rows(csv_path, label_a, label_b):
-    rows = list(csv.DictReader(open(csv_path, newline="")))
+    rows = [_normalize_cpu_row(r) for r in csv.DictReader(open(csv_path, newline=""))]
     out = []
     for r in rows:
         if r.get("label") in (label_a, label_b):
@@ -132,6 +159,10 @@ def compare(base, cand, name_a="baseline", name_b="candidate"):
     for w in warns:
         print(f"WARN: {w}")
 
+    if any("total_tick_ms_p50" in r for r in base + cand):
+        print("NOTE: CPU rows (cpu_results.csv) - tick_* are total-tick "
+              "times; the bot-latency WIN rule does not apply (input_* blank), "
+              "so this comparison is descriptive only.")
     better = {}
     for m in PRIMARY:
         a, b = med[m]
@@ -195,7 +226,7 @@ def main(argv):
     rest = []
     for p in positional:
         if p.startswith("__split__"):
-            split = int(p.split("__", 1)[1])
+            split = int(p[len("__split__"):])
         else:
             rest.append(p)
     if csv_path:

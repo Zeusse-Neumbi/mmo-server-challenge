@@ -67,11 +67,28 @@ just the last-5 median), `governor`, `preset`.
 | `ramp` | start 1000, step 1000, step-secs 30, window 20, half 500, max 10000 |
 
 For A/B verdicts run **ABBA×3**: alternate baseline/candidate (`A B B A`,
-×3 pairs, via `--preset ab-hold --reps 3` per side or repeated invocations,
-ideally interleaved in time), then `ab_compare.py --a <dirs...> --b
-<dirs...>` (or `--csv results_v2.csv --a-label X --b-label Y`). The win rule
-above applies to the medians; per-pair sign consistency is reported by eye
-from the ranges `ab_compare.py` prints.
+×3 pairs). Note `--preset ab-hold --reps 3` runs all reps of one side in
+sequence (`AAA`), *not* an interleaved ABBA order, so host drift can be
+confused with a treatment effect. Interleave individual runs in time, e.g.
+candidate env via `SERVER_ARGS=...` on the B runs:
+
+```bash
+A1: bash research/bench/run.sh --preset ab-hold --label a1
+B1: SERVER_ARGS="--candidate-flag" bash research/bench/run.sh --preset ab-hold --label b1
+B2: SERVER_ARGS="--candidate-flag" bash research/bench/run.sh --preset ab-hold --label b2
+A2: bash research/bench/run.sh --preset ab-hold --label a2
+# repeat the ABBA block to reach 3 pairs per side, then:
+python3 research/bench/ab_compare.py --a <a-dirs...> --b <b-dirs...>
+# (or --csv results_v2.csv --a-label X --b-label Y)
+```
+
+The win rule above applies to the medians. For sign consistency, record
+the **paired** values explicitly (pair *i* = the *i*-th A run matched with
+the *i*-th B run in run order, e.g. a small table of
+`(metric_Ai, metric_Bi, sign)` per primary metric) and require the sign to
+agree across pairs. Do not infer per-pair signs from the median/range
+summaries `ab_compare.py` prints: identical ranges can hide opposite
+pairings.
 
 For CPU-only work use `bench/cpu_bench.sh` (Harness A): `bench_fanout`
 pinned to cores 0-3, `RUSTFLAGS="-C target-cpu=native"` unless `NATIVE=0`,

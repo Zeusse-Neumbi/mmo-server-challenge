@@ -168,6 +168,12 @@ run_once() {
       fi
       echo "GATE PASS: chase-hold chasers near >=50% in every period ($RUN)";;
   esac
+  # Artifacts are saved above; a failed bot/load-generator must not
+  # surface as a successful run to the caller.
+  if [ "$BOT_RC" != 0 ]; then
+    echo "FAIL: bot exited rc=$BOT_RC (artifacts saved in $RUN)" >&2
+    return 1
+  fi
   return 0
 }
 

@@ -118,8 +118,12 @@ def parse_run(rundir):
         for line in blog.read_text(errors="replace").splitlines():
             m = CHASE_PAT.search(line)
             if m:
-                inside_list.append(float(m.group(3)))
-                near_list.append(float(m.group(5)))
+                # Recompute from exact counts: the logged percentages are
+                # rounded to integers, which would let 149/300 (49.67%)
+                # pass a >=50% gate as "50%".
+                total = float(m.group(2))
+                inside_list.append(100.0 * float(m.group(1)) / total if total else float(m.group(3)))
+                near_list.append(100.0 * float(m.group(4)) / total if total else float(m.group(5)))
     chase_near_pct_min = min(near_list) if near_list else ""
     chase_inside_pct_min = min(inside_list) if inside_list else ""
     # Headline chase_near_pct = worst (minimum) period when periods are sampled.

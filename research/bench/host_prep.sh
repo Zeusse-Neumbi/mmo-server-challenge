@@ -119,15 +119,15 @@ save_originals() {
         echo "ERROR: cannot create $(dirname "$SAVED_ENV")" >&2; exit 1
     }
     local gov="" g f i=0
-    rm -f "$SAVED_ENV.tmp"
+    rm -f "$SAVED_ENV.tmp" || return 1
     for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
         [ -e "$g" ] || continue
         i=$((i + 1))
         gov=$(read_file "$g")
         case "$gov" in *[!A-Za-z0-9_-]*|'') gov="powersave" ;; esac
         # shellcheck disable=SC2016
-        printf 'SAVED_GOVERNOR_CPU%s=%s\n' "$i" "$gov" >> "$SAVED_ENV.tmp"
-        [ "$i" -eq 1 ] && printf 'SAVED_GOVERNOR=%s\n' "$gov" >> "$SAVED_ENV.tmp"
+        printf 'SAVED_GOVERNOR_CPU%s=%s\n' "$i" "$gov" >> "$SAVED_ENV.tmp" || return 1
+        if [ "$i" -eq 1 ]; then printf 'SAVED_GOVERNOR=%s\n' "$gov" >> "$SAVED_ENV.tmp" || return 1; fi
     done
     {
         printf 'SAVED_NO_TURBO=%s\n' "$(read_file /sys/devices/system/cpu/intel_pstate/no_turbo)"
@@ -136,9 +136,9 @@ save_originals() {
         printf 'SAVED_RMEM_MAX=%s\n' "$(sysctl_get net.core.rmem_max)"
         printf 'SAVED_WMEM_MAX=%s\n' "$(sysctl_get net.core.wmem_max)"
         printf 'SAVED_BACKLOG=%s\n' "$(sysctl_get net.core.netdev_max_backlog)"
-    } >> "$SAVED_ENV.tmp"
-    mv "$SAVED_ENV.tmp" "$SAVED_ENV"
-    chmod 644 "$SAVED_ENV" 2>/dev/null || true
+    } >> "$SAVED_ENV.tmp" || return 1
+    mv "$SAVED_ENV.tmp" "$SAVED_ENV" || return 1
+    chmod 600 "$SAVED_ENV" 2>/dev/null || return 1
     echo "saved originals to $SAVED_ENV"
 }
 
@@ -313,7 +313,8 @@ do_check() {
 
 do_apply() {
     setup_sudo
-    save_originals
+    # Never change host settings without a committed rollback snapshot.
+    save_originals || { echo "ERROR: could not save originals; refusing to apply settings" >&2; exit 1; }
 
     echo "applying performance governor..."
     local g ok=1
@@ -350,17 +351,31 @@ do_restore() {
 
     local gov="powersave" paranoid="4" kptr="1"
     local rmem="212992" wmem="212992" backlog="1000" no_turbo=""
+    local saved_cpu_govs=()
     if [ -f "$SAVED_ENV" ]; then
+        # Refuse state we do not own (e.g. pre-planted by another local
+        # user in /tmp), and never source shell code from it: parse and
+        # validate KEY=value lines only.
+        if [ ! -O "$SAVED_ENV" ]; then
+            echo "ERROR: saved settings at $SAVED_ENV are not owned by the effective user; refusing to restore from them" >&2
+            exit 1
+        fi
         echo "restoring saved settings from $SAVED_ENV"
-        # shellcheck disable=SC1090
-        . "$SAVED_ENV"
-        [ -n "${SAVED_GOVERNOR:-}" ] && gov="$SAVED_GOVERNOR"
-        [ -n "${SAVED_PERF_EVENT_PARANOID:-}" ] && paranoid="$SAVED_PERF_EVENT_PARANOID"
-        [ -n "${SAVED_KPTR_RESTRICT:-}" ] && kptr="$SAVED_KPTR_RESTRICT"
-        [ -n "${SAVED_RMEM_MAX:-}" ] && rmem="$SAVED_RMEM_MAX"
-        [ -n "${SAVED_WMEM_MAX:-}" ] && wmem="$SAVED_WMEM_MAX"
-        [ -n "${SAVED_BACKLOG:-}" ] && backlog="$SAVED_BACKLOG"
-        no_turbo="${SAVED_NO_TURBO:-}"
+        local _k _v _n
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            case "$_k" in
+                SAVED_GOVERNOR) case "$_v" in *[!A-Za-z0-9_-]*|'') ;; *) gov="$_v" ;; esac ;;
+                SAVED_GOVERNOR_CPU[0-9]*)
+                    _n="${_k#SAVED_GOVERNOR_CPU}"
+                    case "$_v" in *[!A-Za-z0-9_-]*|'') ;; *) saved_cpu_govs[$_n]="$_v" ;; esac ;;
+                SAVED_PERF_EVENT_PARANOID) case "$_v" in *[!0-9]*|'') ;; *) paranoid="$_v" ;; esac ;;
+                SAVED_KPTR_RESTRICT) case "$_v" in *[!0-9]*|'') ;; *) kptr="$_v" ;; esac ;;
+                SAVED_RMEM_MAX) case "$_v" in *[!0-9]*|'') ;; *) rmem="$_v" ;; esac ;;
+                SAVED_WMEM_MAX) case "$_v" in *[!0-9]*|'') ;; *) wmem="$_v" ;; esac ;;
+                SAVED_BACKLOG) case "$_v" in *[!0-9]*|'') ;; *) backlog="$_v" ;; esac ;;
+                SAVED_NO_TURBO) case "$_v" in *[!0-9]*|'') ;; *) no_turbo="$_v" ;; esac ;;
+            esac
+        done < "$SAVED_ENV"
     else
         echo "no saved settings at $SAVED_ENV; restoring sensible defaults" >&2
         echo "  (governor=$gov perf_event_paranoid=$paranoid kptr_restrict=$kptr" >&2
@@ -371,7 +386,7 @@ do_restore() {
     for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
         [ -e "$g" ] || continue
         i=$((i + 1))
-        eval "per_cpu=\${SAVED_GOVERNOR_CPU${i}:-}"
+        per_cpu="${saved_cpu_govs[i]:-$gov}"
         write_sysfs "${per_cpu:-$gov}" "$g" || ok=0
     done
 
@@ -387,7 +402,15 @@ do_restore() {
         net.core.netdev_max_backlog="$backlog" || ok=0
 
     if [ "$ok" -eq 1 ]; then
-        rm -f "$SAVED_ENV"
+        # The snapshot may be root-owned (after `sudo --apply`); remove it
+        # with the same privilege, and fail loudly if it survives.
+        if [ -f "$SAVED_ENV" ]; then
+            rm -f "$SAVED_ENV" 2>/dev/null || "${SUDO[@]}" rm -f "$SAVED_ENV" || ok=0
+            if [ -e "$SAVED_ENV" ]; then
+                echo "ERROR: could not remove saved settings at $SAVED_ENV" >&2
+                exit 1
+            fi
+        fi
         echo "restored. (Settings are runtime-only and also reset on reboot.)"
     else
         echo "ERROR: some settings could not be restored (see above)." >&2

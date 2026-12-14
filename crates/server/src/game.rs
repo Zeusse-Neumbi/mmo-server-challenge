@@ -303,9 +303,20 @@ pub struct FanCtx<'a> {
 
 impl World {
     pub fn new(frenzy_seed: u64, map: TerrainMap) -> Self {
+        Self::with_rng_mix(frenzy_seed, map, now_nanos())
+    }
+
+    /// Deterministic constructor for benchmarks: same seed mixing as `new`
+    /// but without wall-clock entropy, so identical arguments produce
+    /// identical RNG streams (spawn draws, zone-frenzy schedules).
+    pub fn new_seeded(frenzy_seed: u64, map: TerrainMap) -> Self {
+        Self::with_rng_mix(frenzy_seed, map, 0)
+    }
+
+    fn with_rng_mix(frenzy_seed: u64, map: TerrainMap, mix: u64) -> Self {
         let big = HotspotPath::new(frenzy_seed, &map);
         let g = game();
-        let mut rng = SplitMix64(frenzy_seed ^ 0xA5A5_5A5A_DEAD_BEEF ^ now_nanos());
+        let mut rng = SplitMix64(frenzy_seed ^ 0xA5A5_5A5A_DEAD_BEEF ^ mix);
         let zf = |rng: &mut SplitMix64| ZoneFrenzy { active: None, next_start: 600 + rng.below(1200) };
         let zone_frenzy = [zf(&mut rng), zf(&mut rng)];
         World {
@@ -387,6 +398,12 @@ impl World {
             let (cx, cy) = ((cell % GRID as u32) as f64, (cell / GRID as u32) as f64);
             x = (cx + self.rng.f64()) * 25.0;
             y = (cy + self.rng.f64()) * 25.0;
+            // f64->f32 rounding can push a coordinate into the next cell,
+            // which may forbid layer 0; fall back to the cell centre.
+            if !self.map.allowed_at(x as f32, y as f32, terrain::LAYER_FOOT) {
+                x = (cx + 0.5) * 25.0;
+                y = (cy + 0.5) * 25.0;
+            }
         } else {
             for _ in 0..64 {
                 y = 200.0 + self.rng.f64() * 9600.0;
@@ -1569,7 +1586,7 @@ fn scan_candidate_full(
     if send_now {
         tl.sends.push(q as u32);
         let b = bob[q];
-        if b != (0, 0) && (!bobber_gate() || !seen || f & FL_CHANGED != 0) {
+        if b != (0, 0) && (!bobber_gate() || !seen || f & FL_CHANGED != 0 || (full && every > 1)) {
             tl.bobs.push((id, b));
         }
     }
@@ -1682,7 +1699,7 @@ fn scan_candidate(
         // Exp 0011: with the gate on, bobbers ride only enters and state
         // changes (cast/bite); ungated keeps the original every-send rule.
         let b = bob[q];
-        if b != (0, 0) && (!bobber_gate() || !seen || f & FL_CHANGED != 0) {
+        if b != (0, 0) && (!bobber_gate() || !seen || f & FL_CHANGED != 0 || (full && every > 1)) {
             tl.bobs.push((id, b));
         }
     }
@@ -1853,7 +1870,11 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
                     }
                     continue;
                 }
-                if far2 <= AOI * AOI && far2 <= r2now {
+                // Cells crossing the NEAR boundary must use per-candidate
+                // distances (a player inside NEAR would otherwise miss the
+                // every-tick near update), unless this survey sends every
+                // candidate anyway.
+                if far2 <= AOI * AOI && far2 <= r2now && (far2 <= NEAR * NEAR || (full && every > 1)) {
                     scan_row_full(items, gid, fl, c.bob, far2 <= NEAR * NEAR, v, was, kept, full, every, tl, &mut view.vis_new);
                     continue;
                 }
@@ -1875,6 +1896,43 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
             }
             #[cfg(not(target_arch = "x86_64"))]
             scan_row_scalar(items, px, py, gid, fl, c.bob, vx, vy, r2now, v, was, kept, full, every, tl, &mut view.vis_new);
+        }
+    }
+    if !full {
+        // Chat must reach every viewer within AOI on the tick it is sent
+        // (end_tick clears it), independent of the reduced near-tick survey
+        // radius. Collect FL_CHAT speakers across the full AOI disc;
+        // position/enter/send decisions above are unchanged.
+        let (_, cy0) = cell_xy(0.0, (vy - AOI).max(0.0));
+        let (_, cy1) = cell_xy(0.0, (vy + AOI).max(0.0));
+        for gy in cy0..=cy1 {
+            let (top, bot) = (gy as f32 * CELL, (gy + 1) as f32 * CELL);
+            let dy = if vy < top { top - vy } else if vy > bot { vy - bot } else { 0.0 };
+            if dy > AOI {
+                continue;
+            }
+            let w = (AOI * AOI - dy * dy).sqrt() + 0.01;
+            let (cx0, _) = cell_xy((vx - w).max(0.0), 0.0);
+            let (cx1, _) = cell_xy((vx + w).max(0.0), 0.0);
+            let row = gy * GRID;
+            for cx in cx0..=cx1 {
+                let a = g.start[row + cx] as usize;
+                let b = g.start[row + cx + 1] as usize;
+                for k in a..b {
+                    if g.fl[k] & FL_CHAT == 0 {
+                        continue;
+                    }
+                    let dx = g.px[k] - vx;
+                    let dy2 = g.py[k] - vy;
+                    if dx * dx + dy2 * dy2 > AOI * AOI {
+                        continue;
+                    }
+                    let q = g.items[k] as usize;
+                    if q != v && !tl.chat_from.contains(&(q as u32)) {
+                        tl.chat_from.push(q as u32);
+                    }
+                }
+            }
         }
     }
     if c.chat_idx[v] != NONE {

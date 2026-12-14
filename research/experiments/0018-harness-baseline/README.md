@@ -1,16 +1,27 @@
 # 0018 — Harness baseline (Step 01 Task D)
 
 Date: 2026-12-14. Code: main worktree, HEAD `39fd6b0` + uncommitted v2/Harness-A
-changes (no branch switch, no push). All benchmarks run **strictly sequentially**
-(single 4-core laptop, Intel i7-1165G7). Raw data: `research/cpu_results.csv`
-(10 rows), `research/results_v2.csv` (6 loopback rows), run dirs under
-`research/runs/0018/` and `research/runs-cpu/0018/`.
+changes at measurement time. That exact patch is preserved as the Step 01 PR
+baseline commit (`feat(bench): Step 01 deterministic 20k benchmark harness…`,
+PR #9 on `feat/step-01-benchmark-harness`), plus a CodeRabbit-fix commit on
+top (deterministic seeding, chat/bobber fixes, parallel packing, script
+hardening — see the PR). The CSV `git_sha` column records `39fd6b0` (the base
+the patch was measured against), not the preserved patch itself; rerunning
+from the PR branch reproduces the workload modulo those documented fixes.
+All benchmarks run **strictly sequentially** (single 4-core laptop, Intel
+i7-1165G7). Durable data: `research/cpu_results.csv` (10 rows),
+`research/results_v2.csv` (6 loopback rows). Per-run directories
+`research/runs/0018/` (gitignored) and `research/runs-cpu/0018/` were kept
+only on the measurement host and are **not** in this repo; the CSVs above are
+the durable record (per-run JSON/log artifacts available from the author).
 
 ## Host pre-flight
 
 `bash research/bench/host_prep.sh --check --soft` → exit 0, 7 WARNs:
-governor `powersave` on all 4 cores, `perf_event_paranoid=4` (no HW counters,
-`perf_ipc`/`perf_llc_miss_rate` empty — wall-clock + rusage only), `kptr_restrict=1`,
+governor `powersave` on all 4 cores, `perf_event_paranoid=4` (no HW counters —
+`perf_ipc`/`perf_llc_miss_rate` are therefore empty: wall-clock + rusage only.
+Hardware `perf stat` counters remain an open gap to capture on a
+perf-capable host; they are not claimed here), `kptr_restrict=1`,
 `rmem_max/wmem_max=212992`, `netdev_max_backlog=1000`, loadavg 0.66–2.81 during
 runs. Turbo on, max zone 57 °C, `ulimit -n=1048576`. Because governor is
 `powersave`, the CV gate is <5% (not <3%).
@@ -48,10 +59,12 @@ the win is in fanout/pack tail, not grid.
 **147 allocs/tick, 627,448 alloc-bytes/tick**, total p50 69.85 ms (allocator
 overhead negligible vs timer noise). Non-alloc runs report empty alloc fields.
 
-> ⚠️ Anomaly: venue @20k projects **12.67 Gbps avg / 16.47 peak > 12.5 Gbps**
-> `c6in.2xlarge` sustained cap — at synthetic geometry this player count is
-> NIC-impossible regardless of CPU (peak-minute avg exceeds cap too). CPU p50
-> (69 ms) also exceeds the 50 ms tick at 4 workers on this laptop.
+> ⚠️ Anomaly: venue @20k projects **12.67 Gbps avg / 16.47 Gbps single-tick
+> peak > 12.5 Gbps** `c6in.2xlarge` sustained cap — at synthetic geometry this
+> player count is NIC-impossible regardless of CPU. Note the 16.47 figure is
+> a **single-tick peak projection** (max 1 tick over 200 measured ticks =
+> 10 simulated seconds), not a peak-minute average. CPU p50 (69 ms) also
+> exceeds the 50 ms tick at 4 workers on this laptop.
 
 ## Loopback gates (`run.sh` → `results_v2.csv`)
 

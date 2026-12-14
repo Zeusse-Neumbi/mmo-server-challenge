@@ -134,6 +134,7 @@ row.update({f: "" for f in missing})
 with open(csv_path, "a", newline="") as fh:
     csv.DictWriter(fh, fieldnames=fields).writerow(row)
 PY
+    [ $? -eq 0 ] || { echo "cpu_bench: CSV append failed for $C_LABEL rep$rep" >&2; return 1; }
     echo "cpu_bench $C_LABEL rep$rep/$REPS: total_tick_ms_p50=$(echo "$JSONLINE" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("total_tick_ms_p50"))') ipc=${IPC:-n/a} llc_miss%=${LLC:-n/a}"
     rep=$((rep+1))
   done
@@ -157,13 +158,16 @@ for r in rows:
 with open(path, "w", newline="") as fh:
     w = csv.DictWriter(fh, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
 PY
+    [ $? -eq 0 ] || { echo "cpu_bench: CV backfill failed for $C_LABEL" >&2; return 1; }
   fi
 }
 
+MATRIX_RC=0
 if [ "$MATRIX" = 1 ]; then
-  run_cell 13000 "research/experiments/0007-venue-terrain/openwest_terrain.txt" "openwest-13k-$SCENARIO"
-  run_cell 20000 "research/experiments/0007-venue-terrain/venue_terrain.txt" "venue-20k-$SCENARIO"
-  run_cell 22000 "research/experiments/0007-venue-terrain/venue_terrain.txt" "venue-22k-$SCENARIO"
+  run_cell 13000 "research/experiments/0007-venue-terrain/openwest_terrain.txt" "openwest-13k-$SCENARIO" || MATRIX_RC=1
+  run_cell 20000 "research/experiments/0007-venue-terrain/venue_terrain.txt" "venue-20k-$SCENARIO" || MATRIX_RC=1
+  run_cell 22000 "research/experiments/0007-venue-terrain/venue_terrain.txt" "venue-22k-$SCENARIO" || MATRIX_RC=1
 else
-  run_cell "$PLAYERS" "$TERRAIN" "$LABEL-$PLAYERS-$SCENARIO"
+  run_cell "$PLAYERS" "$TERRAIN" "$LABEL-$PLAYERS-$SCENARIO" || MATRIX_RC=1
 fi
+exit "$MATRIX_RC"
