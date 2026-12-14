@@ -6,7 +6,7 @@ use mio::net::UdpSocket as MioUdp;
 use mio::{Interest, Poll, Token, Waker};
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -15,18 +15,14 @@ use tide::proto::{for_each_frame, parse_client, CMsg};
 use tide::udp::*;
 
 
-/// Resend an unacked reliable message after this many ticks (clients ack
-/// every 100 ms, so this only fires for real losses).
+/// Resend an unacked reliable message after this many ticks.
 pub(super) const RESEND_TICKS: u32 = 5;
 /// Drop a client we haven't heard from in this long.
 pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const NEVER: u32 = u32::MAX;
 const SOCK_BUF: usize = 32 << 20;
 
-/// Current server tick, stored once per tick by the game loop
-/// (`game::run`). RX threads read it lazily per datagram to roll the
-/// per-session rate-limit window, replacing the old O(N) `tick_flush`
-/// scan of every session on every tick.
+/// Current server tick (stored once per tick by `game::run`).
 pub(crate) static CURRENT_TICK: AtomicU32 = AtomicU32::new(0);
 
 /// Zero-dep FxHasher (rustc-hash algorithm: rotate-left-5, xor,
@@ -40,18 +36,13 @@ const FX_SEED: u64 = 0x517c_c1b7_2722_0a95;
 
 impl FxHasher {
     #[inline]
-    fn add(&mut self, word: u64) {
-        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(FX_SEED);
-    }
+    fn add(&mut self, word: u64) { self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(FX_SEED); }
 }
 
 impl Hasher for FxHasher {
     #[inline]
-    fn finish(&self) -> u64 {
-        self.hash
-    }
-    // Default `write_u*` forward here as little-endian bytes; SocketAddr
-    // hashing is a handful of words, so no per-width overrides needed.
+    fn finish(&self) -> u64 { self.hash }
+    // Default `write_u*` forward here (few words per SocketAddr hash).
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
         let mut chunks = bytes.chunks_exact(8);
@@ -66,6 +57,17 @@ impl Hasher for FxHasher {
             }
             self.add(tail);
         }
+    }
+}
+
+/// `BuildHasher` seeding `FxHasher` with a per-process secret.
+#[derive(Clone)]
+pub(super) struct FxBuildHasher(u64);
+
+impl BuildHasher for FxBuildHasher {
+    type Hasher = FxHasher;
+    fn build_hasher(&self) -> FxHasher {
+        FxHasher { hash: self.0 }
     }
 }
 
@@ -143,13 +145,8 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, _senders: usize, stats: Ar
     let clones: Vec<UdpSocket> = socks.iter().map(|s| s.try_clone()).collect::<Result<_, _>>()?;
     let nports = clones.len();
     SOCKETS.set(socks).map_err(|_| std::io::Error::other("udp already started"))?;
-    // Phase 2.5: collapse one-thread-per-port RX onto `min(ports, 2)`
-    // epoll threads (mio `Poll` is `epoll_create1(EPOLL_CLOEXEC)` on
-    // Linux), each owning a contiguous chunk of ports — 8 sockets per
-    // thread at the default 16 ports, and `--ports 1` gets one thread.
-    // Eliminates 14 kernel RX threads of wakeups/scheduler contention
-    // with the fan-out workers; clients still talk to exactly one
-    // thread (the one owning their port) and replies leave that port.
+    // Phase 2.5: `min(ports, 2)` epoll RX threads, contiguous port
+    // chunks (8/thread at 16 ports; `--ports 1` gets one thread).
     let num_rx = nports.min(2);
     let chunk = if num_rx == 0 { 0 } else { nports.div_ceil(num_rx) };
     let secret = RandomState::new();
@@ -200,8 +197,7 @@ pub(super) struct Local {
     /// Index into this thread's `socks` (`s.sock` = global index).
     sock_local: usize,
     pub(super) last_rx: Instant,
-    /// Lazy rate-limit window (Phase 2.5): reset on first datagram of
-    /// a new tick instead of by a per-tick scan of all sessions.
+    /// Lazy rate-limit window (Phase 2.5, reset on first use per tick).
     rl_tick: u32,
     rl_count: u16,
     bytes: usize,
@@ -211,7 +207,7 @@ pub(super) struct Local {
 /// a public addr:port on different server ports must not collide now
 /// that one RX thread owns several ports.
 pub(super) type SessionKey = (SocketAddr, usize);
-pub(super) type SessionMap = HashMap<SessionKey, Local, BuildHasherDefault<FxHasher>>;
+pub(super) type SessionMap = HashMap<SessionKey, Local, FxBuildHasher>;
 
 pub(super) struct IoThread {
     /// Global socket index of `socks[0]` (this thread's port chunk).
@@ -227,7 +223,11 @@ pub(super) struct IoThread {
 
 impl IoThread {
     pub(super) fn new(base: usize, socks: Vec<MioUdp>, h: Arc<IoHandle>, stats: Arc<NetStats>, secret: RandomState) -> Self {
-        IoThread { base, socks, h, stats, secret, sessions: SessionMap::default(), inbox: Vec::new(), t0: Instant::now() }
+        // Keyed FxHash seeded from the cookie secret (anti hash-flooding).
+        let mut sh = secret.build_hasher();
+        FX_SEED.hash(&mut sh);
+        let sessions = HashMap::with_hasher(FxBuildHasher(sh.finish()));
+        IoThread { base, socks, h, stats, secret, sessions, inbox: Vec::new(), t0: Instant::now() }
     }
 
     fn cookie(&self, addr: SocketAddr, nonce: u64, epoch: u64) -> u64 {
