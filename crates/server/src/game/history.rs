@@ -72,8 +72,11 @@ pub(super) fn chat_introduced(c: &FanCtx, v: usize, qid: u32, prev_t: u32, upto:
             continue;
         }
         let (vx, vy) = (c.hist_x[m][v], c.hist_y[m][v]);
-        for &(sid, sx, sy) in bucket {
-            if sid == qid && in_disc(sx, sy, vx, vy, AOI2) {
+        // Bucket is sorted by speaker id (encode_and_grid).
+        let lo = bucket.partition_point(|e| e.0 < qid);
+        let hi = bucket.partition_point(|e| e.0 <= qid);
+        for &(_, sx, sy) in &bucket[lo..hi] {
+            if in_disc(sx, sy, vx, vy, AOI2) {
                 return true;
             }
         }

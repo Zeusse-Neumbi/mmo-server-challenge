@@ -104,9 +104,10 @@ impl Packer {
         self.buf.extend_from_slice(&tick.to_le_bytes());
         self.buf.extend_from_slice(&0u16.to_le_bytes());
     }
-    /// Records that fit in the open STATE frame right now.
+    /// Records that fit in the open STATE frame right now. The frame
+    /// header is already written, so `room()` excludes it.
     fn state_fit(&self) -> usize {
-        self.room().saturating_sub(STATE_HDR) / STATE_RECORD
+        self.room() / STATE_RECORD
     }
     /// Stream one record into the open/next STATE frame (single copy).
     pub fn push_state_one(&mut self, tick: u32, rec: &[u8; STATE_RECORD]) {

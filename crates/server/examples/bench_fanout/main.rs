@@ -20,7 +20,7 @@ use std::time::Instant;
 use tide::core::HotspotPath;
 use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
-use tide::udp::{split_frames, DGRAM_MAX};
+use tide::udp::{split_frames, DATA_HDR, DGRAM_MAX};
 use tide_server::game::{build_view, FanCtx, Tl, World};
 use tide_server::udp::{chunk_broadcast, Packer, StateOut};
 
@@ -65,6 +65,20 @@ mod counting {
 
 thread_local! {
     static BENCH_TL: RefCell<Tl> = RefCell::new(Tl::default());
+}
+
+/// Count framed messages in a byte stream (cpu-mode wire estimate).
+fn count_frames_light(buf: &[u8]) -> u64 {
+    let (mut n, mut p) = (0u64, 0usize);
+    while p + 2 <= buf.len() {
+        let len = 2 + u16::from_le_bytes([buf[p], buf[p + 1]]) as usize;
+        if len < 2 || p + len > buf.len() {
+            break;
+        }
+        n += 1;
+        p += len;
+    }
+    n
 }
 
 // ------------------------------------------------------------ main
@@ -165,7 +179,7 @@ fn main() {
         let t2 = Instant::now();
 
         let bcast_arc = Arc::new(std::mem::take(&mut world.bcast));
-        let bchunks = chunk_broadcast(&bcast_arc);
+        let bchunks = if args.mode == "cpu" { Vec::new() } else { chunk_broadcast(&bcast_arc) };
         world.grid.work_cells.clear();
         world.grid.work_cells.extend_from_slice(&world.grid.dirty);
         {
@@ -223,6 +237,8 @@ fn main() {
         let bufs_ptr = pack_bufs.as_mut_ptr() as usize;
         let null_sock_ref = &null_sock;
         (0..args.workers.max(1) * 2).into_par_iter().for_each(|_| {
+            // Local accumulation, merged into shared totals once per task.
+            let (mut wl, mut dgl, mut el, mut ll, mut nsl, mut nnl, mut nml) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u32);
             loop {
                 let i = cursor.fetch_add(1, Ordering::Relaxed);
                 if i >= units.len() {
@@ -240,11 +256,24 @@ fn main() {
                         // SAFETY: see views_ptr note above.
                         let view = unsafe { &mut *(views_ptr as *mut tide_server::game::View).add(slot) };
                         let nsent = build_view(slot, view, &ctx, tl);
-                        e_a.fetch_add(tl.enters.len() as u64, Ordering::Relaxed);
-                        l_a.fetch_add(tl.leaves.len() as u64, Ordering::Relaxed);
-                        ns_a.fetch_add(nsent as u64, Ordering::Relaxed);
-                        nn_a.fetch_add(1, Ordering::Relaxed);
-                        nm_a.fetch_max(nsent, Ordering::Relaxed);
+                        el += tl.enters.len() as u64;
+                        ll += tl.leaves.len() as u64;
+                        nsl += nsent as u64;
+                        nnl += 1;
+                        nml = nml.max(nsent);
+                        if args.mode == "cpu" {
+                            // No-Packer wire estimate (pre-2.4 cpu semantics):
+                            // frame bytes + REL_HDR per reliable frame.
+                            let rel_frames = (count_frames_light(&view.events) + count_frames_light(&tl.rel_buf)) as usize;
+                            let payload = view.events.len() + tl.rel_buf.len() + tl.bob_buf.len()
+                                + nsent as usize * tide::proto::STATE_RECORD + 21 + bcast_arc.len()
+                                + rel_frames * 6 + DATA_HDR;
+                            let dg = ((payload + DGRAM_MAX - 1) / DGRAM_MAX).max(1) as u64;
+                            wl += payload as u64 + dg * 28;
+                            dgl += dg;
+                            view.events.clear();
+                            return;
+                        }
                         // SAFETY: disjoint per-slot bench state.
                         let seq = unsafe { &mut *(seqs_ptr as *mut u32).add(slot) };
                         let buf_slot = unsafe { &mut *(bufs_ptr as *mut Vec<u8>).add(slot) };
@@ -254,7 +283,7 @@ fn main() {
                         let mut pk = Packer::new(buf, (id, 1, tick_no, *seq));
                         split_frames(&view.events, |c| { pk.rel(*seq, c); *seq += 1; });
                         for chunk in &bchunks { pk.rel(*seq, chunk); *seq += 1; }
-                        split_frames(&view.out, |c| { pk.rel(*seq, c); *seq += 1; });
+                        split_frames(&tl.rel_buf, |c| { pk.rel(*seq, c); *seq += 1; });
                         let out = StateOut {
                             spans: &tl.state_spans,
                             rec: &ctx.grid.rec,
@@ -271,8 +300,8 @@ fn main() {
                         pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
                         let (buf, segs) = pk.finish();
                         let w = buf.len() as u64 + (segs as u64) * 28; // +28 IPv4/UDP header per datagram
-                        wire_a.fetch_add(w, Ordering::Relaxed);
-                        dg_a.fetch_add(segs as u64, Ordering::Relaxed);
+                        wl += w;
+                        dgl += segs as u64;
                         if let Some(sock) = null_sock_ref {
                             for chunk in buf.chunks(DGRAM_MAX) {
                                 let _ = sock.send_to(chunk, discard);
@@ -284,6 +313,13 @@ fn main() {
                     });
                 }
             }
+            wire_a.fetch_add(wl, Ordering::Relaxed);
+            dg_a.fetch_add(dgl, Ordering::Relaxed);
+            e_a.fetch_add(el, Ordering::Relaxed);
+            l_a.fetch_add(ll, Ordering::Relaxed);
+            ns_a.fetch_add(nsl, Ordering::Relaxed);
+            nn_a.fetch_add(nnl, Ordering::Relaxed);
+            nm_a.fetch_max(nml, Ordering::Relaxed);
         });
         let (mut wire, mut dgrams, mut enters, mut leaves, mut neigh_sum, mut neigh_n, mut neigh_max_tick) = (
             wire_a.into_inner(), dg_a.into_inner(), e_a.into_inner(), l_a.into_inner(),

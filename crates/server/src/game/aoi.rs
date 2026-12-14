@@ -222,6 +222,18 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
     view.out.clear();
 
     let g = c.grid;
+    // `get_unchecked` loops below rely on every grid-order array
+    // covering `items` (encode_and_grid invariant). The fields are
+    // public, so validate here: a safe caller that shrinks an array
+    // gets a panic, never UB.
+    assert!(
+        g.px.len() >= g.items.len() && g.py.len() >= g.items.len() && g.gid.len() >= g.items.len()
+            && g.fl.len() >= g.items.len() && g.rec.len() >= g.items.len()
+            && g.prev4_x.len() >= g.items.len() && g.prev4_y.len() >= g.items.len()
+            && g.prev4_id.len() >= g.items.len() && g.join_tick.len() >= g.items.len()
+            && g.slot_to_grid.len() > v,
+        "build_view: grid payload arrays shorter than items"
+    );
     let first = view.last_survey_tick == NONE;
     let survey = first || (tick & 3) as u8 == view.phase;
     let mode = if first {
@@ -273,11 +285,16 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
     let row_range = |ccx: f32, ccy: f32, r: f32, gy: usize| -> (usize, usize) {
         let (ry0, ry1) = (gy as f32 * CELL, (gy + 1) as f32 * CELL);
         let dy = if ccy < ry0 { ry0 - ccy } else if ccy > ry1 { ccy - ry1 } else { 0.0 };
-        if dy >= r {
-            return (1, 0); // empty sentinel (lo > hi)
+        if dy > r {
+            return (1, 0); // empty sentinel (lo > hi); tangent rows included
         }
         let hw = (r * r - dy * dy).sqrt();
-        (cell_xy((ccx - hw).max(0.0), 0.0).0, cell_xy((ccx + hw).max(0.0), 0.0).0)
+        // Pad one cell each side: f32 rounding must never shrink the
+        // scan below the exact disc (a missed boundary INFO would be
+        // papered over by the next survey's prev4 test).
+        let lo = cell_xy((ccx - hw).max(0.0), 0.0).0.saturating_sub(1);
+        let hi = (cell_xy((ccx + hw).max(0.0), 0.0).0 + 1).min(GRID - 1);
+        (lo, hi)
     };
     for gy in cy0..=cy1 {
         let (r1, r2) = match mode {

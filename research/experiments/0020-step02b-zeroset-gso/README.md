@@ -76,8 +76,10 @@ range 20.9–34.4 ms p50 — this powersave laptop varies ±40% run-to-run
 (thermal/governor). † 0018/0019 alloc counts included the old bench
 harness's per-frame `to_vec()` mirror (see 0019 note); the 0020 bench
 mirrors the pooled production path, so the honest comparison is
-production steady-state allocs ≈ 8/tick (one `Arc` + occasional
-broadcast chunks).
+bench-mode allocs = 8/tick (the bench packs directly into reused
+per-slot buffers; production additionally copies reliable frames
+into pooled session buffers by design — either way the old
+per-frame `to_vec()` churn is gone).
 
 **Gates:** `allocs_per_tick < 20` **met** (8). `total_tick_ms` p50 < 18 /
 p99 < 25 on venue@20k mixed **NOT met on this host** (best reps
@@ -105,6 +107,12 @@ removed before merge); the rest are perimeter/near visits.
 
 - `avg_neighbors` in bench JSON is now STATE records *sent* per tick
   (near ticks send only ≤50u), not the old visible-set size.
+- `cpu_results.csv` rows for 0020 record `git_sha=e163f8ca064c` (the
+  merge base): `cpu_bench.sh` stamps `git rev-parse HEAD` at run time,
+  i.e. before this branch's commit existed; the measured code is this
+  commit (plus CodeRabbit follow-up fixes).
+- `--mode cpu` keeps its pre-2.4 meaning (no-Packer wire estimate);
+  `--mode pack` exercises the direct-Packer path. Gates used `pack`.
 - One superseded `p24-venue-20k-allocs` CSV row (allocs=0) came from a
   bench build with a broken snapshot call (caught by a dead-code
   warning, fixed, rerun = 8); the row is left in the append-only CSV.

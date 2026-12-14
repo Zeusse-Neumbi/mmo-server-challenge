@@ -246,6 +246,15 @@ fn zero_set_visibility_oracle() {
                                 if !known_v.remove(&id) {
                                     violations.push(format!("t{t} v{vid}: spurious/dup LEAVE({id})"));
                                 }
+                                // Independent of the client-view bookkeeping:
+                                // a LEAVE while the pair is still inside AOI
+                                // this tick is spurious even if a later INFO
+                                // would mask it in known_v.
+                                if let (Some(a), Some(b)) = (pos_now.get(&vid), pos_now.get(&id)) {
+                                    if dist2(*a, *b) <= 150.0 * 150.0 {
+                                        violations.push(format!("t{t} v{vid}: LEAVE({id}) while still inside AOI"));
+                                    }
+                                }
                             }
                         }
                         S_CHAT => {
@@ -267,7 +276,7 @@ fn zero_set_visibility_oracle() {
                     }
                     true
                 });
-                assert!(r.is_ok(), "t{t} v{vid}: malformed frames");
+                assert_eq!(r, Ok(out.len()), "t{t} v{vid}: malformed/truncated frames");
             }
         }
 

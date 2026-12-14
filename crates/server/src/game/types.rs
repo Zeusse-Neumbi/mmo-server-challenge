@@ -125,7 +125,6 @@ pub(crate) struct Player {
 /// STATE records stream from grid-order spans `Tl.state_spans` straight
 /// into the `Packer` (Phase 2.4 single-copy); for TCP everything lands
 /// in `out` in wire order.
-#[derive(Default)]
 pub struct View {
     pub phase: u8, // 0..4 survey slot, round-robin per join
     pub last_survey_tick: u32, // NONE before the first survey
@@ -133,6 +132,14 @@ pub struct View {
     pub last_survey_y: f32,
     pub out: Vec<u8>,
     pub events: Vec<u8>, // self events produced during the sim phase
+}
+
+impl Default for View {
+    fn default() -> Self {
+        // `last_survey_tick = NONE` is load-bearing: build_view treats
+        // it as "first survey this tick" (full INFO scan, no LEAVE).
+        View { phase: 0, last_survey_tick: NONE, last_survey_x: 0.0, last_survey_y: 0.0, out: Vec::new(), events: Vec::new() }
+    }
 }
 
 /// Tombstone for a disconnected player (Phase 2.3): a snapshot of the
@@ -180,8 +187,11 @@ pub struct Grid {
     pub cell_prev4_aabb: Vec<[f32; 4]>,
     /// Reused parallel-counting scratch (one Vec per worker).
     pub dirty_parts: Vec<Vec<u32>>,
-    /// Reused LPT work-unit scratch for the spatial-order fan-out.
+    /// Reused LPT work-unit scratch for the spatial-order fan-out:
+    /// occupied cells sorted by density (`work_cells`), expanded
+    /// into bounded viewer ranges (`work_units`, ≤64 viewers each).
     pub work_cells: Vec<u32>,
+    pub work_units: Vec<(u32, u32)>,
     /// (slot, x, y) of players who chatted this tick; empty in bot runs.
     /// (slot, x, y, cell), sorted ascending by cell each tick.
     pub chat_speakers: Vec<(usize, f32, f32, u32)>,
@@ -242,6 +252,7 @@ impl Grid {
             cell_prev4_aabb: vec![[0.0; 4]; cells],
             dirty_parts: Vec::new(),
             work_cells: Vec::new(),
+            work_units: Vec::new(),
             chat_speakers: Vec::new(),
             active_bobbers: 0,
         }

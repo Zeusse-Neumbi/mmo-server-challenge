@@ -6,7 +6,7 @@
 #               [--server-args "--workers 2"] [--terrain FILE|none]
 #               [--preset check|ab-hold|chase-hold|ramp] [--reps N]
 #               [--server-bin PATH | --server-cmd CMD] [--csv PATH]
-# env params: TIDE_SURVEY_EVERY, TIDE_KEEP_R, TIDE_SPAWN, TIDE_REBASE_TICKS,
+# env params: TIDE_SPAWN, TIDE_REBASE_TICKS,  (TIDE_SURVEY_EVERY/TIDE_KEEP_R retired in 0020: fixed 4-tick survey, enter==exit==150)
 #             TIDE_SHED, TIDE_FLUSH_BATCH, EXTRA_BOT_ARGS, SKIP_BUILD=1,
 #             NATIVE=1 (build with -C target-cpu=native), HOST_PREP_SOFT=1
 #             (run research/bench/host_prep.sh --check --soft first if present),
@@ -76,7 +76,7 @@ GOVERNOR=$(governor_of 0)
 CPU_TEMP_C=$(for z in /sys/class/thermal/thermal_zone*/temp; do [ -r "$z" ] && cat "$z"; done 2>/dev/null | sort -n | tail -1)
 [ -n "$CPU_TEMP_C" ] && CPU_TEMP_C=$(awk -v t="$CPU_TEMP_C" 'BEGIN{printf "%.1f", t/1000}')
 LOADAVG_1M=$(awk '{print $1}' /proc/loadavg 2>/dev/null || echo "")
-TIDE_ENVS="TIDE_SURVEY_EVERY=${TIDE_SURVEY_EVERY:-} TIDE_KEEP_R=${TIDE_KEEP_R:-} TIDE_SPAWN=${TIDE_SPAWN:-} TIDE_REBASE_TICKS=${TIDE_REBASE_TICKS:-} TIDE_SHED=${TIDE_SHED:-} TIDE_FLUSH_BATCH=${TIDE_FLUSH_BATCH:-} TIDE_BOBBER_GATE=${TIDE_BOBBER_GATE:-}"
+TIDE_ENVS="TIDE_SPAWN=${TIDE_SPAWN:-} TIDE_REBASE_TICKS=${TIDE_REBASE_TICKS:-} TIDE_SHED=${TIDE_SHED:-} TIDE_FLUSH_BATCH=${TIDE_FLUSH_BATCH:-} TIDE_BOBBER_GATE=${TIDE_BOBBER_GATE:-}"
 
 run_once() {
   local REP=$1
@@ -111,8 +111,7 @@ run_once() {
   local TARGS=(); [ "$TERRAIN" != none ] && TARGS=(--terrain "$TERRAIN")
   local FULL_SARGS="--terrain $TERRAIN $SARGS"
   pkill -x tide-server 2>/dev/null; sleep 1
-  local SRV_ENVS="HOTSPOT_SEED=$SEED ${TIDE_SURVEY_EVERY:+TIDE_SURVEY_EVERY=$TIDE_SURVEY_EVERY} \
-    ${TIDE_KEEP_R:+TIDE_KEEP_R=$TIDE_KEEP_R} ${TIDE_SPAWN:+TIDE_SPAWN=$TIDE_SPAWN} \
+  local SRV_ENVS="HOTSPOT_SEED=$SEED ${TIDE_SPAWN:+TIDE_SPAWN=$TIDE_SPAWN} \
     ${TIDE_REBASE_TICKS:+TIDE_REBASE_TICKS=$TIDE_REBASE_TICKS} \
     ${TIDE_SHED:+TIDE_SHED=$TIDE_SHED} ${TIDE_FLUSH_BATCH:+TIDE_FLUSH_BATCH=$TIDE_FLUSH_BATCH} \
     ${TIDE_BOBBER_GATE:+TIDE_BOBBER_GATE=$TIDE_BOBBER_GATE}"

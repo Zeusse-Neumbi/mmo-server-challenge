@@ -50,9 +50,16 @@ impl super::World {
         let tick0 = self.tick;
         let hm = (tick0 as usize) & HIST_MASK;
         for m in 0..HIST_LEN {
+            // Per-row checks: the rows are public, so one shortened
+            // row must not strand the others (unchecked reads in the
+            // fused pass / scatter rely on all rows covering n).
             if self.hist_x[m].len() < n {
                 self.hist_x[m].resize(n, 0.0);
+            }
+            if self.hist_y[m].len() < n {
                 self.hist_y[m].resize(n, 0.0);
+            }
+            if self.hist_id[m].len() < n {
                 self.hist_id[m].resize(n, 0);
             }
         }
@@ -124,6 +131,9 @@ impl super::World {
             nalive += 1;
         }
 
+        if self.chat_ring[hm].len() > 1 {
+            self.chat_ring[hm].sort_unstable_by_key(|e| e.0);
+        }
         if gr.chat_speakers.len() > 1 {
             // Ascending cell order lets build_view binary-search the
             // speakers whose cells intersect its AOI disc instead of

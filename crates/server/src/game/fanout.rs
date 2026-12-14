@@ -36,6 +36,23 @@ impl super::World {
             work.par_sort_unstable_by_key(|&c| Reverse(cells[c as usize].len));
         }
 
+        // Bounded work units (≤64 viewers): a dense hotspot cell can
+        // hold hundreds of viewers; whole-cell units would let one
+        // worker straggle while others idle.
+        {
+            let ncells = self.grid.work_cells.len();
+            self.grid.work_units.clear();
+            for ci in 0..ncells {
+                let cell = self.grid.work_cells[ci] as usize;
+                let meta = &self.grid.cells[cell];
+                let (mut s0, b0) = (meta.off, meta.off + meta.len);
+                while s0 < b0 {
+                    let e0 = (s0 + 64).min(b0);
+                    self.grid.work_units.push((s0, e0));
+                    s0 = e0;
+                }
+            }
+        }
         let ctx = FanCtx {
             tick: self.tick,
             alive: &self.alive,
@@ -61,8 +78,7 @@ impl super::World {
         };
         let players = &self.players;
         let items = &self.grid.items;
-        let cells = &self.grid.cells;
-        let units = &self.grid.work_cells[..];
+        let units = &self.grid.work_units[..];
         let views = ViewSlice(self.views.as_mut_ptr());
         let views_ptr = views.0 as usize;
         let cursor = AtomicUsize::new(0);
@@ -75,8 +91,7 @@ impl super::World {
                 if i >= units.len() {
                     break;
                 }
-                let meta = &cells[units[i] as usize];
-                let (a, b) = (meta.off, meta.off + meta.len);
+                let (a, b) = units[i];
                 for k in a..b {
                     let v = items[k as usize] as usize;
                     // SAFETY: each alive slot appears exactly once in
@@ -104,7 +119,7 @@ impl super::World {
                                     state: ctx.states[v],
                                     layer: ctx.layers[v],
                                 };
-                                let n = crate::udp::send_tick(s, &view.events, &bchunks, &view.out, ctx.tick, stats, &out);
+                                let n = crate::udp::send_tick(s, &view.events, &bchunks, &tl.rel_buf, ctx.tick, stats, &out);
                                 view.events.clear();
                                 n
                             }

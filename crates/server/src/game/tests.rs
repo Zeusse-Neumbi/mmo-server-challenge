@@ -85,13 +85,15 @@ fn chat_speaker_delivered_on_near_tick() {
     w.tick = 0;
     w.encode_and_grid();
     {
+        // Take the view out so the context can borrow the rest of the
+        // world immutably without a raw-pointer workaround.
+        let mut view = std::mem::take(&mut w.views[v]);
         let ctx = ctx_of(&w, &bcast);
-        // SAFETY: ctx borrows world fields other than `views`.
-        let view = unsafe { &mut *w.views.as_ptr().add(v).cast_mut() };
         assert_eq!(view.last_survey_tick, NONE, "fresh viewer has not surveyed");
-        build_view(v, view, &ctx, &mut tl);
+        build_view(v, &mut view, &ctx, &mut tl);
         assert_eq!(view.last_survey_tick, 0, "first tick is a full survey");
         assert_eq!(tl.enters, vec![q as u32], "first survey introduces the speaker");
+        w.views[v] = view;
     }
     w.end_tick(); // tick 1; v's phase is 0, so tick 1 is a near tick
     w.chats.push("hello".to_string());
@@ -100,10 +102,9 @@ fn chat_speaker_delivered_on_near_tick() {
     assert_eq!(w.grid.chat_speakers.len(), 1);
     assert_eq!(w.grid.chat_speakers[0].0, q);
     {
+        let mut view = std::mem::take(&mut w.views[v]);
         let ctx = ctx_of(&w, &bcast);
-        // SAFETY: ctx borrows world fields other than `views`.
-        let view = unsafe { &mut *w.views.as_ptr().add(v).cast_mut() };
-        build_view(v, view, &ctx, &mut tl);
+        build_view(v, &mut view, &ctx, &mut tl);
         assert!(tl.enters.is_empty(), "speaker already known: no duplicate INFO, got {:?}", tl.enters);
         let mut saw_chat = false;
         let mut saw_info = false;
