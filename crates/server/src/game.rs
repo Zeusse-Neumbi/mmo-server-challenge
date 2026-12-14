@@ -1947,7 +1947,7 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
                             view.vis.push((q as u32, g.gid[k]));
                             set_insert(view, packed);
                         }
-                    } else if tl.stamp[q] != was | g.gid[k] as u64 {
+                    } else if tl.stamp[q] != was | g.gid[k] as u64 && tl.stamp[q] != kept | g.gid[k] as u64 {
                         tl.enters.push(q as u32);
                         tl.sends.push(q as u32);
                         view.vis_new.push((q as u32, g.gid[k]));

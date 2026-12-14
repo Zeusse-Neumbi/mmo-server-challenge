@@ -224,7 +224,7 @@ do_check() {
     # perf / kptr
     local paranoid kptr
     paranoid=$(sysctl_get kernel.perf_event_paranoid)
-    if is_ge "$paranoid" 0 && [ "$paranoid" -le 1 ] 2>/dev/null; then
+    if [ "$paranoid" = "-1" ] || { is_ge "$paranoid" 0 && [ "$paranoid" -le 1 ] 2>/dev/null; }; then
         row "OK" "perf_event_paranoid" "$paranoid (want <=1)"
     else
         row "WARN" "perf_event_paranoid" "${paranoid:-?} (want <=1 for HW counters)"
@@ -395,7 +395,7 @@ do_restore() {
     done
 
     if [ -e /sys/devices/system/cpu/intel_pstate/no_turbo ] && [ -n "$no_turbo" ]; then
-        write_sysfs "$no_turbo" /sys/devices/system/cpu/intel_pstate/no_turbo || true
+        write_sysfs "$no_turbo" /sys/devices/system/cpu/intel_pstate/no_turbo || ok=0
     fi
 
     "${SUDO[@]}" sysctl -w \

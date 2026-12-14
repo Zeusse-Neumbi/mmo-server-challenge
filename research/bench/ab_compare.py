@@ -150,6 +150,19 @@ def compare(base, cand, name_a="baseline", name_b="candidate"):
     if not all_valid:
         bad = [r.get("label", "?") for r in base + cand if not _valid(r.get("valid"))]
         warns.append(f"invalid/void run(s) present {bad} - comparison cannot be a win")
+    # Every repetition must carry finite values for all primary metrics;
+    # a metric silently dropping a rep compares different n per metric.
+    def _complete(rows):
+        import math
+        return all((_num(r.get(m)) is not None and math.isfinite(_num(r.get(m))))
+                   for r in rows for m in PRIMARY)
+    if base and cand and not (_complete(base) and _complete(cand)):
+        warns.append("incomplete primary metrics on some run(s) - comparison cannot be a win")
+    # Traffic must be usable on both sides; missing/zero bytes skip the
+    # drift check silently in delta_pct, so gate explicitly.
+    _ba, _bb = med["bytes_per_player_s"]
+    if not _ba or not _bb or _ba["median"] == 0 or _bb["median"] == 0:
+        warns.append("bytes_per_player_s missing/zero on a side - traffic match unverifiable, cannot be a win")
     # Confounder warnings (loud).
     dbytes = delta_pct(*med["bytes_per_player_s"]) if med["bytes_per_player_s"][0] else None
     if dbytes is not None and abs(dbytes) > 3.0:

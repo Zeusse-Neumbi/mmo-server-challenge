@@ -16,7 +16,9 @@ pre-registered hypotheses, raw artifacts persisted per run, one variable at a ti
 ## Controls (held constant unless the variable is one of them)
 
 - Seeds: hotspot `--seed 42`, bot `--bot-seed 12345`.
-- Load: count, secs, warmup (`instant` for holds; `--preset ab-hold`/`chase-hold` use ramp warmup), threads=2, churn default 0.01.
+- Load: count, secs, warmup (plain holds default to `ramp` warmup in
+  `run.sh`; pass `--warmup instant` to select `instant`), threads=2,
+  churn default 0.01.
 - Binary: same build flags (`cargo build --release`); rebuild only between experiments.
 - CPU split: server on first half of cores, bot on second half (`taskset -c`).
 - Terrain file passed identically to server and bot.
@@ -38,8 +40,9 @@ just the last-5 median), `governor`, `preset`.
 
 - A loopback change counts as a **win only** if, on **valid** runs, the
   candidate improves **bot-observed `tick_p95`, `tick_p99`, `input_p95` and
-  `input_p99`** (medians across reps), with `bytes_per_player_s` matching
-  within ±3%. **`server_fanout_ms` alone is NOT a win** — async/session
+  `input_p99`** (medians across reps, every rep carrying finite values for
+  all four), with a usable `bytes_per_player_s` on both sides matching
+  within ±3% (missing/zero traffic data cannot be a win). **`server_fanout_ms` alone is NOT a win** — async/session
   offload can lower server-internal fan-out while hiding latency from bots;
   such changes are `inconclusive` at best until bot metrics move.
 - `ab_compare.py` enforces this mechanically: it prints median & range per
@@ -72,16 +75,20 @@ sequence (`AAA`), *not* an interleaved ABBA order, so host drift can be
 confused with a treatment effect. Interleave individual runs in time;
 pass the candidate flag via `--server-args` **before** `--preset` on the
 B runs (so the preset still appends `--workers 2`), and use one shared
-label per side (`a`/`b`) so the CSV comparator selects every rep:
+label per side (`a-0019`/`b-0019`, unique to this experiment so the CSV
+comparator cannot pick up rows from other experiments reusing `a`/`b`)
+so the CSV comparator selects every rep:
 
 ```bash
-bash research/bench/run.sh --exp 0019 --preset ab-hold --label a
-bash research/bench/run.sh --exp 0019 --server-args "--candidate-flag" --preset ab-hold --label b
-bash research/bench/run.sh --exp 0019 --server-args "--candidate-flag" --preset ab-hold --label b
-bash research/bench/run.sh --exp 0019 --preset ab-hold --label a
-# repeat the ABBA block to reach 3 pairs per side, then:
+bash research/bench/run.sh --exp 0019 --preset ab-hold --label a-0019
+bash research/bench/run.sh --exp 0019 --server-args "--candidate-flag" --preset ab-hold --label b-0019
+bash research/bench/run.sh --exp 0019 --server-args "--candidate-flag" --preset ab-hold --label b-0019
+bash research/bench/run.sh --exp 0019 --preset ab-hold --label a-0019
+# third pair (the block above is 2 pairs; continuing the alternation):
+bash research/bench/run.sh --exp 0019 --server-args "--candidate-flag" --preset ab-hold --label b-0019
+bash research/bench/run.sh --exp 0019 --preset ab-hold --label a-0019
 python3 research/bench/ab_compare.py --a <a-dirs...> --b <b-dirs...>
-# (or --csv research/results_v2.csv --a-label a --b-label b)
+# (or --csv research/results_v2.csv --a-label a-0019 --b-label b-0019)
 ```
 
 The win rule above applies to the medians. For sign consistency, record

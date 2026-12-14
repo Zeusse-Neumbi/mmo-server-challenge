@@ -68,5 +68,12 @@ pub fn parse_args() -> Args {
         eprintln!("--mode must be cpu|pack|send-null");
         std::process::exit(2);
     }
+    if a.warmup >= 1200 {
+        // The world's hotspot auto-advances at tick 1200; the population
+        // is seeded settled at period 0, so a boundary-crossing warmup
+        // would measure a misaligned transition instead of the scenario's.
+        eprintln!("--warmup must be < 1200 (hotspot period boundary)");
+        std::process::exit(2);
+    }
     a
 }
