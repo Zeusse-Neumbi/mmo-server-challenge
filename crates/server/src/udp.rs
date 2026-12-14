@@ -198,6 +198,34 @@ impl IoThread {
 
     fn run(mut self, mut poll: Poll) {
         let mut events = Events::with_capacity(64);
+        // Batched RX (exp 0005): recvmmsg over preallocated buffers. Legitimate
+        // datagrams are <=1400 B (DGRAM_MAX); anything larger is truncated and
+        // will fail parsing downstream, i.e. dropped like other garbage.
+        #[cfg(target_os = "linux")]
+        let (rx_fd, rx_bufs, rx_addrs, _rx_iovs, mut rx_msgs) = {
+            use std::os::fd::AsRawFd;
+            const B: usize = 32;
+            let fd = self.sock.as_raw_fd();
+            let mut bufs: Vec<Vec<u8>> = (0..B).map(|_| vec![0u8; 2048]).collect();
+            let mut addrs: Vec<libc::sockaddr_storage> = (0..B).map(|_| unsafe { std::mem::zeroed() }).collect();
+            let mut iovs: Vec<libc::iovec> = bufs
+                .iter()
+                .map(|b| libc::iovec { iov_base: b.as_ptr() as *mut _, iov_len: b.len() })
+                .collect();
+            let msgs: Vec<libc::mmsghdr> = (0..B)
+                .map(|i| {
+                    let mut h: libc::msghdr = unsafe { std::mem::zeroed() };
+                    h.msg_name = unsafe { addrs.as_mut_ptr().add(i) } as *mut _;
+                    h.msg_namelen = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+                    h.msg_iov = unsafe { iovs.as_mut_ptr().add(i) };
+                    h.msg_iovlen = 1;
+                    libc::mmsghdr { msg_hdr: h, msg_len: 0 }
+                })
+                .collect();
+            let _ = (&mut bufs, &mut addrs, &mut iovs);
+            (fd, bufs, addrs, iovs, msgs)
+        };
+        #[cfg(not(target_os = "linux"))]
         let mut buf = vec![0u8; 65536];
         let mut last_sweep = Instant::now();
         loop {
@@ -209,6 +237,35 @@ impl IoThread {
                     l.bytes = 0;
                 }
             }
+            #[cfg(target_os = "linux")]
+            loop {
+                let n = unsafe { libc::recvmmsg(rx_fd, rx_msgs.as_mut_ptr(), rx_msgs.len() as u32, libc::MSG_DONTWAIT, std::ptr::null_mut()) };
+                if n <= 0 {
+                    break; // WouldBlock, or a transient error (e.g. ICMP unreachable)
+                }
+                for i in 0..n as usize {
+                    let len = (rx_msgs[i].msg_len as usize).min(rx_bufs[i].len());
+                    let a = &rx_addrs[i];
+                    let addr: Option<SocketAddr> = if a.ss_family == libc::AF_INET as u16 {
+                        let s = unsafe { &*(a as *const libc::sockaddr_storage as *const libc::sockaddr_in) };
+                        Some(SocketAddr::from((std::net::Ipv4Addr::from(u32::from_be(s.sin_addr.s_addr)), u16::from_be(s.sin_port))))
+                    } else if a.ss_family == libc::AF_INET6 as u16 {
+                        let s = unsafe { &*(a as *const libc::sockaddr_storage as *const libc::sockaddr_in6) };
+                        Some(SocketAddr::from((std::net::Ipv6Addr::from(s.sin6_addr.s6_addr), u16::from_be(s.sin6_port))))
+                    } else {
+                        None
+                    };
+                    rx_msgs[i].msg_len = 0;
+                    if let Some(addr) = addr {
+                        self.stats.bytes_in.fetch_add(len as u64, Ordering::Relaxed);
+                        self.on_datagram(&rx_bufs[i][..len], addr);
+                    }
+                }
+                if (n as usize) < rx_msgs.len() {
+                    break;
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
             loop {
                 match self.sock.recv_from(&mut buf) {
                     Ok((n, addr)) => {
@@ -217,7 +274,7 @@ impl IoThread {
                     }
                     Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                     Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                    Err(_) => break, // e.g. ICMP unreachable reported on a later recv
+                    Err(_) => break,
                 }
             }
             let now = Instant::now();
@@ -398,8 +455,13 @@ struct Tx {
 }
 
 /// Clients per sendmmsg. Smaller batches keep the packed bytes in cache
-/// until the kernel copies them.
-const BATCH: usize = 32;
+/// until the kernel copies them (measured locally, exp 0009: 8 beats the
+/// stock 32 by ~13% fan-out; 4 regresses on syscalls) and spread kernel
+/// send work / ENA bursts across the tick. TIDE_FLUSH_BATCH overrides.
+fn flush_batch() -> usize {
+    static V: OnceLock<usize> = OnceLock::new();
+    *V.get_or_init(|| std::env::var("TIDE_FLUSH_BATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(8).clamp(1, 256))
+}
 /// UDP GSO allows at most 64 segments (and 64 KB) per message.
 const MAX_SEGS: usize = 40;
 
@@ -408,7 +470,7 @@ impl Tx {
         if self.pool.is_empty() && SENDERS.get().is_some() {
             // refill from what the sender threads have finished with
             let mut r = RETURNED.lock().unwrap();
-            let n = r.len().min(BATCH);
+            let n = r.len().min(flush_batch());
             let at = r.len() - n;
             self.pool.extend(r.drain(at..));
         }
@@ -421,7 +483,7 @@ impl Tx {
             self.queues.resize_with(sock + 1, Vec::new);
         }
         self.queues[sock].push(out);
-        if self.queues[sock].len() >= BATCH {
+        if self.queues[sock].len() >= flush_batch() {
             self.flush_one(sock, stats);
         }
     }
@@ -430,7 +492,7 @@ impl Tx {
             return;
         }
         if let Some(senders) = SENDERS.get() {
-            let q = std::mem::replace(&mut self.queues[sock], Vec::with_capacity(BATCH));
+            let q = std::mem::replace(&mut self.queues[sock], Vec::with_capacity(flush_batch()));
             let _ = senders[sock % senders.len()].send(q);
             return;
         }
@@ -538,7 +600,7 @@ fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {
 }
 
 /// Packs one client's tick into DGRAM_MAX-byte segments of one buffer.
-struct Packer {
+pub struct Packer {
     buf: Vec<u8>,
     start: usize, // where the current datagram begins
     nrel_at: usize,
@@ -548,7 +610,7 @@ struct Packer {
 }
 
 impl Packer {
-    fn new(buf: Vec<u8>, hdr: (u32, u32, u32, u32)) -> Self {
+    pub fn new(buf: Vec<u8>, hdr: (u32, u32, u32, u32)) -> Self {
         let mut p = Packer { buf, start: 0, nrel_at: 0, n: 0, segs: 0, hdr };
         p.open();
         p
@@ -572,7 +634,7 @@ impl Packer {
         self.buf.resize(self.start + DGRAM_MAX, 0);
         self.open();
     }
-    fn rel(&mut self, seq: u32, body: &[u8]) {
+    pub fn rel(&mut self, seq: u32, body: &[u8]) {
         if REL_HDR + body.len() > self.room() && self.has_content() {
             self.next();
         }
@@ -580,7 +642,7 @@ impl Packer {
         self.n += 1;
     }
     /// Unreliable frames; STATE frames are split by record to fill each datagram.
-    fn unrel(&mut self, frames: &[u8]) {
+    pub fn unrel(&mut self, frames: &[u8]) {
         const STATE_HDR: usize = 3 + 4 + 2;
         let mut p = 0;
         while p + 2 <= frames.len() {
@@ -617,7 +679,7 @@ impl Packer {
             }
         }
     }
-    fn finish(mut self) -> (Vec<u8>, usize) {
+    pub fn finish(mut self) -> (Vec<u8>, usize) {
         set_nrel(&mut self.buf, self.nrel_at, self.n);
         // now we know how many datagrams this tick took
         for k in 0..self.segs {

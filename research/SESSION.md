@@ -95,6 +95,19 @@ Patch snapshot: `research/candidates/stack-v1.patch`. *kept on scaling/proven-pa
   (lab docs), not only in chat context. Keep SESSION/INDEX/results.csv current
   after every experiment and push.
 
+- **Exp 0018 harness baseline (Step 01 Task D)**: DONE Dec 14 — all 8 Step 01
+  acceptance gates PASS (powersave, so CV gate <5%: venue-20k-mixed CV 0.59%,
+  openwest-13k 3.33%). CPU: venue20k total p50 69.5ms/p99 ~84–100ms, grid p50
+  1.21ms; openwest13k p50 35.5ms. `TIDE_ZEROSET` default=1; zeroset=0 is +3.25%
+  p50 / +22% p99 slower but −29% RSS. Alloc baseline 147 allocs/tick (627KB/tick).
+  Venue20k wire 12.67Gbps avg > 12.5 cap (NIC-impossible at synthetic geometry).
+  Loopback: check 25/25 CONFORMANT; chase-hold min 92% (gate 50%); senders
+  ABBA (n=2/side, openwest 6k×75s) = NO WIN for `--senders 2` (fanout −7.5% but
+  bot tick_p95 median +206%, outlier s2-r1 133ms) — `--senders 0` anchored as
+  local baseline. `cargo test --release` 18/18 PASS. Details:
+  `research/experiments/0018-harness-baseline/README.md`, data in
+  `research/cpu_results.csv` + `research/results_v2.csv`.
+
 ## NEXT (in order, benchmark each locally with research/bench/run.sh first)
 **STATUS: 0009–0012 + 0015 implemented and shipped in v2. Remaining queue below.**
 1. ~~0012 SIMD~~ done — rejected. ~~Zero-set~~ done (0015, shipped in v2).

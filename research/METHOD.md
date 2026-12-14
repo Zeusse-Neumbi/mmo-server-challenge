@@ -1,0 +1,102 @@
+# Method
+
+Adapted from Popper/benchkit-style experiment practice: self-contained experiments,
+pre-registered hypotheses, raw artifacts persisted per run, one variable at a time.
+
+## Experiment lifecycle
+
+| Stage | Artifact | Gate |
+|---|---|---|
+| Hypothesis | `experiments/NNNN/README.md` (Hypothesis, Independent variable, Held constant, Acceptance criteria) | One falsifiable claim, one variable |
+| Pilot | 1 A/B pair via `bench/run.sh` (baseline label vs treatment label) | Delta direction matches prediction; bot run valid (`valid=true`) |
+| Full | Repeat pilot ×2 more (3 pairs) if pilot is marginal | Median delta keeps sign |
+| Verdict | INDEX.md row + experiment README (Results, Bottleneck, Next) | kept / rejected / inconclusive, with mechanism |
+| Promote | Change lands in candidate server; `patch.diff` saved | `cargo test --release` + `tide-bot --mode check` green |
+
+## Controls (held constant unless the variable is one of them)
+
+- Seeds: hotspot `--seed 42`, bot `--bot-seed 12345`.
+- Load: count, secs, warmup (`instant` for holds; `--preset ab-hold`/`chase-hold` use ramp warmup), threads=2, churn default 0.01.
+- Binary: same build flags (`cargo build --release`); rebuild only between experiments.
+- CPU split: server on first half of cores, bot on second half (`taskset -c`).
+- Terrain file passed identically to server and bot.
+- One change per experiment. Parameter sweeps vary exactly one axis.
+
+## Metrics (per run, from `bench/parse.py`)
+
+Primary: bot verdict, tick p95/p99, input p95/p99, visibility %, bytes/player/s, score.
+Server-internal: avg sim/grid/fan-out ms, worst tick, late ticks, MB/s out, slow-kicks,
+tx-drops (parsed from the server's 5 s stats lines). Validity: bot `valid`, void flags.
+Hardened v2 fields (`summary.json` always; `results_v2.csv` — historical
+`results.csv` v1 rows are never rewritten): `input_p99`, `missed_pct`,
+`dropped_pct`, `chase_near_pct` (minimum across sampled hotspot periods, plus
+per-period list and aggregate), `bot_slow_loop_pct`, `server_late_ticks`,
+`server_peak_fanout_ms` / `server_peak_out_mbs` (max over the whole run, not
+just the last-5 median), `governor`, `preset`.
+
+## Hardened win rule & invalid-run policy (Step 01, §1.3)
+
+- A loopback change counts as a **win only** if, on **valid** runs, the
+  candidate improves **bot-observed `tick_p95`, `tick_p99`, `input_p95` and
+  `input_p99`** (medians across reps), with `bytes_per_player_s` matching
+  within ±3%. **`server_fanout_ms` alone is NOT a win** — async/session
+  offload can lower server-internal fan-out while hiding latency from bots;
+  such changes are `inconclusive` at best until bot metrics move.
+- `ab_compare.py` enforces this mechanically: it prints median & range per
+  metric, emits loud `WARN` on >3% `bytes_per_player_s` drift (likely
+  terrain/seed/traffic change), on differing CPU `governor`, or on any
+  `valid=false` run, and returns NO WIN in all of those cases.
+- **Invalid runs:** `bot_slow_loop_pct >= 0.5%` (half the bot's own 1.0% void
+  threshold) marks the run `valid=false` / `VOID (bot-saturated)` in
+  `summary.json`, `results_v2.csv` and `meta.txt`. Saturated runs say
+  nothing about the server and must **never** be cited as server wins.
+  Report them as void, exactly like bot-reported `void` runs.
+- **Hosts:** record governor per run (`meta.txt`); `powersave` runs carry a
+  clock-drift caveat, and `HOST_PREP_SOFT=1` runs `host_prep.sh --check
+  --soft` as a non-fatal pre-flight when present.
+
+## Presets & ABBA workflow
+
+`run.sh --preset` (explicit flags still win when given after the preset):
+
+| Preset | Meaning |
+|---|---|
+| `check` | CI conformance: `--mode check --count 200 --secs 120`; exits non-zero unless `CONFORMANT` |
+| `ab-hold` | `--mode hold --count 6000 --secs 75`, seed 42, server pinned cores 0-1 with `--workers 2`, bot cores 2-3; 75 s covers a full 60 s hotspot period + jump |
+| `chase-hold` | `--mode hold --count 3000 --secs 180` (3 hotspot periods); gate fails if any period's chasers-near < 50% |
+| `ramp` | start 1000, step 1000, step-secs 30, window 20, half 500, max 10000 |
+
+For A/B verdicts run **ABBA×3**: alternate baseline/candidate (`A B B A`,
+×3 pairs, via `--preset ab-hold --reps 3` per side or repeated invocations,
+ideally interleaved in time), then `ab_compare.py --a <dirs...> --b
+<dirs...>` (or `--csv results_v2.csv --a-label X --b-label Y`). The win rule
+above applies to the medians; per-pair sign consistency is reported by eye
+from the ranges `ab_compare.py` prints.
+
+For CPU-only work use `bench/cpu_bench.sh` (Harness A): `bench_fanout`
+pinned to cores 0-3, `RUSTFLAGS="-C target-cpu=native"` unless `NATIVE=0`,
+`--reps 3` by default with **CV% printed** (`total_tick_ms_p50`, target
+<3%), `--count-allocs` for allocator counts, `--perf` for `perf stat`
+(auto-skipped with a note when `perf_event_paranoid > 1`), and `--matrix`
+for the standard `openwest@13k` / `venue@20k` / `venue@22k` cells. Rows
+(one per rep) land in `research/cpu_results.csv`.
+
+## Bottleneck taxonomy (see findings/BOTTLENECKS.md)
+
+- **B1 fan-out scan CPU** — candidate checks per viewer per tick.
+- **B2 fan-out copy/pack CPU** — per-viewer serialization + memcpy.
+- **B3 kernel send CPU** — `sendmmsg`/GSO per-datagram cost, syscall count.
+- **B4 NIC egress/allowance** — sustained Gbps + microburst shaping (not locally measurable).
+- **B5 crowd density** — bytes/player growth with N (spawn/terrain/venue design).
+- **B6 tick scheduling** — catch-up spirals, sleep granularity, overload behavior.
+- **B7 RX path** — per-datagram syscall + session-map cost.
+- **B8 extensions/global traffic** — feed/minimap/wallet bytes to every player.
+
+## Honesty rules
+
+- Report invalid/void runs as such; never cherry-pick the best repetition silently
+  (all runs land in `results.csv`).
+- A delta without a mechanism is `inconclusive`, however large.
+- Local effect ≠ official effect. Mark every claim: **locally measured** /
+  **officially measured** / **hypothesis**.
+- Corrections are new experiments/rows, never edits to old raw artifacts.
