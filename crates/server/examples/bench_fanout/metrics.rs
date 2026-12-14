@@ -188,7 +188,8 @@ pub fn build_report(
         rss: rss_mib(),
         allocs_pt, alloc_bytes_pt,
         ru_user, ru_sys, ru_minflt, ru_vol, ru_invol,
-        zeroset: if std::env::var("TIDE_ZEROSET").map(|v| v != "0").unwrap_or(true) { 1 } else { 0 },
+        // Phase 2.1-2.2: stamp-based AOI, no hash set; true zero-set prev4 lands in Phase 2.3.
+        zeroset: 0,
     }
 }
 

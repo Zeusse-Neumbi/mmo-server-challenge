@@ -1,0 +1,137 @@
+//! Unit tests for the Phase 2.2 dirty-cell grid and the Phase 2.1
+//! chat-speaker delivery path.
+
+use super::aoi::build_view_with;
+use super::types::*;
+use crate::net::{ConnShared, Outbox, Peer};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use tide::map::TerrainMap;
+use tide::proto::{for_each_frame, S_CHAT};
+
+fn peer() -> Peer {
+    Peer::Tcp(Arc::new(ConnShared { out: Mutex::new(Outbox::default()), kill: AtomicBool::new(false) }))
+}
+
+fn world_with(n: usize) -> (World, Vec<usize>) {
+    let mut w = World::new_seeded(1, TerrainMap::open());
+    let mut slots = Vec::new();
+    for i in 0..n {
+        let slot = w.alive.len();
+        w.add_player(1000 + i as u32, peer(), &format!("p{i}"));
+        slots.push(slot);
+    }
+    (w, slots)
+}
+
+#[test]
+fn dirty_grid_counts_and_contiguous_rec() {
+    let (mut w, s) = world_with(3);
+    w.xs[s[0]] = 5000.0;
+    w.ys[s[0]] = 5000.0;
+    w.xs[s[1]] = 5010.0; // same 25u cell as s[0]
+    w.ys[s[1]] = 5010.0;
+    w.xs[s[2]] = 8000.0;
+    w.ys[s[2]] = 8000.0;
+    w.bob[s[1]] = (3, -2);
+    w.encode_and_grid();
+    let g = &w.grid;
+    assert_eq!(g.dirty.len(), 2, "two occupied cells");
+    assert_eq!(g.dirty.iter().map(|&c| g.cells[c as usize].count(g.gen)).sum::<u32>(), 3);
+    assert_eq!(g.items.len(), 3);
+    assert_eq!(g.active_bobbers, 1);
+    for k in 0..g.items.len() {
+        let q = g.items[k] as usize;
+        assert_eq!(&g.rec[k][0..4], &w.ids[q].to_le_bytes(), "rec[k] is grid-order for slot {q}");
+        assert_eq!(g.slot_to_grid[q] as usize, k);
+        assert_eq!(g.gid[k], w.ids[q]);
+    }
+    // Bobber flag rides only the casting player, chat list is empty.
+    let bob_k = g.slot_to_grid[s[1]] as usize;
+    assert_ne!(g.fl[bob_k] & FL_BOB, 0);
+    assert!(g.chat_speakers.is_empty());
+
+    // Move s[1] far away: next tick's dirty set must drop the old cell
+    // count to s[0] alone (cleared via dirty, not a 160k zeroing).
+    w.xs[s[1]] = 9000.0;
+    w.ys[s[1]] = 9000.0;
+    w.encode_and_grid();
+    let g = &w.grid;
+    assert_eq!(g.dirty.iter().map(|&c| g.cells[c as usize].count(g.gen)).sum::<u32>(), 3);
+    assert_eq!(g.dirty.len(), 3);
+}
+
+#[test]
+fn chat_speaker_delivered_on_near_tick() {
+    let (mut w, s) = world_with(2);
+    let (v, q) = (s[0], s[1]);
+    w.xs[v] = 5000.0;
+    w.ys[v] = 5000.0;
+    w.xs[q] = 5120.0; // 120u away: inside AOI, outside NEAR
+    w.ys[q] = 5000.0;
+    w.tick = 0;
+    w.encode_and_grid();
+    let bcast = Arc::new(Vec::new());
+    let mut tl = Tl::default();
+    {
+        let ctx = FanCtx {
+            tick: w.tick, alive: &w.alive, ids: &w.ids, xs: &w.xs, ys: &w.ys, states: &w.states,
+            layers: &w.layers, move_seq: &w.move_seq, names: &w.names, chat_idx: &w.chat_idx,
+            chats: &w.chats, bob: &w.bob, grid: &w.grid, bcast: &bcast, udp: false,
+        };
+        let view = &mut w.views[v];
+        // Pinned survey interval 4: near-tick behavior must not depend
+        // on a TIDE_SURVEY_EVERY env override leaking into the test.
+        build_view_with(v, view, &ctx, &mut tl, 4);
+        assert_eq!(view.vis.len(), 1, "full first survey sees the speaker");
+        view.out.clear();
+    }
+    // Speaker chats; viewer's next tick is a near tick (tick+v)%4 != 0.
+    w.chats.push("hello".to_string());
+    w.chat_idx[q] = 0;
+    w.tick = 1;
+    w.encode_and_grid();
+    assert_eq!(w.grid.chat_speakers.len(), 1);
+    assert_eq!(w.grid.chat_speakers[0].0, q);
+    {
+        let ctx = FanCtx {
+            tick: w.tick, alive: &w.alive, ids: &w.ids, xs: &w.xs, ys: &w.ys, states: &w.states,
+            layers: &w.layers, move_seq: &w.move_seq, names: &w.names, chat_idx: &w.chat_idx,
+            chats: &w.chats, bob: &w.bob, grid: &w.grid, bcast: &bcast, udp: false,
+        };
+        let view = &mut w.views[v];
+        build_view_with(v, view, &ctx, &mut tl, 4);
+        let mut saw_chat = false;
+        let _ = for_each_frame(&view.out, |op, _| {
+            if op == S_CHAT {
+                saw_chat = true;
+            }
+            true
+        });
+        assert!(saw_chat, "chat delivered on the near tick inside AOI, got out={:?}", view.out);
+    }
+}
+
+
+#[test]
+fn gen_wrap_restarts_at_one_and_counts_both_cells() {
+    let (mut w, s) = world_with(2);
+    w.xs[s[0]] = 5000.0;
+    w.ys[s[0]] = 5000.0;
+    w.xs[s[1]] = 8000.0;
+    w.ys[s[1]] = 8000.0;
+    // Next encode wraps gen MAX -> 0 -> restarted at 1 after the fill;
+    // gen 0 must stay reserved for empty cells or first-touch dirty
+    // detection never fires and both players scatter to index 0.
+    w.grid.gen = u32::MAX;
+    w.encode_and_grid();
+    let g = &w.grid;
+    assert_eq!(g.gen, 1);
+    assert_eq!(g.dirty.len(), 2, "both occupied cells are dirty after wrap");
+    assert_eq!(g.dirty.iter().map(|&c| g.cells[c as usize].count(g.gen)).sum::<u32>(), 2);
+    let mut ids: Vec<u32> = g.items.iter().map(|&q| g.gid[q as usize]).collect();
+    ids.sort_unstable();
+    let mut want = vec![w.ids[s[0]], w.ids[s[1]]];
+    want.sort_unstable();
+    assert_eq!(ids, want, "both players present exactly once in grid order");
+}
