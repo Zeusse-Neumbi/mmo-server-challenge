@@ -186,7 +186,7 @@ function drawReef(s, i, t) {
     ctx.fillStyle = k % 3 ? 'rgba(64,132,120,.75)' : 'rgba(150,110,92,.6)'; ctx.beginPath(); oval(ctx, x, y, r * 0.85, r * 0.66); ctx.fill();
     if (k % 4 === 0) { ctx.fillStyle = 'rgba(236,120,120,.55)'; ctx.beginPath(); ctx.arc(x - r * 0.2, y - r * 0.15, r * 0.25, 0, TAU); ctx.fill(); }
   }
-  fishShadows(st, i, t, 5, 0.6);
+  fishShadows(s, i, t, 5, 0.6);
 }
 function drawWreck(s, i, t) {
   const px = sx(s.x), py = sy(s.y), R = s.r * st.zoom;
@@ -206,12 +206,12 @@ function drawWreck(s, i, t) {
   ctx.beginPath(); ctx.arc(mx, my, (1.6 + 0.4 * Math.sin(t / 420 + i)) * st.zoom, 0, TAU); ctx.stroke();
   ctx.fillStyle = '#3B2E26'; ctx.beginPath(); ctx.arc(mx, my, 0.7 * st.zoom, 0, TAU); ctx.fill();
   ctx.restore();
-  fishShadows(st, i, t, 6, 0.5);
+  fishShadows(s, i, t, 6, 0.5);
 }
 function drawRig(s, i, t) {
   const px = sx(s.x), py = sy(s.y), z = st.zoom;
   const S = 18 * z, leg = 24 * z;
-  fishShadows(st, i, t, 8, 0.75);
+  fishShadows(s, i, t, 8, 0.75);
   // legs + foam where they meet the water
   for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
     const lx = px + dx * leg, ly = py + dy * leg;

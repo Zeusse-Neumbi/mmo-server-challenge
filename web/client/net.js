@@ -6,7 +6,7 @@
 import { FightSim } from '../sim.js';
 import { C, S, F, TRAP, REJECT, STYLE_TITLE, st, me, wallet, ents, pb, serverBest, bigCatches, LOOKS, esc, fmt$, tierColor, fmtLb, send, zoneName, $, enc, dec } from './state.js';
 import { toast, sys, pushFeed, renderHUD } from './hud.js';
-import { showCatch, showPick, showBoat, hideModal, showModal } from './shop.js';
+import { showCatch, showPick, showBoat, hideModal, showModal, renderDex } from './shop.js';
 import { addFx } from './render_world.js';
 
 

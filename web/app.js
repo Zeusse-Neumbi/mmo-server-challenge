@@ -115,7 +115,7 @@ requestAnimationFrame(frame);
 
 // Debug handle for automated play-testing.
 
-requestAnimationFrame(frame);
+
 
 // Debug handle for automated play-testing.
 window.__tide = { me, ents, wallet, st, get fishing() { return st.fishing; }, get fight() { return st.fight; }, get hotspot() { return st.hotspot; }, stepFight };
