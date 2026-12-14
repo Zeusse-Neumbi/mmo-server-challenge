@@ -13,9 +13,7 @@
 //!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default data/tidepool_terrain.txt;
 //!                 `none` = the open map. Pass the same file to tide-bot --terrain.
 
-mod game;
-mod net;
-mod udp;
+use tide_server::{game, net, udp};
 
 use std::sync::Arc;
 

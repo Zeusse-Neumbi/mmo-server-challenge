@@ -27,6 +27,7 @@ Local results are A/B deltas only (see METHOD.md validity limits). Raw data: `re
 | 0015 | zero-set-survey | #8 | persistent visible set, no per-tick rebuild | **kept** (default on) | local neutral; conformance PASS; 6,500 hold PASS |
 | 0016 | venue-retheme | #3 | arena game on 9-square venue map | **designed** (2026-12-14) | core-only "play a table" fork of v2 stack; reuse exp-0007 map as-is; ~14–20 h; GO if v2 ≥15k (see experiments/0016-venue-retheme/README.md) |
 | 0017 | cell-classification | #8 | fully-inside cells skip distance tests | rejected (default off) | conformance PASS; local fanout +3–5% (overhead ≥ saving); main-tree only |
+| 0018 | harness-baseline | own (Step 01) | serialized CPU + loopback baselines, all 8 gates | **done** (all PASS) | venue20k total p50 69.5ms CV0.59%, zeroset0 +3.3% p50/+22% p99, 147 allocs/tick; senders2 NO WIN locally (bot tick worse); check 25/25, chase min 92% (see experiments/0018-harness-baseline/README.md) |
 
 \* kept on scaling/proven-pattern grounds; local effect neutral at pilot sizes.
 
