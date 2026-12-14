@@ -34,6 +34,8 @@ Local results are A/B deltas only (see METHOD.md validity limits). Raw data: `re
 
 | 0022 | step03a-archipelago-map | own (Step 03 PR1, #5) | 9-reef Archipelago map (S=7 chosen over S=5: 2.8% vs 16.6% p0 fallback), auto-detected fair-play rules (no S_WORLD/S_WALLET-on-USE/FEED_FRENZY), active_casts O(casters), 500u-clear spawns | **kept** | 1k-seed jumps exactly 3000u, fallback p1..14 0%; bench20k p50 ~31.3ms allocs 7/tick (synthetic gates missed on powersave host); real-bot −62.1% B/p/s vs Tidepool @3k valid (−63.4% @6k VOID-indicative), −45.0% vs openwest @6k; chase-hold 89.6/99.3/99.5%; check CONFORMANT both maps (see experiments/0022-step03a-archipelago-map/README.md) |
 
+| 0023 | step03b-web-client | own (Step 03 PR2, #5) | modularize web/app.js 1898L -> app.js 121L + client/{state,net,hud,shop,input,render_world,render_entities}.js (all <=400L), Archipelago terrain.js mirror, Openwater reskin, empty .file-size-allowlist | **kept** | check_file_limits 0 God-files; sim_parity PASS; cargo test PASS; live bridge E2E: join/S_HOTSPOT/MOVE/USE->S_RESULT(+reward toast)/CAST->S_FISH waiting, 0 console errors (see experiments/0023-step03b-web-client/README.md) |
+
 \* kept on scaling/proven-pattern grounds; local effect neutral at pilot sizes.
 
 Latency targets: local pilot = 2,000 players × 60 s (fan-out-bound locally);

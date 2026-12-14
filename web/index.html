@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0A1C2B">
-<title>Tidepool</title>
-<link rel="stylesheet" href="style.css?v=5">
+<meta name="theme-color" content="#062A3A">
+<title>Openwater — Archipelago Reef Fishing MMO</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -19,7 +20,7 @@
 </svg>
 <div id="app">
   <header id="topbar">
-    <div class="brand"><svg class="logo"><use href="#mark"/></svg><span class="word">Tidepool</span></div>
+    <div class="brand"><svg class="logo"><use href="#mark"/></svg><span class="word">Openwater</span></div>
     <nav id="zones" aria-label="Fishing zones"></nav>
     <div class="wallet">
       <div class="stat"><label>Cash</label><b id="money">$0.00</b><span id="goal" class="goal hidden"></span></div>
@@ -34,11 +35,11 @@
     <div id="hint"></div>
     <div id="toast" role="status"></div>
     <div id="chart">
-      <div class="chart-head"><b>Gulf chart</b><span id="chart-online"></span></div>
+      <div class="chart-head"><b>Archipelago chart</b><span id="chart-online"></span></div>
       <canvas id="minimap" width="360" height="360"></canvas>
-      <div class="chart-legend"><span><i class="dot" style="background:#FF6A45"></i>You</span><span><i class="dot" style="background:#FFB547"></i>Crowds</span><span><i class="ring"></i>Frenzy</span></div>
+      <div class="chart-legend"><span><i class="dot" style="background:#FF6A45"></i>You</span><span><i class="dot" style="background:#F3E2B6"></i>Atolls</span><span><i class="ring"></i>Frenzy</span></div>
     </div>
-    <div id="keys" class="hidden"><span><kbd>WASD</kbd> move</span><span><kbd>Click</kbd> cast</span><span><kbd>Space</kbd> hook &amp; reel</span><span><kbd>T</kbd> check trap</span><span><kbd>Enter</kbd> chat</span></div>
+    <div id="keys" class="hidden"><span><kbd>WASD</kbd> sail</span><span><kbd>Click</kbd>/<kbd>Space</kbd> cast &amp; reel</span><span><kbd>T</kbd> haul crab trap</span><span><kbd>E</kbd> anchor / auto-sell at a Reef Atoll</span><span><kbd>Enter</kbd> chat</span></div>
     <div id="stick" aria-label="Move"><span></span></div>
     <div id="fight" class="hidden">
       <div class="fight-title" id="fight-title">Fish on!</div>
@@ -62,7 +63,7 @@
 
   <section id="social">
     <div class="social-head">
-      <b><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 21l5-13 5 13M8.6 17h6.8M12 8V3M7.5 5.5a6 6 0 0 1 9 0M4.8 3a10 10 0 0 1 14.4 0"/></svg>Docks radio</b>
+      <b><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 21l5-13 5 13M8.6 17h6.8M12 8V3M7.5 5.5a6 6 0 0 1 9 0M4.8 3a10 10 0 0 1 14.4 0"/></svg>Reef radio</b>
       <span id="online"></span>
     </div>
     <div id="feed" aria-live="polite"></div>
@@ -77,14 +78,14 @@
 <div id="join">
   <form id="join-form">
     <svg class="join-logo"><use href="#mark"/></svg>
-    <h1>Tidepool</h1>
-    <p>Fish one shared Gulf with everyone online. Cast from the beach, save up for a bay boat, then run offshore for marlin.</p>
+    <h1>Openwater</h1>
+    <p><b>Archipelago Reef Fishing MMO.</b> Fish one shared ocean with everyone online: cast anywhere, haul crab traps, sell at nine floating Reef Markets, and upgrade your boat for the deep.</p>
     <input id="join-name" maxlength="16" placeholder="Your name" autocomplete="off" required aria-label="Your name">
     <button class="btn big">Start fishing</button>
-    <div class="join-keys"><span><kbd>WASD</kbd> walk &amp; steer</span><span><kbd>Click</kbd> the water to cast</span><span><kbd>Space</kbd> hook, then hold to reel</span></div>
+    <div class="join-keys"><span><kbd>WASD</kbd> sail</span><span><kbd>Click</kbd>/<kbd>Space</kbd> cast &amp; reel</span><span><kbd>T</kbd> haul crab trap</span><span><kbd>E</kbd> anchor &amp; auto-sell at a Reef Atoll</span><span>Shop near any Reef Market</span><span><kbd>Enter</kbd> chat</span></div>
   </form>
 </div>
 
-<script type="module" src="app.js?v=9"></script>
+<script type="module" src="app.js?v=10"></script>
 </body>
 </html>

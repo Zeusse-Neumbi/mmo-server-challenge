@@ -1,3 +1,1 @@
-# Legacy files > 500 lines at Issue #1 baseline. Split each to <=500 lines when
-# touched, then remove its line here (check_file_limits.sh fails on stale entries).
-web/app.js
+# No legacy God-files remain: every file is <= 500 lines (Step 03B).

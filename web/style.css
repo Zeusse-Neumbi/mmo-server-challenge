@@ -1,9 +1,9 @@
-/* Tidepool: a dock-side tackle shop at the edge of the Gulf.
-   Deep harbor navy chrome, sun-gold for anything you can spend,
-   coral for you, Fortnite tier colors for loot. */
+/* Openwater: a floating Reef Market at the edge of the Archipelago.
+   Deep-sea teal chrome, reef gold for anything you can spend,
+   coral for you, tier colors for loot. */
 :root {
-  --bg: #07141F;
-  --panel: #0B1D2C;
+  --bg: #06202E;
+  --panel: #082A3A;
   --panel-2: #0F2536;
   --panel-3: #153049;
   --line: rgba(150, 200, 230, 0.13);
@@ -17,7 +17,7 @@
   --me: #FF6A45;
   --good: #5BD6A0;
   --bad: #FF6B5B;
-  --sea: #1B6B93;
+  --sea: #0E7A86;
   --common: #B1B1B1;
   --rare: #2F8CFF;
   --epic: #B13DFF;
@@ -349,7 +349,7 @@ button.ucard.flip:not(:disabled):hover { transform: rotateY(180deg) translateY(-
 @media (max-width: 1180px) { .goal { display: none !important; } }
 
 
-/* =================================================================== Tidepool additions */
+/* =================================================================== Openwater additions */
 #scene { cursor: default; }
 #scene.aim { cursor: crosshair; }
 #stage { background: #12698A; }

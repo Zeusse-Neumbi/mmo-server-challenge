@@ -218,3 +218,17 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
 - Never `tc qdisc root fq` on ENA (flattens mq → 1,171 MB/s wall). setup.sh sysctl-only.
 - No kernel bypass (AF_XDP/DPDK/raw/eBPF packet handling banned).
 - Referee blind spots exist (zero-STATE pass, skipped-tick bypass...) — do NOT exploit; source is audited.
+
+
+## Step 03B (Issue #5 PR2 digested, 2026-12-14)
+- `web/app.js` 1,898L God-file eliminated: boot/loop in app.js (121L) +
+  `web/client/{state,net,hud,shop,input,render_world,render_entities}.js`
+  (167-384L each, all <=500L). `.file-size-allowlist` EMPTY (0 entries);
+  `check_file_limits.sh` exits 0. sim.js/fish.js untouched, parity PASS.
+- `web/terrain.js` mirrors `archipelago.rs` (9 named atolls, zones, f32
+  stepTerrain); loads `/data/terrain.txt` then falls back to
+  `/data/archipelago_terrain.txt`. Client consumes core `S_HOTSPOT` only
+  (no S_WORLD), credits `S_RESULT` core reward locally (no S_WALLET on
+  USE), `S_WALLET` resyncs authoritatively. Openwater rebrand done.
+- Live E2E via tide-bridge + agent-browser: 0 console errors, join/MOVE/
+  USE->S_RESULT/CAST->S_FISH verified in-browser. Step 03 closes with PR2.

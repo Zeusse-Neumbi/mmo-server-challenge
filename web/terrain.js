@@ -1,83 +1,79 @@
-// Port of crates/common/src/terrain.rs. The client only uses it for drawing
-// and for picking sensible clicks; the server decides what's legal.
+// Port of crates/common/src/archipelago.rs (+ the core terrain map in
+// crates/common/src/core.rs). The client only uses it for drawing and for
+// picking sensible clicks; the server decides what's legal.
 
 export const WORLD = 10000;
-export const SHORE_WIDTH = 500;
-export const OFFSHORE_X = 4500;
-export const TOWN_COUNT = 10;
-// piers and docks are whole 25-unit map cells (crates/common/src/terrain.rs)
-export const CELL = 25, PIER_CELLS = 8, DOCK_CELLS = 3;
-export const PIER_LENGTH = PIER_CELLS * CELL;
-export const DOCK_DY = 40, BUILDING_INLAND = 60;
-const TAU = Math.PI * 2;
+export const CELL = 25;
+export const GRID = 400;
+export const SQUARE_CELLS = 7; // S: Reef Atoll edge in cells (175 x 175 u)
+export const S_CELLS = SQUARE_CELLS;
+export const ORIGINS = [68, 188, 308]; // atoll square origins (cells)
+export const ZONE0_MAX = 450;
+export const ZONE1_MAX = 1150;
+export const TOWN_RADIUS = 140;
+export const SPAWN_CLEARANCE = 500;
+export const FREE_MASK = 3, HOTSPOT_MASK = 2;
+export const ZONE_REEF_SHALLOWS = 0, ZONE_MID_SEA = 1, ZONE_ABYSSAL = 2;
+export const ZONE_NAMES = ['Reef Shallows', 'Mid-Sea Channels', 'Abyssal Deep'];
 
-export const coastX = (y) => 1000 + 120 * Math.sin(TAU * y / 2500) + 60 * Math.sin(TAU * y / 900);
-export const townY = (i) => 500 + 1000 * i;
-export const nearestTown = (y) => Math.max(0, Math.min(TOWN_COUNT - 1, Math.round((y - 500) / 1000)));
-export const buildingPos = (i) => [coastX(townY(i)) - BUILDING_INLAND, townY(i)];
-// a row of cells from the cell holding the coastline, `cells` long: [x0, x1, y0, y1]
-function coastStrip(y, cells) {
-  const y0 = Math.floor(y / CELL) * CELL;
-  const x0 = Math.floor(coastX(y0 + CELL / 2) / CELL) * CELL;
-  return [x0, x0 + cells * CELL, y0, y0 + CELL];
-}
-export const dockRect = (i) => coastStrip(townY(i) + DOCK_DY, DOCK_CELLS);
-export function onDock(x, y) {
-  const [x0, x1, y0, y1] = dockRect(nearestTown(y - DOCK_DY));
-  return x >= x0 && x < x1 && y >= y0 && y < y1;
-}
-export const pierRect = (py) => coastStrip(py, PIER_CELLS);
-export function pierYs() {
-  const out = [];
-  for (let y = 250; y <= WORLD; y += 500) out.push(y);
+// Centre (world units) of the square whose origin cell is `origin`, for S cells.
+export const centreOf = (origin, s = SQUARE_CELLS) => (origin + s / 2) * CELL;
+export const centerOf = centreOf;
+
+const NAMES = ['Coral Keys', 'Pelican Shoal', 'Siren Atoll', 'Tidebreaker', 'Emerald Reef', 'Gale Harbor', 'Sunken Spire', 'Marlin Cay', 'Kraken Reach'];
+// The 9 named Reef Atolls, row-major over y origins then x origins.
+export const ATOLLS = NAMES.map((name, i) => ({
+  name, index: i,
+  cx: centreOf(ORIGINS[i % 3]), cy: centreOf(ORIGINS[Math.floor(i / 3)]),
+  x: centreOf(ORIGINS[i % 3]), y: centreOf(ORIGINS[Math.floor(i / 3)]),
+}));
+
+/** (index, distance) of the nearest atoll centre: destructures like a Rust
+ * tuple and also carries .index/.dist/.d/.name/.cx/.cy for convenience. */
+export function nearestAtoll(x, y) {
+  let bi = 0, bd = Infinity;
+  for (let i = 0; i < ATOLLS.length; i++) {
+    const a = ATOLLS[i], d = Math.hypot(x - a.cx, y - a.cy);
+    if (d < bd) { bi = i; bd = d; }
+  }
+  const a = ATOLLS[bi], out = [bi, bd];
+  out.index = bi; out.i = bi; out.dist = bd; out.d = bd;
+  out.name = a.name; out.cx = a.cx; out.cy = a.cy; out.x = a.cx; out.y = a.cy;
   return out;
 }
-export function onPier(x, y) {
-  const k = Math.round((y - 250) / 500);
-  if (k < 0) return false;
-  const py = 250 + 500 * k;
-  if (py > WORLD) return false;
-  const [x0, x1, y0, y1] = pierRect(py);
-  return x >= x0 && x < x1 && y >= y0 && y < y1;
-}
-// Drawing: x where each cell row's collision edge is (the first cell whose
-// centre is past `edge(y)`), smoothed between row centres so the drawn line is
-// a curve that meets the walkable edge at the middle of every row.
-function rowEdge(r, edge) {
-  const yc = (r + 0.5) * CELL;
-  return Math.ceil(edge(yc) / CELL - 0.5) * CELL;
-}
-function smoothEdge(y, edge) {
-  const f = y / CELL - 0.5, r = Math.floor(f), u = f - r;
-  const a = rowEdge(r, edge), b = rowEdge(r + 1, edge);
-  const s = u * u * (3 - 2 * u);
-  return a + (b - a) * s;
-}
-// the drawn coastline (land ends where the collision map says it does)
-export const edgeX = (y) => smoothEdge(y, coastX);
-// the drawn shore / nearshore line (the skiff's limit)
-export const shoreEdgeX = (y) => smoothEdge(y, (yy) => coastX(yy) + SHORE_WIDTH);
-export const isLand = (x, y) => x < coastX(y);
+export const nearest_atoll = nearestAtoll;
+
+/** Casting zone: <=450 Reef Shallows, 450..=1150 Mid-Sea, >1150 Abyssal. */
 export function zoneAt(x, y) {
-  if (x < coastX(y) + SHORE_WIDTH) return 0;
-  if (x < OFFSHORE_X) return 1;
-  return 2;
+  const d = nearestAtoll(x, y)[1];
+  if (d <= ZONE0_MAX) return ZONE_REEF_SHALLOWS;
+  if (d <= ZONE1_MAX) return ZONE_MID_SEA;
+  return ZONE_ABYSSAL;
 }
-export const isOpenWater = (x, y) => !isLand(x, y) && !onPier(x, y) && !onDock(x, y);
-export const inBounds = (x, y) => x >= 0 && y >= 0 && x <= WORLD && y <= WORLD;
+export const zone_at = zoneAt;
+/** Shop reach: within 140u of any Reef Atoll centre. */
+export const atTown = (x, y) => nearestAtoll(x, y)[1] <= TOWN_RADIUS;
+export const at_town = atTown;
+/** Open water: anywhere inside the world bounds. */
+export const isOpenWater = (x, y) => x >= 0 && y >= 0 && x <= WORLD && y <= WORLD;
+export const is_open_water = isOpenWater;
+export const inBounds = isOpenWater;
 
 // ------------------------------------------------------------ core terrain
-// The core terrain map (docs/CORE.md -> Terrain), the same file the server
-// and the bots load: 400 lines of 400 hex digits, one per 25 x 25 cell, each
-// a bitmask of the layers allowed there, after optional `free` / `hotspot`
-// header lines. Tidepool: layer 0 on foot, 1 the free skiff (shore water),
-// 2 the bay boat (out to offshore water), 3 the offshore boat (all water);
-// '1' land and piers, 'F' docks, 'E' shore, 'C' nearshore, '8' offshore water.
-export const LAYER_FOOT = 0, LAYER_SKIFF = 1, LAYER_BAY = 2, LAYER_OFFSHORE = 3;
-export const boatLayer = (level) => LAYER_SKIFF + level;
-const GRID = 400;
+// 400 lines of 400 hex digits, one per 25x25 cell, each a bitmask of the
+// layers allowed there, after optional `free` / `hotspot` header lines.
+// Archipelago: '1' (layer 0, open sea) everywhere, '3' (layers 0+1) is the
+// 9 Reef Atoll squares. Layers: 0 = sailing on open water, 1 = anchored at
+// a Reef Atoll / floating Fish Market.
+export const LAYER_OPEN = 0, LAYER_ANCHOR = 1;
+export const LAYER_FOOT = LAYER_OPEN, LAYER_SKIFF = LAYER_ANCHOR;
+export const LAYER_BAY = 2, LAYER_OFFSHORE = 3;
+// Boats never gate terrain layers in the Archipelago (no locked layers on
+// the map); vessel level gates casting zones instead (see zoneAt).
+export const boatLayer = () => LAYER_OPEN;
 let cells = null;
 export function loadMap(text) {
+  if (!text) return false;
   const lines = text.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.length && !/^(free|hotspot)\s/.test(l));
   if (lines.length < GRID) return false;
   const c = new Uint8Array(GRID * GRID);
@@ -91,23 +87,43 @@ export function cellOf(x, y) {
   const r = Math.min(GRID - 1, Math.max(0, Math.floor(f32(f32(y) / CELL))));
   return r * GRID + c;
 }
-// Without the map file (it failed to load), fall back to the geometry it was made from.
+function inAtollSquare(x, y) {
+  const half = SQUARE_CELLS * CELL / 2;
+  const a = ATOLLS[nearestAtoll(x, y)[0]];
+  return Math.abs(x - a.cx) <= half && Math.abs(y - a.cy) <= half;
+}
+// Without the map file, fall back to the geometry it was made from: open
+// sea on layer 0 everywhere, anchored layer 1 only inside an atoll square.
 export function allowedAt(x, y, layer) {
   if (cells) return ((cells[cellOf(x, y)] >> layer) & 1) === 1;
-  if (onDock(x, y)) return layer <= LAYER_OFFSHORE;
-  if (layer === LAYER_FOOT) return isLand(x, y) || onPier(x, y);
-  return isOpenWater(x, y) && layer >= LAYER_SKIFF + zoneAt(x, y) && layer <= LAYER_OFFSHORE;
+  if (!isOpenWater(x, y)) return false;
+  if (layer === LAYER_OPEN) return true;
+  if (layer === LAYER_ANCHOR) return inAtollSquare(x, y);
+  return false;
 }
-// Can you switch between foot and boat here? (a dock cell)
-export const canLaunch = (x, y) => allowedAt(x, y, LAYER_FOOT) && allowedAt(x, y, LAYER_SKIFF);
-// Port of core::step_terrain (crates/common/src/core.rs), in f32 like the server:
-// one tick of movement on `layer`, sliding along or stopping at cells it can't enter.
+// Can you anchor here? (a Reef Atoll cell: layers 0 and 1 both allowed)
+export const canAnchor = (x, y) => allowedAt(x, y, LAYER_OPEN) && allowedAt(x, y, LAYER_ANCHOR);
+export const canLaunch = canAnchor;
+// Port of core::step_terrain, in f32 like the server: one tick of movement
+// on `layer`, sliding along or stopping at cells it can't enter.
 export function stepTerrain(x, y, dx, dy, layer) {
-  const S = 5;
+  const STEP = 5;
   const clamp = (v) => Math.min(WORLD, Math.max(0, v));
-  const tx = clamp(f32(x + f32(dx * S))), ty = clamp(f32(y + f32(dy * S)));
+  const tx = clamp(f32(x + f32(dx * STEP))), ty = clamp(f32(y + f32(dy * STEP)));
   if (allowedAt(tx, ty, layer)) return [tx, ty];
   if (dx !== 0 && allowedAt(tx, y, layer)) return [tx, y];
   if (dy !== 0 && allowedAt(x, ty, layer)) return [x, ty];
   return [x, y];
+}
+// Load the terrain map: /data/terrain.txt first (the self-contained
+// submission copy), falling back cleanly to /data/archipelago_terrain.txt
+// (the root repo layout). Never throws.
+export async function loadTerrainData() {
+  for (const url of ['/data/terrain.txt', '/data/archipelago_terrain.txt', 'data/terrain.txt', 'data/archipelago_terrain.txt']) {
+    try {
+      const r = await fetch(url);
+      if (r.ok && loadMap(await r.text())) return true;
+    } catch { /* try the next location */ }
+  }
+  return false;
 }
