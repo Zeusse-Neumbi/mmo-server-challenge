@@ -149,7 +149,8 @@ pub struct Grid {
     pub rec: Vec<[u8; STATE_RECORD]>, // packed STATE record per k
     pub slot_to_grid: Vec<u32>,       // per slot: its grid-order index k
     /// (slot, x, y) of players who chatted this tick; empty in bot runs.
-    pub chat_speakers: Vec<(usize, f32, f32)>,
+    /// (slot, x, y, cell), sorted ascending by cell each tick.
+    pub chat_speakers: Vec<(usize, f32, f32, u32)>,
     /// Alive players with a bobber in the water this tick.
     pub active_bobbers: usize,
 }

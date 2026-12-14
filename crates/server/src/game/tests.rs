@@ -1,7 +1,7 @@
 //! Unit tests for the Phase 2.2 dirty-cell grid and the Phase 2.1
 //! chat-speaker delivery path.
 
-use super::aoi::build_view;
+use super::aoi::build_view_with;
 use super::types::*;
 use crate::net::{ConnShared, Outbox, Peer};
 use std::sync::atomic::AtomicBool;
@@ -80,7 +80,9 @@ fn chat_speaker_delivered_on_near_tick() {
             chats: &w.chats, bob: &w.bob, grid: &w.grid, bcast: &bcast, udp: false,
         };
         let view = &mut w.views[v];
-        build_view(v, view, &ctx, &mut tl);
+        // Pinned survey interval 4: near-tick behavior must not depend
+        // on a TIDE_SURVEY_EVERY env override leaking into the test.
+        build_view_with(v, view, &ctx, &mut tl, 4);
         assert_eq!(view.vis.len(), 1, "full first survey sees the speaker");
         view.out.clear();
     }
@@ -98,7 +100,7 @@ fn chat_speaker_delivered_on_near_tick() {
             chats: &w.chats, bob: &w.bob, grid: &w.grid, bcast: &bcast, udp: false,
         };
         let view = &mut w.views[v];
-        build_view(v, view, &ctx, &mut tl);
+        build_view_with(v, view, &ctx, &mut tl, 4);
         let mut saw_chat = false;
         let _ = for_each_frame(&view.out, |op, _| {
             if op == S_CHAT {
@@ -108,4 +110,28 @@ fn chat_speaker_delivered_on_near_tick() {
         });
         assert!(saw_chat, "chat delivered on the near tick inside AOI, got out={:?}", view.out);
     }
+}
+
+
+#[test]
+fn gen_wrap_restarts_at_one_and_counts_both_cells() {
+    let (mut w, s) = world_with(2);
+    w.xs[s[0]] = 5000.0;
+    w.ys[s[0]] = 5000.0;
+    w.xs[s[1]] = 8000.0;
+    w.ys[s[1]] = 8000.0;
+    // Next encode wraps gen MAX -> 0 -> restarted at 1 after the fill;
+    // gen 0 must stay reserved for empty cells or first-touch dirty
+    // detection never fires and both players scatter to index 0.
+    w.grid.gen = u32::MAX;
+    w.encode_and_grid();
+    let g = &w.grid;
+    assert_eq!(g.gen, 1);
+    assert_eq!(g.dirty.len(), 2, "both occupied cells are dirty after wrap");
+    assert_eq!(g.dirty.iter().map(|&c| g.cells[c as usize].count(g.gen)).sum::<u32>(), 2);
+    let mut ids: Vec<u32> = g.items.iter().map(|&q| g.gid[q as usize]).collect();
+    ids.sort_unstable();
+    let mut want = vec![w.ids[s[0]], w.ids[s[1]]];
+    want.sort_unstable();
+    assert_eq!(ids, want, "both players present exactly once in grid order");
 }

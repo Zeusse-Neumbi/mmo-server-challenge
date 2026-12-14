@@ -21,14 +21,34 @@ use tide::proto::STATE_RECORD;
 impl super::World {
     pub fn encode_and_grid(&mut self) {
         let n = self.alive.len();
+        // The unchecked/prefetch accesses below (and the raw-pointer
+        // fused pass) require every slot array to cover all n slots,
+        // as the lockstep pushes in add_player maintain. Assert it so
+        // a caller that shrinks a public Vec panics (as the checked
+        // indexing did) instead of reading out of bounds.
+        assert!(
+            self.ids.len() >= n
+                && self.xs.len() >= n
+                && self.ys.len() >= n
+                && self.states.len() >= n
+                && self.prev_states.len() >= n
+                && self.bob.len() >= n
+                && self.changed.len() >= n
+                && self.chat_idx.len() >= n
+                && self.grid.cells.len() >= GRID * GRID,
+            "encode_and_grid: slot arrays shorter than alive (n={n})"
+        );
         let gr = &mut self.grid;
         if gr.slot_cell.len() < n {
             gr.slot_cell.resize(n, 0);
         }
         gr.gen = gr.gen.wrapping_add(1);
         if gr.gen == 0 {
-            // Generation wrapped (once per 4B ticks): reset stale tags.
+            // Generation wrapped (once per 4B ticks): reset stale tags,
+            // then restart at 1 — gen 0 stays reserved for empty cells,
+            // so first-touch detection (meta.gen != gen) still fires.
             gr.cells.fill(CellMeta::default());
+            gr.gen = 1;
         }
         let gen = gr.gen;
         gr.dirty.clear();
@@ -67,12 +87,20 @@ impl super::World {
             if self.bob[i] != (0, 0) {
                 gr.active_bobbers += 1;
             }
-            if has_chats && self.chat_idx[i] != NONE {
-                gr.chat_speakers.push((i, x, y));
-            }
             let (cx, cy) = cell_xy(x, y);
-            gr.slot_cell[i] = (cy * GRID + cx) as u32;
+            let cell = (cy * GRID + cx) as u32;
+            if has_chats && self.chat_idx[i] != NONE {
+                gr.chat_speakers.push((i, x, y, cell));
+            }
+            gr.slot_cell[i] = cell;
             nalive += 1;
+        }
+
+        if gr.chat_speakers.len() > 1 {
+            // Ascending cell order lets build_view binary-search the
+            // speakers whose cells intersect its AOI disc instead of
+            // scanning every speaker per viewer.
+            gr.chat_speakers.sort_unstable_by_key(|s| s.3);
         }
 
         // Step 2: parallel counting by cell range. Worker t owns cells

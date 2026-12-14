@@ -101,6 +101,12 @@ fn scan_row_scalar(
 }
 
 pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
+    build_view_with(v, view, c, tl, survey_every());
+}
+
+/// `build_view` with an explicit survey interval (tests pin it to 4 so
+/// near-tick behavior is exercised regardless of `TIDE_SURVEY_EVERY`).
+pub(crate) fn build_view_with(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, every: u32) {
     let n = c.alive.len();
     if tl.stamp.len() < n {
         tl.stamp.resize(n, 0);
@@ -122,12 +128,18 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
     let tick = c.tick;
     // Temporal-coherence survey (exp 0002): full ring every `survey_every()` ticks
     // (staggered by viewer slot), near ring only on the ticks between.
-    let every = survey_every();
     let full = view.vis.is_empty() || every == 1 || tick.wrapping_add(v as u32) % every == 0;
     let kol = keep_r();
     let r_now = if full { kol } else { NEAR };
     for &(idx, id) in &view.vis {
-        tl.stamp[idx as usize] = was | id as u64;
+        // Stamp only the entry matching the slot's current occupant: a
+        // stale entry for a departed player (slot since reused, both
+        // entries retained on near ticks) must not overwrite the live
+        // player's stamp — it stays unstamped so the leave pass below
+        // emits LEAVE for the stale id only.
+        if c.ids[idx as usize] == id {
+            tl.stamp[idx as usize] = was | id as u64;
+        }
     }
     let (_, y0) = cell_xy(0.0, (vy - r_now).max(0.0));
     let (_, y1) = cell_xy(0.0, (vy + r_now).max(0.0));
@@ -182,30 +194,45 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
     // radius. `chat_speakers` is empty when nobody chatted (0 ns then);
     // otherwise each speaker is checked once — no grid rescan.
     if !g.chat_speakers.is_empty() {
-        for &(q, sx, sy) in &g.chat_speakers {
-            if q == v {
-                continue; // own chat appended below, as before
-            }
-            let dx = sx - vx;
-            let dy = sy - vy;
-            if dx * dx + dy * dy > AOI * AOI {
-                continue;
-            }
-            tl.chat_from.push(q as u32);
-            // A speaker not already kept by the scan (outside the near
-            // ring, or unseen) still needs enter/INFO handling and
-            // visibility membership before its S_CHAT is emitted.
-            let id = c.ids[q];
-            if tl.stamp[q] != was | id as u64 && tl.stamp[q] != kept | id as u64 {
-                tl.enters.push(q as u32);
-                tl.sends.push(g.slot_to_grid[q]);
-                let b = c.bob[q];
-                if b != (0, 0) {
-                    tl.bobs.push((id, b));
+        // Speakers are sorted by cell; visit only speakers in cells
+        // intersecting the AOI square (superset of the disc), per row
+        // via binary search — cost is O(rows log S + candidates), not
+        // O(viewers x speakers) on chat-heavy ticks.
+        let (cx0, _) = cell_xy((vx - AOI).max(0.0), 0.0);
+        let (cx1, _) = cell_xy((vx + AOI).max(0.0), 0.0);
+        let (_, cy0) = cell_xy(0.0, (vy - AOI).max(0.0));
+        let (_, cy1) = cell_xy(0.0, (vy + AOI).max(0.0));
+        let speakers = &g.chat_speakers[..];
+        for cy in cy0..=cy1 {
+            let lo = (cy * GRID + cx0) as u32;
+            let hi = (cy * GRID + cx1) as u32;
+            let start = speakers.partition_point(|s| s.3 < lo);
+            let end = speakers.partition_point(|s| s.3 <= hi);
+            for &(q, sx, sy, _) in &speakers[start..end] {
+                if q == v {
+                    continue; // own chat appended below, as before
                 }
-                view.vis_new.push((q as u32, id));
-                tl.stamp[q] = kept | id as u64;
-            }
+                let dx = sx - vx;
+                let dy = sy - vy;
+                if dx * dx + dy * dy > AOI * AOI {
+                    continue;
+                }
+                tl.chat_from.push(q as u32);
+                // A speaker not already kept by the scan (outside the near
+                // ring, or unseen) still needs enter/INFO handling and
+                // visibility membership before its S_CHAT is emitted.
+                let id = c.ids[q];
+                if tl.stamp[q] != was | id as u64 && tl.stamp[q] != kept | id as u64 {
+                    tl.enters.push(q as u32);
+                    tl.sends.push(g.slot_to_grid[q]);
+                    let b = c.bob[q];
+                    if b != (0, 0) {
+                        tl.bobs.push((id, b));
+                    }
+                    view.vis_new.push((q as u32, id));
+                    tl.stamp[q] = kept | id as u64;
+                }
+        }
         }
     }
     if c.chat_idx[v] != NONE {

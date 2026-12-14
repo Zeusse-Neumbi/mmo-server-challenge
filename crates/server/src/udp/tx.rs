@@ -172,21 +172,31 @@ fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usiz
         }
         sc.msgs.push(libc::mmsghdr { msg_hdr: h, msg_len: 0 });
     }
-    let (mut done, mut bytes) = (0usize, 0usize);
+    let (mut done, mut bytes, mut skipped) = (0usize, 0usize, 0usize);
     while done < sc.msgs.len() {
         let r = unsafe { libc::sendmmsg(sock.as_raw_fd(), sc.msgs[done..].as_mut_ptr(), (sc.msgs.len() - done) as u32, 0) };
         if r <= 0 {
-            if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted {
-                continue;
+            match std::io::Error::last_os_error().kind() {
+                ErrorKind::Interrupted => continue,
+                // Socket-wide backpressure: the rest of the batch waits
+                // for the next flush (reliable frames are resent).
+                ErrorKind::WouldBlock => break,
+                // Destination-specific failure (e.g. EMSGSIZE on a
+                // low-MTU path): drop only this entry and try the next
+                // client instead of discarding the rest of the batch.
+                _ => {
+                    skipped += sc.segs[done];
+                    done += 1;
+                }
             }
-            break;
+            continue;
         }
         for m in &sc.msgs[done..done + r as usize] {
             bytes += m.msg_len as usize;
         }
         done += r as usize;
     }
-    (sc.segs[done..].iter().sum(), bytes)
+    (skipped + sc.segs[done..].iter().sum::<usize>(), bytes)
 }
 
 #[cfg(not(target_os = "linux"))]
