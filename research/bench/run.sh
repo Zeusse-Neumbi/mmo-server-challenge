@@ -6,7 +6,7 @@
 #               [--server-args "--workers 2"] [--terrain FILE|none]
 #               [--preset check|ab-hold|chase-hold|ramp] [--reps N]
 #               [--server-bin PATH | --server-cmd CMD] [--csv PATH]
-# env params: TIDE_SURVEY_EVERY, TIDE_KEEP_R, TIDE_SPAWN, TIDE_SIMD, TIDE_REBASE_TICKS,
+# env params: TIDE_SURVEY_EVERY, TIDE_KEEP_R, TIDE_SPAWN, TIDE_REBASE_TICKS,
 #             TIDE_SHED, TIDE_FLUSH_BATCH, EXTRA_BOT_ARGS, SKIP_BUILD=1,
 #             NATIVE=1 (build with -C target-cpu=native), HOST_PREP_SOFT=1
 #             (run research/bench/host_prep.sh --check --soft first if present),
@@ -76,7 +76,7 @@ GOVERNOR=$(governor_of 0)
 CPU_TEMP_C=$(for z in /sys/class/thermal/thermal_zone*/temp; do [ -r "$z" ] && cat "$z"; done 2>/dev/null | sort -n | tail -1)
 [ -n "$CPU_TEMP_C" ] && CPU_TEMP_C=$(awk -v t="$CPU_TEMP_C" 'BEGIN{printf "%.1f", t/1000}')
 LOADAVG_1M=$(awk '{print $1}' /proc/loadavg 2>/dev/null || echo "")
-TIDE_ENVS="TIDE_SURVEY_EVERY=${TIDE_SURVEY_EVERY:-} TIDE_KEEP_R=${TIDE_KEEP_R:-} TIDE_SPAWN=${TIDE_SPAWN:-} TIDE_SIMD=${TIDE_SIMD:-} TIDE_REBASE_TICKS=${TIDE_REBASE_TICKS:-} TIDE_SHED=${TIDE_SHED:-} TIDE_FLUSH_BATCH=${TIDE_FLUSH_BATCH:-} TIDE_BOBBER_GATE=${TIDE_BOBBER_GATE:-} TIDE_ZEROSET=${TIDE_ZEROSET:-} TIDE_CLASSIFY=${TIDE_CLASSIFY:-}"
+TIDE_ENVS="TIDE_SURVEY_EVERY=${TIDE_SURVEY_EVERY:-} TIDE_KEEP_R=${TIDE_KEEP_R:-} TIDE_SPAWN=${TIDE_SPAWN:-} TIDE_REBASE_TICKS=${TIDE_REBASE_TICKS:-} TIDE_SHED=${TIDE_SHED:-} TIDE_FLUSH_BATCH=${TIDE_FLUSH_BATCH:-} TIDE_BOBBER_GATE=${TIDE_BOBBER_GATE:-}"
 
 run_once() {
   local REP=$1
@@ -113,10 +113,9 @@ run_once() {
   pkill -x tide-server 2>/dev/null; sleep 1
   local SRV_ENVS="HOTSPOT_SEED=$SEED ${TIDE_SURVEY_EVERY:+TIDE_SURVEY_EVERY=$TIDE_SURVEY_EVERY} \
     ${TIDE_KEEP_R:+TIDE_KEEP_R=$TIDE_KEEP_R} ${TIDE_SPAWN:+TIDE_SPAWN=$TIDE_SPAWN} \
-    ${TIDE_SIMD:+TIDE_SIMD=$TIDE_SIMD} ${TIDE_REBASE_TICKS:+TIDE_REBASE_TICKS=$TIDE_REBASE_TICKS} \
+    ${TIDE_REBASE_TICKS:+TIDE_REBASE_TICKS=$TIDE_REBASE_TICKS} \
     ${TIDE_SHED:+TIDE_SHED=$TIDE_SHED} ${TIDE_FLUSH_BATCH:+TIDE_FLUSH_BATCH=$TIDE_FLUSH_BATCH} \
-    ${TIDE_BOBBER_GATE:+TIDE_BOBBER_GATE=$TIDE_BOBBER_GATE} ${TIDE_ZEROSET:+TIDE_ZEROSET=$TIDE_ZEROSET} \
-    ${TIDE_CLASSIFY:+TIDE_CLASSIFY=$TIDE_CLASSIFY}"
+    ${TIDE_BOBBER_GATE:+TIDE_BOBBER_GATE=$TIDE_BOBBER_GATE}"
   # shellcheck disable=SC2086
   if [ -n "$SERVER_CMD" ]; then
     taskset -c "$SRV_CORES" env $SRV_ENVS bash -c "$SERVER_CMD" > "$RUN/server.log" 2>&1 &

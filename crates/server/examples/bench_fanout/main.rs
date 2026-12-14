@@ -178,7 +178,6 @@ fn main() {
             names: &world.names,
             chat_idx: &world.chat_idx,
             chats: &world.chats,
-            recs: &world.recs,
             bob: &world.bob,
             grid: &world.grid,
             bcast: &bcast_arc,

@@ -108,6 +108,24 @@ Patch snapshot: `research/candidates/stack-v1.patch`. *kept on scaling/proven-pa
   `research/experiments/0018-harness-baseline/README.md`, data in
   `research/cpu_results.csv` + `research/results_v2.csv`.
 
+- **Exp 0019 Step 02a (Issue #4 PR1)**: DONE Dec 14 — `game.rs`/`udp.rs`
+  God-files split into `game/{mod,types,grid,aoi,sim,fishing,tests}.rs` +
+  `udp/{mod,pack,tx,rx,session}.rs` (all ≤425 L; allowlist now only
+  `web/app.js`). Phase 2.1: inline TX (senders pool+RETURNED deleted,
+  `--senders` no-op compat), `s.st` dropped before pack/send,
+  thread-local `SendScratch` (send_batch zero-alloc), flush_batch 32,
+  recvmmsg namelen reset, `view.set`+`TIDE_SIMD/CLASSIFY/ZEROSET` removed
+  (bench `zeroset:0` key kept), `chat_speakers`/`FL_BOB` fixes. Phase 2.2:
+  gen-tagged packed CellMeta dirty-cell counting (parallel by cell range,
+  prefix over dirty only), contiguous grid-order `rec` + `slot_to_grid`.
+  CPU venue20k mixed: grid 1.21→0.77ms (**<0.40 gate NOT met** on this
+  powersave host — DRAM-latency floor after fanout evicts caches; phase
+  profile in README), total p50 70.4 vs 69.5 baseline (stamp fanout +3%
+  cancels grid win, as 0018 zeroset0 delta predicted), RSS −22%.
+  Loopback: check 25/25 PASS; ab-openwest valid=True tick p95 34/40ms.
+  `cargo test --release` 20/20. Details:
+  `research/experiments/0019-step02a-quickwins-grid/README.md`.
+
 ## NEXT (in order, benchmark each locally with research/bench/run.sh first)
 **STATUS: 0009–0012 + 0015 implemented and shipped in v2. Remaining queue below.**
 1. ~~0012 SIMD~~ done — rejected. ~~Zero-set~~ done (0015, shipped in v2).

@@ -28,6 +28,7 @@ Local results are A/B deltas only (see METHOD.md validity limits). Raw data: `re
 | 0016 | venue-retheme | #3 | arena game on 9-square venue map | **designed** (2026-12-14) | core-only "play a table" fork of v2 stack; reuse exp-0007 map as-is; ~14–20 h; GO if v2 ≥15k (see experiments/0016-venue-retheme/README.md) |
 | 0017 | cell-classification | #8 | fully-inside cells skip distance tests | rejected (default off) | conformance PASS; local fanout +3–5% (overhead ≥ saving); main-tree only |
 | 0018 | harness-baseline | own (Step 01) | serialized CPU + loopback baselines, all 8 gates | **done** (all PASS) | venue20k total p50 69.5ms CV0.59%, zeroset0 +3.3% p50/+22% p99, 147 allocs/tick; senders2 NO WIN locally (bot tick worse); check 25/25, chase min 92% (see experiments/0018-harness-baseline/README.md) |
+| 0019 | step02a-quickwins-grid | own (Step 02 PR1, #4) | modularize game/udp ≤500L; inline zero-alloc TX, drop s.st before send, recvmmsg namelen fix, remove view.set/TIDE_SIMD/CLASSIFY/ZEROSET, chat_speakers+FL_BOB; dirty-cell gen-tagged counting sort + contiguous grid-order rec | **kept** (grid gate miss documented) | grid 1.21→0.77ms (−36%, gate <0.40 NOT met on powersave host), total p50 69.48→70.39ms (stamp fanout +~3% cancels grid win; RSS −22%), check 25/25, ab-openwest valid=True tick p95 37ms med (see experiments/0019-step02a-quickwins-grid/README.md) |
 
 \* kept on scaling/proven-pattern grounds; local effect neutral at pilot sizes.
 
