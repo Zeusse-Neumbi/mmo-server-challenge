@@ -36,7 +36,7 @@ jobs:
       - name: JavaScript syntax (web/)
         run: |
           set -euo pipefail
-          for f in web/*.js; do [ -f "$f" ] && node --check "$f"; done
+          while IFS= read -r f; do node --check "$f"; done < <(git ls-files -- 'web/*.js')
 
   rust-tests:
     name: Rust tests
