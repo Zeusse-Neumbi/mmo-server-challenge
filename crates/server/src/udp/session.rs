@@ -316,6 +316,12 @@ impl IoThread {
                 if data.session != l.s.id {
                     return;
                 }
+                // Fence torn-down sessions (send-backlog kill, game-side
+                // expiry): queued/late DATA must not deliver commands
+                // after the kill decision, whatever the sweep timing.
+                if l.s.kill.load(Ordering::Relaxed) {
+                    return;
+                }
                 // Phase 2.5 lazy window roll: replaces the per-tick
                 // O(N) reset scan; identical counts (see `rl_roll`).
                 rl_roll(&mut l.rl_tick, &mut l.rl_count, &mut l.bytes, CURRENT_TICK.load(Ordering::Relaxed));

@@ -145,7 +145,10 @@ impl IoThread {
         // readiness event; order is the order they first became ready.
         let mut pending: Vec<usize> = Vec::new();
         let mut still: Vec<usize> = Vec::new();
-        let mut last_sweep = Instant::now();
+        // Per-socket sweep timestamps: a socket skipped while pending
+        // stays due and sweeps on the first round after it drains.
+        let mut last_sweep: Vec<Instant> = self.socks.iter().map(|_| Instant::now()).collect();
+        let mut swept: Vec<bool> = vec![false; self.socks.len()];
         loop {
             // 20 ms timeout only bounds idle-sweep latency when idle;
             // readiness wakes `poll` immediately, and pending work
@@ -181,16 +184,44 @@ impl IoThread {
             // pre-budget loop drained fully before sweeping). Sockets
             // outside `pending` sweep normally, so one flooding port
             // cannot block cleanup (kill/idle) on its siblings.
-            if now - last_sweep >= Duration::from_millis(50) {
-                last_sweep = now;
-                let dead: Vec<SessionKey> = self
-                    .sessions
-                    .iter()
-                    .filter(|((_, sl), l)| !pending.contains(sl) && (l.s.kill.load(Ordering::Relaxed) || now - l.last_rx > IDLE_TIMEOUT))
-                    .map(|(k, _)| *k)
-                    .collect();
-                for (a, sock_local) in dead {
-                    self.close(a, sock_local, true);
+            if last_sweep.iter().any(|t| now - *t >= Duration::from_millis(50)) {
+                // Probe non-pending sockets once: a datagram that
+                // arrived after the poll snapshot must be consumed
+                // before its sessions become sweep-eligible.
+                for local in 0..self.socks.len() {
+                    if !pending.contains(&local) {
+                        #[cfg(target_os = "linux")]
+                        let more = self.drain_sock(local, &mut batches[local]);
+                        #[cfg(not(target_os = "linux"))]
+                        let more = self.drain_sock_plain(local, &mut buf);
+                        if more {
+                            pending.push(local);
+                        }
+                    }
+                }
+                swept.fill(false);
+                let mut any = false;
+                for sl in 0..self.socks.len() {
+                    if now - last_sweep[sl] >= Duration::from_millis(50) && !pending.contains(&sl) {
+                        swept[sl] = true;
+                        any = true;
+                    }
+                }
+                if any {
+                    let dead: Vec<SessionKey> = self
+                        .sessions
+                        .iter()
+                        .filter(|((_, sl), l)| swept[*sl] && (l.s.kill.load(Ordering::Relaxed) || now - l.last_rx > IDLE_TIMEOUT))
+                        .map(|(k, _)| *k)
+                        .collect();
+                    for sl in 0..self.socks.len() {
+                        if swept[sl] {
+                            last_sweep[sl] = now;
+                        }
+                    }
+                    for (a, sock_local) in dead {
+                        self.close(a, sock_local, true);
+                    }
                 }
             }
             if !self.inbox.is_empty() {
