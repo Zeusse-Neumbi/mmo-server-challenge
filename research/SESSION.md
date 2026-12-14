@@ -1,0 +1,141 @@
+# Session checkpoint — read this first after compaction
+
+## Goal
+Win https://github.com/arjaythedev/mmo-server-challenge (deadline **Dec 26, 2026**):
+max players held 5 min on AWS `c6in.2xlarge` (8 vCPU = 4 physical cores, 12.5 Gbps
+baseline) by the repo's own benchmark (`tide-bot` check/ramp/hold). **We cannot rent
+AWS boxes** — all iteration is local (`research/bench/run.sh`), official score only
+via maintainer-added `benchmark` label on our PR.
+
+## Official scoreboard (posted on upstream PRs, Dec 13)
+Hell Casino #3 = **22,000** (NIC-bound, 62.8k B/p/s) · DOORBUSTER #8 = 20,000 ·
+Ghost Town #6 = 18,000 · Arena #4 = 15,000 · Meadow #5 = 14,000 · ABYSS #9 = 14,000 ·
+Snow #7 = 14k · Fish #11 = 10,000 · Tidepool = 13,000 (pre-terrain Nov 30).
+Upstream now has automated benchmark pipeline: label a PR → `ops/bench/drive.sh`
+fresh boxes, seed random, check→ramp→holds stepping down 1,000. Details: upstream
+`.github/workflows/benchmark.yml`, `ops/bench/{drive,launch,pick}.yml|sh`.
+
+## Our submission (DONE, awaiting benchmark label)
+- **PR #13**: https://github.com/arjaythedev/mmo-server-challenge/pull/13
+  branch `submission/openwater-zeusse-neumbi` on fork `Zeusse-Neumbi/mmo-server-challenge`,
+  commit `3db025b`, based on upstream main `6df619e`. Only `submissions/openwater-zeusse-neumbi/` touched.
+- **CI green** (both jobs, clean ubuntu:24.04 container, conformance passed).
+- **Benchmark BLOCKED on maintainer**: `benchmark` label needs admin rights
+  (403 confirmed). We commented requesting it (tagging @arjaythedev). Once labeled,
+  score posts itself on PR #13 in 30–120 min. Nothing else to do from our side.
+- Submission = optimized Tidepool fork ("Openwater"): temporal survey, keep-150,
+  counting-sort grid, recvmmsg RX, uniform spawns, openwest terrain, native build,
+  sysctl setup.sh. Local conformance 25/25 PASS.
+
+## Experiments done (all in `research/`, data in `results.csv`, 29 runs)
+Local box: 4 vCPU laptop, server 2 cores / bot 2 cores via taskset, seeds 42/12345.
+Local numbers are A/B deltas only — NOT official-comparable.
+
+| Exp | Change | Local result | Verdict |
+|---|---|---|---|
+| 0001 | stock Tidepool baseline | ramp 4,500 | control |
+| 0002 | temporal survey 1-in-4 (`TIDE_SURVEY_EVERY`) | fanout −23% @5.5k; =8 fails visibility (boundary) | kept, default 4 |
+| 0003 | keep radius 150 (`TIDE_KEEP_R`) | bytes −4% | kept, default 150 |
+| 0004 | counting-sort grid | neutral @5.5k (grid 0.8 vs 0.5 ms) | kept* |
+| 0005 | recvmmsg RX (32×2048B) | neutral local | kept* |
+| 0006 | uniform spawns (`TIDE_SPAWN`) | bytes −15%; fixed illegal-fallback bug via `spawn_cells` | kept, default uniform |
+| 0007 | terrain: tidepool vs openwest vs open vs venue | B/p/s @5.5k: 24.2k / 15.0k / 13.2k / 10.1k | openwest shipped; venue deferred (breaks boats) |
+| 0008 | full stack ramp | **6,000** openwest / 6,250 venue vs 4,500 stock | submission v1 |
+
+Env knobs in `crates/server/src/game.rs` (same in submission copy, defaults flipped
+to tuned values in BOTH trees): `TIDE_SURVEY_EVERY` (def 4), `TIDE_KEEP_R` (def 150),
+`TIDE_SPAWN` (def uniform; `beach` = stock). Sweep via env without rebuild.
+Patch snapshot: `research/candidates/stack-v1.patch`. *kept on scaling/proven-pattern grounds.
+
+## Official result v1 (PR #13, run 49145186926, Dec 13): **11,500**
+- Ramp healthy to 12,500 (p95 30 ms); 13,000 = 2,001 ms cliff. Hold: 12,500 FAIL
+  (p95 1,343 ms), 11,500 PASS (p95 38 / p99 69, vis 100%, 53,489 B/p/s bot-measured).
+- Artifact server logs: mean fanout ~30 ms @12.5k but hotspot-jump minutes spike
+  fanout 51–57 ms, out 1.4 GB/s (109–119k B/p/s), ~90 late ticks/5 s. ENA
+  allowance_exceeded = 0 → **CPU peak cliff during transit minutes, not NIC**.
+- Official bytes/player 53k vs local ~14k @5.5k: local bot (2 cores) understates
+  hotspot convergence ~4×. Local A/B deltas remain valid; absolute local counts don't.
+- Below Meadow 14k / Arena 15k with a similar stack: remaining body/packing/peak
+  work (zero-set survey, senders) is the gap. Venue gate (≥20k) NOT met.
+
+## Estimates (updated after v1 official = 11,500)
+- v2 stack (flush-8, rebase/shed, bobber gate, senders config): target 13–16k.
+- +zero-set survey: the peak-minute O(V) rebuild is the main remaining fanout cost.
+- +venue terrain retheme: still the density lever (-33% local bytes) if v2 ≥17k.
+- Ceiling math: Hell fit B(N)=14,322+2.20N B/p/s; payload cap 1.50 GB/s → 23.0k at their density.
+
+## v2 (Dec 13 evening, exps 0009–0012+0015 done, pushed to PR #13 as `d01b7f5`)
+- 0012 SIMD AVX2 prefilter: **rejected** (neutral-to-negative; default off, TIDE_SIMD=1 opt-in).
+- 0009 flush pacing: **kept** — batch 8 default (fanout −13% vs 32), `--senders 2` in
+  submission run.sh (−20% fanout @6k local). Ports stay 16 (ports=4 → 1.9% drops).
+- 0010 shedding: **kept default-on** — rebase=2 ticks, shed minimap when behind (local neutral).
+- 0011 bobber gate: **kept default-on** — bobbers only on cast/enter (local byte-neutral, lossless).
+- 0015 zero-set survey: **kept default-on** — persistent (slot,id) hash set per viewer;
+  near ticks skip stamp+retain rebuild. Local neutral pairs, conformance PASS,
+  6,500 hold PASS, local ramp 7,000 (bot-generator-bound). Official effect unknown — the bet.
+- All defaults flipped in BOTH trees; submission synced + fresh build + conformance PASS.
+  PR comment posted requesting re-label. **GitHub CI both jobs PASS on `d01b7f5`.**
+  Patch: `research/candidates/stack-v2.patch`.
+
+## UPDATE 2026-12-14 (post-v2, read this first)
+- **v2 official score: PENDING.** PR #13 @ `d01b7f5`, CI green, benchmark label NOT
+  yet applied by maintainer (checked Dec 14; user nudged 05:29Z). Score posts on
+  PR #13 automatically once labeled. v1 = 11,500 stands as proven result.
+- **Exp 0017 cell-classification**: DONE Dec 14 — **rejected as default** (code kept
+  behind `TIDE_CLASSIFY=1` in main tree only, NOT synced to submission). Conformance
+  PASS; local fanout +3–5% (per-cell overhead ≥ distance saved). Details in
+  `research/experiments/0017-cell-classification/README.md`.
+- **Exp 0016 venue retheme**: DESIGN DONE Dec 14 (`research/experiments/0016-venue-retheme/README.md`,
+  288 lines, no code written). Core-only "play a table" fork of v2 stack on exp-0007's
+  venue map as-is (`free 3/hotspot 2`, nine 7×7 squares); strip fishing/boats/wallet/minimap/
+  feed/bobbers/chat; keep core paths verbatim. Effort 14–20 h. GO if v2 ≥15k; CONDITIONAL
+  13–14.5k if byte/fanout failure signature + start by Dec 19; NO-GO ≤12.5k. Expected:
+  v2 15k→~20k, 17k→~22–23k at ⅔-strength transfer of the −33% density win.
+- User instruction (Dec 14): **everything must be tracked on the filesystem**
+  (lab docs), not only in chat context. Keep SESSION/INDEX/results.csv current
+  after every experiment and push.
+
+## NEXT (in order, benchmark each locally with research/bench/run.sh first)
+**STATUS: 0009–0012 + 0015 implemented and shipped in v2. Remaining queue below.**
+1. ~~0012 SIMD~~ done — rejected. ~~Zero-set~~ done (0015, shipped in v2).
+2. **Wait for v2 official score** (maintainer re-label on PR #13). Isolates the
+   zero-set+senders effect at official density — the key unknown.
+3. ~~Cell-classification~~ done (0017) — rejected as default, see above.
+4. **Venue retheme (0016, designed)** — GO if v2 ≥15k per its §5 criteria; start by
+   Dec 19 latest. Design: `research/experiments/0016-venue-retheme/README.md`.
+5. Keep submission folder synced: after any kept change, copy `crates/server/src/*.rs`
+   into `submissions/openwater-zeusse-neumbi/crates/server/src/`, rebuild, conformance
+   check (200 bots/70 s), push branch update to PR #13, comment asking re-label.
+
+## How to run things
+```bash
+cargo build --release -q -p tide-server -p tide-bot
+bash research/bench/run.sh --exp 0012 --label simd-on --count 5500 --secs 45 --mode hold   # env knobs via TIDE_* prefix
+bash research/bench/sweep.sh research/experiments/0002-temporal-survey/sweep.txt          # example sweep file
+# conformance: ./target/release/tide-bot --port 7000 --seed 42 --terrain <map> --mode check --count 200 --secs 70
+```
+Bench notes: ramp-warmup holds are official-like (instant warmup breaks chase-rule
+for uniform spawns); parser verdict for hold = (score==count); server stats parsed
+from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 secs30.
+
+## PR #13 status at compaction
+- Open: https://github.com/arjaythedev/mmo-server-challenge/pull/13 (`3db025b`)
+- CI: **both jobs PASS** (3m14s core tests, 3m32s submission conformance in clean container)
+- Benchmark: **pending maintainer `benchmark` label** (admin-only, 403 confirmed;
+  comment requesting it is posted). When labeled: 30–120 min, score auto-posts on PR.
+- Local tree == PR branch content for server code (defaults flipped in both trees;
+  verified identical game.rs/udp.rs before push). `stack-v1.patch` may lag the
+  senders-sweep era — no code changed since, only bench runs.
+
+## Git state (Dec 13)
+- Main worktree (branch `main` @39fd6b0): modified `crates/server/src/{game,udp}.rs`,
+  `.gitignore` (+research/runs/), untracked `research/`, `submissions/`. NOT committed.
+- PR worktree was used and removed (`/tmp/opencode/sub-pr`); branch lives on fork.
+- To update PR: new worktree from upstream/main, copy submission folder, commit, push, comment.
+
+## Hard rules learned
+- No bot special-casing (maintainer rejected DOORBUSTER v5 for C_SYNC-gated ext streams).
+- Identical bot/human code path; extensions to bots too — keep ext volume tiny by design.
+- Never `tc qdisc root fq` on ENA (flattens mq → 1,171 MB/s wall). setup.sh sysctl-only.
+- No kernel bypass (AF_XDP/DPDK/raw/eBPF packet handling banned).
+- Referee blind spots exist (zero-STATE pass, skipped-tick bypass...) — do NOT exploit; source is audited.

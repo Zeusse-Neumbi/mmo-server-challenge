@@ -1,3 +1,6 @@
 target/
 *.log
 results/
+research/runs/
+submissions/*/target/
+/tmp/
