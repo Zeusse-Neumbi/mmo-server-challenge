@@ -11,7 +11,7 @@
 //! address on that slot. Rate-limit windows roll lazily inside
 //! `on_datagram` via `CURRENT_TICK` (no per-tick flush scan here).
 
-use super::session::{IoThread, IDLE_TIMEOUT};
+use super::session::{IoThread, SessionKey, IDLE_TIMEOUT};
 use mio::{Events, Poll};
 #[cfg(not(target_os = "linux"))]
 use std::io::ErrorKind;
@@ -149,14 +149,14 @@ impl IoThread {
             let now = Instant::now();
             if now - last_sweep >= Duration::from_millis(50) {
                 last_sweep = now;
-                let dead: Vec<SocketAddr> = self
+                let dead: Vec<SessionKey> = self
                     .sessions
                     .iter()
                     .filter(|(_, l)| l.s.kill.load(Ordering::Relaxed) || now - l.last_rx > IDLE_TIMEOUT)
-                    .map(|(a, _)| *a)
+                    .map(|(k, _)| *k)
                     .collect();
-                for a in dead {
-                    self.close(a, true);
+                for (a, sock_local) in dead {
+                    self.close(a, sock_local, true);
                 }
             }
             if !self.inbox.is_empty() {

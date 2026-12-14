@@ -29,10 +29,8 @@ const SOCK_BUF: usize = 32 << 20;
 /// scan of every session on every tick.
 pub(crate) static CURRENT_TICK: AtomicU32 = AtomicU32::new(0);
 
-/// Zero-dependency FxHasher (the rustc-hash algorithm): rotate-left-5,
-/// xor the word in, multiply by K. Far cheaper than SipHash on the
-/// per-datagram session lookup; keys are `SocketAddr`, so IPv4 fast
-/// path and IPv6 fallback share one map with no extra crate.
+/// Zero-dep FxHasher (rustc-hash algorithm: rotate-left-5, xor,
+/// multiply by K). Far cheaper than SipHash per datagram; no crate.
 #[derive(Default)]
 pub(super) struct FxHasher {
     hash: u64,
@@ -71,11 +69,9 @@ impl Hasher for FxHasher {
     }
 }
 
-/// Roll a session's rate-limit window to `now` if it is stale. Called
-/// lazily on each datagram (Phase 2.5), semantically identical to the
-/// deleted per-tick reset of every session: counters are only ever
-/// read/accumulated on datagram arrival, so resetting on first use in
-/// a new tick yields the same counts.
+/// Roll a session's rate-limit window to `now` if stale. Lazy per
+/// datagram (Phase 2.5); identical counts to the deleted per-tick
+/// reset, since counters are only touched on datagram arrival.
 #[inline]
 fn rl_roll(rl_tick: &mut u32, rl_count: &mut u16, bytes: &mut usize, now: u32) {
     if *rl_tick != now {
@@ -201,8 +197,7 @@ pub(super) struct Local {
     pub(super) s: Arc<Session>,
     conn: u32,
     nonce: u64,
-    /// Index into this thread's `socks` (replies leave the port the
-    /// client contacted); `s.sock` holds the global socket index.
+    /// Index into this thread's `socks` (`s.sock` = global index).
     sock_local: usize,
     pub(super) last_rx: Instant,
     /// Lazy rate-limit window (Phase 2.5): reset on first datagram of
@@ -212,7 +207,11 @@ pub(super) struct Local {
     bytes: usize,
 }
 
-pub(super) type SessionMap = HashMap<SocketAddr, Local, BuildHasherDefault<FxHasher>>;
+/// Session key: remote addr AND local socket index — clients sharing
+/// a public addr:port on different server ports must not collide now
+/// that one RX thread owns several ports.
+pub(super) type SessionKey = (SocketAddr, usize);
+pub(super) type SessionMap = HashMap<SessionKey, Local, BuildHasherDefault<FxHasher>>;
 
 pub(super) struct IoThread {
     /// Global socket index of `socks[0]` (this thread's port chunk).
@@ -247,8 +246,8 @@ impl IoThread {
         }
     }
 
-    pub(super) fn close(&mut self, addr: SocketAddr, say_bye: bool) {
-        if let Some(l) = self.sessions.remove(&addr) {
+    pub(super) fn close(&mut self, addr: SocketAddr, sock_local: usize, say_bye: bool) {
+        if let Some(l) = self.sessions.remove(&(addr, sock_local)) {
             if say_bye {
                 let mut d = vec![K_BYE];
                 d.extend_from_slice(&l.s.id.to_le_bytes());
@@ -279,7 +278,7 @@ impl IoThread {
                 if cookie != self.cookie(addr, nonce, e) && cookie != self.cookie(addr, nonce, e.wrapping_sub(1)) {
                     return;
                 }
-                if let Some(l) = self.sessions.get(&addr) {
+                if let Some(l) = self.sessions.get(&(addr, sock_local)) {
                     if l.nonce == nonce {
                         // our ACCEPT was lost: say it again
                         let mut r = vec![K_ACCEPT];
@@ -288,7 +287,7 @@ impl IoThread {
                         self.reply(sock_local, addr, &r);
                         return;
                     }
-                    self.close(addr, false); // a new connection from the same address
+                    self.close(addr, sock_local, false); // a new connection from the same address+port
                 }
                 let conn = next_conn_id();
                 let id = (self.cookie(addr, nonce, u64::MAX) as u32) | 1;
@@ -301,7 +300,7 @@ impl IoThread {
                 });
                 let now_tick = CURRENT_TICK.load(Ordering::Relaxed);
                 self.sessions.insert(
-                    addr,
+                    (addr, sock_local),
                     Local { s: s.clone(), conn, nonce, sock_local, last_rx: Instant::now(), rl_tick: now_tick, rl_count: 0, bytes: 0 },
                 );
                 self.stats.accepted.fetch_add(1, Ordering::Relaxed);
@@ -313,7 +312,7 @@ impl IoThread {
             }
             K_DATA => {
                 let Some(data) = parse_data(d) else { return };
-                let Some(l) = self.sessions.get_mut(&addr) else { return };
+                let Some(l) = self.sessions.get_mut(&(addr, sock_local)) else { return };
                 if data.session != l.s.id {
                     return;
                 }
@@ -361,12 +360,12 @@ impl IoThread {
                 }
                 l.rl_count = l.rl_count.saturating_add(count.min(u16::MAX as u32) as u16);
                 if !ok || u32::from(l.rl_count) > MAX_MSGS_PER_TICK {
-                    self.close(addr, true);
+                    self.close(addr, sock_local, true);
                 }
             }
             K_BYE => {
-                if self.sessions.get(&addr).is_some_and(|l| d.len() >= 5 && u32::from_le_bytes(d[1..5].try_into().unwrap()) == l.s.id) {
-                    self.close(addr, false);
+                if self.sessions.get(&(addr, sock_local)).is_some_and(|l| d.len() >= 5 && u32::from_le_bytes(d[1..5].try_into().unwrap()) == l.s.id) {
+                    self.close(addr, sock_local, false);
                 }
             }
             _ => {}
@@ -425,7 +424,7 @@ mod tests {
             st: Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
         });
         th.sessions.insert(
-            addr,
+            (addr, 0),
             Local { s, conn: 7, nonce: 9, sock_local: 0, last_rx: Instant::now(), rl_tick: 0, rl_count: 0, bytes: 0 },
         );
         (th, addr)
@@ -442,9 +441,8 @@ mod tests {
         assert_eq!((tick, count, bytes), (9, 0, 0), "skipped ticks: reset once");
     }
 
-    /// Phase 2.5 lazy window, end to end through `on_datagram`: counts
-    /// accumulate within a tick, roll over on the first datagram of
-    /// the next tick, and exceeding the per-tick cap still kicks.
+    /// Phase 2.5 lazy window end-to-end via `on_datagram`: accumulate
+    /// within a tick, roll on the next tick's first datagram, kick over cap.
     #[test]
     fn lazy_rate_limit_window() {
         let (mut th, addr) = test_thread();
@@ -454,14 +452,14 @@ mod tests {
             th.on_datagram(&data_dgram(43, seq), addr, 0);
         }
         {
-            let l = th.sessions.get(&addr).unwrap();
+            let l = th.sessions.get(&(addr, 0)).unwrap();
             assert_eq!((l.rl_tick, l.rl_count, l.bytes), (10, 3, 3 * dlen));
         }
         // Next tick: first datagram rolls the window (no tick_flush scan).
         CURRENT_TICK.store(11, Ordering::Relaxed);
         th.on_datagram(&data_dgram(43, 4), addr, 0);
         {
-            let l = th.sessions.get(&addr).unwrap();
+            let l = th.sessions.get(&(addr, 0)).unwrap();
             assert_eq!((l.rl_tick, l.rl_count, l.bytes), (11, 1, dlen));
         }
         // Flooding within tick 12 past MAX_MSGS_PER_TICK kicks the session.
@@ -469,7 +467,7 @@ mod tests {
         for seq in 5..5 + MAX_MSGS_PER_TICK + 2 {
             th.on_datagram(&data_dgram(43, seq), addr, 0);
         }
-        assert!(!th.sessions.contains_key(&addr), "over-limit session must be closed");
+        assert!(!th.sessions.contains_key(&(addr, 0)), "over-limit session must be closed");
         assert!(th.inbox.iter().any(|e| matches!(e, NetEv::Close { conn: 7 })), "kick enqueues Close: {:?}", th.inbox.len());
         CURRENT_TICK.store(0, Ordering::Relaxed);
     }
@@ -479,14 +477,16 @@ mod tests {
         let (mut th, addr) = test_thread();
         // Lookup by equal-but-distinct SocketAddr value (FxHash path).
         let copy = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 54321));
-        assert!(th.sessions.get(&copy).is_some());
+        assert!(th.sessions.get(&(copy, 0)).is_some());
+        // Same remote addr on a different server port is a distinct session.
+        assert!(th.sessions.get(&(copy, 1)).is_none());
         let other = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 7000));
-        assert!(th.sessions.get(&other).is_none());
+        assert!(th.sessions.get(&(other, 0)).is_none());
         let mut h1 = FxHasher::default();
         addr.hash(&mut h1);
         let mut h2 = FxHasher::default();
         other.hash(&mut h2);
         assert_ne!(h1.finish(), h2.finish());
-        assert!(th.sessions.remove(&copy).is_some());
+        assert!(th.sessions.remove(&(copy, 0)).is_some());
     }
 }

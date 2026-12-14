@@ -228,11 +228,17 @@ impl<'a> Viewer<'a> {
             // PARTIAL_PERIMETER: exact both-disc test.
             // SAFETY: equal-length grid-order slices (see cell_first).
             if fast_prev {
-                if super::simd::level() > 0 && len >= 8 {
+                if super::simd::level() > 0 && len >= 8 && !self.window_chat {
                     // Phase 2.6 PARTIAL_PERIMETER vector path: both-disc
                     // masks computed 8/16 lanes at a time (non-FMA,
                     // bit-identical to scalar); per-lane emit logic is
                     // exactly the scalar loop's, driven by mask bits.
+                    // `!window_chat` is load-bearing: a chat-introduced
+                    // entity can sit outside BOTH discs yet still be
+                    // owed a LEAVE via `chat_introduced` in the scalar
+                    // `survey_leave_ent` — mask-union lanes would skip
+                    // it, so chat windows take the scalar loop (as the
+                    // LEAVE_ONLY branch above already does).
                     let (pxs, pys) = (&g.px[a8..b8], &g.py[a8..b8]);
                     let (p4xs, p4ys) = (&g.prev4_x[a8..b8], &g.prev4_y[a8..b8]);
                     let (p4ids, gids) = (&g.prev4_id[a8..b8], &g.gid[a8..b8]);

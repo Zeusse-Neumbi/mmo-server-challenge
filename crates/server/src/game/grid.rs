@@ -41,7 +41,13 @@ impl super::World {
                 && self.bob.len() >= n
                 && self.changed.len() >= n
                 && self.chat_idx.len() >= n
-                && self.grid.cells.len() >= GRID * GRID,
+                && self.grid.cells.len() >= GRID * GRID
+                // Step 5 raw-writes these three (public fields): a
+                // caller that shrinks any of them must panic here,
+                // never write through a dangling/short allocation.
+                && self.grid.cell_max_join.len() >= GRID * GRID
+                && self.grid.cell_fl.len() >= GRID * GRID
+                && self.grid.cell_prev4_aabb.len() >= GRID * GRID,
             "encode_and_grid: slot arrays shorter than alive (n={n})"
         );
         // Phase 2.3: write this tick's history row (post-movement

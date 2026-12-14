@@ -384,7 +384,11 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
         if w.udp {
             // Phase 2.5: UDP RX threads roll rate-limit windows lazily
             // from CURRENT_TICK — no per-tick wake/scan of all sessions.
-            crate::udp::CURRENT_TICK.store(w.tick, Ordering::Relaxed);
+            // Publish tick+1 so the FIRST boundary advances the
+            // generation past the initial 0 (sessions that connected
+            // and sent during startup get their counters reset after
+            // fanout 0, exactly like the old tick_flush did).
+            crate::udp::CURRENT_TICK.store(w.tick.wrapping_add(1), Ordering::Relaxed);
         } else {
             for io in &ios {
                 io.tick_flush();
