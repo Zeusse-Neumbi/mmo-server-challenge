@@ -1,0 +1,54 @@
+name: Fork CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  modularity-and-syntax:
+    name: Modularity & syntax
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: File-size modularity gate (<= 500 lines/file)
+        run: bash scripts/check_file_limits.sh
+
+      - name: Shell syntax (scripts/ and research/bench/)
+        run: |
+          set -euo pipefail
+          for f in scripts/*.sh; do [ -f "$f" ] && bash -n "$f"; done
+          if [ -d research/bench ]; then
+            for f in research/bench/*.sh; do [ -f "$f" ] && bash -n "$f"; done
+          fi
+
+      - name: Python syntax (research/bench/)
+        run: |
+          set -euo pipefail
+          if [ -d research/bench ] && ls research/bench/*.py >/dev/null 2>&1; then
+            python3 -m py_compile research/bench/*.py
+          fi
+
+      - name: JavaScript syntax (web/)
+        run: |
+          set -euo pipefail
+          for f in web/*.js; do [ -f "$f" ] && node --check "$f"; done
+
+  rust-tests:
+    name: Rust tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --release

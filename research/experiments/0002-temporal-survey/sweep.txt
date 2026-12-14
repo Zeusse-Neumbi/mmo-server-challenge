@@ -1,0 +1,5 @@
+# label|env|run.sh args (shared args appended by caller)
+survey1|TIDE_SURVEY_EVERY=1|--exp 0002 --mode hold --count 4500 --secs 45
+survey2|TIDE_SURVEY_EVERY=2|--exp 0002 --mode hold --count 4500 --secs 45
+survey4|TIDE_SURVEY_EVERY=4|--exp 0002 --mode hold --count 4500 --secs 45
+survey8|TIDE_SURVEY_EVERY=8|--exp 0002 --mode hold --count 4500 --secs 45

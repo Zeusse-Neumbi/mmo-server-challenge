@@ -1,0 +1,34 @@
+# Experiment index
+
+Official reference scores (upstream PR comments, `c6in.2xlarge`): Hell Casino #3 = 22,000 ·
+DOORBUSTER #8 = 20,000 · Ghost Town #6 = 18,000 · Starfall Arena #4 = 15,000 ·
+Starfall Meadow #5 = 14,000 · ABYSS #9 = 14,000 · Snow Man's Land #7 = 14,000 ·
+Million-Pound Fish #11 = 10,000 · Tidepool = 13,000 (pre-terrain) ·
+**Openwater v1 (PR #13) = 11,500** (fanout spike 57 ms @12.5k in official logs — CPU peak cliff, ENA clean).
+
+Local results are A/B deltas only (see METHOD.md validity limits). Raw data: `results.csv`.
+
+| Exp | Slug | Source | Variable | Verdict | Headline result |
+|---|---|---|---|---|---|
+| 0001 | baseline-tidepool | stock repo | — (control) | decided | local ramp 4,500 |
+| 0002 | temporal-survey | #8/#6/#5/#3 | full survey 1-in-N ticks, near-only between | **kept** (N=4) | fanout −23% @5.5k; N=8 fails visibility (boundary) |
+| 0003 | keep-radius | #3/#5 | exit view at 150u not 155u | **kept** | bytes −4% |
+| 0004 | counting-sort-grid | #4/#5/#6/#8 | replace sort+partition_point | kept* | neutral @5.5k (inconclusive local) |
+| 0005 | recvmmsg-rx | #4/#6/#8/#3 | batched RX | kept* | neutral local (loopback) |
+| 0006 | spawn-uniform | #4/#5/#7/#12 | whole-map spawns vs beach strip | **kept** | bytes −15% |
+| 0007 | venue-terrain | #3 | hotspot venues / openwest / open maps | **kept openwest** | bytes −38% openwest, −58% venue |
+| 0008 | fullstack-ramp | stack of 0002–0007 | combined | **submission v1** | local ramp 6,000 (openwest) / 6,250 (venue) |
+| 0009 | flush-pacing | #9 | sendmmsg batch + sender threads | **kept** (batch8, `--senders 2`) | fanout −13% batch8; −20% senders2 @6k |
+| 0010 | tick-shedding | own (vs #6/#3 flaw) | rebase + shed cosmetic work when late | **kept** (default on) | local neutral; official tail insurance |
+| 0011 | ext-traffic-audit | #3 (flags-byte) | bobber repeats gated | **kept** (default on) | byte-neutral local (bots cast rarely); lossless |
+| 0012 | simd-culling | #8/#9/#11 | AVX2 distance prefilter | rejected (default off) | neutral-to-negative local; distance isn't the cost |
+| 0013 | maze-transit-terrain | own | layer-0 maze stretches crowd transit | idea | — |
+| 0014 | language-ports | #9 C, #12 Go, #3 Nelua, #6 Valk | reimplement winner in C/Go | idea | — |
+| 0015 | zero-set-survey | #8 | persistent visible set, no per-tick rebuild | **kept** (default on) | local neutral; conformance PASS; 6,500 hold PASS |
+| 0016 | venue-retheme | #3 | arena game on 9-square venue map | **designed** (2026-12-14) | core-only "play a table" fork of v2 stack; reuse exp-0007 map as-is; ~14–20 h; GO if v2 ≥15k (see experiments/0016-venue-retheme/README.md) |
+| 0017 | cell-classification | #8 | fully-inside cells skip distance tests | rejected (default off) | conformance PASS; local fanout +3–5% (overhead ≥ saving); main-tree only |
+
+\* kept on scaling/proven-pattern grounds; local effect neutral at pilot sizes.
+
+Latency targets: local pilot = 2,000 players × 60 s (fan-out-bound locally);
+full = 3,000 × 120 s or ramp. Official confirmation only via maintainer benchmark label.
