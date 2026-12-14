@@ -46,6 +46,9 @@ authoritative wire proof is real-bot loopback below.
 
 `is_archipelago_map`: blocked==0, layers==2, free==3, hot==2.
 Tidepool map → false (4 layers) → stock behaviour, upstream CI green.
+The exp-0007 Venue map shares this signature, so `TIDE_RULES=legacy`
+(or `=archipelago`) overrides the auto-detected ruleset for operators
+who need legacy comparability on an Archipelago-shaped map.
 
 - `S_WORLD` (0xA5): never built/broadcast in Archipelago mode (density
   rebuild on jumps removed too; clients use core `S_HOTSPOT`).

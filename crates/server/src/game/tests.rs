@@ -178,6 +178,13 @@ fn archipelago_mode_is_auto_detected_and_spawns_clear_atolls() {
     assert!(w.archipelago);
     let w2 = World::new_seeded(1, tide::terrain::tidepool_map());
     assert!(!w2.archipelago, "stock Tidepool stays Tidepool mode");
+    // Operator override: an Archipelago-shaped map (e.g. exp-0007 Venue)
+    // can still run legacy rules, and legacy maps can opt into Archipelago.
+    let arch = archipelago_map();
+    assert!(resolve_archipelago(&arch, None));
+    assert!(!resolve_archipelago(&arch, Some("legacy")));
+    assert!(resolve_archipelago(&w2.map, Some("archipelago")));
+    assert!(!resolve_archipelago(&w2.map, Some("bogus")), "unknown value falls back to auto");
     let mut spots = Vec::new();
     for i in 0..120 {
         let slot = w.alive.len();
@@ -217,10 +224,11 @@ fn archipelago_zero_unsolicited_ext_and_action_reply_wallet() {
     assert!(!bops.contains(&S_FEED), "no FEED_FRENZY on jump, got {bops:?}");
     for _ in 0..20 {
         w.simulate();
+        // Check BEFORE end_tick clears bcast (post-loop would be vacuous).
+        let bops = ops_in(&w.bcast);
+        assert!(!bops.contains(&S_WORLD), "S_WORLD never built in Archipelago mode, got {bops:?}");
         w.end_tick();
     }
-    let bops = ops_in(&w.bcast);
-    assert!(!bops.contains(&S_WORLD), "S_WORLD never built in Archipelago mode, got {bops:?}");
     assert!(!ops_in(&w.views[slot].events).contains(&S_WORLD));
     // Anchoring (layer 1) inside a Reef Atoll with a cooler auto-sells.
     let (cx, cy) = (tide::archipelago::ATOLLS[0].1 as f32, tide::archipelago::ATOLLS[0].2 as f32);

@@ -63,7 +63,7 @@ impl World {
         let mut rng = SplitMix64(frenzy_seed ^ 0xA5A5_5A5A_DEAD_BEEF ^ mix);
         let zf = |rng: &mut SplitMix64| ZoneFrenzy { active: None, next_start: 600 + rng.below(1200) };
         let zone_frenzy = [zf(&mut rng), zf(&mut rng)];
-        let archipelago = tide::archipelago::is_archipelago_map(&map);
+        let archipelago = resolve_archipelago(&map, std::env::var("TIDE_RULES").ok().as_deref());
         World {
             tick: 0,
             rng,
