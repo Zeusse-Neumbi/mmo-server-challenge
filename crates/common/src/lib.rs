@@ -2,6 +2,7 @@
 //! protocol, the fight minigame and every formula the load-test bot checks.
 //! The server, the bot and (via a JS port) the browser client all use these.
 
+pub mod archipelago;
 pub mod core;
 pub mod data;
 pub mod map;

@@ -337,6 +337,12 @@ pub struct World {
     pub(crate) world_dirty: bool,
     pub(crate) last_world: Vec<u8>,
     pub(crate) online: usize,
+    /// Archipelago mode (auto-detected from the map): fair-play rules apply.
+    pub archipelago: bool,
+    /// Slots with an active cast/bite/fight; simulate() iterates only these.
+    pub(crate) active_casts: Vec<usize>,
+    /// Per-slot index into `active_casts` (NONE when not casting).
+    pub(crate) cast_idx: Vec<u32>,
     /// clients speak UDP (STATE/TICK_END go out unreliably)
     pub udp: bool,
     /// Exp 0010: set by the tick loop when the previous tick finished late;

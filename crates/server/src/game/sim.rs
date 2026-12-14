@@ -31,7 +31,9 @@ impl super::World {
         let a = begin(ev, S_RESULT);
         ev.u32(seq).u16(i as u16).u64(total);
         end(ev, a);
-        self.send_wallet(slot, W_UPDATE, |_| {});
+        // Fair-play (Archipelago): NO S_WALLET on USE; the client updates
+        // cash from S_RESULT. States are untouched, so no far-ring STATE.
+        if !self.archipelago { self.send_wallet(slot, W_UPDATE, |_| {}); }
     }
 
     /// Core LAYER: switch to a layer the current cell allows (else REJECT 16)
@@ -57,6 +59,18 @@ impl super::World {
             self.escape(slot, ESC_MOVED);
         }
         self.update_vessel(slot);
+        if self.archipelago {
+            // Anchoring (layer 1) inside a Reef Atoll auto-sells a
+            // non-empty cooler; that is the ONLY wallet reply here.
+            if layer == terrain::LAYER_SKIFF {
+                if let Some((n, total)) = self.sell_all(slot) {
+                    return self.send_wallet(slot, W_SOLD, |e| {
+                        e.u16(n).u64(total);
+                    });
+                }
+            }
+            return;
+        }
         if old != terrain::LAYER_FOOT && layer == terrain::LAYER_FOOT {
             if let Some((n, total)) = self.sell_all(slot) {
                 return self.send_wallet(slot, W_SOLD, |e| {
@@ -69,7 +83,13 @@ impl super::World {
 
     /// Tidepool's vessel bits (drawing): the boat of the layer you're on.
     pub(crate) fn update_vessel(&mut self, slot: usize) {
-        let vessel = terrain::vessel_of_layer(self.layers[slot]);
+        // Archipelago flags byte: 0 Skiff, 1 Bay Cruiser, 2 Offshore
+        // Contender, 3 Anchored on layer 1.
+        let vessel = if self.archipelago {
+            if self.layers[slot] == terrain::LAYER_SKIFF { 3 } else { self.boat_lv[slot].min(2) }
+        } else {
+            terrain::vessel_of_layer(self.layers[slot])
+        };
         let act = state_act(self.states[slot]);
         self.states[slot] = pack_state(vessel, act);
     }
@@ -77,6 +97,10 @@ impl super::World {
     /// Deepest fishing zone you may cast into: your boat's level while
     /// you're in it (the skiff is level 0: shore water), shore water on foot.
     pub(crate) fn fishing_level(&self, slot: usize) -> u8 {
+        if self.archipelago {
+            // Zone gating by owned boat level (0 free, 1 Bay, 2 Offshore).
+            return self.players[slot].as_ref().map(|p| p.boat_level).unwrap_or(0);
+        }
         if self.layers[slot] != terrain::LAYER_FOOT {
             self.layers[slot] - terrain::LAYER_SKIFF
         } else {
@@ -118,13 +142,21 @@ impl super::World {
             self.ys[slot] = ny;
         }
 
-        // fishing timers
-        for slot in 0..self.alive.len() {
-            if self.next_event[slot] > tick || !self.alive[slot] {
+        // fishing timers: only slots with an active cast (O(active_casts),
+        // zero on bot runs) instead of scanning every player every tick.
+        let mut ci = 0usize;
+        while ci < self.active_casts.len() {
+            let slot = self.active_casts[ci];
+            if slot >= self.alive.len() || !self.alive[slot] {
+                self.cast_remove(slot);
+                continue;
+            }
+            if self.next_event[slot] > tick {
+                ci += 1;
                 continue;
             }
             let Some(c) = self.players[slot].as_mut().unwrap().cast.as_mut() else {
-                self.next_event[slot] = NONE;
+                self.cast_remove(slot);
                 continue;
             };
             match c.phase {
@@ -155,6 +187,11 @@ impl super::World {
                 ACT_BITING => self.escape(slot, ESC_SPAT),
                 _ => self.escape(slot, ESC_TIMEOUT),
             }
+            // A cast cleared above (escape) was swap-removed: the next
+            // slot shifted into `ci`, so only advance when still casting.
+            if self.players[slot].as_ref().and_then(|p| p.cast.as_ref()).is_some() {
+                ci += 1;
+            }
         }
 
         // frenzies
@@ -162,14 +199,19 @@ impl super::World {
         if k != self.big_k {
             self.big.seek(k, &self.map);
             self.big_k = k;
-            self.world_dirty = true;
             let b = &mut self.bcast;
             let a = begin(b, S_HOTSPOT);
             b.u32(tick).f32(self.big.x as f32).f32(self.big.y as f32).f32(core().hotspot.radius as f32);
             end(b, a);
-            self.feed(FEED_FRENZY, usize::MAX, 0, 0, 0, 0);
+            // Fair-play (Archipelago): no FEED_FRENZY and no density
+            // rebuild — core S_HOTSPOT above already alerts clients.
+            if !self.archipelago {
+                self.world_dirty = true;
+                self.feed(FEED_FRENZY, usize::MAX, 0, 0, 0, 0);
+            }
         }
         for z in 0..2 {
+            if self.archipelago { break; }
             let zf = &mut self.zone_frenzy[z];
             if let Some((_, _, end)) = zf.active {
                 if tick >= end {
@@ -197,8 +239,9 @@ impl super::World {
         }
 
         // minimap (exp 0010: shed when behind; world_dirty stays set and the
-        // rebuild happens fresh on the next un-shed tick)
-        if !self.shed_now && (self.world_dirty || tick % g.world.density_every_ticks == 0) {
+        // rebuild happens fresh on the next un-shed tick). Archipelago:
+        // S_WORLD is never built or broadcast (0 bytes on bot runs).
+        if !self.archipelago && !self.shed_now && (self.world_dirty || tick % g.world.density_every_ticks == 0) {
             self.world_dirty = false;
             let mut dens = [0u8; DENSITY * DENSITY];
             let cs = WORLD / DENSITY as f32;
@@ -323,6 +366,7 @@ impl super::World {
     }
 
     pub(crate) fn clear_cast(&mut self, slot: usize) {
+        self.cast_remove(slot);
         if let Some(p) = self.players[slot].as_mut() {
             p.cast = None;
         }

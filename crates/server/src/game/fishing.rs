@@ -17,15 +17,27 @@ impl super::World {
         let (px, py) = (self.xs[slot], self.ys[slot]);
         let level = self.fishing_level(slot);
         let p = self.players[slot].as_ref().unwrap();
+        // Archipelago: radial zones from the nearest Reef Atoll, gated by
+        // owned boat level; everywhere in bounds is open water.
+        let zone = if self.archipelago {
+            tide::archipelago::zone_at(x as f64, y as f64)
+        } else {
+            terrain::zone_at(x as f64, y as f64)
+        };
+        let not_water = if self.archipelago {
+            !tide::archipelago::is_open_water(x as f64, y as f64)
+        } else {
+            !terrain::in_bounds(x as f64, y as f64) || !terrain::is_open_water(x as f64, y as f64)
+        };
         let err = if p.cast.is_some() || p.dir != (0.0, 0.0) {
             Some(R_BAD_STATE)
         } else if p.cooler.len() >= g.boats[p.boat_level as usize].cooler as usize {
             Some(R_COOLER_FULL)
         } else if ((x - px).powi(2) + (y - py).powi(2)).sqrt() > g.world.cast_range as f32 {
             Some(R_OUT_OF_RANGE)
-        } else if !terrain::in_bounds(x as f64, y as f64) || !terrain::is_open_water(x as f64, y as f64) {
+        } else if not_water {
             Some(R_NOT_WATER)
-        } else if terrain::zone_at(x as f64, y as f64) > level {
+        } else if zone > level {
             Some(R_ZONE_LOCKED)
         } else {
             None
@@ -33,7 +45,6 @@ impl super::World {
         if let Some(r) = err {
             return self.reject(slot, C_CAST, r);
         }
-        let zone = terrain::zone_at(x as f64, y as f64);
         let frenzy = self.in_frenzy(zone, x, y);
         let luck = p.eff[STAT_LUCK];
         let bite_eff = p.eff[STAT_BITE];
@@ -52,7 +63,7 @@ impl super::World {
         let (wh, band) = rules::roll_weight(sp, luck, u, a, b);
         let difficulty = rules::fight_difficulty(sp, wh as f64 / 100.0);
         let cell = stock_cell(x, y);
-        let structure = rules::on_structure(x as f64, y as f64);
+        let structure = !self.archipelago && rules::on_structure(x as f64, y as f64);
         let delay = rules::bite_delay_s(self.rng.f64(), bite_eff, self.stock[cell] as f64, frenzy, structure);
         let bite_tick = tick + (delay * TICK_HZ as f64).ceil() as u32;
         let n_nib = self.rng.below(3) as u8;
@@ -89,6 +100,7 @@ impl super::World {
         };
         self.next_event[slot] = if n_nib > 0 { nib[0].min(bite_tick) } else { bite_tick };
         self.players[slot].as_mut().unwrap().cast = Some(cast);
+        self.cast_add(slot);
         self.bob[slot] = (
             (x - px).round().clamp(-127.0, 127.0) as i8,
             (y - py).round().clamp(-127.0, 127.0) as i8,
@@ -252,7 +264,11 @@ impl super::World {
     }
 
     /// Town actions need you on foot next to a fish house (not shouting from your boat).
+    /// Archipelago: within 140u of any Reef Atoll centre.
     fn at_town(&self, slot: usize) -> bool {
+        if self.archipelago {
+            return tide::archipelago::at_town(self.xs[slot] as f64, self.ys[slot] as f64);
+        }
         state_vessel(self.states[slot]) == terrain::VESSEL_FOOT
             && terrain::near_building(self.xs[slot] as f64, self.ys[slot] as f64, game().world.interact_radius).is_some()
     }
