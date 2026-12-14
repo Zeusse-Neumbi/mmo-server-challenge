@@ -4,7 +4,8 @@
 //! for the default 16 ports, `min(ports, 2)` in general) registered in
 //! a single mio `Poll` (`epoll_create1(EPOLL_CLOEXEC)` on Linux, tokens
 //! are thread-local socket indexes). Ready sockets are drained with
-//! `recvmmsg` until `EAGAIN`/`EWOULDBLOCK`. Phase 2.1 fix kept: every
+//! `recvmmsg` in budgeted rounds (a flooding port cannot starve its
+//! siblings; leftovers stay in a pending queue). Phase 2.1 fix kept: every
 //! reused `mmsghdr` slot gets its `msg_namelen`/`msg_len` reset before
 //! each `recvmmsg` call — the kernel writes back the actual name
 //! length, and a stale shorter value would truncate the next sender
@@ -20,8 +21,10 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 /// Datagrams per `recvmmsg` call per socket (preallocated once).
-#[cfg(target_os = "linux")]
 const RX_BATCH: usize = 128;
+/// Per-socket batches serviced per RX round before moving to the
+/// next socket (fairness across ports sharing one RX thread).
+const RX_BUDGET_BATCHES: usize = 4;
 
 /// Preallocated `recvmmsg` staging for one socket (Phase 2.5: one per
 /// socket owned by this thread; buffers are never reallocated).
@@ -66,13 +69,18 @@ impl RxBatch {
 }
 
 impl IoThread {
-    /// Drain one socket with `recvmmsg` until the kernel queue is empty
-    /// (`EAGAIN`) or a short batch signals the same.
+    /// Drain one socket with `recvmmsg` for at most `RX_BUDGET_BATCHES`
+    /// batches this round. Returns true when a full final batch hints
+    /// the kernel queue may still hold datagrams: the caller keeps the
+    /// socket in its pending queue and resumes it next round, after
+    /// servicing every sibling socket — a flooding port must not
+    /// starve the other ports sharing this RX thread. Returns false
+    /// once the queue is drained (`EAGAIN`/short batch/error).
     #[cfg(target_os = "linux")]
-    fn drain_sock(&mut self, local: usize, batch: &mut RxBatch) {
+    fn drain_sock(&mut self, local: usize, batch: &mut RxBatch) -> bool {
         use std::os::fd::AsRawFd;
         let fd = self.socks[local].as_raw_fd();
-        loop {
+        for _ in 0..RX_BUDGET_BATCHES {
             for m in batch.msgs.iter_mut() {
                 m.msg_hdr.msg_namelen = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
                 m.msg_len = 0;
@@ -81,7 +89,7 @@ impl IoThread {
                 libc::recvmmsg(fd, batch.msgs.as_mut_ptr(), batch.msgs.len() as u32, libc::MSG_DONTWAIT, std::ptr::null_mut())
             };
             if n <= 0 {
-                break; // WouldBlock, or a transient error (e.g. ICMP unreachable)
+                return false; // WouldBlock, or a transient error (e.g. ICMP unreachable)
             }
             for i in 0..n as usize {
                 let len = (batch.msgs[i].msg_len as usize).min(batch.bufs[i].len());
@@ -103,9 +111,27 @@ impl IoThread {
                 }
             }
             if (n as usize) < batch.msgs.len() {
-                break;
+                return false;
             }
         }
+        true
+    }
+
+    /// Non-Linux twin of the budget above (`recv_from` per datagram).
+    #[cfg(not(target_os = "linux"))]
+    fn drain_sock_plain(&mut self, local: usize, buf: &mut [u8]) -> bool {
+        for _ in 0..RX_BUDGET_BATCHES * RX_BATCH {
+            match self.socks[local].recv_from(buf) {
+                Ok((n, addr)) => {
+                    self.stats.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
+                    self.on_datagram(&buf[..n], addr, local);
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return false,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return false,
+            }
+        }
+        true
     }
 
     pub(super) fn run(mut self, mut poll: Poll) {
@@ -114,38 +140,39 @@ impl IoThread {
         let mut batches: Vec<RxBatch> = self.socks.iter().map(|_| RxBatch::new()).collect();
         #[cfg(not(target_os = "linux"))]
         let mut buf = vec![0u8; 65536];
-        let mut ready: Vec<usize> = Vec::new();
+        // Sockets with receive work left after their budget expired.
+        // Retained across rounds and resumed without waiting for a new
+        // readiness event; order is the order they first became ready.
+        let mut pending: Vec<usize> = Vec::new();
+        let mut still: Vec<usize> = Vec::new();
         let mut last_sweep = Instant::now();
         loop {
-            // 20 ms timeout only bounds idle-sweep latency; readiness
-            // wakes `poll` immediately. Level-triggered epoll plus
-            // drain-to-EAGAIN makes missed wakeups impossible.
-            let _ = poll.poll(&mut events, Some(Duration::from_millis(20)));
-            ready.clear();
+            // 20 ms timeout only bounds idle-sweep latency when idle;
+            // readiness wakes `poll` immediately, and pending work
+            // polls with a zero timeout (work-conserving, but every
+            // round still services all siblings + sweep + inbox).
+            let timeout = if pending.is_empty() { Duration::from_millis(20) } else { Duration::ZERO };
+            let _ = poll.poll(&mut events, Some(timeout));
             for ev in events.iter() {
                 let local = ev.token().0;
-                if local < self.socks.len() && ev.is_readable() {
-                    ready.push(local);
+                if local < self.socks.len() && ev.is_readable() && !pending.contains(&local) {
+                    pending.push(local);
                 }
             }
             #[cfg(target_os = "linux")]
-            for &local in &ready {
-                self.drain_sock(local, &mut batches[local]);
-            }
-            #[cfg(not(target_os = "linux"))]
-            for &local in &ready {
-                loop {
-                    match self.socks[local].recv_from(&mut buf) {
-                        Ok((n, addr)) => {
-                            self.stats.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
-                            self.on_datagram(&buf[..n], addr, local);
-                        }
-                        Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                        Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                        Err(_) => break,
-                    }
+            for &local in &pending {
+                if self.drain_sock(local, &mut batches[local]) {
+                    still.push(local);
                 }
             }
+            #[cfg(not(target_os = "linux"))]
+            for &local in &pending {
+                if self.drain_sock_plain(local, &mut buf) {
+                    still.push(local);
+                }
+            }
+            std::mem::swap(&mut pending, &mut still);
+            still.clear();
             let now = Instant::now();
             if now - last_sweep >= Duration::from_millis(50) {
                 last_sweep = now;
