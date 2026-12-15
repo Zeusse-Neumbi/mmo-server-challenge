@@ -198,6 +198,29 @@ mod tests {
         assert!(!is_open_water(-1.0, 0.0) && !is_open_water(0.0, 10_001.0));
     }
 
+    /// Gate 4.1 (Step 04): the shipped terrain file parses and
+    /// validates, and `HotspotPath` is deterministic and lands only
+    /// on hotspot cells (bit 1 set) for 1,000 distinct seeds.
+    #[test]
+    fn hotspot_path_1000_seeds_on_committed_map() {
+        let file = include_str!("../../../data/archipelago_terrain.txt");
+        let m = TerrainMap::parse(file).unwrap();
+        assert!(m.validate().is_ok(), "committed terrain.txt must validate");
+        assert_eq!(m, archipelago_map());
+        for seed in 0..1000u64 {
+            let mut p = crate::core::HotspotPath::new(seed, &m);
+            let mut q = crate::core::HotspotPath::new(seed, &m);
+            for _ in 0..6 {
+                assert_eq!((p.x, p.y), (q.x, q.y), "seed {seed} must be deterministic");
+                let cell = TerrainMap::cell_of(p.x as f32, p.y as f32);
+                assert!(m.mask(cell) & HOTSPOT_MASK != 0, "seed {seed} hotspot at ({}, {}) mask {:X} lacks bit 1", p.x, p.y, m.mask(cell));
+                assert!(m.hot_at(p.x, p.y), "seed {seed} hot_at must agree");
+                p.advance(&m);
+                q.advance(&m);
+            }
+        }
+    }
+
     #[test]
     fn committed_map_matches_generator() {
         let file = include_str!("../../../data/archipelago_terrain.txt");

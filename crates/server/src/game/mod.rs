@@ -25,6 +25,8 @@ mod simd;
 mod types;
 
 #[cfg(test)]
+mod gate41_tests;
+#[cfg(test)]
 mod oracle_tests;
 #[cfg(test)]
 mod tests;
