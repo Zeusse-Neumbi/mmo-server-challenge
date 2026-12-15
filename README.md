@@ -22,7 +22,7 @@ official 5-minute hold.
 |---|---|---:|---|
 | Stock Tidepool (upstream baseline) | `tidepool` | 13,000 pre-terrain reference | Upstream reference entry; re-measured at official runs |
 | Openwater v1 (upstream PR #13) | `openwest` | **11,500** | 5-min hold passed; ~53.5 KB/player/s avg, 1.4 GB/s peak spikes, 51–57 ms fan-out cliff |
-| Openwater v2 | `openwest` | **11,000** | Official 5-min hold on `d01b7f5` (rollbacks/fallback SHA below); superseded by v3 |
+| Openwater v2 | `openwest` | **11,000** | Official 5-min hold on `d01b7f5` (prior/fallback SHA; best-proven rollback = v1 `3db025b`, 11,500 — see SESSION); superseded by v3 |
 | **Openwater v3** | **Archipelago, 9-reef map** | **Pending benchmark label** | Pushed to upstream PR #13 as `37d17231e40558098aede13c91034b99b0422a10`; upstream CI 2/2 green (`Core tests & Tidepool conformance`, `Submission conformance check`); official score awaits maintainer `benchmark` label |
 
 Local loopback numbers are comparable only as same-session A/B deltas (shared kernel,
