@@ -120,6 +120,9 @@ pub struct NetStats {
     pub slow_kicks: AtomicU64,
     /// UDP datagrams the kernel refused (send buffer full)
     pub tx_drops: AtomicU64,
+    /// Reliable/STATE units refused past the 255-segment wire cap
+    /// (reliable ones are deferred and resent on a later tick).
+    pub pack_truncated: AtomicU64,
 }
 
 struct IoConn {
@@ -141,12 +144,22 @@ pub(crate) fn next_conn_id() -> u32 {
     NEXT_CONN.fetch_add(1, Ordering::Relaxed)
 }
 
+/// `--io 0` would leave the acceptor with no workers to hand sockets
+/// to (`rr % hs.len()` divides by zero on the first connection).
+fn validate_io_threads(io_threads: usize) -> std::io::Result<()> {
+    if io_threads == 0 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "--io must be at least 1"));
+    }
+    Ok(())
+}
+
 pub fn start(
     bind: &str,
     ports: std::ops::Range<u16>,
     io_threads: usize,
     stats: Arc<NetStats>,
 ) -> std::io::Result<Vec<Arc<IoHandle>>> {
+    validate_io_threads(io_threads)?;
     let mut handles = Vec::new();
     let mut polls = Vec::new();
     for _ in 0..io_threads {
@@ -421,4 +434,17 @@ fn flush_conn(c: &mut IoConn, stats: &NetStats) -> bool {
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_io_threads_is_rejected_before_startup() {
+        let err = validate_io_threads(0).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(validate_io_threads(1).is_ok());
+        assert!(validate_io_threads(4).is_ok());
+    }
 }

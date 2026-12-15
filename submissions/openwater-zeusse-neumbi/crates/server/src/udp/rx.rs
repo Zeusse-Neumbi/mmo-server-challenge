@@ -25,6 +25,19 @@ const RX_BATCH: usize = 128;
 /// Per-socket batches serviced per RX round before moving to the
 /// next socket (fairness across ports sharing one RX thread).
 const RX_BUDGET_BATCHES: usize = 4;
+/// Normal per-socket sweep cadence once its queue has drained.
+const SWEEP_INTERVAL: Duration = Duration::from_millis(50);
+/// Hard bound on deferral: a budget-saturated socket still sweeps at
+/// least this often (wall-clock), regardless of pending RX work.
+const SWEEP_MAX_DEFER: Duration = Duration::from_secs(1);
+
+/// Sweep eligibility for one socket. Drained sockets sweep on the short
+/// cadence; a socket that stays in `pending` (full budget every round)
+/// is swept anyway once `SWEEP_MAX_DEFER` elapses, and an explicit kill
+/// is never deferred behind a flooding port's queue.
+fn sweep_eligible(elapsed: Duration, in_pending: bool, has_kill: bool) -> bool {
+    has_kill || elapsed >= SWEEP_MAX_DEFER || (!in_pending && elapsed >= SWEEP_INTERVAL)
+}
 
 /// Preallocated `recvmmsg` staging for one socket (Phase 2.5: one per
 /// socket owned by this thread; buffers are never reallocated).
@@ -177,14 +190,14 @@ impl IoThread {
             std::mem::swap(&mut pending, &mut still);
             still.clear();
             let now = Instant::now();
-            // Per-socket sweep eligibility: a session is removed only
-            // once ITS socket has drained (`pending` excludes it) —
+            // Per-socket sweep eligibility: normally a session is removed
+            // only once ITS socket has drained (`pending` excludes it) —
             // between budget rounds its queue may still hold CONNECT
-            // retries/keepalives that must be processed first (the
-            // pre-budget loop drained fully before sweeping). Sockets
-            // outside `pending` sweep normally, so one flooding port
-            // cannot block cleanup (kill/idle) on its siblings.
-            if last_sweep.iter().any(|t| now - *t >= Duration::from_millis(50)) {
+            // retries/keepalives that must be processed first. But a
+            // budget-saturated socket must not defer cleanup forever:
+            // `sweep_eligible` forces a sweep on a wall-clock cadence
+            // (and immediately for an explicit kill) even while pending.
+            if last_sweep.iter().any(|t| now - *t >= SWEEP_INTERVAL) {
                 // Probe non-pending sockets once: a datagram that
                 // arrived after the poll snapshot must be consumed
                 // before its sessions become sweep-eligible.
@@ -202,7 +215,8 @@ impl IoThread {
                 swept.fill(false);
                 let mut any = false;
                 for sl in 0..self.socks.len() {
-                    if now - last_sweep[sl] >= Duration::from_millis(50) && !pending.contains(&sl) {
+                    let has_kill = self.sessions.iter().any(|((_, ssl), l)| *ssl == sl && l.s.kill.load(Ordering::Relaxed));
+                    if sweep_eligible(now - last_sweep[sl], pending.contains(&sl), has_kill) {
                         swept[sl] = true;
                         any = true;
                     }
@@ -228,5 +242,24 @@ impl IoThread {
                 self.h.inbox.lock().unwrap().append(&mut self.inbox);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_saturated_socket_still_sweeps_on_wall_clock() {
+        // Drained socket: short cadence as before.
+        assert!(sweep_eligible(SWEEP_INTERVAL, false, false));
+        assert!(!sweep_eligible(Duration::from_millis(10), false, false));
+        // Pending (budget burned every round): not eligible immediately,
+        // but forced once the max deferral elapses — never starved.
+        assert!(!sweep_eligible(Duration::from_millis(500), true, false));
+        assert!(sweep_eligible(SWEEP_MAX_DEFER, true, false));
+        assert!(sweep_eligible(Duration::from_secs(30), true, false));
+        // Explicit kill is never deferred behind RX work.
+        assert!(sweep_eligible(Duration::ZERO, true, true));
     }
 }

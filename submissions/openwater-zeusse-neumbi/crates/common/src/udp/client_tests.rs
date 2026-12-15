@@ -24,6 +24,18 @@ fn split_keeps_whole_frames() {
 }
 
 #[test]
+fn queued_frames_counts_frames_not_bundled_chunks() {
+    let mut c = ClientConn::new(3);
+    let mut buf = Vec::new();
+    for _ in 0..120 {
+        buf.extend(frame(0xa2, 3)); // tiny frames bundle into few chunks
+    }
+    c.queue(&buf);
+    assert_eq!(c.queued_frames(), 120);
+    assert!(c.queued() < 120, "chunks bundle frames: queued={}", c.queued());
+}
+
+#[test]
 fn reliable_reorders_and_snapshots_wait_only_for_welcome() {
     let mut c = ClientConn::new(9);
     c.phase = Phase::Open { session: 5 };
@@ -87,8 +99,45 @@ fn a_ticks_segments_are_released_in_order() {
     assert!(s.is_empty());
     c.on_datagram(&seg(8, 0, 2, &a), &mut s);
     c.on_datagram(&seg(9, 0, 1, &b), &mut s);
-    let mut want = a.clone();
-    want.extend(&b);
-    assert_eq!(s, want);
+    // Incomplete tick 8 is discarded on rollover, never replayed.
+    assert_eq!(s, b);
     assert_eq!(c.partial_ticks, 1);
+}
+
+#[test]
+fn missing_segment_tick_does_not_resurrect_after_newer_leave() {
+    let mut c = ClientConn::new(1);
+    c.phase = Phase::Open { session: 5 };
+    c.recv_next = 2; // WELCOME/reliable seq 1 already in
+    let seg = |tick: u32, i: u8, n: u8, body: &[u8]| {
+        let mut d = Vec::new();
+        put_data_header(&mut d, 5, 1, tick, 2, i, n);
+        d.extend_from_slice(body);
+        d
+    };
+    let seg_rel = |tick: u32, seq: u32, body: &[u8], unrel: &[u8]| {
+        let mut d = Vec::new();
+        let at = put_data_header(&mut d, 5, 1, tick, seq + 1, 0, 1);
+        put_rel(&mut d, seq, body);
+        set_nrel(&mut d, at, 1);
+        d.extend_from_slice(unrel);
+        d
+    };
+    // Tick T=10: STATE segment 0 (containing Q) arrives, segment 1 missing.
+    let state_t = frame(crate::proto::S_STATE, 24);
+    let mut s = Vec::new();
+    c.on_datagram(&seg(10, 0, 2, &state_t), &mut s);
+    assert!(s.is_empty());
+    // Tick T+1=11: LEAVE(Q) reliable (seq 2) + its own complete snapshot.
+    let leave = frame(crate::proto::S_LEAVE, 6);
+    let state_t1 = frame(crate::proto::S_TICK_END, 17);
+    c.on_datagram(&seg_rel(11, 2, &leave, &state_t1), &mut s);
+    let mut want = leave.clone();
+    want.extend(&state_t1);
+    assert_eq!(s, want, "stale tick-10 STATE must not follow the tick-11 LEAVE");
+    // The missing tick-10 segment arriving late is stale-dropped.
+    s.clear();
+    c.on_datagram(&seg(10, 1, 2, &state_t), &mut s);
+    assert!(s.is_empty());
+    assert!(c.dropped_stale >= 1 && c.partial_ticks >= 1);
 }
