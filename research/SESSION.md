@@ -268,10 +268,13 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   v1 `3db025b71808fa518f6c80d9773b5d6a14f892b3` (official **11,500**, CI green).
   Rollback ready: `git worktree add /tmp/opencode/pr13-revert origin/submission/openwater-zeusse-neumbi && cd /tmp/opencode/pr13-revert && git reset --hard 3db025b71808fa518f6c80d9773b5d6a14f892b3 && git push --force-with-lease origin HEAD:refs/heads/submission/openwater-zeusse-neumbi`
   (chained with `&&`: worktree-add does not chdir, and a failed add must
-  stop the reset from running in a stale pre-existing worktree; if the push
-  fails after the add, verify the worktree is the rollback one and resume
-  from the `git reset` step, or remove it (`git worktree remove
-  /tmp/opencode/pr13-revert`) and restart the chain).
+  stop the reset from running in a stale pre-existing worktree. Recovery
+  after a failed push — full text in plan §5.5: address the worktree
+  explicitly (`git -C /tmp/opencode/pr13-revert reset/push ...`, never a
+  bare reset from another checkout); on lease rejection fetch + inspect
+  the remote tip and retry with an explicit `--force-with-lease=...:<seen-sha>`;
+  to restart, `cd` back to the original checkout before `git worktree
+  remove /tmp/opencode/pr13-revert`.)
 - **Upstream CI 2/2 GREEN on `37d1723`:** `Core tests & Tidepool conformance`
   = SUCCESS, `Submission conformance check` = SUCCESS (run 49457983649).
   PR #13 OPEN, `MERGEABLE`, labels: none (benchmark label pending maintainer).

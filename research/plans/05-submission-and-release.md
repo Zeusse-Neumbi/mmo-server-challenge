@@ -140,10 +140,16 @@ Once GitHub Actions posts the official score comment on PR #13, **download and i
   ```
   Recovery: if the push fails after the worktree was created, the worktree
   stays registered and re-running `worktree add` will fail (chain stops).
-  Verify `/tmp/opencode/pr13-revert` is the rollback worktree (check
-  `git -C /tmp/opencode/pr13-revert status` / branch) and resume from the
-  `git reset` step, or remove it (`git worktree remove /tmp/opencode/pr13-revert`)
-  and restart the whole chain. Never reset a pre-existing unrelated worktree.
+  Always address it explicitly — never a bare `git reset` from another
+  checkout: verify with `git -C /tmp/opencode/pr13-revert status`, then
+  resume with `git -C /tmp/opencode/pr13-revert reset --hard <BEST_PROVEN_SHA>`
+  and `git -C /tmp/opencode/pr13-revert push --force-with-lease <fork-remote> HEAD:submission/openwater-zeusse-neumbi`.
+  If the lease is rejected (remote advanced), first `git -C /tmp/opencode/pr13-revert fetch <fork-remote>`,
+  inspect the new remote tip, confirm overwriting it is intended, then retry
+  with an explicit lease (`--force-with-lease=refs/heads/submission/openwater-zeusse-neumbi:<seen-sha>`).
+  To restart instead: `cd` back to the original checkout first (removing the
+  worktree you are standing in fails), then `git worktree remove /tmp/opencode/pr13-revert`
+  and re-run the whole chain. Never reset a pre-existing unrelated worktree.
 - **Final pre-deadline check (Dec 25):** Confirm PR #13 has:
   1. Both CI checks green on `HEAD`,
   2. Only `submissions/openwater-zeusse-neumbi/` in the PR diff,
