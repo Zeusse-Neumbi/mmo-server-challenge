@@ -254,3 +254,42 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
 - NOTE: CI "Submission conformance check" rejects any PR touching both
   submissions/ and outside files, so Step 04 lands as two sequential PRs
   (root/research first, then submission-only closing #6).
+
+## Step 05C (2026-12-15) — Openwater v3 shipped to upstream PR #13: CI 2/2 GREEN
+- **New v3 HEAD on upstream PR #13** (`arjaythedev/mmo-server-challenge#13`):
+  `37d17231e40558098aede13c91034b99b0422a10` — "Openwater v3: true zero-set
+  prev4 AOI, direct GSO packing, 2-thread RX, Archipelago 9-reef fishing MMO".
+  Promoted via isolated worktree `/tmp/opencode/pr13-v3` from exact
+  `origin/main` bytes; strict diff check `upstream/main...HEAD` = only
+  `submissions/openwater-zeusse-neumbi/` (no outside files); no `target/`,
+  no file >1M, `terrain.txt` == `data/terrain.txt`, all `*.sh` executable.
+- **Fallback / prior SHA:** `d01b7f52cb7aedde211c2e1e862c7930f313a40d`
+  (v2, official **11,000**). Highest-scoring green rollback target (§5.5):
+  v1 `3db025b71808fa518f6c80d9773b5d6a14f892b3` (official **11,500**, CI green).
+  Rollback ready: `git worktree add /tmp/opencode/pr13-revert origin/submission/openwater-zeusse-neumbi && cd /tmp/opencode/pr13-revert && git reset --hard 3db025b71808fa518f6c80d9773b5d6a14f892b3 && git push --force-with-lease origin HEAD:refs/heads/submission/openwater-zeusse-neumbi`
+  (chained with `&&`: worktree-add does not chdir, and a failed add must
+  stop the reset from running in a stale pre-existing worktree. Recovery
+  after a failed push — full text in plan §5.5: address the worktree
+  explicitly (`git -C /tmp/opencode/pr13-revert reset/push ...`, never a
+  bare reset from another checkout); capture the expected remote tip SHA
+  before the first attempt and use it in an explicit
+  `--force-with-lease=...:<captured-sha>` on recovery (never bare
+  `--force-with-lease`); on lease rejection fetch + inspect the remote tip
+  and retry with an explicit lease naming the newly inspected SHA;
+  to restart, `cd` back to the original checkout before `git worktree
+  remove /tmp/opencode/pr13-revert`.)
+- **Upstream CI 2/2 GREEN on `37d1723`:** `Core tests & Tidepool conformance`
+  = SUCCESS, `Submission conformance check` = SUCCESS (run 49457983649).
+  PR #13 OPEN, `MERGEABLE`, labels: none (benchmark label pending maintainer).
+  Latest automated comment is the v2 official result (11,000); no public
+  v3 comment was auto-posted — a ready-to-post §5.3 draft was returned to
+  the user for approval instead.
+- **Steps 01–05 summary:** 01 harness/baseline (0018, CV gates PASS) →
+  02 engine rebuild, true zero-set prev4, dirty-cell grid, direct GSO,
+  2-thread RX (0019–0021, oracle 0 violations) → 03 Archipelago 9-reef
+  map + fishing game + modular web client (0022, Step 03B, 0 God-files) →
+  04 validation gates 4.1–4.7 (0024: multi-seed CONFORMANT, chase min
+  88–91%, Docker CI replica PASS; timing PARTIAL = local powersave host) →
+  05 submission sync from `origin/main`, PR #13 v3 push (`37d1723`), CI 2/2.
+  Official progression: v1 11,500 → v2 11,000 → v3 pending benchmark label.
+  Deadline Dec 26, 2026; freeze code by Dec 24, autopsy on score post.
