@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Optional per-entry sysctl settings, applied on top of ops/tune-linux.sh.
-# Raise socket buffer ceilings (128 MiB), backlog, UDP memory, and NAPI budget
-# while preserving AWS ENA's default multi-queue `mq` qdisc.
+# Optional per-entry sysctl settings, applied on top of ops/tune-linux.sh
+# (root, after install/build). sysctl ONLY: raise socket buffer ceilings
+# (128 MiB), backlog, UDP memory and NAPI budget while preserving AWS
+# ENA's default multi-queue `mq` qdisc untouched.
 set -euo pipefail
 
 sysctl -e -w \

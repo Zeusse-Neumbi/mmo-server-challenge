@@ -423,3 +423,6 @@ pub fn put_client(buf: &mut Vec<u8>, m: &CMsg) {
         CMsg::Ext => {}
     }
 }
+
+#[cfg(test)]
+mod gate41_tests;

@@ -708,6 +708,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tide-bot"
+version = "0.1.0"
+dependencies = [
+ "mio",
+ "serde_json",
+ "tide",
+]
+
+[[package]]
 name = "tide-bridge"
 version = "0.1.0"
 dependencies = [
