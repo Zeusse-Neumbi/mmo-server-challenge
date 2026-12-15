@@ -50,11 +50,19 @@ and Issues [#1](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/1)�
 
 | Step | Scope | Issue | Status | Exit gate |
 |---|---|---|---|---|
-| 01 | Benchmark harness (`research/bench/`): host prep, deterministic 20k-density CPU bench, hardened loopback runner | [#2](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/2) | ✅ Complete | Reproducible (<3% CV) baseline + `perf stat` counters |
-| 02 | Engine rebuild: zero-set AOI, counting-sort grid, single-copy GSO TX, 2-thread RX | [#3](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/3) | ✅ Complete | 20k synthetic tick faster, 0 oracle mismatches, `check` 25/25 PASS |
+| 01 | Benchmark harness (`research/bench/`): host prep, deterministic 20k-density CPU bench, hardened loopback runner | [#2](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/2) | ✅ Complete* | Reproducible baseline + `perf stat` counters (*see note) |
+| 02 | Engine rebuild: zero-set AOI, counting-sort grid, single-copy GSO TX, 2-thread RX | [#3](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/3) | ✅ Complete* | 20k synthetic tick faster, 0 oracle mismatches, `check` 25/25 PASS (*see note) |
 | 03 | Archipelago 9-reef map + action-reply fishing game + web client reskin | [#4](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/4) | ✅ Complete | Valid map (all 6 rules), ≥50% chasers near across ≥3 hotspot jumps |
-| 04 | Validation & E2E: visibility oracle, multi-seed conformance, soak, Docker CI replica | [#5](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/5) | ✅ Complete | Gates incl. fresh-container `install → build → run → check` (see 0024 scorecard) |
+| 04 | Validation & E2E: visibility oracle, multi-seed conformance, soak, Docker CI replica | [#5](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/5) | ✅ Complete* | Gates incl. fresh-container `install → build → run → check` (*see note; 0024) |
 | 05 | Submission & release: sync `submissions/openwater-zeusse-neumbi/`, update upstream PR #13, AWS autopsy | [#6](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/6)–[#7](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/7) | ✅ Complete (shipment/CI) | Upstream PR #13 v3 `37d1723` CI 2/2 green; official benchmark pending maintainer label, autopsy on score post |
+
+\*Complete with documented local-host exceptions (not hidden): Step 01 used a
+<5% CV gate on this powersave host and hardware `perf stat` counters were not
+captured (0018); Step 02 local timing gates (venue20k p50<18/p99<25 ms, grid
+<0.40 ms) were not met on this host — 31.4/45.2 ms, 1.13 ms (0019–0021);
+Step 04 gates 4.4 PARTIAL / 4.5 FAIL (local host saturation) / 4.6 PARTIAL
+(0024 scorecard). Issues were closed on the shipped work + these records;
+official c6in measurements remain the arbiter.
 
 0 God-files repo-wide: `.file-size-allowlist` has no entries (comment only);
 `bash scripts/check_file_limits.sh` exits 0.
