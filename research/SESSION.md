@@ -254,3 +254,32 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
 - NOTE: CI "Submission conformance check" rejects any PR touching both
   submissions/ and outside files, so Step 04 lands as two sequential PRs
   (root/research first, then submission-only closing #6).
+
+## Step 05C (2026-12-15) — Openwater v3 shipped to upstream PR #13: CI 2/2 GREEN
+- **New v3 HEAD on upstream PR #13** (`arjaythedev/mmo-server-challenge#13`):
+  `37d17231e40558098aede13c91034b99b0422a10` — "Openwater v3: true zero-set
+  prev4 AOI, direct GSO packing, 2-thread RX, Archipelago 9-reef fishing MMO".
+  Promoted via isolated worktree `/tmp/opencode/pr13-v3` from exact
+  `origin/main` bytes; strict diff check `upstream/main...HEAD` = only
+  `submissions/openwater-zeusse-neumbi/` (no outside files); no `target/`,
+  no file >1M, `terrain.txt` == `data/terrain.txt`, all `*.sh` executable.
+- **Fallback / prior proven SHA:** `d01b7f52cb7aedde211c2e1e862c7930f313a40d`
+  (v2, official **11,000**; v1 `3db025b` official 11,500). Rollback ready (§5.5):
+  `git worktree add /tmp/opencode/pr13-revert origin/submission/openwater-zeusse-neumbi`
+  then `git reset --hard d01b7f52cb7aedde211c2e1e862c7930f313a40d` and
+  `git push --force-with-lease origin HEAD:refs/heads/submission/openwater-zeusse-neumbi`.
+- **Upstream CI 2/2 GREEN on `37d1723`:** `Core tests & Tidepool conformance`
+  = SUCCESS, `Submission conformance check` = SUCCESS (run 49457983649).
+  PR #13 OPEN, `MERGEABLE`, labels: none (benchmark label pending maintainer).
+  Latest automated comment is the v2 official result (11,000); no public
+  v3 comment was auto-posted — a ready-to-post §5.3 draft was returned to
+  the user for approval instead.
+- **Steps 01–05 summary:** 01 harness/baseline (0018, CV gates PASS) →
+  02 engine rebuild, true zero-set prev4, dirty-cell grid, direct GSO,
+  2-thread RX (0019–0021, oracle 0 violations) → 03 Archipelago 9-reef
+  map + fishing game + modular web client (0022, Step 03B, 0 God-files) →
+  04 validation gates 4.1–4.7 (0024: multi-seed CONFORMANT, chase min
+  88–91%, Docker CI replica PASS; timing PARTIAL = local powersave host) →
+  05 submission sync from `origin/main`, PR #13 v3 push (`37d1723`), CI 2/2.
+  Official progression: v1 11,500 → v2 11,000 → v3 pending benchmark label.
+  Deadline Dec 26, 2026; freeze code by Dec 24, autopsy on score post.
