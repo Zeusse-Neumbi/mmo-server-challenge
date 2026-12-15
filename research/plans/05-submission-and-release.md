@@ -133,10 +133,10 @@ Once GitHub Actions posts the official score comment on PR #13, **download and i
 - **Best-score tracking:** After every official benchmark run, record `(commit SHA, official score, tick p99, B/p/s, failure mode)` at the top of `research/SESSION.md`.
 - **Rollback command** (if a late commit regresses or breaks CI near the deadline):
   ```bash
-  git worktree add /tmp/opencode/pr13-revert <fork-remote>/submission/openwater-zeusse-neumbi
-  cd /tmp/opencode/pr13-revert
-  git reset --hard <BEST_PROVEN_SHA>
-  git push --force-with-lease <fork-remote> HEAD:submission/openwater-zeusse-neumbi
+  git worktree add /tmp/opencode/pr13-revert <fork-remote>/submission/openwater-zeusse-neumbi \
+    && cd /tmp/opencode/pr13-revert \
+    && git reset --hard <BEST_PROVEN_SHA> \
+    && git push --force-with-lease <fork-remote> HEAD:submission/openwater-zeusse-neumbi
   ```
 - **Final pre-deadline check (Dec 25):** Confirm PR #13 has:
   1. Both CI checks green on `HEAD`,

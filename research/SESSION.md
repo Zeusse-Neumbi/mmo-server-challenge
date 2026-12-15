@@ -265,10 +265,9 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   no file >1M, `terrain.txt` == `data/terrain.txt`, all `*.sh` executable.
 - **Fallback / prior proven SHA:** `d01b7f52cb7aedde211c2e1e862c7930f313a40d`
   (v2, official **11,000**; v1 `3db025b` official 11,500). Rollback ready (§5.5):
-  `git worktree add /tmp/opencode/pr13-revert origin/submission/openwater-zeusse-neumbi`
-  then `cd /tmp/opencode/pr13-revert` (worktree add does not chdir!) and
-  `git reset --hard d01b7f52cb7aedde211c2e1e862c7930f313a40d` and
-  `git push --force-with-lease origin HEAD:refs/heads/submission/openwater-zeusse-neumbi`.
+  `git worktree add /tmp/opencode/pr13-revert origin/submission/openwater-zeusse-neumbi && cd /tmp/opencode/pr13-revert && git reset --hard d01b7f52cb7aedde211c2e1e862c7930f313a40d && git push --force-with-lease origin HEAD:refs/heads/submission/openwater-zeusse-neumbi`
+  (chained with `&&`: worktree-add does not chdir, and a failed add must
+  stop the reset from running in a stale pre-existing worktree).
 - **Upstream CI 2/2 GREEN on `37d1723`:** `Core tests & Tidepool conformance`
   = SUCCESS, `Submission conformance check` = SUCCESS (run 49457983649).
   PR #13 OPEN, `MERGEABLE`, labels: none (benchmark label pending maintainer).
