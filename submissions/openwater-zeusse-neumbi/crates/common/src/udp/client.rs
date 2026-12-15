@@ -77,6 +77,25 @@ impl ClientConn {
     pub fn unacked(&self) -> usize {
         self.out.iter().map(|p| p.body.len()).sum()
     }
+    /// Reliable messages queued but not yet acked.
+    pub fn queued(&self) -> usize {
+        self.out.len()
+    }
+    /// Protocol frames inside the queued chunks (one chunk may bundle
+    /// several frames, so this differs from [`ClientConn::queued`]).
+    pub fn queued_frames(&self) -> usize {
+        self.out
+            .iter()
+            .map(|p| {
+                let mut n = 0usize;
+                let _ = crate::proto::for_each_frame(&p.body, |_, _| {
+                    n += 1;
+                    true
+                });
+                n
+            })
+            .sum()
+    }
 
     /// Queue client frames (whole frames) for reliable delivery.
     pub fn queue(&mut self, frames: &[u8]) {
@@ -124,6 +143,20 @@ impl ClientConn {
                 while self.out.front().is_some_and(|p| p.seq < data.ack) {
                     self.out.pop_front();
                 }
+                // A newer tick supersedes any held older tick BEFORE its
+                // reliable frames are appended: replaying the older STATE
+                // after a newer LEAVE would resurrect the departed player.
+                // A held tick is by construction incomplete (complete ticks
+                // release immediately), so discard it; release only if a
+                // future change ever leaves a complete tick held.
+                let t0 = data.tick;
+                if self.parts.as_ref().is_some_and(|p| p.tick < t0) {
+                    if self.parts.as_ref().is_some_and(|p| p.have >= p.parts.len()) {
+                        self.release(stream);
+                    } else {
+                        self.discard_held();
+                    }
+                }
                 let mut gap = false;
                 for (seq, body) in data.rel {
                     self.need_ack = true;
@@ -158,8 +191,10 @@ impl ClientConn {
                     }
                     return true;
                 }
+                // Unreachable after the pre-reliable eviction above, but
+                // never replay an older held tick here either.
                 if self.parts.as_ref().is_some_and(|p| p.tick < t) {
-                    self.release(stream);
+                    self.discard_held();
                 }
                 let nseg = (data.nseg as usize).max(1);
                 let p = self.parts.get_or_insert_with(|| TickParts { tick: t, parts: vec![None; nseg], have: 0 });
@@ -175,6 +210,19 @@ impl ClientConn {
             _ => {}
         }
         true
+    }
+
+    /// Drop the held (incomplete) tick without emitting it: a newer tick
+    /// has superseded it, and its segments must never surface later.
+    /// `unrel_tick` advances past it so late segments are stale-dropped.
+    fn discard_held(&mut self) {
+        let Some(p) = self.parts.take() else { return };
+        self.unrel_tick = p.tick + 1;
+        self.partial_ticks += 1;
+        self.dropped_stale += 1;
+        if self.recv_next == 1 {
+            self.dropped_gap += 1;
+        }
     }
 
     /// Release the held tick's snapshot (whatever has arrived), in order.

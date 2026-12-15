@@ -56,6 +56,27 @@ async fn ws(up: WebSocketUpgrade, State(server): State<Arc<String>>) -> impl Int
     }
 }
 
+/// Max reliable frames queued before/independent of the UDP handshake
+/// completing (an unauthenticated client must not grow this unboundedly).
+const MAX_PENDING_FRAMES: usize = 64;
+/// Max pending + unacked bytes retained for one browser client.
+const MAX_PENDING_BYTES: usize = 64 * 1024;
+/// Close the WS if the UDP handshake has not completed within this.
+const HANDSHAKE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+/// Close the WS if no UDP datagram arrives within this (server restart,
+/// lost BYE): the browser then reconnects cleanly on a fresh session.
+const RX_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn pending_over_limit(open: bool, queued_frames: usize, pending_bytes: usize) -> bool {
+    pending_bytes > MAX_PENDING_BYTES || (!open && queued_frames > MAX_PENDING_FRAMES)
+}
+fn handshake_expired(open: bool, started: std::time::Instant, now: std::time::Instant) -> bool {
+    !open && now.duration_since(started) >= HANDSHAKE_DEADLINE
+}
+fn rx_timed_out(last_rx: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last_rx.is_some_and(|t| now.duration_since(t) >= RX_TIMEOUT)
+}
+
 async fn pipe_udp(mut sock: WebSocket, server: Arc<String>) {
     use std::time::{Duration, Instant};
     use tide::udp::ClientConn;
@@ -70,31 +91,57 @@ async fn pipe_udp(mut sock: WebSocket, server: Arc<String>) {
     let mut tick = tokio::time::interval(Duration::from_millis(10));
     let mut buf = vec![0u8; 65536];
     let mut stream = Vec::new();
+    let started = Instant::now();
+    let mut last_rx: Option<Instant> = None;
     loop {
         let mut out: Vec<Vec<u8>> = Vec::new();
         tokio::select! {
             m = sock.recv() => match m {
                 Some(Ok(Message::Binary(b))) => {
+                    if pending.len() + b.len() > MAX_PENDING_BYTES {
+                        break;
+                    }
                     pending.extend_from_slice(&b);
                     let Ok(used) = tide::proto::for_each_frame(&pending, |_, _| true) else { return };
+                    // Exact frame count in the complete prefix, checked
+                    // before queueing so the pre-handshake cap is real.
+                    let mut new_frames = 0usize;
+                    let _ = tide::proto::for_each_frame(&pending[..used], |_, _| { new_frames += 1; true });
+                    if pending_over_limit(conn.is_open(), conn.queued_frames() + new_frames, pending.len() + conn.unacked()) {
+                        break;
+                    }
                     conn.queue(&pending[..used]);
                     pending.drain(..used);
+                    if pending_over_limit(conn.is_open(), conn.queued_frames(), pending.len() + conn.unacked()) {
+                        break;
+                    }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 _ => {}
             },
             r = udp.recv(&mut buf) => {
-                let Ok(n) = r else { continue };
+                let Ok(n) = r else { break }; // dead session: let the browser reconnect
+                last_rx = Some(Instant::now());
                 if !conn.on_datagram(&buf[..n], &mut stream) {
                     break;
                 }
-                if !stream.is_empty() && sock.send(Message::Binary(std::mem::take(&mut stream).into())).await.is_err() {
-                    break;
+                if !stream.is_empty() {
+                    // Bound the send so a peer that stops reading cannot
+                    // stall the loop past the receive/handshake deadlines.
+                    let msg = Message::Binary(std::mem::take(&mut stream).into());
+                    match tokio::time::timeout(Duration::from_secs(5), sock.send(msg)).await {
+                        Ok(Ok(())) => {}
+                        _ => break,
+                    }
                 }
             },
             _ = tick.tick() => {},
         }
-        conn.poll(Instant::now(), |d| out.push(d.to_vec()));
+        let now = Instant::now();
+        if handshake_expired(conn.is_open(), started, now) || rx_timed_out(last_rx, now) {
+            break;
+        }
+        conn.poll(now, |d| out.push(d.to_vec()));
         for d in out {
             let _ = udp.send(&d).await;
         }
@@ -145,4 +192,30 @@ async fn pipe(sock: WebSocket, server: Arc<String>) {
         }
     };
     tokio::select! { _ = up => {}, _ = down => {} }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn pre_handshake_queue_is_bounded() {
+        assert!(pending_over_limit(false, MAX_PENDING_FRAMES + 1, 0));
+        assert!(!pending_over_limit(false, MAX_PENDING_FRAMES, 0));
+        // Byte cap applies even once open.
+        assert!(pending_over_limit(true, 0, MAX_PENDING_BYTES + 1));
+        assert!(!pending_over_limit(true, 500, 1024));
+    }
+
+    #[test]
+    fn handshake_and_receive_deadlines_fire() {
+        let t0 = Instant::now();
+        assert!(!handshake_expired(false, t0, t0 + Duration::from_secs(9)));
+        assert!(handshake_expired(false, t0, t0 + HANDSHAKE_DEADLINE));
+        assert!(!handshake_expired(true, t0, t0 + Duration::from_secs(60)));
+        assert!(!rx_timed_out(None, t0 + Duration::from_secs(60)));
+        assert!(!rx_timed_out(Some(t0), t0 + Duration::from_secs(9)));
+        assert!(rx_timed_out(Some(t0), t0 + RX_TIMEOUT));
+    }
 }
