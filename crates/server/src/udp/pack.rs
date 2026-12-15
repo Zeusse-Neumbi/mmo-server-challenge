@@ -15,6 +15,14 @@ use tide::udp::*;
 /// Frame header of an S_STATE frame: u16 len, u8 op, u32 tick, u16 count.
 const STATE_HDR: usize = 9;
 
+/// Wire `seg`/`nseg` fields are `u8`: a tick may span at most 255
+/// datagrams, and content (reliable/STATE/bobber) may open at most 254
+/// so the final segment remains available for `S_TICK_END`. Anything
+/// beyond that is deferred (reliable) or dropped (unreliable STATE),
+/// never wrapped to `nseg == 0`.
+pub const MAX_SEGMENTS: usize = 255;
+const CONTENT_SEGMENTS: usize = MAX_SEGMENTS - 1;
+
 /// Everything `send_tick` needs to stream this tick's unreliable tail
 /// after the reliable messages, without an intermediate byte buffer.
 pub struct StateOut<'a> {
@@ -44,11 +52,14 @@ pub struct Packer {
     state_at: usize,
     state_count: u32,
     state_tick: u32,
+    /// Reliable messages and STATE records refused past the segment cap.
+    truncated: usize,
+    truncated_rel: usize,
 }
 
 impl Packer {
     pub fn new(buf: Vec<u8>, hdr: (u32, u32, u32, u32)) -> Self {
-        let mut p = Packer { buf, start: 0, nrel_at: 0, n: 0, segs: 0, hdr, state_at: usize::MAX, state_count: 0, state_tick: 0 };
+        let mut p = Packer { buf, start: 0, nrel_at: 0, n: 0, segs: 0, hdr, state_at: usize::MAX, state_count: 0, state_tick: 0, truncated: 0, truncated_rel: 0 };
         p.open();
         p
     }
@@ -84,13 +95,36 @@ impl Packer {
         self.buf.resize(self.start + DGRAM_MAX, 0);
         self.open();
     }
-    pub fn rel(&mut self, seq: u32, body: &[u8]) {
+    /// Advance to a new segment only if opening it keeps `segs <= limit`
+    /// (the segment cap reserves the last segment for `S_TICK_END`).
+    fn next_within(&mut self, limit: usize) -> bool {
+        if self.segs >= limit {
+            self.truncated += 1;
+            return false;
+        }
+        self.next();
+        true
+    }
+    /// Content refused past the segment cap (STATE records / frames).
+    pub fn truncated(&self) -> usize {
+        self.truncated
+    }
+    /// Reliable messages refused past the cap; callers must not mark
+    /// these sent, so they are retried on a later tick.
+    pub fn truncated_rel(&self) -> usize {
+        self.truncated_rel
+    }
+    /// Pack one reliable message. Returns false when it would exceed
+    /// the segment cap; the caller must defer it (not mark it sent).
+    pub fn rel(&mut self, seq: u32, body: &[u8]) -> bool {
         self.flush_state();
-        if REL_HDR + body.len() > self.room() && self.has_content() {
-            self.next();
+        if REL_HDR + body.len() > self.room() && self.has_content() && !self.next_within(CONTENT_SEGMENTS) {
+            self.truncated_rel += 1;
+            return false;
         }
         put_rel(&mut self.buf, seq, body);
         self.n += 1;
+        true
     }
     /// Open a fresh S_STATE frame in the current datagram. The caller
     /// guarantees room for at least one record (or calls `next` first).
@@ -121,14 +155,18 @@ impl Packer {
         while !recs.is_empty() {
             if self.state_at == usize::MAX || self.state_tick != tick {
                 self.flush_state();
-                if STATE_HDR + STATE_RECORD > self.room() && self.has_content() {
-                    self.next();
+                if STATE_HDR + STATE_RECORD > self.room() && self.has_content() && !self.next_within(CONTENT_SEGMENTS) {
+                    self.truncated += recs.len();
+                    return;
                 }
                 self.open_state(tick);
             }
             let fit = self.state_fit();
             if fit == 0 {
-                self.next();
+                if !self.next_within(CONTENT_SEGMENTS) {
+                    self.truncated += recs.len();
+                    return;
+                }
                 continue;
             }
             let k = fit.min(recs.len());
@@ -150,8 +188,10 @@ impl Packer {
     pub fn push_tick_end(&mut self, tick: u32, move_seq: u32, x: f32, y: f32, state: u8, layer: u8) {
         self.flush_state();
         // frame: u16 len + u8 op + u32 tick + u32 seq + f32 x + f32 y + u8 + u8 = 21
-        if 21 > self.room() && self.has_content() {
-            self.next();
+        // TICK_END may use the reserved final (255th) segment.
+        if 21 > self.room() && self.has_content() && !self.next_within(MAX_SEGMENTS) {
+            self.truncated += 1;
+            return;
         }
         self.buf.extend_from_slice(&19u16.to_le_bytes());
         self.buf.push(tide::proto::S_TICK_END);
@@ -180,7 +220,10 @@ impl Packer {
                 while !recs.is_empty() {
                     let fit = self.room().saturating_sub(STATE_HDR) / STATE_RECORD;
                     if fit == 0 {
-                        self.next();
+                        if !self.next_within(CONTENT_SEGMENTS) {
+                            self.truncated += recs.len() / STATE_RECORD;
+                            break;
+                        }
                         continue;
                     }
                     let k = fit.min(recs.len() / STATE_RECORD);
@@ -192,9 +235,13 @@ impl Packer {
                     self.buf.extend_from_slice(&recs[..k * STATE_RECORD]);
                     recs = &recs[k * STATE_RECORD..];
                 }
+            } else if self.has_content() && !self.next_within(CONTENT_SEGMENTS) {
+                self.truncated += 1;
             } else {
-                if self.has_content() {
-                    self.next();
+                if self.has_content() && len > self.room() {
+                    // fits in a fresh (still content-capped) segment break above
+                    self.truncated += 1;
+                    continue;
                 }
                 self.buf.extend_from_slice(f);
             }
@@ -203,11 +250,15 @@ impl Packer {
     pub fn finish(mut self) -> (Vec<u8>, usize) {
         self.flush_state();
         set_nrel(&mut self.buf, self.nrel_at, self.n);
-        // now we know how many datagrams this tick took
-        for k in 0..self.segs {
-            self.buf[k * DGRAM_MAX + NSEG_AT] = self.segs as u8;
+        // Now we know how many datagrams this tick took. The cap above
+        // keeps this <= 255; clamp defensively so `nseg` can never wrap.
+        let segs = self.segs.min(MAX_SEGMENTS);
+        debug_assert_eq!(segs, self.segs, "packer exceeded the 255-segment wire cap");
+        self.buf.truncate(segs * DGRAM_MAX);
+        for k in 0..segs {
+            self.buf[k * DGRAM_MAX + NSEG_AT] = segs as u8;
         }
-        (self.buf, self.segs)
+        (self.buf, segs)
     }
 }
 
@@ -216,4 +267,44 @@ pub fn chunk_broadcast(bcast: &[u8]) -> Vec<Arc<Vec<u8>>> {
     let mut v = Vec::new();
     split_frames(bcast, |c| v.push(Arc::new(c.to_vec())));
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn over_255_segments_never_wraps_and_keeps_tick_end() {
+        let mut pk = Packer::new(Vec::new(), (7, 1, 42, 2));
+        // Far more STATE than fits in 255 datagrams (~106 records/segment).
+        let recs = vec![[9u8; STATE_RECORD]; 40_000];
+        pk.push_state_slice(42, &recs);
+        assert!(pk.truncated() > 0, "overflow STATE must be counted, not wrapped");
+        pk.push_tick_end(42, 3, 1.5, -2.5, 1, 0);
+        let (buf, segs) = pk.finish();
+        assert!(segs <= 255 && segs > 0, "segs={segs}");
+        for k in 0..segs {
+            assert_eq!(buf[k * DGRAM_MAX + NSEG_AT], segs as u8, "nseg at segment {k}");
+        }
+        // S_TICK_END frame (len 19, op, tick 42) must survive in the tail.
+        let needle = [19u8, 0, tide::proto::S_TICK_END];
+        assert!(buf.windows(3).any(|w| w == needle), "S_TICK_END preserved");
+    }
+
+    #[test]
+    fn reliable_past_cap_is_refused_for_deferral() {
+        let mut pk = Packer::new(Vec::new(), (7, 1, 1, 2));
+        let body = vec![5u8; 1200]; // roughly one segment per message
+        let mut accepted = 0usize;
+        for seq in 0..400u32 {
+            if pk.rel(seq, &body) {
+                accepted += 1;
+            }
+        }
+        assert!(accepted > 250 && accepted < 400, "accepted={accepted}");
+        assert!(pk.truncated_rel() > 0);
+        pk.push_tick_end(1, 0, 0.0, 0.0, 0, 0);
+        let (_buf, segs) = pk.finish();
+        assert!((1..=255).contains(&segs));
+    }
 }
