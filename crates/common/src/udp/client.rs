@@ -81,6 +81,21 @@ impl ClientConn {
     pub fn queued(&self) -> usize {
         self.out.len()
     }
+    /// Protocol frames inside the queued chunks (one chunk may bundle
+    /// several frames, so this differs from [`ClientConn::queued`]).
+    pub fn queued_frames(&self) -> usize {
+        self.out
+            .iter()
+            .map(|p| {
+                let mut n = 0usize;
+                let _ = crate::proto::for_each_frame(&p.body, |_, _| {
+                    n += 1;
+                    true
+                });
+                n
+            })
+            .sum()
+    }
 
     /// Queue client frames (whole frames) for reliable delivery.
     pub fn queue(&mut self, frames: &[u8]) {

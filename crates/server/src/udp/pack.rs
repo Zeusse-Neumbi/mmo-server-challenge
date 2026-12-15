@@ -98,14 +98,15 @@ impl Packer {
     /// Advance to a new segment only if opening it keeps `segs <= limit`
     /// (the segment cap reserves the last segment for `S_TICK_END`).
     fn next_within(&mut self, limit: usize) -> bool {
+        // Callers count each refused unit exactly once (reliable units
+        // in `truncated_rel`, everything else in `truncated`).
         if self.segs >= limit {
-            self.truncated += 1;
             return false;
         }
         self.next();
         true
     }
-    /// Content refused past the segment cap (STATE records / frames).
+    /// Non-reliable content refused past the cap (STATE records / frames).
     pub fn truncated(&self) -> usize {
         self.truncated
     }
@@ -302,7 +303,9 @@ mod tests {
             }
         }
         assert!(accepted > 250 && accepted < 400, "accepted={accepted}");
-        assert!(pk.truncated_rel() > 0);
+        // Each refusal counted exactly once, in the reliable counter only.
+        assert_eq!(pk.truncated_rel(), 400 - accepted);
+        assert_eq!(pk.truncated(), 0);
         pk.push_tick_end(1, 0, 0.0, 0.0, 0, 0);
         let (_buf, segs) = pk.finish();
         assert!((1..=255).contains(&segs));

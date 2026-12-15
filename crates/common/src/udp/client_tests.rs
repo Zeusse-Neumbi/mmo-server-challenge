@@ -24,6 +24,18 @@ fn split_keeps_whole_frames() {
 }
 
 #[test]
+fn queued_frames_counts_frames_not_bundled_chunks() {
+    let mut c = ClientConn::new(3);
+    let mut buf = Vec::new();
+    for _ in 0..120 {
+        buf.extend(frame(0xa2, 3)); // tiny frames bundle into few chunks
+    }
+    c.queue(&buf);
+    assert_eq!(c.queued_frames(), 120);
+    assert!(c.queued() < 120, "chunks bundle frames: queued={}", c.queued());
+}
+
+#[test]
 fn reliable_reorders_and_snapshots_wait_only_for_welcome() {
     let mut c = ClientConn::new(9);
     c.phase = Phase::Open { session: 5 };

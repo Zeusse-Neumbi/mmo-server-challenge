@@ -8,6 +8,7 @@ import { C, S, F, TRAP, REJECT, STYLE_TITLE, st, me, wallet, ents, pb, serverBes
 import { toast, sys, pushFeed, renderHUD } from './hud.js';
 import { showCatch, showPick, showBoat, hideModal, showModal, renderDex } from './shop.js';
 import { addFx } from './render_world.js';
+import { truncateUtf8 } from './utf8.js';
 
 
 export class W {
@@ -16,20 +17,7 @@ export class W {
   u16(v) { this.b.push(v & 255, (v >> 8) & 255); return this; }
   u32(v) { this.b.push(v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >>> 24) & 255); return this; }
   f32(v) { const a = new Uint8Array(new Float32Array([v]).buffer); this.b.push(...a); return this; }
-  str(s) {
-    let a = enc.encode(s);
-    if (a.length > 255) {
-      // Truncate on a UTF-8 code-point boundary: if the first excluded
-      // byte is a continuation byte (10xxxxxx), step back to the lead
-      // byte of that character and drop the whole character. Slicing
-      // mid-character would make the server reject the string as
-      // invalid UTF-8 and disconnect the session.
-      let end = 255;
-      while (end > 0 && (a[end] & 0xC0) === 0x80) end--;
-      a = a.slice(0, end);
-    }
-    this.b.push(a.length, ...a); return this;
-  }
+  str(s) { const a = truncateUtf8(enc.encode(s), 255); this.b.push(a.length, ...a); return this; }
   bytes() { const n = this.b.length + 1; return new Uint8Array([n & 255, n >> 8, this.op, ...this.b]); }
 }
 export class R {

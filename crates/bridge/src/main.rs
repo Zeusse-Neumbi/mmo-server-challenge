@@ -107,12 +107,12 @@ async fn pipe_udp(mut sock: WebSocket, server: Arc<String>) {
                     // before queueing so the pre-handshake cap is real.
                     let mut new_frames = 0usize;
                     let _ = tide::proto::for_each_frame(&pending[..used], |_, _| { new_frames += 1; true });
-                    if pending_over_limit(conn.is_open(), conn.queued() + new_frames, pending.len() + conn.unacked()) {
+                    if pending_over_limit(conn.is_open(), conn.queued_frames() + new_frames, pending.len() + conn.unacked()) {
                         break;
                     }
                     conn.queue(&pending[..used]);
                     pending.drain(..used);
-                    if pending_over_limit(conn.is_open(), conn.queued(), pending.len() + conn.unacked()) {
+                    if pending_over_limit(conn.is_open(), conn.queued_frames(), pending.len() + conn.unacked()) {
                         break;
                     }
                 }
@@ -125,8 +125,14 @@ async fn pipe_udp(mut sock: WebSocket, server: Arc<String>) {
                 if !conn.on_datagram(&buf[..n], &mut stream) {
                     break;
                 }
-                if !stream.is_empty() && sock.send(Message::Binary(std::mem::take(&mut stream).into())).await.is_err() {
-                    break;
+                if !stream.is_empty() {
+                    // Bound the send so a peer that stops reading cannot
+                    // stall the loop past the receive/handshake deadlines.
+                    let msg = Message::Binary(std::mem::take(&mut stream).into());
+                    match tokio::time::timeout(Duration::from_secs(5), sock.send(msg)).await {
+                        Ok(Ok(())) => {}
+                        _ => break,
+                    }
                 }
             },
             _ = tick.tick() => {},
