@@ -5,7 +5,7 @@
 //! (`0xA0..=0xFF`, `CMsg::Ext`) is accepted silently and a valid
 //! core frame is delivered normally.
 
-use super::session::{IoThread, Local, SessState, Session, CURRENT_TICK};
+use super::session::{IoThread, Local, SessState, Session};
 use crate::net::{IoHandle, NetEv, NetStats};
 use mio::{Poll, Token, Waker};
 use std::collections::hash_map::RandomState;
@@ -19,7 +19,8 @@ use tide::udp::{put_data_header, put_rel, set_nrel, K_BYE};
 /// Build an `IoThread` with one established session (id 43, conn 7)
 /// whose "client" is a real bound socket we can listen on for K_BYE.
 fn thread_with_session() -> (IoThread, SocketAddr, std::net::UdpSocket, Arc<Session>) {
-    CURRENT_TICK.store(0, Ordering::Relaxed);
+    // No CURRENT_TICK write: tests run in parallel and the rate-limit
+    // test owns that global; these tests send <=2 datagrams/session.
     let recv_sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     recv_sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let addr = recv_sock.local_addr().unwrap();

@@ -240,12 +240,14 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
 - 4.2 PASS: 120s check CONFORMANT seeds 42/1337(retry)/987654321.
 - 4.3 PASS: chase min 91.03% (seed42), 88.37% (seed567781045), valid/pass.
 - 4.4 PARTIAL: RSS 570–676 MiB (<1.5GiB) + 7 allocs/tick PASS; local
-  powersave tick (p50 ~42–54ms) / wire (12.6–15.4 Gbps synthetic) miss plan
-  targets (host caveat as 0019–0022; official c6in is the score).
+  powersave tick (p50 ~42–54ms) misses plan target (host caveat as
+  0019–0022); wire 12.59/14.99 Gbps synthetic exceeds plan targets
+  regardless of host (byte-projection, not elapsed-time).
 - 4.5 FAIL local: ab-hold 6k valid/vis1.0/chase~91% but bot tick p95
   246–1560ms (host saturation, load ~4–5); ramp attempt2 score 3000.
-- 4.6 PASS: browser E2E + 200 bots, 0 console/network errors, WASD/T+cooldown/
-  Space/click/E-gate/chat verified; fair-play grep clean, setup sysctl-only.
+- 4.6 PARTIAL: browser E2E + 200 bots, 0 console/network errors, WASD/T+
+  cooldown/Space/click/E-gate/chat verified; catch/auto-sell/shop purchase
+  NOT exercised this run; fair-play grep clean, setup sysctl-only.
 - 4.7 PASS: clean ubuntu:24.04 Docker install/build(31s)/run/check CONFORMANT.
 - Submission synced under submissions/openwater-zeusse-neumbi/ (no target/).
   Full scorecard: research/experiments/0024-step04-validation/README.md.
