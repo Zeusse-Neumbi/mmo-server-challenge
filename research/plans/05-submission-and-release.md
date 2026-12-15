@@ -143,10 +143,13 @@ Once GitHub Actions posts the official score comment on PR #13, **download and i
   Always address it explicitly — never a bare `git reset` from another
   checkout: verify with `git -C /tmp/opencode/pr13-revert status`, then
   resume with `git -C /tmp/opencode/pr13-revert reset --hard <BEST_PROVEN_SHA>`
-  and `git -C /tmp/opencode/pr13-revert push --force-with-lease <fork-remote> HEAD:submission/openwater-zeusse-neumbi`.
+  and an explicit-lease push. Capture the expected remote tip SHA *before*
+  the first attempt (e.g. the SHA currently backing PR #13) and use exactly
+  that SHA in the lease — never a bare `--force-with-lease`, whose tracking
+  ref a background fetch could have moved: `git -C /tmp/opencode/pr13-revert push --force-with-lease=refs/heads/submission/openwater-zeusse-neumbi:<captured-sha> <fork-remote> HEAD:submission/openwater-zeusse-neumbi`.
   If the lease is rejected (remote advanced), first `git -C /tmp/opencode/pr13-revert fetch <fork-remote>`,
   inspect the new remote tip, confirm overwriting it is intended, then retry
-  with an explicit lease (`--force-with-lease=refs/heads/submission/openwater-zeusse-neumbi:<seen-sha>`).
+  with an explicit lease naming that newly inspected SHA.
   To restart instead: `cd` back to the original checkout first (removing the
   worktree you are standing in fails), then `git worktree remove /tmp/opencode/pr13-revert`
   and re-run the whole chain. Never reset a pre-existing unrelated worktree.

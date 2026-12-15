@@ -271,8 +271,11 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   stop the reset from running in a stale pre-existing worktree. Recovery
   after a failed push — full text in plan §5.5: address the worktree
   explicitly (`git -C /tmp/opencode/pr13-revert reset/push ...`, never a
-  bare reset from another checkout); on lease rejection fetch + inspect
-  the remote tip and retry with an explicit `--force-with-lease=...:<seen-sha>`;
+  bare reset from another checkout); capture the expected remote tip SHA
+  before the first attempt and use it in an explicit
+  `--force-with-lease=...:<captured-sha>` on recovery (never bare
+  `--force-with-lease`); on lease rejection fetch + inspect the remote tip
+  and retry with an explicit lease naming the newly inspected SHA;
   to restart, `cd` back to the original checkout before `git worktree
   remove /tmp/opencode/pr13-revert`.)
 - **Upstream CI 2/2 GREEN on `37d1723`:** `Core tests & Tidepool conformance`
