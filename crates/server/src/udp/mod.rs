@@ -18,6 +18,8 @@
 //! zero-dep FxHasher session map, and made rate-limit windows lazy
 //! via `CURRENT_TICK` (no per-tick flush scan or wake storm).
 
+#[cfg(test)]
+mod gate41_tests;
 mod pack;
 mod rx;
 mod session;

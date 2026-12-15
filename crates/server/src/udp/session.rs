@@ -192,15 +192,15 @@ fn set_buffers(s: &UdpSocket) {
 
 pub(super) struct Local {
     pub(super) s: Arc<Session>,
-    conn: u32,
-    nonce: u64,
+    pub(super) conn: u32,
+    pub(super) nonce: u64,
     /// Index into this thread's `socks` (`s.sock` = global index).
-    sock_local: usize,
+    pub(super) sock_local: usize,
     pub(super) last_rx: Instant,
     /// Lazy rate-limit window (Phase 2.5, reset on first use per tick).
-    rl_tick: u32,
-    rl_count: u16,
-    bytes: usize,
+    pub(super) rl_tick: u32,
+    pub(super) rl_count: u16,
+    pub(super) bytes: usize,
 }
 
 /// Session key: remote addr AND local socket index — clients sharing

@@ -232,3 +232,25 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   USE), `S_WALLET` resyncs authoritatively. Openwater rebrand done.
 - Live E2E via tide-bridge + agent-browser: 0 console errors, join/MOVE/
   USE->S_RESULT/CAST->S_FISH verified in-browser. Step 03 closes with PR2.
+
+## Step 04 (0024, validation, #6) — gates 4.1–4.7 executed
+- 4.1 PASS: Gate-4.1 tests in root+submission (oracle 0 violations; malformed/
+  short frames -> K_BYE disconnect; valid ext accepted; LAYER map-first;
+  USE 20-tick cooldown); sim_parity 0; clippy exit 0.
+- 4.2 PASS: 120s check CONFORMANT seeds 42/1337(retry)/987654321.
+- 4.3 PASS: chase min 91.03% (seed42), 88.37% (seed567781045), valid/pass.
+- 4.4 PARTIAL: RSS 570–676 MiB (<1.5GiB) + 7 allocs/tick PASS; local
+  powersave tick (p50 ~42–54ms) misses plan target (host caveat as
+  0019–0022); wire 12.59/14.99 Gbps synthetic exceeds plan targets
+  regardless of host (byte-projection, not elapsed-time).
+- 4.5 FAIL local: ab-hold 6k valid/vis1.0/chase~91% but bot tick p95
+  246–1560ms (host saturation, load ~4–5); ramp attempt2 score 3000.
+- 4.6 PARTIAL: browser E2E + 200 bots, 0 console/network errors, WASD/T+
+  cooldown/Space/click/E-gate/chat verified; catch/auto-sell/shop purchase
+  NOT exercised this run; fair-play grep clean, setup sysctl-only.
+- 4.7 PASS: clean ubuntu:24.04 Docker install/build(31s)/run/check CONFORMANT.
+- Submission synced under submissions/openwater-zeusse-neumbi/ (no target/).
+  Full scorecard: research/experiments/0024-step04-validation/README.md.
+- NOTE: CI "Submission conformance check" rejects any PR touching both
+  submissions/ and outside files, so Step 04 lands as two sequential PRs
+  (root/research first, then submission-only closing #6).
