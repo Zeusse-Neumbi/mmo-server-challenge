@@ -39,7 +39,10 @@ struct Tx {
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 struct SendScratch {
-    addrs: Vec<libc::sockaddr_in>,
+    /// `sockaddr_storage` holds either `sockaddr_in` or `sockaddr_in6`;
+    /// `namelens[i]` is the matching `msg_namelen` for `addrs[i]`.
+    addrs: Vec<libc::sockaddr_storage>,
+    namelens: Vec<libc::socklen_t>,
     iovs: Vec<libc::iovec>,
     cmsgs: Vec<[u64; 4]>,
     msgs: Vec<libc::mmsghdr>,
@@ -51,6 +54,7 @@ impl SendScratch {
     #[inline]
     fn clear(&mut self) {
         self.addrs.clear();
+        self.namelens.clear();
         self.iovs.clear();
         self.cmsgs.clear();
         self.msgs.clear();
@@ -60,10 +64,41 @@ impl SendScratch {
     fn reserve(&mut self, n: usize) {
         if self.addrs.capacity() < n {
             self.addrs.reserve(n - self.addrs.len());
+            self.namelens.reserve(n - self.namelens.len());
             self.iovs.reserve(n - self.iovs.len());
             self.cmsgs.reserve(n - self.cmsgs.len());
             self.msgs.reserve(n - self.msgs.len());
             self.segs.reserve(n - self.segs.len());
+        }
+    }
+}
+
+/// Stage a v4/v6 destination into `sockaddr_storage`; returns the
+/// `msg_namelen` for it. Zeroes the storage first so no stale bytes leak.
+#[cfg(target_os = "linux")]
+fn stage_addr(addr: &SocketAddr, ss: &mut libc::sockaddr_storage) -> libc::socklen_t {
+    *ss = unsafe { std::mem::zeroed() };
+    match addr {
+        SocketAddr::V4(v4) => {
+            let s = unsafe { &mut *(ss as *mut _ as *mut libc::sockaddr_in) };
+            *s = libc::sockaddr_in {
+                sin_family: libc::AF_INET as libc::sa_family_t,
+                sin_port: v4.port().to_be(),
+                sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(v4.ip().octets()) },
+                sin_zero: [0; 8],
+            };
+            std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t
+        }
+        SocketAddr::V6(v6) => {
+            let s = unsafe { &mut *(ss as *mut _ as *mut libc::sockaddr_in6) };
+            *s = libc::sockaddr_in6 {
+                sin6_family: libc::AF_INET6 as libc::sa_family_t,
+                sin6_port: v6.port().to_be(),
+                sin6_flowinfo: v6.flowinfo(),
+                sin6_addr: libc::in6_addr { s6_addr: v6.ip().octets() },
+                sin6_scope_id: v6.scope_id(),
+            };
+            std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t
         }
     }
 }
@@ -140,13 +175,11 @@ fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usiz
     sc.clear();
     sc.reserve(q.len());
     for o in q {
-        let SocketAddr::V4(v4) = o.addr else { continue };
-        sc.addrs.push(libc::sockaddr_in {
-            sin_family: libc::AF_INET as libc::sa_family_t,
-            sin_port: v4.port().to_be(),
-            sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(v4.ip().octets()) },
-            sin_zero: [0; 8],
-        });
+        // Both families are staged (IPv6 was previously silently dropped).
+        let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+        let namelen = stage_addr(&o.addr, &mut ss);
+        sc.addrs.push(ss);
+        sc.namelens.push(namelen);
         sc.iovs.push(libc::iovec { iov_base: o.buf.as_ptr() as *mut _, iov_len: o.buf.len() });
         sc.segs.push(o.segs);
         sc.cmsgs.push([0u64; 4]);
@@ -156,7 +189,7 @@ fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usiz
     for i in 0..n {
         let mut h: libc::msghdr = unsafe { std::mem::zeroed() };
         h.msg_name = &mut sc.addrs[i] as *mut _ as *mut _;
-        h.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+        h.msg_namelen = sc.namelens[i];
         h.msg_iov = &mut sc.iovs[i];
         h.msg_iovlen = 1;
         if sc.segs[i] > 1 {
@@ -264,8 +297,11 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
                 if m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) < RESEND_TICKS {
                     continue;
                 }
-                pk.rel(m.seq, m.body.bytes());
-                m.sent_tick = tick;
+                // Past the 255-segment cap the packer refuses the message:
+                // leave sent_tick untouched so it is retried next tick.
+                if pk.rel(m.seq, m.body.bytes()) {
+                    m.sent_tick = tick;
+                }
             }
             pk
         });
@@ -277,6 +313,10 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
     pk.push_state_spans(out.tick, out.spans, out.rec);
     pk.unrel(out.bob_frames);
     pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
+    let truncated = pk.truncated() + pk.truncated_rel();
+    if truncated > 0 {
+        stats.pack_truncated.fetch_add(truncated as u64, Ordering::Relaxed);
+    }
     let (buf, segs) = pk.finish();
     let total = buf.len() as u64;
     TX.with(|tx| {
@@ -295,4 +335,28 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
         }
     });
     total
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn stage_addr_handles_ipv4_and_ipv6() {
+        let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+        let n4 = stage_addr(&SocketAddr::from((Ipv4Addr::new(127, 0, 0, 1), 7100)), &mut ss);
+        assert_eq!(n4 as usize, std::mem::size_of::<libc::sockaddr_in>());
+        assert_eq!(ss.ss_family, libc::AF_INET as u16);
+        let s4 = unsafe { &*(&ss as *const libc::sockaddr_storage as *const libc::sockaddr_in) };
+        assert_eq!(u16::from_be(s4.sin_port), 7100);
+        assert_eq!(Ipv4Addr::from(u32::from_be(s4.sin_addr.s_addr)), Ipv4Addr::new(127, 0, 0, 1));
+
+        let n6 = stage_addr(&SocketAddr::from((Ipv6Addr::LOCALHOST, 7101)), &mut ss);
+        assert_eq!(n6 as usize, std::mem::size_of::<libc::sockaddr_in6>());
+        assert_eq!(ss.ss_family, libc::AF_INET6 as u16);
+        let s6 = unsafe { &*(&ss as *const libc::sockaddr_storage as *const libc::sockaddr_in6) };
+        assert_eq!(u16::from_be(s6.sin6_port), 7101);
+        assert_eq!(s6.sin6_addr.s6_addr, Ipv6Addr::LOCALHOST.octets());
+    }
 }
