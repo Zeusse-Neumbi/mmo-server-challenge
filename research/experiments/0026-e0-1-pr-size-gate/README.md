@@ -47,7 +47,10 @@ Round-2 minors: missing HEAD counterpart now counts (no working-tree fallback);
 binary-attributed code files are counted from `--text` patch lines (501-line
 `.gitattributes`-binary fixture fails) instead of being skipped; the workflow-
 orchestration independence minor is deferred to follow-up #57 (see
-`research/CODE_REVIEW_FOLLOWUPS.md`).
+`research/CODE_REVIEW_FOLLOWUPS.md`). Round-3 minors in the binary fallback also
+fixed: hunk-aware +/- counting (content lines starting `+++`/`---` counted),
+literal `:(literal)` pathspecs (colon-leading filenames), and both rename
+endpoints passed to the fallback diff (unchanged rename = 0).
 
 ## Bottleneck addressed / mechanism
 Oversized PRs previously relied on the ≤500-lines/file gate + review discipline only.

@@ -48,22 +48,31 @@ DIFF="$(git -c core.quotePath=false diff --numstat -M --text "$BASE...$HEAD_REF"
   echo "check_pr_size: git diff $BASE...$HEAD_REF failed (no merge base?)" >&2; exit 2; }
 while IFS=$'\t' read -r add del path || [ -n "$add" ]; do
   [ -z "${path:-}" ] && continue
+  old_path=""
   case "$path" in
     *' => '*)
-      # Rename forms: "old => new" or "dir/{old => new}.ext" -> take the new path.
+      # Rename forms: "old => new" or "dir/{old => new}.ext" -> keep both endpoints.
       case "$path" in
         *'{'*'}'*)
           lb='{'; rb='}'
           pre="${path%%$lb*}"; rest="${path#*$lb}"; suf="${rest#*$rb}"
-          inner="${rest%%$rb*}"; path="${pre}${inner##* => }${suf}" ;;
-        *) path="${path##* => }" ;;
+          inner="${rest%%$rb*}"
+          old_path="${pre}${inner%% => *}${suf}"; path="${pre}${inner##* => }${suf}" ;;
+        *) old_path="${path%% => *}"; path="${path##* => }" ;;
       esac ;;
   esac
   case "$path" in *Cargo.lock) continue ;; esac
   is_code "$path" || continue
-  if [ "$add" = "-" ] || [ "$del" = "-" ]; then # binary-attributed code: count +/- patch lines
+  if [ "$add" = "-" ] || [ "$del" = "-" ]; then
+    # Binary-attributed code: count +/- lines inside hunks of the --text patch.
+    # Literal pathspecs (filenames may start ':'); renames need both endpoints.
+    if [ -n "$old_path" ] && [ "$old_path" != "$path" ]; then
+      patch="$(git diff -M --text "$BASE...$HEAD_REF" -- ":(literal)$old_path" ":(literal)$path")"
+    else
+      patch="$(git diff -M --text "$BASE...$HEAD_REF" -- ":(literal)$path")"
+    fi
     read -r add del <<EOF2
-$(git diff -M --text "$BASE...$HEAD_REF" -- "$path" | awk '/^\+/ && !/^\+\+\+/ {a++} /^-/ && !/^---/ {d++} END {print a+0, d+0}')
+$(printf '%s\n' "$patch" | awk '/^@@ /{h=1;next} /^diff --git /{h=0} h && /^\+/{a++} h && /^-/{d++} END{print a+0, d+0}')
 EOF2
   fi
   case "$path" in
