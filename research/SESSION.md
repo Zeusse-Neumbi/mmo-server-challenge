@@ -580,3 +580,31 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   (no locked layers there), sender-mode openwater **24/24** CONFORMANT;
   oracle 0 violations in `cargo test`.
 - Rollback: inline is the default and sender is opt-in; revert the PR otherwise.
+
+## 2026-12-16 — E2.4a production sender threads, batching, TxBlock recycling (#74, exp 0039): KEPT (default inline)
+- Branch `feat/e2-4a-sender-core` is based on the unmerged #71
+  (`origin/feat/e2-3-enqueue`, 2a33a42); no PR opened yet, rebase/open after #71
+  merges. #71's files matched this leaf's expectations (tx.rs 493, txmode 261,
+  session 498 lines at base).
+- New `udp/tx/sender.rs` (child of `tx`, reuses its staging): 2–8 sender
+  threads own disjoint ports (`port % senders`) through `UdpSocket::try_clone`
+  (originals and RX mio clones untouched); round-robin one `sendmmsg` batch per
+  port/pass (`TIDE_TX_BATCH` 64–128, default 64); every popped TxBlock is
+  recycled; coalesced per-tick generation+condvar wake with a lost-wake-safe
+  predicate and no busy spin; shutdown drains then joins.
+- Config: `TIDE_SENDERS` / `--senders` (CLI > env; default cores/2 = 2 here,
+  clamp 2–8, min ports), `TIDE_TXQ_DEPTH` (4–64, default 32, pool depth+8).
+  `WouldBlock` drops the batch tail (reliable frames retry after
+  `RESEND_TICKS`), blocks are never requeued; `MAX_BACKLOG` slow-kick unchanged.
+- Tests: `cargo test --release` 86 pass 0 fail (server lib 41, oracle 0
+  violations; new FIFO/byte-identity/no-leak, backpressure recovery, wake
+  idle/liveness/final drain, per-port source socket, config clamps). Clippy: no
+  new warnings in touched files. File limits OK (`tx/sender.rs` 446 lines).
+  PR size **500 code LOC** exactly (limit 500 vs `origin/feat/e2-3-enqueue`).
+- Conformance (sender mode): tidepool **25/25**, openwater **24/24 applicable**
+  (no locked layers), both CONFORMANT; inline tidepool **25/25**. Server logs
+  `slow-kicks 0 udp-tx-drops 0`.
+- No CPU rows: no default change and the bench still uses the E2.3 local-drain
+  stub, so a sender-mode CPU delta would be a stub artifact; E2.4b owns the
+  ABBA gate. `research/cpu_results.csv` N/A with that waiver.
+- Rollback: inline is the default and sender is opt-in; revert the branch.
