@@ -174,6 +174,25 @@ Patch snapshot: `research/candidates/stack-v1.patch`. *kept on scaling/proven-pa
   inputs ~equal). 27/27 tests. Details:
   `research/experiments/0021-step02c-rx-pacing-simd/README.md`.
 
+- **Exp 0027 E1.3 TX microbench (Issue #31)**: DONE Dec 16 — **kept**.
+  Shipped name **`bench_tx`** (chosen over `bench_fanout --mode send-null`,
+  which sends per-chunk `send_to`): production `Packer` +
+  `udp::send_packed_batch` (new thin wrapper over the shared `send_batch`
+  sendmmsg/GSO staging; `send_batch` also returns its call count, ignored
+  by `flush_one`) to a bound loopback discard sink. Deterministic
+  per-viewer record-count mixture (steady/mix/peak profiles), seed 42.
+  Steady tick p50 (single sender thread, core 0, powersave): 74.0ms @19k
+  CV 0.94%, 71.4ms @20k CV 1.15% (wall 7.9s <30s gate), 85.2ms @22k
+  CV 0.76%; send ≈83% of pack+send @20k (pack 12.2 + send 59.0ms), 0 drops,
+  bytes/segments identical across reps. Batch sweep @20k send/tick:
+  b1 71.7 / b8 65.5 / b32 58.1 / b128 65.2 ms. Byte-identical loopback
+  delivery unit test; check CONFORMANT both terrains; `cargo test --release`
+  PASS; 397 code LOC. Raw JSON: `research/runs/0027-e1-3-tx/` (gitignored;
+  guarded reps — concurrent-agent contention discarded otherwise).
+  Details: `research/experiments/0027-e1-3-tx-microbench/README.md`.
+  E2 gates must use `bench_tx` per-batch costs (single-thread totals are
+  not production tick forecasts). Exp number 0027 (0026 reserved for E1.5).
+
 ## NEXT (in order, benchmark each locally with research/bench/run.sh first)
 **STATUS: 0009–0012 + 0015 implemented and shipped in v2. Remaining queue below.**
 1. ~~0012 SIMD~~ done — rejected. ~~Zero-set~~ done (0015, shipped in v2).
