@@ -350,3 +350,29 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
 - Fixtures (temp repos, not committed): 500 pass / 501 fail; +501 `sim_parity.mjs`
   and +501 `web/index.html` fail; identical mirror excluded, divergent counts+fails.
   Details: `research/experiments/0026-e0-1-pr-size-gate/README.md`. Rollback: revert PR.
+
+## 2026-12-16 — E1.1 bench `converge` scenario (#29, exp 0029): KEPT (harness)
+- `bench_fanout --scenario converge`: official 40/40/20 (Swarmer /
+  Wanderer→Roamer / User→Camper, no Churner/Tester); at m_idx=0 hotspot
+  +3,000u, Swarmers flow 5u/tick to centre, inside 200u pick uniform target
+  in 300u (arrival-staggered), settle standing still (no jitter). Layer =
+  destination spot_layer at jump (documented simplification, as legacy).
+- Gate (20k, archipelago terrain, seed 42, warmup 40, powersave): 700 ticks
+  ~24–33s/rep (<45s); peak/steady bytes **3.23×** (peak 207,620 vs settled
+  tail-100 64,268 B/p/s; deterministic, CV 0%), fanout p99/tail-mean
+  **2.74×** median paired ×3 on the CV-valid primary sets — thresholds
+  1.6×/1.25× pass. New `converge_tail_*` JSON keys = last-100-tick means
+  (same bytes normalisation as peak); 41-key base unchanged for all
+  scenarios. Same-run700 tail sensitivity: 2.56×/2.42×.
+- Preservation: steady/transit/mixed deterministic fields identical
+  before/after (20k×200, all 19 fields); counts/RNG order untouched,
+  unit-tested. CV: attempts 1–3 CV-invalid on the shared/boost host
+  (settled p50 CV 9.24–14.64%; concurrent bench_tx agent observed); attempt
+  4 back-to-back warm sets **pass both** (conv700 0.89%, settled 1.64%) and
+  are primary — ratios pass in every attempt (fanout medians 1.82–2.74×).
+  `cargo test --release` 58 pass (bench example tests run via
+  `[[example]] test = true`); PR-size ≤500.
+- Renumbered 0026→0027→0029 (#56 took 0026, #60 took 0027, PR #62 claims
+  0028). Details: `research/experiments/0029-e1-1-converge/README.md`.
+  Rollback: revert PR (harness only, default scenario still `mixed`).
+  Next: E1.2 windows.
