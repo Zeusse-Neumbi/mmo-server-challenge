@@ -63,7 +63,7 @@ bash scripts/check_pr_size.sh && bash scripts/check_file_limits.sh
 
 ## Results
 
-Self-test (8/8, exit 0):
+Self-test (13/13, exit 0):
 
 ```
 self-test pass: verdict=PASS exit=0 expected=PASS/0 ok
@@ -71,11 +71,24 @@ self-test no-win: verdict=NO-WIN exit=1 expected=NO-WIN/1 ok
 self-test cv-warn(inconclusive): verdict=INCONCLUSIVE exit=2 expected=INCONCLUSIVE/2 ok
 self-test byte-drift: verdict=NO-WIN exit=1 expected=NO-WIN/1 ok
 self-test guard-regression: verdict=NO-WIN exit=1 expected=NO-WIN/1 ok
+self-test partial-cv: verdict=INCONCLUSIVE exit=2 expected=INCONCLUSIVE/2 ok
+self-test partial-guard: verdict=INCONCLUSIVE exit=2 expected=INCONCLUSIVE/2 ok
+self-test partial-drift: verdict=INCONCLUSIVE exit=2 expected=INCONCLUSIVE/2 ok
+self-test zero-baseline-drift: verdict=NO-WIN exit=1 expected=NO-WIN/1 ok
 self-test bench_tx-primary: verdict=PASS exit=0 expected=PASS/0 ok
 self-test malformed: verdict=INCONCLUSIVE exit=2 expected=INCONCLUSIVE/2 ok
 self-test exec-abba: order='A\nB\nB\nA\n' rc=0 ok
-self-test: 8/8 passed
+self-test exec-stale-outdir: rc=1 expected=1 ok
+self-test: 13/13 passed
 ```
+
+The partial-evidence, zero-baseline-drift and stale-outdir cases were added
+in CodeRabbit round 1 (4 majors + 1 minor, all fixed): a CV/guard/drift
+metric present on some runs but missing on others is now INCONCLUSIVE
+(absent from every run still skips, preserving bench_tx support), drift
+off a zero baseline counts as drift, and exec mode deletes each run's
+`$CPU_AB_OUT` before executing so a reused `--out-dir` cannot resurrect
+stale JSON over fresh stdout measurements.
 
 Cases: pass = A `[100,102,101]` vs B `[90,91,92]` ms (+unknown future key
 `future_5s_peak_ms`, which appears in the metric table); no-win = B no

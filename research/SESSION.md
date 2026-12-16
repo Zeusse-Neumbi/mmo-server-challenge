@@ -385,8 +385,10 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   JSON; exit PASS 0 / NO-WIN 1 / INCONCLUSIVE 2 / usage 64. Malformed or
   missing data is INCONCLUSIVE, never a crash (empty-side crash found in
   testing and fixed).
-- Self-test 8/8 fixtures green (pass, no-win, CV-warn, byte-drift,
-  guard-regression, bench_tx-shaped primary, malformed, exec ABBA order);
+- Self-test 13/13 fixtures green (pass, no-win, CV-warn, byte-drift,
+  guard-regression, partial CV/guard/drift, zero-baseline drift,
+  bench_tx-shaped primary, malformed, exec ABBA + stale-outdir; the last
+  five added fixing CodeRabbit round-1 majors/minor on PR #62);
   file-mode dry-run PASS (+9.90% median, CV ~1%) byte-identical on repeat.
   No cpu_results.csv rows: fixtures/dry-runs only, no engine change gated.
 - Docs: METHOD.md "CPU A/B verdict runner" section; experiment README

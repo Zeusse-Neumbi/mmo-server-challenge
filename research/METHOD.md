@@ -144,7 +144,12 @@ exempt with `--allow-drift-metrics` when the leaf explicitly targets a
 metric), and CV (sample stdev/mean, per side) on `total_tick_ms_p50`
 (or `--cv-metric`) <3% on `performance` / <5% on `powersave`
 (`--governor`, `$CPU_AB_GOVERNOR`, sysfs, else documented powersave
-default; `--cv-max-pct` overrides). Verdict JSON (deterministic,
+default; `--cv-max-pct` overrides). Partial evidence is **not** skipped:
+a CV/guard/drift metric present on some runs but missing on others is
+`INCONCLUSIVE` (a metric absent from every run is skipped, so other
+schemas such as `bench_tx` still work), and a drift metric moving off a
+zero baseline median counts as drift. In exec mode each run's output path
+is removed first, so a reused `--out-dir` cannot resurrect stale JSON. Verdict JSON (deterministic,
 `sort_keys`, rounded) carries medians/ranges for every complete numeric
 metric, per-pair deltas/signs, CV/guard/drift results, warnings/errors,
 sources and config. Exit codes: **`PASS` 0 → kept; `NO-WIN` 1** (primary,

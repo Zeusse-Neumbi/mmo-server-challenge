@@ -5,30 +5,25 @@ or any future keys), paired by index; metric-agnostic (primary/direction/
 threshold/CV/guard/drift all configurable). Verdicts (plan SS4.2): PASS (0)
 kept; NO-WIN (1) a gate failed on valid runs; INCONCLUSIVE (2) measurement
 invalid (malformed/missing data, too few pairs, CV fail). Usage exits 64.
-  cpu_verdict.py --baseline A.json... --candidate B.json... [--primary K]
-    [--direction lower|higher] [--min-improvement-pct 5] [--min-pairs 3]
-    [--governor performance|powersave] [--cv-max-pct N] [--cv-metric K]
-    [--guard-metric K|none] [--guard-max-regression-pct 2]
-    [--drift-metrics a,b] [--drift-pct 3] [--out verdict.json] [--dry-run]
-  cpu_verdict.py --self-test
+  cpu_verdict.py --baseline A.json... --candidate B.json... [--primary K --direction lower|higher]
+    [--min-improvement-pct 5 --min-pairs 3 --governor performance|powersave --cv-max-pct N --cv-metric K]
+    [--guard-metric K|none --guard-max-regression-pct 2 --drift-metrics a,b --drift-pct 3 --out verdict.json]
+  cpu_verdict.py --self-test [--dry-run]
 """
 import argparse, glob, json, math, os, statistics, subprocess, sys, tempfile
 from pathlib import Path
-
 def num(v):
     try:
         x = float(v)
     except (TypeError, ValueError):
         return None
     return x if math.isfinite(x) else None
-
 def rnd(x):
     if isinstance(x, float):
         return round(x, 6)
     if isinstance(x, dict):
         return {k: rnd(v) for k, v in sorted(x.items())}
     return [rnd(v) for v in x] if isinstance(x, list) else x
-
 def expand(paths):
     out = []
     for p in paths or []:
@@ -40,7 +35,6 @@ def expand(paths):
         else:
             out.append(p)
     return out
-
 def load_one(path, errors):
     """Load whole-file JSON, else the last JSON-object line (bench --json
     logs); a sibling `$path.log` is tried when `$path` is missing/empty."""
@@ -70,11 +64,10 @@ def load_one(path, errors):
                     if isinstance(d, dict):
                         found = d
                 except json.JSONDecodeError:
-                    pass
+                    pass  # keep scanning: bench logs may contain non-JSON brace lines
         if found is None:
             errors.append(f"malformed JSON (no JSON object): {path}")
         return found
-
 def load_runs(paths, errors):
     runs, sources = [], []
     for p in expand(paths):
@@ -83,19 +76,15 @@ def load_runs(paths, errors):
         if d is not None:
             runs.append(d)
     return runs, sources
-
 def stats(vals):
     xs = [x for x in vals if x is not None]
     return None if not xs else {"n": len(xs), "median": statistics.median(xs), "min": min(xs), "max": max(xs)}
-
 def cv_pct(vals):
     xs = [x for x in vals if x is not None]
     m = statistics.mean(xs) if len(xs) >= 2 else 0
     return None if len(xs) < 2 or m == 0 else 100.0 * statistics.stdev(xs) / m
-
 def delta_pct(base, cand):
     return None if not base or not cand or base["median"] == 0 else 100.0 * (cand["median"] - base["median"]) / base["median"]
-
 def detect_governor(cfg):
     if cfg.get("governor"):
         return cfg["governor"], "flag/env"
@@ -106,10 +95,7 @@ def detect_governor(cfg):
         g = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").read_text().strip()
     except OSError:
         g = ""
-    if "performance" in g:
-        return "performance", "sysfs"
-    return "powersave", "default powersave (sysfs governor not performance)"
-
+    return ("performance", "sysfs") if "performance" in g else ("powersave", "default powersave (sysfs governor not performance)")
 def evaluate(base_paths, cand_paths, cfg):
     errors, warnings = [], []
     base, src_a = load_runs(base_paths, errors)
@@ -128,6 +114,8 @@ def evaluate(base_paths, cand_paths, cfg):
         keys |= {k for k, v in r.items() if num(v) is not None}
     complete = sorted(k for k in keys
                       if base and cand and all(num(r.get(k)) is not None for r in base + cand))
+    def present(k):  # numeric in >=1 run: distinguishes absent schema from partial evidence
+        return any(num(r.get(k)) is not None for r in base + cand)
     metrics = {}
     for k in complete:
         a = stats([num(r.get(k)) for r in base]); b = stats([num(r.get(k)) for r in cand])
@@ -154,8 +142,11 @@ def evaluate(base_paths, cand_paths, cfg):
     if improvement is None and primary in metrics:
         errors.append(f"primary median baseline is zero/undefined; improvement undefined")
     sign_required = -(-2 * len(pairs) // 3) if pairs else 0  # ceil(2n/3)
-    # CV gate: on cv-metric (default total_tick_ms_p50 if complete, else primary).
-    cv_metric = cfg.get("cv_metric") or ("total_tick_ms_p50" if "total_tick_ms_p50" in complete else primary)
+    # CV gate: explicit cv-metric, else total_tick_ms_p50 if present at all, else primary.
+    # Partial CV evidence (missing on a run) is INCONCLUSIVE, never silently dropped.
+    cv_metric = cfg.get("cv_metric") or ("total_tick_ms_p50" if present("total_tick_ms_p50") else primary)
+    if cv_metric not in complete:
+        errors.append(f"CV metric {cv_metric!r} missing/incomplete on a run")
     governor, gov_src = detect_governor(cfg)
     cv_max = cfg.get("cv_max_pct")
     if cv_max is None:
@@ -165,13 +156,11 @@ def evaluate(base_paths, cand_paths, cfg):
     cv_pass = cv_a is not None and cv_b is not None and cv_a < cv_max and cv_b < cv_max
     if not cv_pass:
         warnings.append(f"CV gate FAIL on {cv_metric}: baseline={cv_a} candidate={cv_b} limit={cv_max}% ({governor}, {gov_src})")
-    elif cv_metric not in complete:
-        warnings.append(f"CV metric {cv_metric!r} incomplete; CV computed on available values only")
     # Guard metric: regression > limit -> NO-WIN (default auto, see --guard-metric).
     guard_cfg = cfg.get("guard_metric")
-    if guard_cfg is None:
-        guard_metric = "total_tick_ms_p50" if "total_tick_ms_p50" in complete else None
-        guard_explicit = False
+    if guard_cfg is None:  # absent everywhere -> no guard; present-but-partial -> error below
+        guard_metric = "total_tick_ms_p50" if present("total_tick_ms_p50") else None
+        guard_explicit = guard_metric is not None and guard_metric not in complete
     elif guard_cfg == "none":
         guard_metric, guard_explicit = None, True
     else:
@@ -205,16 +194,23 @@ def evaluate(base_paths, cand_paths, cfg):
             drift.append({"metric": k, "exempt": True})
             continue
         if k not in metrics:
-            drift.append({"metric": k, "skipped": "missing/incomplete"})
+            if present(k):  # partial evidence is INCONCLUSIVE; absent schema is skipped
+                errors.append(f"drift metric {k!r} present but incomplete on a run")
+                drift.append({"metric": k, "error": "present but incomplete"})
+            else:
+                drift.append({"metric": k, "skipped": "absent in all runs"})
             continue
+        bm, cm = metrics[k]["baseline_median"], metrics[k]["candidate_median"]
         d = metrics[k]["delta_pct"]
-        warn = d is not None and abs(d) > cfg["drift_pct"]
+        if bm == 0:  # % undefined: equal zeros unchanged, any move off zero is drift
+            d, warn = (0.0, False) if cm == 0 else (None, True)
+        else:
+            warn = d is not None and abs(d) > cfg["drift_pct"]
         drift_fail = drift_fail or warn
-        drift.append({"metric": k, "baseline_median": metrics[k]["baseline_median"],
-                      "candidate_median": metrics[k]["candidate_median"],
+        drift.append({"metric": k, "baseline_median": bm, "candidate_median": cm,
                       "delta_pct": d, "limit_pct": cfg["drift_pct"], "warn": warn})
         if warn:
-            warnings.append(f"drift WARN {k}: {d:+.4f}% exceeds +/-{cfg['drift_pct']}% (traffic must match unless targeted)")
+            warnings.append(f"drift WARN {k}: delta_pct={d} exceeds +/-{cfg['drift_pct']}% (traffic must match unless targeted)")
     # Verdict precedence: invalid measurement > hard gate failures > primary gate.
     if errors or not cv_pass:
         verdict, code = "INCONCLUSIVE", 2
@@ -228,22 +224,16 @@ def evaluate(base_paths, cand_paths, cfg):
                         f"signs {n_improved}/{len(pairs)} (need >={sign_required})")
     else:
         verdict, code = "PASS", 0
-    out = {
-        "verdict": verdict, "exit_code": code,
-        "primary_metric": primary, "direction": direction,
-        "min_improvement_pct": cfg["min_improvement_pct"], "improvement_pct": improvement,
-        "baseline_median": pa, "candidate_median": pb,
-        "pairs": pair_rows, "sign_improved": n_improved, "sign_required": sign_required,
-        "guard": guard,
-        "cv": {"metric": cv_metric, "baseline_cv_pct": cv_a, "candidate_cv_pct": cv_b,
-               "max_pct": cv_max, "governor": governor, "governor_source": gov_src, "pass": cv_pass},
-        "drift": drift, "metrics": metrics,
-        "skipped_metrics": sorted(keys - set(complete)),
-        "counts": {"baseline": len(base), "candidate": len(cand), "pairs": len(pairs)},
-        "sources": {"baseline": src_a, "candidate": src_b},
-        "warnings": warnings, "errors": errors,
-        "config": {k: cfg[k] for k in sorted(cfg)},
-    }
+    out = {"verdict": verdict, "exit_code": code, "primary_metric": primary, "direction": direction,
+           "min_improvement_pct": cfg["min_improvement_pct"], "improvement_pct": improvement,
+           "baseline_median": pa, "candidate_median": pb, "pairs": pair_rows,
+           "sign_improved": n_improved, "sign_required": sign_required, "guard": guard,
+           "cv": {"metric": cv_metric, "baseline_cv_pct": cv_a, "candidate_cv_pct": cv_b,
+                  "max_pct": cv_max, "governor": governor, "governor_source": gov_src, "pass": cv_pass},
+           "drift": drift, "metrics": metrics, "skipped_metrics": sorted(keys - set(complete)),
+           "counts": {"baseline": len(base), "candidate": len(cand), "pairs": len(pairs)},
+           "sources": {"baseline": src_a, "candidate": src_b}, "warnings": warnings,
+           "errors": errors, "config": {k: cfg[k] for k in sorted(cfg)}}
     return rnd(out), code
 
 class Parser(argparse.ArgumentParser):
@@ -251,21 +241,14 @@ class Parser(argparse.ArgumentParser):
         self.print_usage(sys.stderr)
         sys.stderr.write(f"{self.prog}: error: {message}\n")
         sys.exit(64)
-
 def default_cfg(args):
-    return {
-        "primary": args.primary, "direction": args.direction,
-        "min_improvement_pct": args.min_improvement_pct, "min_pairs": args.min_pairs,
-        "governor": args.governor, "cv_max_pct": args.cv_max_pct, "cv_metric": args.cv_metric,
-        "guard_metric": args.guard_metric,
-        "guard_direction": args.guard_direction,
-        "guard_direction_explicit": args.guard_direction is not None,
-        "guard_max_regression_pct": args.guard_max_regression_pct,
-        "drift_metrics": [s for s in args.drift_metrics.split(",") if s],
-        "allow_drift_metrics": [s for s in (args.allow_drift_metrics or "").split(",") if s],
-        "drift_pct": args.drift_pct,
-    }
-
+    return {"primary": args.primary, "direction": args.direction, "min_improvement_pct": args.min_improvement_pct,
+            "min_pairs": args.min_pairs, "governor": args.governor, "cv_max_pct": args.cv_max_pct,
+            "cv_metric": args.cv_metric, "guard_metric": args.guard_metric, "guard_direction": args.guard_direction,
+            "guard_direction_explicit": args.guard_direction is not None,
+            "guard_max_regression_pct": args.guard_max_regression_pct,
+            "drift_metrics": [s for s in args.drift_metrics.split(",") if s],
+            "allow_drift_metrics": [s for s in (args.allow_drift_metrics or "").split(",") if s], "drift_pct": args.drift_pct}
 def main(argv):
     p = Parser(description="CPU A/B verdict runner (see module docstring)")
     p.add_argument("--baseline", nargs="+")
@@ -274,17 +257,14 @@ def main(argv):
     p.add_argument("--direction", choices=["lower", "higher"], default="lower")
     p.add_argument("--min-improvement-pct", type=float, default=5.0)
     p.add_argument("--min-pairs", type=int, default=3)
-    p.add_argument("--governor", choices=["performance", "powersave"], default=None,
-                   help="default: $CPU_AB_GOVERNOR, else sysfs, else powersave (CV 5%%; performance 3%%)")
+    p.add_argument("--governor", choices=["performance", "powersave"], default=None, help="default: $CPU_AB_GOVERNOR, else sysfs, else powersave (CV 5%%; performance 3%%)")
     p.add_argument("--cv-max-pct", type=float, default=None)
     p.add_argument("--cv-metric", default=None)
-    p.add_argument("--guard-metric", default=None,
-                   help="default: total_tick_ms_p50 if present else none; 'none' disables")
+    p.add_argument("--guard-metric", default=None, help="default: total_tick_ms_p50 if present else none; 'none' disables")
     p.add_argument("--guard-direction", choices=["lower", "higher"], default=None)
     p.add_argument("--guard-max-regression-pct", type=float, default=2.0)
     p.add_argument("--drift-metrics", default="avg_bytes_per_player_s,avg_neighbors")
-    p.add_argument("--allow-drift-metrics", default="",
-                   help="comma list exempt from drift gate (leaf explicitly targets them)")
+    p.add_argument("--allow-drift-metrics", default="", help="comma list exempt from drift gate (leaf explicitly targets them)")
     p.add_argument("--drift-pct", type=float, default=3.0)
     p.add_argument("--out")
     p.add_argument("--dry-run", action="store_true", help="same as file mode: reads saved JSON, runs nothing")
@@ -301,7 +281,6 @@ def main(argv):
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(text + "\n")
     return code
-
 def _run_case(td, name, base, cand, cfg):
     def wr(side, rows):
         paths = []
@@ -309,18 +288,15 @@ def _run_case(td, name, base, cand, cfg):
             f = Path(td) / f"{name}-{side}{i}.json"; f.write_text(json.dumps(row) + "\n"); paths.append(str(f))
         return paths
     return evaluate(wr("a", base), wr("b", cand), cfg)
-
 def _fixture(primary, vals, bytes_v=70000.0, neigh=500.0):
     rows = []
     for v in vals:
-        r = {"players": 20000, "total_tick_ms_p50": v, primary: v,
-             "avg_bytes_per_player_s": bytes_v, "avg_neighbors": neigh,
-             "rss_mib": 100.0, "future_5s_peak_ms": v * 1.5}
+        r = {"players": 20000, "total_tick_ms_p50": v, primary: v, "avg_bytes_per_player_s": bytes_v,
+             "avg_neighbors": neigh, "rss_mib": 100.0, "future_5s_peak_ms": v * 1.5}
         if primary == "tick_ms_p50":  # bench_tx-shaped rows have no total_tick key
             r.pop("total_tick_ms_p50")
         rows.append(r)
     return rows
-
 def self_test():
     cfg = {"primary": "total_tick_ms_p50", "direction": "lower", "min_improvement_pct": 5.0,
            "min_pairs": 3, "governor": "powersave", "cv_max_pct": None, "cv_metric": None,
@@ -355,6 +331,23 @@ def self_test():
         v, c = _run_case(td, "guard", [grow(100, 50), grow(101, 51), grow(99, 49)],
                          [grow(106, 44), grow(107, 45), grow(105, 44)], gcfg)
         check("guard-regression", v["verdict"], "NO-WIN", c, 1)
+        # Partial evidence -> INCONCLUSIVE: CV metric, default guard, drift metric.
+        pa = _fixture("total_tick_ms_p50", [100, 101, 100]); pb = _fixture("total_tick_ms_p50", [90, 91, 90])
+        for r in pa + pb: r["custom_cv"] = 10.0
+        del pb[2]["custom_cv"]
+        v, c = _run_case(td, "pcv", pa, pb, dict(cfg, cv_metric="custom_cv"))
+        check("partial-cv", v["verdict"], "INCONCLUSIVE", c, 2)
+        ga2 = [grow(100, 100), grow(100, 101), grow(99, 100)]; gb2 = [grow(106, 90), grow(106, 91), grow(105, 90)]
+        del ga2[2]["total_tick_ms_p50"]; del gb2[2]["total_tick_ms_p50"]
+        v, c = _run_case(td, "pguard", ga2, gb2, gcfg)
+        check("partial-guard", v["verdict"], "INCONCLUSIVE", c, 2)
+        pb2 = _fixture("total_tick_ms_p50", [90, 91, 90]); del pb2[2]["avg_bytes_per_player_s"]
+        v, c = _run_case(td, "pdrift", _fixture("total_tick_ms_p50", [100, 101, 100]), pb2, cfg)
+        check("partial-drift", v["verdict"], "INCONCLUSIVE", c, 2)
+        # Zero-baseline drift: neighbors 0 -> 500 is drift (NO-WIN); bytes equal still fine.
+        v, c = _run_case(td, "zdrift", _fixture("total_tick_ms_p50", [100, 101, 100], neigh=0.0),
+                         _fixture("total_tick_ms_p50", [90, 91, 90]), cfg)
+        check("zero-baseline-drift", v["verdict"], "NO-WIN", c, 1)
         # bench_tx-shaped primary (no total_tick_ms_p50 key anywhere).
         tx = dict(cfg, primary="tick_ms_p50", guard_metric="none", cv_metric="tick_ms_p50")
         v, c = _run_case(td, "tx", _fixture("tick_ms_p50", [50, 51, 50]),
@@ -373,10 +366,13 @@ def self_test():
         outdir = Path(td) / "runs"
         sh = str(Path(__file__).with_name("cpu_ab.sh"))
         env = dict(os.environ, CPU_AB_ORDER_LOG=str(order))
-        r = subprocess.run(["bash", sh, "--baseline-cmd",
-                            'printf "%s\\n" A0 >> "$CPU_AB_ORDER_LOG"; printf \'{"total_tick_ms_p50":100,"avg_bytes_per_player_s":70000,"avg_neighbors":500}\\n\' > "$CPU_AB_OUT"',
-                            "--candidate-cmd",
-                            'printf "%s\\n" B0 >> "$CPU_AB_ORDER_LOG"; printf \'{"total_tick_ms_p50":90,"avg_bytes_per_player_s":70000,"avg_neighbors":500}\\n\' > "$CPU_AB_OUT"',
+        def wcmd(side, val):  # writes $CPU_AB_OUT (first run) ...
+            return (f'printf "%s\\n" {side}0 >> "$CPU_AB_ORDER_LOG"; '
+                    f'printf \'{{"total_tick_ms_p50":{val},"avg_bytes_per_player_s":70000,"avg_neighbors":500}}\\n\' > "$CPU_AB_OUT"')
+        def pcmd(val):  # ... or prints JSON to stdout only (stale-outdir rerun)
+            return f'printf \'{{"total_tick_ms_p50":{val},"avg_bytes_per_player_s":70000,"avg_neighbors":500}}\\n\''
+        J100, J110 = pcmd(100), pcmd(110)
+        r = subprocess.run(["bash", sh, "--baseline-cmd", wcmd("A", 100), "--candidate-cmd", wcmd("B", 90),
                             "--pairs", "1", "--min-pairs", "2", "--governor", "powersave",
                             "--out-dir", str(outdir), "--out", str(Path(td) / "v.json")],
                            capture_output=True, text=True, env=env)
@@ -384,6 +380,14 @@ def self_test():
         ok = r.returncode == 0 and seq == "A\nB\nB\nA\n"
         checks.append(ok)
         print(f"self-test exec-abba: order={seq!r} rc={r.returncode} {'ok' if ok else 'FAIL: '+r.stdout[-500:]+r.stderr[-500:]}")
+        # Reused --out-dir: stale JSON must not mask fresh stdout (B=110 -> NO-WIN/1).
+        r = subprocess.run(["bash", sh, "--baseline-cmd", J100, "--candidate-cmd", J110,
+                            "--pairs", "1", "--min-pairs", "2", "--governor", "powersave",
+                            "--out-dir", str(outdir), "--out", str(Path(td) / "v2.json")],
+                           capture_output=True, text=True, env=env)
+        ok = r.returncode == 1
+        checks.append(ok)
+        print(f"self-test exec-stale-outdir: rc={r.returncode} expected=1 {'ok' if ok else 'FAIL: '+r.stdout[-300:]}")
     print(f"self-test: {sum(checks)}/{len(checks)} passed")
     return 0 if all(checks) else 1
 

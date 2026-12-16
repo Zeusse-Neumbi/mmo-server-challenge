@@ -77,6 +77,7 @@ for BLOCK in $(seq 1 "$BLOCKS"); do
     else IDX_B=$((IDX_B + 1)); IDX=$IDX_B; CMD=$CAND_CMD; fi
     OUT="$OUTDIR/block${BLOCK}-${SIDE}${IDX}.json"
     export CPU_AB_SIDE=$SIDE CPU_AB_INDEX=$IDX CPU_AB_BLOCK=$BLOCK CPU_AB_OUT=$OUT
+    rm -f "$OUT"  # a reused --out-dir must never resurrect stale JSON over fresh stdout
     echo "cpu_ab: block $BLOCK/$BLOCKS side $SIDE run $IDX -> $OUT"
     if ! bash -c "$CMD" > "$OUT.log" 2>&1; then
       echo "cpu_ab: WARNING command failed (side $SIDE run $IDX); verdict will be INCONCLUSIVE unless JSON recovered from log" >&2
