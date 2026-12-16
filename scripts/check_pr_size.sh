@@ -36,7 +36,8 @@ identical() { # $1=mirror path $2=root path; 0 iff byte-identical
   local m_obj r_obj
   m_obj="$(git rev-parse -q --verify "${HEAD_REF}:$1" 2>/dev/null | head -1)"
   r_obj="$(git rev-parse -q --verify "${HEAD_REF}:$2" 2>/dev/null | head -1)"
-  if [ -n "$m_obj" ] && [ -n "$r_obj" ] && [ "$m_obj" = "$r_obj" ]; then return 0; fi
+  # Both blobs present at HEAD: their equality is authoritative (no WT override).
+  if [ -n "$m_obj" ] && [ -n "$r_obj" ]; then [ "$m_obj" = "$r_obj" ]; return $?; fi
   # Fallback (e.g. uncommitted HEAD in local testing): compare working-tree files.
   if [ -f "$1" ] && [ -f "$2" ]; then
     if command -v sha256sum >/dev/null 2>&1; then
@@ -49,6 +50,8 @@ identical() { # $1=mirror path $2=root path; 0 iff byte-identical
 
 total=0
 echo "check_pr_size: diff $BASE...$HEAD_REF (limit $LIMIT changed code LOC)"
+DIFF="$(git -c core.quotePath=false diff --numstat -M "$BASE...$HEAD_REF")" || {
+  echo "check_pr_size: git diff $BASE...$HEAD_REF failed (no merge base?)" >&2; exit 2; }
 while IFS=$'\t' read -r add del path || [ -n "$add" ]; do
   [ -z "${path:-}" ] && continue
   case "$path" in
@@ -75,7 +78,7 @@ while IFS=$'\t' read -r add del path || [ -n "$add" ]; do
   n=$((add + del)); total=$((total + n))
   echo "  +$add/-$del ($n) $path"
 done <<EOF
-$(git -c core.quotePath=false diff --numstat -M "$BASE...$HEAD_REF")
+$DIFF
 EOF
 
 echo "check_pr_size: total changed code LOC = $total (limit $LIMIT)"

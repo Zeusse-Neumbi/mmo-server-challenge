@@ -39,6 +39,10 @@ rename-del:   +2/-1 src/new.rs (rename), +0/-10 src/del.rs, total 13 OK (rc=0)
 ```
 Also verified `bash -n scripts/check_pr_size.sh`, `bash scripts/check_file_limits.sh`
 OK, and the script against this branch vs `origin/main` (see PR).
+CodeRabbit round-1 minors (all fixed): HEAD blob mismatch is authoritative over the
+working tree (divergent ref with identical checkout still counted, rc=1); a failing
+`git diff` (no merge base) exits 2 instead of reporting 0; fork-CI runs the base
+branch's checker copy when present (PR-head copy only as bootstrap fallback).
 
 ## Bottleneck addressed / mechanism
 Oversized PRs previously relied on the ≤500-lines/file gate + review discipline only.

@@ -51,7 +51,14 @@ jobs:
         run: git fetch origin "${GITHUB_BASE_REF:-main}"
 
       - name: Changed-code LOC gate (add+del over code files, <= 500)
-        run: bash scripts/check_pr_size.sh origin/main HEAD
+        run: |
+          # Trust policy from the base branch, not the PR head, when it exists
+          # (first PR introducing the gate falls back to the PR copy).
+          if git show "origin/${GITHUB_BASE_REF:-main}:scripts/check_pr_size.sh" > /tmp/check_pr_size_base.sh 2>/dev/null; then
+            bash /tmp/check_pr_size_base.sh origin/main HEAD
+          else
+            bash scripts/check_pr_size.sh origin/main HEAD
+          fi
 
   rust-tests:
     name: Rust tests
