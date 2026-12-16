@@ -198,20 +198,34 @@ start E2/E3/E4 code before E1's golden baseline is merged and accepted.
 - ABBA×3 interleaved pairs baseline/candidate where practical; if pilot is
   marginal, run full 3 pairs. Report medians and per-pair signs; CV on
   `total_tick_ms_p50` must be <3% (performance) or <5% (powersave, documented).
-- **Deadline model (production-faithful):** start `now=0, next=0`; for each
-  measured tick duration `d`: `now += d; next += 50ms; if now < next { now = next }`
+- **Deadline model (production-faithful):** start `now=0, next=0,
+  window_start=0`; for each measured tick duration `d`, in this exact order:
+  `now += d; t_end = now; next += 50ms`; **then** the report/window check at the
+  end of tick work — **after `now += d` and before sleep-to-deadline**:
+  `if t_end - window_start >= 5 s { report window; late = 0; window_start = t_end }`
+  (close on the **pre-sleep** tick-end time `t_end`, never on post-sleep `now`);
+  **only after that** classify the current tick: `if now < next { now = next }`
   (production sleeps until the absolute deadline on an on-time tick) `else { late++;
   if now - next > 2*50ms { next = now } }` (rebase_ticks=2 in
-  `crates/server/src/game/mod.rs`). Tests must cover: `[55,46]` → **two** late
+  `crates/server/src/game/mod.rs`). Because the window closes **before** the
+  current tick is classified, that tick's late increment (if late) lands in the
+  **next** window; the advanced post-sleep clock is used only for deadline
+  arithmetic. Tests must cover: `[55,46]` → **two** late
   ticks; `[40,20,15,60]` → **one** late tick (early sleep advances clock);
   `[10,60]` → **one** late tick; `[99×40 ms, 60 ms]` → first 5 s window
   reports **0** late ticks and the 60 ms tick's late event appears in the
-  following window (production reports and resets profiler **before**
-  classifying the current tick's late increment, which lands in the next
-  window). Record total late ticks and per-5 s windows grouped by **modeled
+  following window; and `[100×40 ms, 99×40 ms, 60 ms, 40 ms]` →
+  window late counts **`[0, 1, 1]`** (the final `1` is the trailing flush:
+  at the end of the measured run, flush/report the final partial window if any
+  ticks were recorded **or any late event was counted** since the last close,
+  rather than dropping it — a closing tick's late event can leave a
+  late-event-only final window; the flushed partial window is reported
+  separately and excluded from per-5 s peaks and M0/gate anchors).
+  Record total late ticks and per-5 s windows grouped by **modeled
   elapsed time** (close a window at the first tick end where
-  `now - window_start >= 5 s`); fixed 100-tick buckets may be kept only as
-  separate diagnostics, never as M0/gate anchors.
+  `t_end - window_start >= 5 s`, using pre-sleep `t_end` as above); fixed
+  100-tick buckets may be kept only as separate diagnostics, never as M0/gate
+  anchors.
 
 ### 4.2 Pre-registered CPU acceptance gate (defaults; each leaf may tighten)
 

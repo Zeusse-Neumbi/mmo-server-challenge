@@ -59,17 +59,34 @@ with evidence); golden M0 recorded with CV <5% (powersave) at 20k converge
 - **Change:** per-tick timers for `scan` (build_view), `pack` (Packer/stream),
   and queue/send placeholder; report p50/p95/p99/max for each; model late ticks
   with production's **absolute deadline + sleep-to-deadline + carryover +
-  rebase**: start `now=0, next=0`; for each measured tick duration `d`:
-  `now += d; next += 50 ms; if now < next { now = next } else { late++;
+  rebase**, in this exact per-tick order: start `now=0, next=0,
+  window_start=0`; for each measured tick duration `d`:
+  `now += d; t_end = now; next += 50 ms`; **then** the report/window check —
+  production reports (`last_report.elapsed() >= 5s`) at the end of tick work,
+  **after `now += d` and before sleep-to-deadline** — using the **pre-sleep**
+  tick-end time `t_end` (never post-sleep `now`):
+  `if t_end - window_start >= 5 s { report window; late = 0; window_start = t_end }`;
+  **only after that** classify the current tick:
+  `if now < next { now = next } else { late++;
   if now - next > 2 × 50 ms { next = now } }` (matches `rebase_ticks=2` and
-  production sleep in `crates/server/src/game/mod.rs`). Production reports
-  (`last_report.elapsed() >= 5s`) at the end of a tick **before** classifying
-  that tick as late; the reset profiler then receives that tick's late
-  increment, so it belongs to the **next** window. Model this order exactly:
-  close an elapsed-time window (`now - window_start >= 5 s`) before counting the
+  production sleep in `crates/server/src/game/mod.rs`). Because the window
+  closes **before** the current tick is classified, the reset profiler then
+  receives that tick's late increment, so it belongs to the **next** window;
+  the advanced post-sleep clock is used only for deadline arithmetic. Model
+  this order exactly: close an elapsed-time window
+  (`t_end - window_start >= 5 s`, pre-sleep `t_end`) before counting the
   current tick's late status; that late status increments the next window.
-  Test vector `[99 × 40 ms, 60 ms]` → first 5 s window reports **0** late ticks
-  and the 60 ms tick's late event appears in the following window. Keep fixed
+  At the end of the measured run, flush/report the final partial window if
+  any ticks were recorded **or any late event was counted** since the last
+  close (trailing flush), rather than dropping it — a late event from the
+  closing tick belongs to the next window, so a late-event-only final window
+  must still flush. The flushed partial window is reported **separately** and
+  excluded from per-5 s peak fanout, peak wire bytes, and M0/gate anchors
+  (peaks/anchors use closed full 5 s windows only). Test vectors:
+  `[99 × 40 ms, 60 ms]` → first 5 s window reports
+  **0** late ticks and the 60 ms tick's late event appears in the following
+  window; `[100 × 40 ms, 99 × 40 ms, 60 ms, 40 ms]` → window late counts
+  **`[0, 1, 1]`** (final `1` via the trailing flush). Keep fixed
   100-tick buckets only as separate diagnostics, never as M0/gate anchors. Add
   per-5 s peak fanout and peak wire bytes from measured per-tick totals using
   the same elapsed-time windows; keep existing 41 keys backward-compatible (add
@@ -77,8 +94,12 @@ with evidence); golden M0 recorded with CV <5% (powersave) at 20k converge
 - **CPU gate:** unit tests for percentile/window aggregation **and the
   deadline/rebase/window-order simulation** covering `[55,46]` → two late
   ticks, `[40,20,15,60]` → one late tick (early-tick sleep advances clock),
-  `[10,60]` → one late tick, and `[99×40,60]` → first window 0 late / next
-  window 1 late; tests for elapsed-time window closure;
+  `[10,60]` → one late tick, `[99×40,60]` → first window 0 late / next
+  window 1 late, and `[100×40, 99×40, 60, 40]` → window late counts
+  `[0, 1, 1]` (including the trailing flush of the final partial window;
+  the flushed partial window is used only for these late-count vectors and
+  never as a peak/M0/gate anchor);
+  tests for elapsed-time window closure on pre-sleep `t_end`;
   baseline 20k converge run prints phases/windows; measured overhead of timers
   on golden bench ≤1% (take timestamps outside hot loops / coarse buckets as
   needed); CV gate passes.
