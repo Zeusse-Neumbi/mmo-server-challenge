@@ -147,7 +147,8 @@ fn fnum(x: f64) -> String { if x.is_finite() { format!("{x:.6}") } else { "0.000
 /// TICK_END -> finish. Returns (records, buffer, segments).
 #[allow(clippy::too_many_arguments)]
 fn pack_viewer(slot: &mut Slot, seq: &mut u32, tick: u32, id: u32, rec_pool: &[[u8; STATE_RECORD]], off: usize, count: usize, rel: bool) {
-    let buf = std::mem::take(&mut slot.1);
+    let mut buf = std::mem::take(&mut slot.1);
+    buf.clear(); // recycled slot buffers hold last tick's bytes; production Tx::buf() clears too
     let mut pk = Packer::new(buf, (id, 1, tick, *seq));
     if rel {
         pk.rel(*seq, &REL_BODY);
@@ -200,11 +201,14 @@ fn main() {
         let (count, rel) = record_plan(args.seed, 0, 0, args.profile_scale);
         let off = ((count as u64).wrapping_mul(2654435761) as usize) % (REC_POOL - count);
         let mut a: Slot = (dest, Vec::new(), 0);
-        let mut b: Slot = (dest, Vec::new(), 0);
-        let (mut sa, mut sb) = (1u32, 1u32);
+        let mut sa = 1u32;
         pack_viewer(&mut a, &mut sa, 0, 7, &rec_pool, off, count, rel);
-        pack_viewer(&mut b, &mut sb, 0, 7, &rec_pool, off, count, rel);
-        assert_eq!((&a.1, a.2), (&b.1, b.2), "production Packer output must be deterministic");
+        let fresh = (a.1.clone(), a.2);
+        // Reuse the same slot (recycled buffer) with a fresh seq: output
+        // must match the fresh pack byte-for-byte.
+        sa = 1;
+        pack_viewer(&mut a, &mut sa, 0, 7, &rec_pool, off, count, rel);
+        assert_eq!((&a.1, a.2), (&fresh.0, fresh.1), "reused-slot pack must equal fresh pack (buffer cleared)");
         assert!(a.2 > 0 && (a.2 - 1) * DGRAM_MAX < a.1.len() && a.1.len() <= a.2 * DGRAM_MAX, "only the final GSO segment may be short");
     }
 
@@ -310,5 +314,10 @@ mod tests {
         assert!(slot.2 > 0 && (slot.2 - 1) * DGRAM_MAX < slot.1.len() && slot.1.len() <= slot.2 * DGRAM_MAX);
         assert!(slot.2 > 1 && slot.2 <= 40, "segs={}", slot.2);
         assert_eq!(seq, 2, "one reliable frame consumed one seq");
+        // Repacking into the recycled slot must not append to stale bytes.
+        let first = slot.1.clone();
+        seq = 1;
+        pack_viewer(&mut slot, &mut seq, 5, 9, &pool, 10, 300, true);
+        assert_eq!(slot.1, first, "reused slot repack must be byte-identical");
     }
 }

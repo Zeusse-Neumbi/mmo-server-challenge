@@ -181,11 +181,11 @@ Patch snapshot: `research/candidates/stack-v1.patch`. *kept on scaling/proven-pa
   sendmmsg/GSO staging; `send_batch` also returns its call count, ignored
   by `flush_one`) to a bound loopback discard sink. Deterministic
   per-viewer record-count mixture (steady/mix/peak profiles), seed 42.
-  Steady tick p50 (single sender thread, core 0, powersave): 74.0ms @19k
-  CV 0.94%, 71.4ms @20k CV 1.15% (wall 7.9s <30s gate), 85.2ms @22k
-  CV 0.76%; send ≈83% of pack+send @20k (pack 12.2 + send 59.0ms), 0 drops,
+  Steady tick p50 (single sender thread, core 0, powersave): 64.6ms @19k
+  CV 1.22%, 67.9ms @20k CV 0.46% (wall 7.5s <30s gate), 82.9ms @22k
+  CV 0.93%; send ≈83% of pack+send @20k (pack 11.1 + send 56.6ms), 0 drops,
   bytes/segments identical across reps. Batch sweep @20k send/tick:
-  b1 71.7 / b8 65.5 / b32 58.1 / b128 65.2 ms. Byte-identical loopback
+  b1 68.6 / b8 64.4 / b32 56.3 / b128 62.9 ms. Byte-identical loopback
   delivery unit test; check CONFORMANT both terrains; `cargo test --release`
   PASS; 397 code LOC. Raw JSON: `research/runs/0027-e1-3-tx/` (gitignored;
   guarded reps — concurrent-agent contention discarded otherwise).
