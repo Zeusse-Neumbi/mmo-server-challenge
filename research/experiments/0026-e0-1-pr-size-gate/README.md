@@ -9,7 +9,7 @@
 `git diff --numstat origin/main...HEAD`) mechanically reject PRs with >500 changed
 code LOC (add+del over `.rs .js .mjs .html .sh .py .css .toml .yml .yaml`;
 `Cargo.lock`/`*.md` excluded; `submissions/openwater-zeusse-neumbi/` mirrors excluded
-only when byte-identical — blob hash at HEAD, else working-tree hash — to the root path).
+only when byte-identical — blob hash at HEAD — to the root path; missing counterpart counts).
 
 ## Independent variable
 New gate script, CI job `PR size gate (<= 500 code LOC)`, PR-template checkbox.
@@ -43,6 +43,11 @@ CodeRabbit round-1 minors (all fixed): HEAD blob mismatch is authoritative over 
 working tree (divergent ref with identical checkout still counted, rc=1); a failing
 `git diff` (no merge base) exits 2 instead of reporting 0; fork-CI runs the base
 branch's checker copy when present (PR-head copy only as bootstrap fallback).
+Round-2 minors: missing HEAD counterpart now counts (no working-tree fallback);
+binary-attributed code files are counted from `--text` patch lines (501-line
+`.gitattributes`-binary fixture fails) instead of being skipped; the workflow-
+orchestration independence minor is deferred to follow-up #57 (see
+`research/CODE_REVIEW_FOLLOWUPS.md`).
 
 ## Bottleneck addressed / mechanism
 Oversized PRs previously relied on the ≤500-lines/file gate + review discipline only.

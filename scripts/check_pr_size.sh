@@ -2,7 +2,7 @@
 # PR-size gate: changed code LOC (additions+deletions) in base...head must be <= LIMIT.
 # Code: .rs .js .mjs .html .sh .py .css .toml .yml .yaml (Cargo.lock/*.md excluded).
 # Mirror copies under submissions/openwater-zeusse-neumbi/ are excluded only when
-# byte-identical (blob hash at HEAD, else working-tree files) to the root path.
+# byte-identical (blob hash at HEAD) to the root path; a missing counterpart counts.
 # Usage: check_pr_size.sh [--base REF] [--head REF] [--limit N]
 #        check_pr_size.sh [BASE HEAD]   (positional, for fixtures/CI)
 # Env overrides: PR_SIZE_BASE, PR_SIZE_HEAD, PR_SIZE_LIMIT. Defaults: origin/main, HEAD, 500.
@@ -36,21 +36,15 @@ identical() { # $1=mirror path $2=root path; 0 iff byte-identical
   local m_obj r_obj
   m_obj="$(git rev-parse -q --verify "${HEAD_REF}:$1" 2>/dev/null | head -1)"
   r_obj="$(git rev-parse -q --verify "${HEAD_REF}:$2" 2>/dev/null | head -1)"
-  # Both blobs present at HEAD: their equality is authoritative (no WT override).
+  # HEAD blobs are authoritative: equal -> identical; unequal or either missing -> counts.
   if [ -n "$m_obj" ] && [ -n "$r_obj" ]; then [ "$m_obj" = "$r_obj" ]; return $?; fi
-  # Fallback (e.g. uncommitted HEAD in local testing): compare working-tree files.
-  if [ -f "$1" ] && [ -f "$2" ]; then
-    if command -v sha256sum >/dev/null 2>&1; then
-      [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$(sha256sum "$2" | cut -d' ' -f1)" ]; return $?
-    fi
-    cmp -s "$1" "$2"; return $?
-  fi
   return 1
 }
 
 total=0
 echo "check_pr_size: diff $BASE...$HEAD_REF (limit $LIMIT changed code LOC)"
-DIFF="$(git -c core.quotePath=false diff --numstat -M "$BASE...$HEAD_REF")" || {
+# --text: extension (not PR-supplied .gitattributes) decides text-vs-binary.
+DIFF="$(git -c core.quotePath=false diff --numstat -M --text "$BASE...$HEAD_REF")" || {
   echo "check_pr_size: git diff $BASE...$HEAD_REF failed (no merge base?)" >&2; exit 2; }
 while IFS=$'\t' read -r add del path || [ -n "$add" ]; do
   [ -z "${path:-}" ] && continue
@@ -65,9 +59,13 @@ while IFS=$'\t' read -r add del path || [ -n "$add" ]; do
         *) path="${path##* => }" ;;
       esac ;;
   esac
-  [ "$add" = "-" ] && [ "$del" = "-" ] && continue # binary: no countable lines
   case "$path" in *Cargo.lock) continue ;; esac
   is_code "$path" || continue
+  if [ "$add" = "-" ] || [ "$del" = "-" ]; then # binary-attributed code: count +/- patch lines
+    read -r add del <<EOF2
+$(git diff -M --text "$BASE...$HEAD_REF" -- "$path" | awk '/^\+/ && !/^\+\+\+/ {a++} /^-/ && !/^---/ {d++} END {print a+0, d+0}')
+EOF2
+  fi
   case "$path" in
     submissions/openwater-zeusse-neumbi/*)
       root_path="${path#submissions/openwater-zeusse-neumbi/}"
