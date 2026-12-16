@@ -23,7 +23,7 @@ official 5-minute hold.
 | Stock Tidepool (upstream baseline) | `tidepool` | 13,000 pre-terrain reference | Upstream reference entry; re-measured at official runs |
 | Openwater v1 (upstream PR #13) | `openwest` | **11,500** | 5-min hold passed; ~53.5 KB/player/s avg, 1.4 GB/s peak spikes, 51–57 ms fan-out cliff |
 | Openwater v2 | `openwest` | **11,000** | Official 5-min hold on `d01b7f5` (prior/fallback SHA; best-proven rollback = v1 `3db025b`, 11,500 — see SESSION); superseded by v3 |
-| **Openwater v3** | **Archipelago, 9-reef map** | **Pending benchmark label** | Pushed to upstream PR #13 as `37d17231e40558098aede13c91034b99b0422a10`; upstream CI 2/2 green (`Core tests & Tidepool conformance`, `Submission conformance check`); official score awaits maintainer `benchmark` label |
+| **Openwater v3** | **Archipelago, 9-reef map** | **19,000** | Official PR #13 run `49636474991` on `37d1723` (Dec 15): ramp best 19,000; 19.5k/20k fail on hotspot-convergence tick jitter; hold 19k pass p95 25 / p99 47 ms, vis 100%, 72,056 B/p/s hold-step, ENA 0. Tied 3rd (ahead on p99 tie-break); v4 plan: `research/plans/06-v4-scale/` |
 
 Local loopback numbers are comparable only as same-session A/B deltas (shared kernel,
 no ENA/NIC effects). Official `c6in.2xlarge` results are the only scores that count;
@@ -34,9 +34,10 @@ every experiment records its evidence under [`research/`](research/).
 on seeds 42/1337/987654321; chase-hold minimum 91.03% (seed 42) and 88.37%
 (seed 567781045); synthetic 20k mixed 7 allocs/tick, RSS ~566–570 MiB;
 clean `ubuntu:24.04` Docker install → build (31 s) → run → check PASS.
-Local powersave timing misses plan targets (host caveat, Steps 01–04);
-official v3 score is pending the `benchmark` label — no ≥20,000 official
-claim is made here.
+Local powersave timing misses plan targets (host caveat, Steps 01–04).
+**Official v3 score is 19,000 (PR #13 run 49636474991, commit `37d1723`)**;
+official 20,000 is not yet achieved — see `research/experiments/0025-v3-official-19k/`
+and the v4 issue-based plan `research/plans/06-v4-scale/`.
 
 ## Engineering approach
 

@@ -1,10 +1,13 @@
 # Experiment index
 
-Official reference scores (upstream PR comments, `c6in.2xlarge`): Hell Casino #3 = 22,000 ·
-DOORBUSTER #8 = 20,000 · Ghost Town #6 = 18,000 · Starfall Arena #4 = 15,000 ·
-Starfall Meadow #5 = 14,000 · ABYSS #9 = 14,000 · Snow Man's Land #7 = 14,000 ·
-Million-Pound Fish #11 = 10,000 · Tidepool = 13,000 (pre-terrain) ·
-**Openwater v1 (PR #13) = 11,500** (fanout spike 57 ms @12.5k in official logs — CPU peak cliff, ENA clean).
+Official scores (upstream PR comments, `c6in.2xlarge`, checked 2026-12-16):
+Hell Casino #3 = 22,000 · DOORBUSTER #8 = 20,000 · **Openwater v3 #13 = 19,000**
+(tied 3rd; p99 tie-break 47 ms vs ABYSS 51 / Ghost 88) · ABYSS #9 = 19,000 ·
+Ghost Town #6 = 19,000 · Snow Man's Land #7 = 17,000 · Starfall Arena #4 = 15,000 ·
+Starfall Meadow #5 = 14,000 · Million-Pound Fish #11 = 10,000 · Tidepool = 13,000
+(pre-terrain) · Openwater v1 = 11,500 · v2 = 11,000. Top-5 floor = 19,000.
+v3 autopsy: `experiments/0025-v3-official-19k/`; v4 plan:
+`plans/06-v4-scale/`.
 
 Local results are A/B deltas only (see METHOD.md validity limits). Raw data: `results.csv`.
 
@@ -36,6 +39,8 @@ Local results are A/B deltas only (see METHOD.md validity limits). Raw data: `re
 
 | 0023 | step03b-web-client | own (Step 03 PR2, #5) | modularize web/app.js 1898L -> app.js 121L + client/{state,net,hud,shop,input,render_world,render_entities}.js (all <=400L), Archipelago terrain.js mirror, Openwater reskin, empty .file-size-allowlist | **kept** | check_file_limits 0 God-files; sim_parity PASS; cargo test PASS; live bridge E2E: join/S_HOTSPOT/MOVE/USE->S_RESULT(+reward toast)/CAST->S_FISH waiting, 0 console errors (see experiments/0023-step03b-web-client/README.md) |
 | 0024 | step04-validation | own (Step 04, #6) | Gate-4.1 tests (oracle + malformed/K_BYE + LAYER order + USE cooldown) in root & submission; multi-seed check/chase; 20k/22k synthetic + allocs; loopback ab/ramp; browser E2E 200 bots; clean Docker CI replica; synced submission folder | **done** (4.4/4.5 local-host caveats) | 4.1 tests+parity+clippy PASS; 4.2 CONFORMANT seeds 42/1337/987654321; 4.3 chase min 91.03%/88.37% pass; 4.4 RSS 570–676MiB & 7 allocs/tick PASS, timing missed on powersave host and wire (12.59/14.99 Gbps synthetic) above plan targets regardless of host; 4.5 local ab FAIL host-saturation (valid, vis 1.0, chase ~91%); 4.6 E2E 0 console/network errors PARTIAL (catch/auto-sell/shop not exercised); 4.7 Docker build 31s + CONFORMANT PASS (see experiments/0024-step04-validation/README.md) |
+
+| 0025 | v3-official-19k | own (PR #13 run 49636474991) | official AWS benchmark on `37d1723` | **official 19,000 kept** | hold 19k p95 25/p99 47, vis 100%, 72,056 B/p/s, ENA 0; 19.5k/20k fail at hotspot-convergence spike (47–49 ms fanout, 60 late/5s → schedule rebase ~100 ms); v4 plan `plans/06-v4-scale/` (see experiments/0025-v3-official-19k/README.md) |
 
 \* kept on scaling/proven-pattern grounds; local effect neutral at pilot sizes.
 

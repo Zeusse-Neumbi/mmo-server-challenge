@@ -1,0 +1,36 @@
+# Epic 0 — Delivery governance: leaf PR size gate, CodeRabbit review & evidence discipline
+
+**Goal:** make the plan's process rules mechanically enforced before any engine
+work lands. No behavior code in this epic.
+
+**Exit gate:** CI enforces ≤500 changed lines of hand-written code per PR;
+templates/CONTRIBUTING state the leaf + CodeRabbit + CPU-bench-first + rollback
+rules; docs PRs merged with CodeRabbit green.
+
+## Leaves
+
+### E0.1 — PR changed-line size gate (≤500 code LOC)
+- **Scope:** add `scripts/check_pr_size.sh`; add a `pull_request` CI job in
+  `.github/workflows/fork-ci.yml` with full history (`fetch-depth: 0`) that
+  computes additions+deletions from `git diff --numstat origin/main...HEAD`.
+- **Definition of code LOC:** sum add+del over `.rs,.js,.sh,.py,.css,.toml,.yml,.yaml`;
+  exclude `Cargo.lock`, docs (`*.md`), and mirror copies under
+  `submissions/openwater-zeusse-neumbi/` only when byte-identical to the
+  corresponding root file (sync PRs verify hashes; anything divergent counts).
+- **Acceptance:** local script tests (fixture diffs: 500 passes, 501 fails;
+  mirror-copy exception verified); CI job runs on PRs; PR template checkbox
+  added; `bash -n` passes; PR ≤500 code LOC itself.
+- **Benchmark:** N/A (tooling/docs only; record `N/A` in evidence).
+- **Rollback:** revert PR.
+
+### E0.2 — Codify leaf / CodeRabbit / benchmark-first workflow
+- **Scope:** update `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md`,
+  `.github/ISSUE_TEMPLATE/` (add concise epic/leaf fields or update
+  feature/experiment templates), and `research/METHOD.md` with: leaf split rule
+  (≤500 code LOC → else split issue/PR), mandatory CodeRabbit wait/address/
+  resolve-before-merge, CPU-bench-first pre-registration & acceptance/rollback,
+  evidence/verdict requirements, best-proven rollback ladder.
+- **Acceptance:** docs describe exact commands and checklists; no code change;
+  links to `research/plans/06-v4-scale/`; CodeRabbit/CI green.
+- **Benchmark:** N/A.
+- **Rollback:** revert docs PR.
