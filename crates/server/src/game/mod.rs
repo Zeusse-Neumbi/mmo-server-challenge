@@ -159,18 +159,16 @@ impl World {
             x = sx;
             y = sy;
         } else if spawn_uniform() && !self.spawn_cells.is_empty() {
-            // exp 0006: uniform over cells that allow layer 0 (guaranteed legal).
-            // `spawn_cells` indexes the terrain map (25 u, 400 wide), which is
-            // independent of the spatial grid: decode with TERRAIN_*, not GRID.
+            // exp 0006: uniform over cells that allow layer 0 (guaranteed legal)
             let cell = self.spawn_cells[self.rng.below(self.spawn_cells.len() as u32) as usize];
-            let (cx, cy) = ((cell % TERRAIN_GRID as u32) as f64, (cell / TERRAIN_GRID as u32) as f64);
-            x = (cx + self.rng.f64()) * TERRAIN_CELL as f64;
-            y = (cy + self.rng.f64()) * TERRAIN_CELL as f64;
+            let (cx, cy) = ((cell % GRID as u32) as f64, (cell / GRID as u32) as f64);
+            x = (cx + self.rng.f64()) * 25.0;
+            y = (cy + self.rng.f64()) * 25.0;
             // f64->f32 rounding can push a coordinate into the next cell,
             // which may forbid layer 0; fall back to the cell centre.
             if !self.map.allowed_at(x as f32, y as f32, terrain::LAYER_FOOT) {
-                x = (cx + 0.5) * TERRAIN_CELL as f64;
-                y = (cy + 0.5) * TERRAIN_CELL as f64;
+                x = (cx + 0.5) * 25.0;
+                y = (cy + 0.5) * 25.0;
             }
         } else {
             for _ in 0..64 {

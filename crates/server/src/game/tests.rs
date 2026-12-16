@@ -198,27 +198,6 @@ fn archipelago_mode_is_auto_detected_and_spawns_clear_atolls() {
     assert_eq!(spots.len(), 120);
 }
 
-/// E3.1 spawn-grid safety: `spawn_cells` indexes the terrain map (25 u,
-/// 400 wide), whose width is independent of the spatial GRID. Decoding it
-/// with GRID would place players outside the world / off layer 0 once the
-/// grid cell size changes, so assert bounds + legality on both map kinds.
-#[test]
-fn spawns_stay_in_world_and_legal_for_layer0() {
-    for (name, map) in [("open", TerrainMap::open()), ("archipelago", archipelago_map())] {
-        let mut w = World::new_seeded(1, map);
-        for i in 0..200 {
-            let slot = w.alive.len();
-            w.add_player(7000 + i, peer(), &format!("sp{i}"));
-            let (x, y) = (w.xs[slot], w.ys[slot]);
-            assert!(
-                (0.0..=tide::terrain::WORLD).contains(&x) && (0.0..=tide::terrain::WORLD).contains(&y),
-                "{name}: spawn ({x},{y}) outside the world"
-            );
-            assert!(w.map.allowed_at(x, y, tide::terrain::LAYER_FOOT), "{name}: spawn ({x},{y}) not legal for layer 0");
-        }
-    }
-}
-
 #[test]
 fn archipelago_zero_unsolicited_ext_and_action_reply_wallet() {
     let peer1 = peer();

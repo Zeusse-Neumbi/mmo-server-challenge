@@ -72,19 +72,8 @@ pub(super) fn bobber_gate() -> bool {
 }
 pub(super) const NEAR: f32 = 50.0;
 pub(super) const FAR_EVERY: u32 = 4;
-/// Side of one spatial-grid cell, in world units (E3.1 experiment: 32 vs
-/// the 25 u baseline). One variable: every other grid value derives from it.
-pub(super) const CELL: f32 = 32.0;
-/// Cells per side. Must cover the whole world (`GRID * CELL >= WORLD`):
-/// the last row/column may extend past the world edge, so a cell's box
-/// bounds always contain its members (the AOI box tests rely on it).
-/// A floor would leave the final cell wider than CELL and break them.
-pub(super) const GRID: usize = (WORLD as usize + CELL as usize - 1) / CELL as usize; // 313
-/// Terrain-map indexing is independent of the spatial grid: the map format
-/// keeps 25 u cells over a 400x400 grid (`tide::map::TerrainMap`). Spawn
-/// code decodes map cell indices with these, never with GRID/CELL.
-pub(super) const TERRAIN_CELL: f32 = 25.0;
-pub(super) const TERRAIN_GRID: usize = 400;
+pub(super) const CELL: f32 = 25.0;
+pub(super) const GRID: usize = (WORLD / CELL) as usize; // 400
 // Each row of cells is scanned only across the width of the AOI_KEEP circle
 // at that row's nearest edge, so the scanned area hugs the circle.
 pub(super) const STOCK_CELL: f64 = 100.0;
