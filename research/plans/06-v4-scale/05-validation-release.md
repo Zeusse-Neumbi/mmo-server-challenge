@@ -67,7 +67,8 @@ force-push (plan 05 §5.5) and record.
 - **Gate:** if official score improves over best-proven (target ≥21,000, stretch
   22,000+) and CI green, keep and update best-proven to M2 SHA; else rollback
   PR #13 to the **current highest-scoring proven green SHA at rollback time**
-  (M1 SHA if it passed ≥20k, otherwise `37d1723` 19k) and record. Freeze code
+  (the kept M1 SHA whenever it is best-proven — even if its score is 19,500
+  rather than ≥20,000 — otherwise `37d1723` 19k) and record. Freeze code
   by **Dec 24** (no new behavior after; emergency
   rollback only Dec 25–26); final verification: PR #13 green on HEAD, official
   score for HEAD recorded, only submission folder in PR diff, docs synced,

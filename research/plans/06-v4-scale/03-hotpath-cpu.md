@@ -34,9 +34,9 @@ complete. If gate missed, stop at best proven/epic boundary; no forced tweaks.
   for layer 0; add a spawn test on open map and archipelago map (bounds +
   `allowed_at` + no out-of-world index) before benchmarking.
 - **CPU gate:** converge 20k + transit 22k A/B: peak p99/fanout ≥5% better or
-  material phase reduction with no p50/bytes regression; CV gate; oracle +
-  spawn tests green; if rejected, restore constants via branch discard +
-  evidence PR.
+  a declared phase reduction ≥5% with no p50/bytes regression (same 5% bar as
+  master §4.2); CV gate; oracle + spawn tests green; if rejected, restore
+  constants via branch discard + evidence PR.
 - **Rollback:** reject branch / revert PR (keep 25 u).
 
 ### E3.2 — LPT scheduling / work-unit layout experiment

@@ -13,15 +13,17 @@ rules; docs PRs merged with CodeRabbit green.
 - **Scope:** add `scripts/check_pr_size.sh`; add a `pull_request` CI job in
   `.github/workflows/fork-ci.yml` with full history (`fetch-depth: 0`) that
   computes additions+deletions from `git diff --numstat origin/main...HEAD`.
-- **Definition of code LOC:** sum add+del over `.rs,.js,.mjs,.sh,.py,.css,.toml,.yml,.yaml`;
+- **Definition of code LOC:** sum add+del over `.rs,.js,.mjs,.html,.sh,.py,.css,.toml,.yml,.yaml`;
   exclude `Cargo.lock`, docs (`*.md`), and mirror copies under
   `submissions/openwater-zeusse-neumbi/` only when byte-identical to the
   corresponding root file (sync PRs verify hashes; anything divergent counts).
 - **Acceptance:** local script tests (fixture diffs: 500 passes, 501 fails,
-  including a fixture adding 501 lines to a `.mjs` file such as
-  `tools/sim_parity.mjs`; mirror-copy exception verified only when identical);
+  including fixtures adding 501 lines to a `.mjs` file such as
+  `tools/sim_parity.mjs` **and 501 lines of inline JavaScript to
+  `web/index.html`**; mirror-copy exception verified only when identical);
   CI job runs on PRs; PR template checkbox added; `bash -n` passes; PR ≤500
-  code LOC itself.
+  code LOC itself. (Note: the existing file-size gate's extension list is
+  separate; this PR-size gate counts `.html` too.)
 - **Benchmark:** N/A (tooling/docs only; record `N/A` in evidence).
 - **Rollback:** revert PR.
 

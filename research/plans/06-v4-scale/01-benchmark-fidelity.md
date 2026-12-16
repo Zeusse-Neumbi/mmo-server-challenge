@@ -32,15 +32,17 @@ with evidence); golden M0 recorded with CV <5% (powersave) at 20k converge
   a uniform target within 1.5r (300 u) and move there, settling; run 700
   measured ticks so the arrival/convergence peak is covered. Preserve existing
   `steady`/`transit`/`mixed` outputs/regressions.
-- **CPU gate:** 20k×700 ticks completes <45 s on local 4 cores; using the
-  metrics already emitted by the current bench (**single-tick `peak_bytes_per_player_s` /
-  `avg_bytes_per_player_s` and `fanout_pack_ms` p99/max vs max steady sample**;
-  no dependency on E1.2's new 5 s window fields), baseline run shows
-  peak/steady bytes ratio ≥1.6× and peak fanout/steady ≥1.25× over the
-  converge window (if not, fix kinematics before proceeding); deterministic
-  seed; existing scenarios unchanged (± no code path change). E1.2 then adds
-  5 s-window aggregation on top of this scenario. Evidence in experiment
-  README + CSV.
+- **CPU gate:** 20k×700 ticks completes <45 s on local 4 cores; using metrics
+  already emitted by the current bench — `peak_bytes_per_player_s` and
+  `fanout_pack_ms` p99/max for the converge peak, compared against a **separate
+  steady-state sample** taken after Swarmers settle and before the next jump
+  (e.g. mean per-tick bytes and fanout over the settled window; NOT
+  `avg_bytes_per_player_s`, which averages the whole run including the spike)
+  — baseline shows peak/steady bytes ratio ≥1.6× and peak fanout/steady ≥1.25×
+  (if not, fix kinematics before proceeding). No dependency on E1.2's new 5 s
+  window fields. Deterministic seed; existing scenarios unchanged (± no code
+  path change). E1.2 then adds 5 s-window aggregation on top of this scenario.
+  Evidence in experiment README + CSV.
 - **Rollback:** branch only until gate; revert if ratios/regression fail.
 
 ### E1.2 — Phase, late-tick & peak-window instrumentation
@@ -50,17 +52,22 @@ with evidence); golden M0 recorded with CV <5% (powersave) at 20k converge
   baseline exists); E1.1 gate does not depend on E1.2 outputs.
 - **Change:** per-tick timers for `scan` (build_view), `pack` (Packer/stream),
   and queue/send placeholder; report p50/p95/p99/max for each; model late ticks
-  using production's **absolute deadline + carryover + rebase**: simulate a
-  cumulative `next_deadline += 50 ms` from measured per-tick durations, count
-  `now >= next_deadline` (so consecutive 55 ms + 46 ms ticks count **two**
-  late ticks) and rebase `next_deadline = now` when
-  `now - next_deadline > 2 × 50 ms` (matches `rebase_ticks=2`); report
-  `late_ticks_total` and late per 5 s wall/tick windows; add per-5 s peak
-  fanout and peak wire bytes (derived from measured per-tick totals over 5 s
-  window buckets, e.g. 100 ticks/window; windowing math tested); keep existing
-  41 keys backward-compatible (add keys + schema note; update parser).
+  with production's **absolute deadline + sleep-to-deadline + carryover +
+  rebase**: start `now=0, next=0`; for each measured tick duration `d`:
+  `now += d; next += 50 ms; if now < next { now = next } else { late++;
+  if now - next > 2 × 50 ms { next = now } }` (matches `rebase_ticks=2` and
+  production sleep in `crates/server/src/game/mod.rs`). Report
+  `late_ticks_total` and **elapsed-time windows**: close a report window at the
+  first tick end where `now - window_start >= 5 s` (production reports by
+  elapsed wall time, `last_report.elapsed() >= 5s`); keep fixed 100-tick
+  buckets only as separate diagnostics, never as M0/gate anchors. Add per-5 s
+  peak fanout and peak wire bytes from measured per-tick totals using the same
+  elapsed-time windows; keep existing 41 keys backward-compatible (add keys +
+  schema note; update parser).
 - **CPU gate:** unit tests for percentile/window aggregation **and the
-  deadline/rebase simulation including the 55 ms→46 ms two-late test vector**;
+  deadline/rebase simulation** covering `[55,46]` → two late ticks,
+  `[40,20,15,60]` → one late tick (early-tick sleep advances clock), and
+  `[10,60]` → one late tick; tests for elapsed-time window closure;
   baseline 20k converge run prints phases/windows; measured overhead of timers
   on golden bench ≤1% (take timestamps outside hot loops / coarse buckets as
   needed); CV gate passes.

@@ -113,7 +113,7 @@ Comparisons:
    lines means the issue is not a leaf: split it into smaller issues/PRs before
    implementation. Definition: sum of additions + deletions from
    `git diff --numstat origin/main...HEAD` over hand-written code files
-   (`.rs`, `.js`, `.mjs`, `.sh`, `.py`, `.css`, `.toml`, `.yml`, `.yaml`), excluding
+   (`.rs`, `.js`, `.mjs`, `.html`, `.sh`, `.py`, `.css`, `.toml`, `.yml`, `.yaml`), excluding
    `Cargo.lock` and generated/mirror copies that are byte-identical to already
    reviewed root files. The existing ≤500 lines/file gate remains.
 6. **CodeRabbit before merge:** every PR waits for CodeRabbit review, addresses
@@ -177,8 +177,10 @@ start E2/E3/E4 code before E1's golden baseline is merged and accepted.
   scenarios: existing `steady` / `transit` / `mixed` (preserved for history) +
   new **`converge`** (official 40/40/20 role mix, Swarmer flow to hotspot center
   then spread to 1.5 r, 700 measured ticks covering full convergence + jump at
-  m_idx=0) with per-phase timings (scan/pack/queue-send), modeled 50 ms
-  late-tick windows, per-5 s peak fanout/bytes, p50/p95/p99/max, allocs, RSS.
+  m_idx=0) with per-phase timings (scan/pack/queue-send), production-faithful
+  absolute-deadline late-tick windows grouped by modeled elapsed time, per-5 s
+  peak fanout/bytes (plus separate steady-state sample), p50/p95/p99/max,
+  allocs, RSS.
 - Harness B (`bench_tx` / `--mode send-null`): real Packer + `sendmmsg`/GSO
   send path over loopback/discard using the converge packet mix — measures
   kernel send cost, syscalls, batch effects without bots.
@@ -189,14 +191,17 @@ start E2/E3/E4 code before E1's golden baseline is merged and accepted.
 - ABBA×3 interleaved pairs baseline/candidate where practical; if pilot is
   marginal, run full 3 pairs. Report medians and per-pair signs; CV on
   `total_tick_ms_p50` must be <3% (performance) or <5% (powersave, documented).
-- **Deadline model:** modeled late-tick windows must follow production's
-  absolute schedule: each tick advances a wall clock by its measured duration,
-  compares against a cumulative `next_deadline += 50 ms`, counts a late tick
-  whenever `now >= next_deadline` (including carryover from prior overruns),
-  and when `now - next_deadline > 2 × 50 ms` rebases `next_deadline = now`
-  (matching `rebase_ticks=2` in `crates/server/src/game/mod.rs`). A 55 ms tick
-  followed by a 46 ms tick must count **two** late ticks. Record both total
-  late ticks and per-5 s windows.
+- **Deadline model (production-faithful):** start `now=0, next=0`; for each
+  measured tick duration `d`: `now += d; next += 50ms; if now < next { now = next }`
+  (production sleeps until the absolute deadline on an on-time tick) `else { late++;
+  if now - next > 2*50ms { next = now } }` (rebase_ticks=2 in
+  `crates/server/src/game/mod.rs`). Tests must cover: `[55,46]` → **two** late
+  ticks; `[40,20,15,60]` → **one** late tick (early sleep advances clock);
+  `[10,60]` → **one** late tick. Record total late ticks and per-5 s windows
+  grouped by **modeled elapsed time** (close a window at the first tick end
+  where `now - window_start >= 5 s`, matching production's elapsed-time
+  report); fixed 100-tick buckets may be kept only as separate diagnostics,
+  never as M0/gate anchors.
 
 ### 4.2 Pre-registered CPU acceptance gate (defaults; each leaf may tighten)
 
