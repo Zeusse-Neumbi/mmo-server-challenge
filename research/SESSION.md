@@ -470,4 +470,26 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   syscall/dropped counts identical every rep).
 - 0 code LOC. Details: `research/experiments/0031-v4-bench-baseline/README.md`
   (+`meta.txt`/`meta.json`). Rollback: revert PR (M0 unfrozen, E2+ blocked again).
-  Next: E2 bounded TX pipeline gates against frozen M0 (≤0.85×M1).
+  Next: E2 bounded TX pipeline gates against frozen M0 (≤0.85×M0).
+
+## 2026-12-16 — E1.5 M0 CodeRabbit round-1 correction (PR #67, exp 0031): KEPT (corrected)
+- Major fixed: peak anchors/ratios redefined on closed-window **mean**
+  aggregates (plan rationale: single tick must not pass while 5 s average
+  flat); fresh confirmation set (attempt 4, warmup-led, powersave, CVs:
+  tot50 0.59%, peak-mean fanout 0.40%, peak-mean bytes 0.31%) is the
+  corrected primary. Corrected M0: tot50 30.046 ms, peak-window mean
+  fanout **38.8431 ms**, peak-window mean bytes **186,037 B/p/s**, late
+  anchor **8 closed-window total / 5 per-window max**, ratios **1.656×
+  bytes / 1.334× fanout**. Single-tick peak (86.31 ms, CV 23.6%) demoted
+  to diagnostic. Attempt 2 (39.02 ms peak-mean, CV 1.50%) retained as
+  sensitivity — mean anchors agree within 0.5%. Supersedes the frozen
+  values in the entry above; raw artifacts unedited, attempt-4 CSV rows
+  appended (exp 0031 now 42 fanout + 9 TX rows).
+- Minors fixed: manifest framing text (no trailing NUL after final
+  `crates/common/Cargo.toml` record; digest unchanged), `meta.json`
+  peak-window-mean fields recomputed as max-closed-window-mean, TX
+  `--profile` command as explicit loop, A/B-pair checklist explicit N/A
+  waiver (evidence-only baseline; recorded in exp README + on #33),
+  late anchor = closed-window sum, SESSION gate typo ≤0.85×M1→×M0.
+  Details: exp 0031 README `Correction (CodeRabbit round 1)`.
+  Rollback: revert PR. Next: E2 gates against corrected M0 (≤0.85×M0).

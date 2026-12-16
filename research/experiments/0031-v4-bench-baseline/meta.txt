@@ -1,6 +1,7 @@
 E1.5 golden M0 baseline (exp 0031, issue #33) — run meta
-Date (local): 2026-12-16, sequential runs 07:07-07:25 +01:00, host idle-checked
-  (ps showed no other cargo/bench_fanout/bench_tx before each invocation).
+Date (local): 2026-12-16, sequential runs 07:07-07:25 +01:00; fresh confirmation
+  set 07:55-07:57 +01:00 (CodeRabbit round-1 correction, see README).
+  Host idle-checked before each invocation (ps: no other cargo/bench process).
 Host: 11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz, 4 vCPU. Governor: powersave
   (/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor at every invocation).
 Build: RUSTFLAGS="-C target-cpu=native" cargo build --release -p tide-server
@@ -12,8 +13,10 @@ ENGINE REVISION (not origin/main, not the harness commit):
   v3 submission 37d1723 mirror (submissions/openwater-zeusse-neumbi/).
   crates/common/src/** + crates/server/src/**: 43/43 files byte-identical,
   no extra/missing root files. crates/common/Cargo.toml byte-identical.
-  Combined SHA-256 (per file: path || 0x00 || bytes || 0x00, then the same
-  framing for crates/common/Cargo.toml):
+  Combined SHA-256: for each of the 43 src files hash
+  path||0x00||bytes||0x00 in tree order, then hash
+  "crates/common/Cargo.toml"||0x00||bytes with NO trailing NUL after this
+  final record (framing of the exp-0027 #65 script):
     03e3a9238393bd1b68d64f6bd5834e3929be5c5f45b746d7609ef2a9e0246b7d
   crates/common/Cargo.toml SHA-256:
     4cc84b02ba88742418a6f174923b9d3de333bc3a70c44d389cc243b2c8e4a71d
@@ -21,8 +24,9 @@ ENGINE REVISION (not origin/main, not the harness commit):
 
 HARNESS REVISION / HARNESS-ONLY DIFFS (recorded separately from engine):
   Harness commit 4a36c695778b56163f00e5d5caa02cba0b7b8e0d (origin/main at
-  branch-off: #29/#30/#31/#32/#65 merged). bench_tx files are byte-identical
-  between #65 (a9ea020) and this HEAD, so the #65 TX baseline remains valid.
+  branch-off: #29/#30/#31/#32/#65 merged; confirmation set ran at ff5d4f0,
+  a docs-only delta on identical bench/engine code). bench_tx sources are
+  byte-identical between #65 (a9ea020) and this HEAD.
   crates/server/Cargo.toml vs 37d1723 mirror — differs ONLY by [[example]]
     bench_fanout/bench_tx test=true registrations (harness metadata):
     root sha256 78500221e1d1796e4352321a262c1804f3fdf3bedc9c5dd09edc60806264e642
@@ -41,14 +45,24 @@ HARNESS REVISION / HARNESS-ONLY DIFFS (recorded separately from engine):
 
 RAW RUNS (gitignored, path-recorded): research/runs-cpu/0031/*.json (+allocs sample),
 research/runs/0031-tx/*.json. Durable rows: research/cpu_results.csv exp=0031
-(39 bench_fanout rows: 8 cells, all attempts; 9 bench_tx rerun rows).
-Warmup pilots (1 direct converge run before each back-to-back invocation,
-07:06-07:23) are NOT reps and have no CSV rows; they are disclosed in README.
+(42 bench_fanout rows: 8 cells, all attempts incl. confirmation set; 9 bench_tx
+rerun rows). Warmup pilots (1 direct converge run before each back-to-back
+invocation) are NOT reps and have no CSV rows; disclosed in README.
 
-PRIMARY SETS (see README for the selection rule):
-  m0-converge-20k       attempt 2  20261216-070919/-070943/-071007 (700t)
+PRIMARY SETS (see README for selection rule + CodeRabbit correction):
+  m0-converge-20k       attempt 4 (CORRECTED primary, fresh confirmation)
+                        20261216-075605/-075629/-075653 (700t)
+                        attempt 2 retained as sensitivity (mean anchors agree within 0.5%)
   closure-converge-19k  attempt 2  20261216-071605/-071632/-071659 (700t)
   ref-transit-22k       attempt 1  20261216-071145/-071157/-071209 (200t)
   ref-steady-22k        attempt 3  20261216-072035/-072046/-072058 (200t)
   closure-steady/transit 19k+20k   attempt 1 each (200t)
 Full machine-readable summary: meta.json (same directory).
+
+FROZEN M0 ANCHORS (corrected, mean aggregates over closed windows 1-6;
+trailing window 7 excluded; see meta.json anchor_definitions):
+  peak-window mean fanout 38.8431 ms (CV 0.40%), peak-window mean bytes
+  186,037 B/p/s (CV 0.31%), total_tick_ms_p50 30.046 ms (CV 0.59%),
+  late anchor 8 closed-window total / 5 max-per-window (medians),
+  ratios 1.656x bytes / 1.334x fanout (mean/mean). Single-tick peak
+  (86.31 ms median, CV 23.62%) is diagnostic only, not an anchor.
