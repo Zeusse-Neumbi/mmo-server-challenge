@@ -411,3 +411,30 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   tick p50 median 67.6 ms CV 0.16% (vs 67.9 #31), peak reps 1-3 84.9 ms CV
   4.71% (vs 85.7); segments/bytes/syscalls/dropped identical every rep.
   Raw: `research/runs/0027-e1-3-tx-fix65/` (gitignored). Rollback: revert PR.
+
+## 2026-12-16 — E1.2 bench phase/late-window metrics (#30, exp 0030): KEPT (harness)
+- `bench_fanout` schema v2 appended after the unchanged 41-key base
+  (+ `converge_tail_*`): sampled scan/pack/send `*_worker_ms`
+  p50/p95/p99/max (every 16th viewer, scaled by viewers/sampled;
+  worker-summed CPU attribution, NOT wall; send = 0 placeholder in
+  pack/cpu, real timing only in send-null), `late_ticks_total`, and
+  elapsed-time 5 s windows (peak/mean fanout + wire bytes) as JSON
+  arrays + CSV scalars for E1.5. Modeled with production ordering:
+  pre-sleep `t_end` window closure before late classification
+  (closing tick's peak stays, its late goes to next window; trailing
+  flush iff ticks-or-late — deferred #55 implemented in code,
+  `[100×40,99×40,60,40]→[0,1,1]`; plan docs untouched).
+- Gate (20k converge, 700 ticks, warmup 40, seed 42, powersave,
+  taskset 0-3): timer overhead **+0.35…+0.61% per ABBA pair** on
+  `total_tick_ms_p50` (medians 30.748→30.905 ms, ≤1% ✓; CV A 0.54% /
+  B 1.02%; wall pair-1 +8% is the known first-run boost anomaly,
+  pairs 2–3 wall +0.3/+0.95% — disclosed in exp README). Golden reps
+  CV 1.52%; scan≈86 + pack≈29 worker-ms p50 (÷4 ≈ fanout wall p50);
+  7 windows, peak in windows 5–6; illustrative 5 s ratios 2.10× bytes
+  / 2.33–3.24× fanout (E1.5-sufficient).
+- `cpu_bench.sh` carries the 22 new scalars and migrates existing CSV
+  headers in place (old rows backfilled `""`, values preserved).
+  `cargo test --release` 66 pass (8 new metrics tests incl. all
+  plan/#55 vectors); file limits OK (metrics.rs 490L); PR-size 360.
+  Details: `research/experiments/0030-e1-2-window-metrics/README.md`.
+  Rollback: revert PR. Next: E1.5 golden M0 can freeze 5 s anchors.

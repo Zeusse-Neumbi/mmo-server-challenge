@@ -50,7 +50,7 @@ pub fn parse_args() -> Args {
             "--mode" => { a.mode = val(i, &raw); i += 2; }
             "--json" => { a.json = true; i += 1; }
             "--help" | "-h" => {
-                println!("usage: bench_fanout [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge] [--mode cpu|pack|send-null] (cpu = no-Packer wire estimate; pack = direct Packer path) [--json]");
+                println!("usage: bench_fanout [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge] [--mode cpu|pack|send-null] (cpu = no-Packer wire estimate; pack = direct Packer path; scan/pack/send worker-ms timers sampled every 16th viewer, JSON schema v2) [--json]");
                 std::process::exit(0);
             }
             other => { eprintln!("unknown flag {other}"); std::process::exit(2); }
