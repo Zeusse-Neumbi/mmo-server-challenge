@@ -393,4 +393,5 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   No cpu_results.csv rows: fixtures/dry-runs only, no engine change gated.
 - Docs: METHOD.md "CPU A/B verdict runner" section; experiment README
   `experiments/0028-e1-4-cpu-ab/` (0028 = next unused at branching; E1.1
-  #29 may collide — rename on rebase if it lands first). Rollback: revert PR.
+  #29 landed as 0029 during review — no collision; rebased onto 5f63708,
+  INDEX/SESSION appends kept for both). Rollback: revert PR.

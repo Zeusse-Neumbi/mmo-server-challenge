@@ -32,8 +32,12 @@ lower-better, ≥5% median improvement, ≥3 pairs, signs ≥⌈2n/3⌉, guard
 <3% (`performance`) / <5% (`powersave`). Fixtures are synthetic JSON in a
 temp dir (also a tiny exec-mode run of `printf` commands); nothing is written
 to `research/runs*`. Numbering note: 0028 was the next unused experiment dir
-at branching time (0026=E0.1, 0027=E1.3 merged); concurrent E1.1 (#29) may
-also target 0028 — rename on rebase if it lands first.
+at branching time (0026=E0.1, 0027=E1.3 merged). Concurrent E1.1 (#29) landed
+during review as exp 0029 (its SESSION entry notes PR #62 claims 0028) — no
+collision; this branch was rebased onto `5f63708` with only INDEX/SESSION
+append conflicts (both entries kept), code unchanged. E1.1's new
+`converge_tail_*` keys need no runner change: they enter the generic
+per-metric table like the `future_5s_peak_ms` fixture key.
 
 ## Commands
 
