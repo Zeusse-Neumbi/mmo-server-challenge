@@ -36,10 +36,12 @@ impl super::World {
         let (mut cx, mut cy) = (0u32, 0u32);
         for attempt in 0..16 {
             let cell = self.spawn_cells[self.rng.below(self.spawn_cells.len() as u32) as usize];
-            cx = cell % GRID as u32;
-            cy = cell / GRID as u32;
-            x = (cx as f64 + self.rng.f64()) * 25.0;
-            y = (cy as f64 + self.rng.f64()) * 25.0;
+            // `spawn_cells` indexes the terrain map (25 u, 400 wide), which is
+            // independent of the spatial grid: decode with TERRAIN_*, not GRID.
+            cx = cell % TERRAIN_GRID as u32;
+            cy = cell / TERRAIN_GRID as u32;
+            x = (cx as f64 + self.rng.f64()) * TERRAIN_CELL as f64;
+            y = (cy as f64 + self.rng.f64()) * TERRAIN_CELL as f64;
             if attempt == 15 || tide::archipelago::nearest_atoll(x, y).1 >= tide::archipelago::SPAWN_CLEARANCE {
                 break;
             }
@@ -47,8 +49,8 @@ impl super::World {
         // Verify with the stored f32 coordinates (core rule 4); the cell
         // centre is the fallback if f64->f32 rounding crossed a boundary.
         if !self.map.allowed_at(x as f32, y as f32, terrain::LAYER_FOOT) {
-            x = (cx as f64 + 0.5) * 25.0;
-            y = (cy as f64 + 0.5) * 25.0;
+            x = (cx as f64 + 0.5) * TERRAIN_CELL as f64;
+            y = (cy as f64 + 0.5) * TERRAIN_CELL as f64;
         }
         (x, y)
     }
