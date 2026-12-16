@@ -35,10 +35,13 @@ with evidence); golden M0 recorded with CV <5% (powersave) at 20k converge
 - **CPU gate:** 20k×700 ticks completes <45 s on local 4 cores; using metrics
   already emitted by the current bench — `peak_bytes_per_player_s` and
   `fanout_pack_ms` p99/max for the converge peak, compared against a **separate
-  steady-state sample** taken after Swarmers settle and before the next jump
-  (e.g. mean per-tick bytes and fanout over the settled window; NOT
-  `avg_bytes_per_player_s`, which averages the whole run including the spike)
-  — baseline shows peak/steady bytes ratio ≥1.6× and peak fanout/steady ≥1.25×
+  steady-state sample** taken after Swarmers settle and before the next jump.
+  Normalize BOTH numerator and denominator identically: steady bytes =
+  mean per-tick total bytes / players × `tick_hz` (**bytes per player per
+  second**, same units as `peak_bytes_per_player_s`; NOT raw total bytes and
+  NOT `avg_bytes_per_player_s`, which averages the whole run including the
+  spike), and steady fanout = mean `fanout_pack_ms` over the settled ticks
+  (ms). Baseline shows peak/steady bytes ratio ≥1.6× and peak fanout/steady ≥1.25×
   (if not, fix kinematics before proceeding). No dependency on E1.2's new 5 s
   window fields. Deterministic seed; existing scenarios unchanged (± no code
   path change). E1.2 then adds 5 s-window aggregation on top of this scenario.
@@ -56,18 +59,23 @@ with evidence); golden M0 recorded with CV <5% (powersave) at 20k converge
   rebase**: start `now=0, next=0`; for each measured tick duration `d`:
   `now += d; next += 50 ms; if now < next { now = next } else { late++;
   if now - next > 2 × 50 ms { next = now } }` (matches `rebase_ticks=2` and
-  production sleep in `crates/server/src/game/mod.rs`). Report
-  `late_ticks_total` and **elapsed-time windows**: close a report window at the
-  first tick end where `now - window_start >= 5 s` (production reports by
-  elapsed wall time, `last_report.elapsed() >= 5s`); keep fixed 100-tick
-  buckets only as separate diagnostics, never as M0/gate anchors. Add per-5 s
-  peak fanout and peak wire bytes from measured per-tick totals using the same
-  elapsed-time windows; keep existing 41 keys backward-compatible (add keys +
-  schema note; update parser).
+  production sleep in `crates/server/src/game/mod.rs`). Production reports
+  (`last_report.elapsed() >= 5s`) at the end of a tick **before** classifying
+  that tick as late; the reset profiler then receives that tick's late
+  increment, so it belongs to the **next** window. Model this order exactly:
+  close an elapsed-time window (`now - window_start >= 5 s`) before counting the
+  current tick's late status; that late status increments the next window.
+  Test vector `[99 × 40 ms, 60 ms]` → first 5 s window reports **0** late ticks
+  and the 60 ms tick's late event appears in the following window. Keep fixed
+  100-tick buckets only as separate diagnostics, never as M0/gate anchors. Add
+  per-5 s peak fanout and peak wire bytes from measured per-tick totals using
+  the same elapsed-time windows; keep existing 41 keys backward-compatible (add
+  keys + schema note; update parser).
 - **CPU gate:** unit tests for percentile/window aggregation **and the
-  deadline/rebase simulation** covering `[55,46]` → two late ticks,
-  `[40,20,15,60]` → one late tick (early-tick sleep advances clock), and
-  `[10,60]` → one late tick; tests for elapsed-time window closure;
+  deadline/rebase/window-order simulation** covering `[55,46]` → two late
+  ticks, `[40,20,15,60]` → one late tick (early-tick sleep advances clock),
+  `[10,60]` → one late tick, and `[99×40,60]` → first window 0 late / next
+  window 1 late; tests for elapsed-time window closure;
   baseline 20k converge run prints phases/windows; measured overhead of timers
   on golden bench ≤1% (take timestamps outside hot loops / coarse buckets as
   needed); CV gate passes.

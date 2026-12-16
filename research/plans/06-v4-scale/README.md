@@ -197,11 +197,14 @@ start E2/E3/E4 code before E1's golden baseline is merged and accepted.
   if now - next > 2*50ms { next = now } }` (rebase_ticks=2 in
   `crates/server/src/game/mod.rs`). Tests must cover: `[55,46]` → **two** late
   ticks; `[40,20,15,60]` → **one** late tick (early sleep advances clock);
-  `[10,60]` → **one** late tick. Record total late ticks and per-5 s windows
-  grouped by **modeled elapsed time** (close a window at the first tick end
-  where `now - window_start >= 5 s`, matching production's elapsed-time
-  report); fixed 100-tick buckets may be kept only as separate diagnostics,
-  never as M0/gate anchors.
+  `[10,60]` → **one** late tick; `[99×40 ms, 60 ms]` → first 5 s window
+  reports **0** late ticks and the 60 ms tick's late event appears in the
+  following window (production reports and resets profiler **before**
+  classifying the current tick's late increment, which lands in the next
+  window). Record total late ticks and per-5 s windows grouped by **modeled
+  elapsed time** (close a window at the first tick end where
+  `now - window_start >= 5 s`); fixed 100-tick buckets may be kept only as
+  separate diagnostics, never as M0/gate anchors.
 
 ### 4.2 Pre-registered CPU acceptance gate (defaults; each leaf may tighten)
 
