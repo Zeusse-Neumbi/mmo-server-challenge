@@ -10,6 +10,8 @@
 //!   --workers N   fan-out threads, default = cores
 //!   --transport T udp (default, as in official runs; see tide::udp) or tcp; UDP RX uses 2 epoll threads for all ports (Phase 2.5)
 //!   --senders N   accepted for CLI compatibility; ignored since Step 02 Phase 2.1 (TX is always inline on fan-out workers)
+//!   --tx-mode M   inline (default) or sender: enqueue per-port TxBlocks instead
+//!                 of kernel-sending on fan-out workers (E2.3; game thread drains)
 //!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default data/tidepool_terrain.txt;
 //!                 `none` = the open map. Pass the same file to tide-bot --terrain.
 
@@ -33,6 +35,11 @@ fn main() {
     let workers: usize = arg("--workers").and_then(|s| s.parse().ok()).unwrap_or(cores);
     let udp = arg("--transport").as_deref() != Some("tcp");
     let senders: usize = arg("--senders").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let tx_mode_arg = arg("--tx-mode");
+    let Some(tx_mode) = udp::parse_tx_mode_arg(tx_mode_arg.as_deref()) else {
+        eprintln!("--tx-mode must be inline|sender");
+        std::process::exit(2);
+    };
 
     raise_fd_limit();
     rayon::ThreadPoolBuilder::new()
@@ -43,15 +50,18 @@ fn main() {
 
     let stats = Arc::new(net::NetStats::default());
     let ios = if udp {
+        udp::set_tx_mode(tx_mode);
+        udp::init_tx_queues(nports as usize);
         udp::start(&bind, port..port + nports, senders, stats.clone()).expect("failed to bind")
     } else {
         net::start(&bind, port..port + nports, io, stats.clone()).expect("failed to listen")
     };
     eprintln!(
-        "tidepool server on {bind}:{port}-{} ({}) | io threads {} | fan-out threads {workers} | frenzy seed {seed}",
+        "tidepool server on {bind}:{port}-{} ({}) | io threads {} | fan-out threads {workers} | tx mode {} | frenzy seed {seed}",
         port + nports - 1,
         if udp { "udp" } else { "tcp" },
-        if udp { nports as usize } else { io }
+        if udp { nports as usize } else { io },
+        tx_mode.as_str()
     );
     let terrain = arg("--terrain").unwrap_or_else(|| "data/tidepool_terrain.txt".into());
     let map = if terrain == "none" {

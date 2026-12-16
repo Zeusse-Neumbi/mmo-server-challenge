@@ -443,7 +443,7 @@ mod tests {
     fn role_counts(scenario: &str, players: usize) -> (usize, usize, usize, usize, usize) {
         let args = Args {
             players, workers: 1, terrain: "none".into(), seed: 42, ticks: 1, warmup: 0,
-            scenario: scenario.into(), mode: "pack".into(), json: false,
+            scenario: scenario.into(), mode: "pack".into(), tx_mode: "inline".into(), json: false,
         };
         let map = TerrainMap::open();
         let mut world = World::new_seeded(42, map.clone());

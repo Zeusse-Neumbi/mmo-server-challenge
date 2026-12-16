@@ -1,0 +1,261 @@
+//! Sender-mode TX handoff (E2.3, #36): fan-out workers pack into pooled
+//! per-port `TxBlock`s (E2.2 `txqueue`) and enqueue instead of doing kernel
+//! sends; the game thread drains locally in this leaf (stub until E2.4 sender
+//! threads own the sockets). `inline` remains the default and is unchanged.
+//!
+//! Bounds come from the queue itself: a full queue rejects with an explicit
+//! counter, never blocking or growing. One FIFO per port preserves per-client
+//! order. Reliable frames retry from the session queue after `RESEND_TICKS`,
+//! exactly like a kernel send drop inline.
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::OnceLock;
+use tide::udp::DGRAM_MAX;
+
+use super::tx::MAX_SEGS;
+use super::txqueue::{TxQueue, TxQueueConfig, DEFAULT_BLOCK_BYTES};
+
+/// How fan-out workers hand packed client ticks off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TxMode {
+    /// Pack and `sendmmsg`/GSO inline on the fan-out worker (default).
+    #[default]
+    Inline,
+    /// Pack into bounded per-port `TxBlock`s and enqueue; no kernel send on
+    /// fan-out workers. The game thread drains locally until E2.4.
+    Sender,
+}
+
+impl TxMode {
+    pub fn as_str(self) -> &'static str {
+        if self == TxMode::Sender { "sender" } else { "inline" }
+    }
+}
+
+/// Parse an optional `--tx-mode` value: absent means inline.
+pub fn parse_tx_mode_arg(v: Option<&str>) -> Option<TxMode> {
+    match v {
+        None => Some(TxMode::Inline),
+        Some("inline") => Some(TxMode::Inline),
+        Some("sender") => Some(TxMode::Sender),
+        Some(_) => None,
+    }
+}
+
+static MODE: AtomicU8 = AtomicU8::new(TxMode::Inline as u8);
+
+/// Set from `--tx-mode` at startup (tests may switch it).
+pub fn set_tx_mode(mode: TxMode) {
+    MODE.store(mode as u8, Ordering::Relaxed);
+}
+
+pub fn tx_mode() -> TxMode {
+    if MODE.load(Ordering::Relaxed) == TxMode::Sender as u8 {
+        TxMode::Sender
+    } else {
+        TxMode::Inline
+    }
+}
+
+/// Per-port queues, created once when the port count is known (`main` or the
+/// benchmark). Inline mode never touches them. Config: 32 queued blocks and 40
+/// total blocks per port (<=1.79 MiB queued / 2.24 MiB pool each; 16 ports =>
+/// <=28.7 MiB queued, <=35.8 MiB pool, lazily allocated), sized for one tick of
+/// a 200-bot conformance run per port with the stub per-tick drain; larger
+/// populations backpressure explicitly until E2.4 sender threads drain
+/// concurrently.
+static QUEUES: OnceLock<Vec<TxQueue>> = OnceLock::new();
+
+/// Create the per-port queues. Idempotent: returns false if already done.
+pub fn init_tx_queues(nports: usize) -> bool {
+    let cfg = TxQueueConfig { max_blocks: 40, max_queued_blocks: 32, block_bytes: DEFAULT_BLOCK_BYTES };
+    QUEUES.set((0..nports).map(|_| TxQueue::with_config(cfg)).collect()).is_ok()
+}
+
+pub(crate) fn queues() -> &'static [TxQueue] {
+    QUEUES.get().map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// Payload lost because a queue was full or its pool exhausted (a rejected
+/// block is recycled; reliable frames retry from the session queue).
+static DROPPED_BLOCKS: AtomicU64 = AtomicU64::new(0);
+static DROPPED_BYTES: AtomicU64 = AtomicU64::new(0);
+
+fn count_drop(bytes: usize) {
+    DROPPED_BLOCKS.fetch_add(1, Ordering::Relaxed);
+    DROPPED_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+}
+
+enum Enq {
+    Pushed,
+    Dropped(usize),
+}
+
+/// Copy one <=`MAX_SEGS`-segment slice into a pooled block and enqueue it.
+fn enqueue_copy(q: &TxQueue, addr: SocketAddr, data: &[u8]) -> Enq {
+    let Some(mut b) = q.acquire() else {
+        return Enq::Dropped(data.len());
+    };
+    b.buf_mut().extend_from_slice(data);
+    b.set_addr(addr);
+    match q.try_push(b) {
+        Ok(()) => Enq::Pushed,
+        Err(e) => {
+            let b = e.into_block();
+            let n = b.len();
+            q.recycle(b);
+            Enq::Dropped(n)
+        }
+    }
+}
+
+/// Move the packed buffer into a pooled block (the block's previous buffer is
+/// left in `buf` for the caller to reuse) and enqueue it.
+fn enqueue_move(q: &TxQueue, addr: SocketAddr, buf: &mut Vec<u8>) -> Enq {
+    let Some(mut b) = q.acquire() else {
+        return Enq::Dropped(buf.len());
+    };
+    std::mem::swap(b.buf_mut(), buf);
+    b.set_addr(addr);
+    match q.try_push(b) {
+        Ok(()) => Enq::Pushed,
+        Err(e) => {
+            let b = e.into_block();
+            let n = b.len();
+            q.recycle(b);
+            Enq::Dropped(n)
+        }
+    }
+}
+
+/// Enqueue one client's packed tick (the exact bytes inline would hand to
+/// `sendmmsg`), splitting at the 40-segment GSO slice cap exactly like inline
+/// `send_tick`. `buf` is reused: the common single-slice case swaps in a pooled
+/// buffer; the rare split case copies. Never blocks, never grows.
+pub fn enqueue(port: usize, addr: SocketAddr, buf: &mut Vec<u8>, segs: usize) {
+    let Some(q) = queues().get(port) else {
+        count_drop(buf.len());
+        return;
+    };
+    let r = if segs <= MAX_SEGS {
+        enqueue_move(q, addr, buf)
+    } else {
+        for chunk in buf.chunks(MAX_SEGS * DGRAM_MAX) {
+            if let Enq::Dropped(n) = enqueue_copy(q, addr, chunk) {
+                count_drop(n);
+            }
+        }
+        Enq::Pushed
+    };
+    if let Enq::Dropped(n) = r {
+        count_drop(n);
+    }
+}
+
+/// Aggregated bounded-queue counters. High-water values are per-port maxima;
+/// the rest are summed across ports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TxqSnapshot {
+    pub queued_depth: usize,
+    pub queued_bytes: usize,
+    pub high_water_bytes: usize,
+    pub enqueued_blocks: u64,
+    pub dequeued_blocks: u64,
+    pub backpressure_blocks: u64,
+    pub pool_exhausted: u64,
+    pub dropped_blocks: u64,
+    pub dropped_bytes: u64,
+}
+
+pub fn txq_snapshot() -> TxqSnapshot {
+    let mut s = TxqSnapshot::default();
+    for q in queues() {
+        let x = q.stats();
+        s.queued_depth += x.queued_depth;
+        s.queued_bytes += x.queued_bytes;
+        s.high_water_bytes = s.high_water_bytes.max(x.high_water_bytes);
+        s.enqueued_blocks += x.enqueued_blocks;
+        s.dequeued_blocks += x.dequeued_blocks;
+        s.backpressure_blocks += x.backpressure_blocks;
+        s.pool_exhausted += x.pool_exhausted;
+    }
+    s.dropped_blocks = DROPPED_BLOCKS.load(Ordering::Relaxed);
+    s.dropped_bytes = DROPPED_BYTES.load(Ordering::Relaxed);
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::udp::pack::Packer;
+    use tide::proto::STATE_RECORD;
+
+    fn q(max_blocks: usize, max_queued: usize, block_bytes: usize) -> TxQueue {
+        TxQueue::with_config(TxQueueConfig { max_blocks, max_queued_blocks: max_queued, block_bytes })
+    }
+    fn addr() -> SocketAddr {
+        "127.0.0.1:7000".parse().unwrap()
+    }
+    fn drain(q: &TxQueue) -> Vec<u8> {
+        let mut got = Vec::new();
+        while let Some(b) = q.try_pop() {
+            got.extend_from_slice(b.buf());
+            q.recycle(b);
+        }
+        got
+    }
+
+    #[test]
+    fn tx_mode_arg_parsing_defaults_inline() {
+        assert_eq!(parse_tx_mode_arg(None), Some(TxMode::Inline));
+        assert_eq!(parse_tx_mode_arg(Some("inline")), Some(TxMode::Inline));
+        assert_eq!(parse_tx_mode_arg(Some("sender")), Some(TxMode::Sender));
+        assert_eq!(parse_tx_mode_arg(Some("bogus")), None);
+        assert_eq!(TxMode::default(), TxMode::Inline);
+        assert_eq!((TxMode::Inline.as_str(), TxMode::Sender.as_str()), ("inline", "sender"));
+    }
+
+    #[test]
+    fn fifo_order_and_explicit_backpressure_across_ticks() {
+        let q = q(4, 2, 1600);
+        let (mut a1, mut b1, mut a2) = (b"a1".to_vec(), b"b1".to_vec(), b"a2".to_vec());
+        assert!(matches!(enqueue_move(&q, addr(), &mut a1), Enq::Pushed));
+        assert!(matches!(enqueue_move(&q, addr(), &mut b1), Enq::Pushed));
+        assert!(matches!(enqueue_move(&q, addr(), &mut a2), Enq::Dropped(2)));
+        assert_eq!((q.stats().backpressure_blocks, q.stats().free_blocks), (1, 1));
+        assert_eq!(q.try_pop().unwrap().buf(), b"a1");
+        // Next "tick": a client's new block queues behind others and drains after
+        // them, while its own blocks stay in order (one FIFO per port).
+        let mut a3 = b"a3".to_vec();
+        assert!(matches!(enqueue_move(&q, addr(), &mut a3), Enq::Pushed));
+        assert_eq!(q.try_pop().unwrap().buf(), b"b1");
+        assert_eq!(q.try_pop().unwrap().buf(), b"a3");
+        assert!(q.try_pop().is_none());
+    }
+
+    #[test]
+    fn packed_bytes_identical_after_enqueue_and_drain() {
+        // Inline hands `Packer::finish` bytes straight to `sendmmsg`; the sender
+        // path enqueues the same bytes. Round-trip must be byte-identical.
+        let mut pk = Packer::new(Vec::new(), (7, 1, 42, 2));
+        pk.rel(1, b"hello");
+        pk.push_state_one(42, &[9u8; STATE_RECORD]);
+        pk.push_tick_end(42, 0, 1.0, 2.0, 0, 0);
+        let (mut buf, _segs) = pk.finish();
+        let inline = buf.clone();
+        let q = q(4, 4, 56000);
+        assert!(matches!(enqueue_move(&q, addr(), &mut buf), Enq::Pushed));
+        assert_eq!(drain(&q), inline);
+    }
+
+    #[test]
+    fn split_multi_segment_slices_reassemble() {
+        let q = q(8, 8, MAX_SEGS * DGRAM_MAX);
+        let data = vec![7u8; MAX_SEGS * DGRAM_MAX + 100];
+        for chunk in data.chunks(MAX_SEGS * DGRAM_MAX) {
+            assert!(matches!(enqueue_copy(&q, addr(), chunk), Enq::Pushed));
+        }
+        assert_eq!(drain(&q), data, "split slices reassemble byte-identically");
+        assert_eq!(data.len().div_ceil(DGRAM_MAX), MAX_SEGS + 1);
+    }
+}

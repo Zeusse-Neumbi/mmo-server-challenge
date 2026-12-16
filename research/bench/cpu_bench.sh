@@ -12,13 +12,14 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 EXP=""; LABEL="${LABEL:-cpu}"; PLAYERS=20000; WORKERS=4
 TERRAIN="research/experiments/0007-venue-terrain/venue_terrain.txt"
-SCENARIO="mixed"; MODE="pack"; TICKS=200; WARMUP=40; SEED=42; REPS=3
+SCENARIO="mixed"; MODE="pack"; TICKS=200; WARMUP=40; SEED=42; REPS=3; TX_MODE="inline"
 COUNT_ALLOCS=0; PERF=0; MATRIX=0
 while [ $# -gt 0 ]; do case "$1" in
   --exp) EXP=$2; shift 2;; --label) LABEL=$2; shift 2;;
   --players) PLAYERS=$2; shift 2;; --workers) WORKERS=$2; shift 2;;
   --terrain) TERRAIN=$2; shift 2;; --scenario) SCENARIO=$2; shift 2;;
   --mode) MODE=$2; shift 2;; --ticks) TICKS=$2; shift 2;;
+  --tx-mode) TX_MODE=$2; shift 2;;
   --warmup) WARMUP=$2; shift 2;; --seed) SEED=$2; shift 2;;
   --reps) REPS=$2; shift 2;;
   --count-allocs) COUNT_ALLOCS=1; shift;;
@@ -81,7 +82,7 @@ run_cell() { # players terrain celllabel
     STAMP=$(date +%Y%m%d-%H%M%S); sleep 1
     FBASE="$OUTDIR/$STAMP-$C_LABEL-rep$rep"; LOGF="$FBASE.log"; PERFF="$FBASE.perf.txt"
     local ARGS=(--players "$C_PLAYERS" --workers "$WORKERS" --terrain "$C_TERRAIN" \
-      --seed "$SEED" --ticks "$TICKS" --warmup "$WARMUP" --scenario "$SCENARIO" --mode "$MODE")
+      --seed "$SEED" --ticks "$TICKS" --warmup "$WARMUP" --scenario "$SCENARIO" --mode "$MODE" --tx-mode "$TX_MODE")
     # Frozen contract: --json flag; fall back to --json PATH if the flag form fails.
     while [ $TRIES -lt 2 ] && [ -z "$(extract_json "$LOGF" 2>/dev/null)" ]; do
       TRIES=$((TRIES+1)); : > "$LOGF"

@@ -152,7 +152,12 @@ impl super::World {
             total.fetch_add(local, Ordering::Relaxed);
         });
         if self.udp {
-            crate::udp::flush_workers(stats);
+            if crate::udp::tx_mode() == crate::udp::TxMode::Sender {
+                // E2.3: no broadcast flush barrier; local drain is the stub until E2.4.
+                crate::udp::drain_local(stats);
+            } else {
+                crate::udp::flush_workers(stats);
+            }
         }
         total.into_inner()
     }

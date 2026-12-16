@@ -22,7 +22,8 @@ use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
 use tide::udp::{split_frames, DATA_HDR, DGRAM_MAX};
 use tide_server::game::{build_view, FanCtx, Tl, World};
-use tide_server::udp::{chunk_broadcast, Packer, StateOut};
+use tide_server::net::NetStats;
+use tide_server::udp::{chunk_broadcast, drain_local, enqueue, init_tx_queues, set_tx_mode, txq_snapshot, Packer, StateOut, TxMode};
 
 use cli::parse_args;
 use metrics::build_report;
@@ -65,6 +66,8 @@ mod counting {
 
 thread_local! {
     static BENCH_TL: RefCell<Tl> = RefCell::new(Tl::default());
+    /// One reusable pack buffer per worker for sender mode (never per slot).
+    static SENDER_SPARE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Phase timers (scan/pack/send) are sampled every Nth viewer per
@@ -73,6 +76,9 @@ thread_local! {
 /// fanout time being measured). Reported as summed `*_worker_ms`,
 /// never wall time.
 const PHASE_SAMPLE_EVERY: u64 = 16;
+
+/// Ports the sender-mode stub spreads clients over (production default).
+const BENCH_PORTS: usize = 16;
 
 /// Count framed messages in a byte stream (cpu-mode wire estimate).
 fn count_frames_light(buf: &[u8]) -> u64 {
@@ -92,6 +98,12 @@ fn count_frames_light(buf: &[u8]) -> u64 {
 
 fn main() {
     let args = parse_args();
+    let sender = args.tx_mode == "sender";
+    if sender {
+        set_tx_mode(TxMode::Sender);
+        init_tx_queues(BENCH_PORTS);
+    }
+    let net_stats = NetStats::default();
 
     rayon::ThreadPoolBuilder::new()
         .num_threads(args.workers)
@@ -299,7 +311,11 @@ fn main() {
                         // SAFETY: disjoint per-slot bench state.
                         let seq = unsafe { &mut *(seqs_ptr as *mut u32).add(slot) };
                         let buf_slot = unsafe { &mut *(bufs_ptr as *mut Vec<u8>).add(slot) };
-                        let mut buf = std::mem::take(buf_slot);
+                        let mut buf = if sender {
+                            SENDER_SPARE.with(|s| std::mem::take(&mut *s.borrow_mut()))
+                        } else {
+                            std::mem::take(buf_slot)
+                        };
                         buf.clear();
                         let id = ctx.ids[slot];
                         let mut pk = Packer::new(buf, (id, 1, tick_no, *seq));
@@ -328,13 +344,25 @@ fn main() {
                         // Send phase: real sends only in send-null mode;
                         // in pack mode this is the documented 0 placeholder.
                         if let Some(sock) = null_sock_ref {
-                            let t_send = sampled.then(Instant::now);
-                            for chunk in buf.chunks(DGRAM_MAX) {
-                                let _ = sock.send_to(chunk, discard);
+                            if !sender {
+                                let t_send = sampled.then(Instant::now);
+                                for chunk in buf.chunks(DGRAM_MAX) {
+                                    let _ = sock.send_to(chunk, discard);
+                                }
+                                if let Some(t) = t_send { send_l += t.elapsed().as_nanos() as u64; }
                             }
-                            if let Some(t) = t_send { send_l += t.elapsed().as_nanos() as u64; }
                         }
-                        *buf_slot = buf;
+                        if sender {
+                            // E2.3: enqueue exact bytes; stub drain recycles (no send on workers).
+                            let mut buf = buf;
+                            enqueue(slot % BENCH_PORTS, discard, &mut buf, segs);
+                            SENDER_SPARE.with(|s| *s.borrow_mut() = buf);
+                            if seen % 16 == 0 {
+                                drain_local(&net_stats);
+                            }
+                        } else {
+                            *buf_slot = buf;
+                        }
                         view.events.clear();
                         view.out.clear();
                     });
@@ -393,6 +421,10 @@ fn main() {
         }
     }
 
+    if sender {
+        drain_local(&net_stats); // final drain so the counters below are complete
+    }
+
     // ------------------------------------------------------------ metrics
     #[cfg(feature = "count-allocs")]
     let ticks_f = args.ticks.max(1) as f64;
@@ -414,5 +446,8 @@ fn main() {
         report.print_json(&args);
     } else {
         report.print_human(&args);
+    }
+    if sender {
+        eprintln!("txq: {:?}", txq_snapshot());
     }
 }
