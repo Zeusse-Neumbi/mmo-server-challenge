@@ -1,0 +1,49 @@
+{
+  "review": {
+    "risk_checks": {
+      "has_findings": true,
+      "sensitive_paths": [],
+      "risky_shapes": [
+        {
+          "category": "removed_function",
+          "description": "Removed Rust function",
+          "file": "crates/server/src/udp/tx.rs",
+          "line": "fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usize) {"
+        },
+        {
+          "category": "removed_function",
+          "description": "Removed Rust function",
+          "file": "crates/server/src/udp/tx.rs",
+          "line": "fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {"
+        }
+      ],
+      "deleted_files": []
+    },
+    "estimated_effort_to_review_[1-5]": 3,
+    "relevant_tests": "Yes\n",
+    "key_issues_to_review": [
+      {
+        "relevant_file": "research/SESSION.md\n",
+        "issue_header": "Experiment numbering conflict\n",
+        "issue_content": "The note says \"0026 reserved for E1.5\". `research/INDEX.md` already lists `0026 | e0-1-pr-size-gate` (issue #27), so 0026 is taken and the E1.5 reservation contradicts it. Later leaves that read SESSION.md for the next free experiment number may collide. Correct the sentence, for example to name the actual next reserved number for E1.5, or drop it.\n",
+        "start_line": 194,
+        "end_line": 194,
+        "existing_code": "not production tick forecasts). Exp number 0027 (0026 reserved for E1.5).\n",
+        "improved_code": "not production tick forecasts). Exp number 0027 (E1.5 will take the next free number).\n",
+        "confidence": 6
+      }
+    ],
+    "security_concerns": "No\n"
+  },
+  "usage": {
+    "prompt_tokens": 29590,
+    "completion_tokens": 6068,
+    "total_tokens": 35658
+  },
+  "coverage": {
+    "total_chunks": 1,
+    "failed_chunks": 0,
+    "files_not_reviewed": [],
+    "files_partially_reviewed": []
+  }
+}

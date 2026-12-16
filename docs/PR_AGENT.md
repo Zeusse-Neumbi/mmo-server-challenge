@@ -18,7 +18,7 @@ quality and noise before changing the review policy.
 
    | Provider | Secret | Example `PR_AGENT_MODEL` |
    | --- | --- | --- |
-   | OpenRouter (default) | `OPENROUTER_API_KEY` | `openrouter/anthropic/claude-sonnet-5.5` |
+   | OpenRouter (default) | `OPENROUTER_API_KEY` | `openrouter/openai/gpt-6.2-sol` |
    | OpenCode Go | `OPENCODE_API_KEY` | `opencode_go/glm-5.3-flash` |
    | Anthropic | `ANTHROPIC_API_KEY` | `anthropic/claude-sonnet-5-5` |
    | OpenAI | `OPENAI_API_KEY` | `openai/gpt-6.1-sol` |
@@ -28,10 +28,14 @@ quality and noise before changing the review policy.
    variables → Actions → Variables**:
 
    - `PR_AGENT_MODEL` — overrides the default
-     `openrouter/anthropic/claude-sonnet-5.5`.
+     `openrouter/openai/gpt-6.2-sol`.
    - `PR_AGENT_FALLBACK_MODELS` — JSON list, default `[]`.
+   - `PR_AGENT_REASONING_EFFORT` — default `high` (the benchmark showed a
+     large recall gain over the model default).
+   - `PR_AGENT_MODEL_MAX_TOKENS` — context budget, default `200000`; also
+     avoids a slow OpenRouter metadata lookup that can time out in CI.
 
-   If `PR_AGENT_MODEL` is unset, the default OpenRouter model is used. The
+   If unset, the default OpenRouter model is used. The
    preflight step checks that the matching secret exists; without it the job
    exits green with a notice and makes no model calls.
 
@@ -103,6 +107,20 @@ PR-Agent and CodeRabbit, so quality is evaluated locally on this repo:
    severity agreement, runtime, and model cost.
 4. Keep CodeRabbit as the active review policy until shadow evidence supports
    any change.
+
+The initial benchmark on three frozen CodeRabbit-reviewed PRs
+([#60](https://github.com/Zeusse-Neumbi/mmo-server-challenge/pull/60),
+[#61](https://github.com/Zeusse-Neumbi/mmo-server-challenge/pull/61),
+[#62](https://github.com/Zeusse-Neumbi/mmo-server-challenge/pull/62)) found
+that default Claude Sonnet 5.5 matched 2/6 CodeRabbit major findings, while
+GPT-6.2 Sol with high reasoning and repository context matched 4/6 at similar
+noise volume. PR-Agent also surfaced additional likely-valid issues CodeRabbit
+did not comment on. It still missed 2/6 known majors (including a cross-file
+Packer buffer bug in unchanged `pack.rs`), so it is **not a proven
+CodeRabbit replacement** and remains shadow-only.
+
+See [`docs/PR_AGENT_BENCHMARK.md`](PR_AGENT_BENCHMARK.md) for the dataset,
+method, per-PR evidence, raw outputs, costs, and limitations.
 
 Benchmark artifacts are kept outside historical PR threads and do not modify
 existing PRs.

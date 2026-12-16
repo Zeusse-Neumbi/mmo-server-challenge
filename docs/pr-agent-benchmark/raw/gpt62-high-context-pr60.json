@@ -1,0 +1,75 @@
+{
+  "review": {
+    "risk_checks": {
+      "has_findings": true,
+      "sensitive_paths": [],
+      "risky_shapes": [
+        {
+          "category": "removed_function",
+          "description": "Removed Rust function",
+          "file": "crates/server/src/udp/tx.rs",
+          "line": "fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usize) {"
+        },
+        {
+          "category": "removed_function",
+          "description": "Removed Rust function",
+          "file": "crates/server/src/udp/tx.rs",
+          "line": "fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {"
+        }
+      ],
+      "deleted_files": []
+    },
+    "estimated_effort_to_review_[1-5]": 3,
+    "relevant_tests": "Yes\n",
+    "key_issues_to_review": [
+      {
+        "relevant_file": "crates/server/src/udp/tx.rs\n",
+        "issue_header": "Batch Allocation\n",
+        "issue_content": "Major (blocking): `send_packed_batch` allocates and frees a fresh `Vec<Out>` inside every timed batch. Production `flush_one` passes its existing queue to `send_batch`. At 20,000 players this puts 625 allocations and frees per tick inside the batch-32 send measurements, and 20,000 at batch 1, biasing the batch-size comparison used for E2. Prepare a reusable `Out` queue outside the timed region, then time the shared send path and regenerate the baseline.\n",
+        "start_line": 260,
+        "end_line": 269,
+        "confidence": 10
+      },
+      {
+        "relevant_file": "crates/server/examples/bench_tx/main.rs\n",
+        "issue_header": "Invalid Runs\n",
+        "issue_content": "Major (blocking): A measured run still exits successfully and emits normal benchmark JSON when the kernel rejects sends. For example, on a Linux kernel without UDP GSO support, failed sends can make the timings look better while `avg_bytes_per_player_s` still reflects the full attempted load. Reject measured runs with dropped segments or a kernel-reported byte count below the attempted count before emitting a baseline row.\n",
+        "start_line": 251,
+        "end_line": 251,
+        "existing_code": "let wall_ms = wall0.elapsed().as_secs_f64() * 1000.0;\n",
+        "improved_code": "let wall_ms = wall0.elapsed().as_secs_f64() * 1000.0;\nif dropped != 0 || bytes_sent != bytes_att {\n    eprintln!(\"invalid TX run: {dropped} dropped segments, {bytes_sent}/{bytes_att} bytes sent\");\n    std::process::exit(1);\n}\n",
+        "confidence": 10
+      },
+      {
+        "relevant_file": "crates/server/src/udp/tx.rs\n",
+        "issue_header": "Production Instrumentation\n",
+        "issue_content": "Major (blocking): Production `flush_one` now uses the same function that increments the benchmark syscall counter on every send attempt, including retries. Ignoring the returned counter does not guarantee the compiler removes that work. The experiment measures the new harness but provides no production A/B neutrality evidence. Make call counting a compile-time option disabled for `flush_one`, or provide the required production neutrality measurements.\n",
+        "start_line": 209,
+        "end_line": 211,
+        "confidence": 9
+      },
+      {
+        "relevant_file": "crates/server/examples/bench_tx/main.rs\n",
+        "issue_header": "Skewed Traffic\n",
+        "issue_content": "Minor (non-blocking): Bucket selection and the within-bucket offset reuse the same hash. When `h % 1000` selects the hotspot bucket, `h % 500` is always 450\u2013499, so the unscaled workload generates only 1,050\u20131,099 records rather than sampling the stated 600\u20131,099 range. Use a second deterministic RNG draw for the offset, test that the hotspot bucket reaches its lower end, and refresh the affected baseline rows.\n",
+        "start_line": 113,
+        "end_line": 113,
+        "existing_code": "let n = (lo + h % span) * scale as u64 / 1000;\n",
+        "improved_code": "let n = (lo + rng.next_u64() % span) * scale as u64 / 1000;\n",
+        "confidence": 10
+      }
+    ],
+    "security_concerns": "No"
+  },
+  "usage": {
+    "prompt_tokens": 19086,
+    "completion_tokens": 1644,
+    "total_tokens": 20730
+  },
+  "coverage": {
+    "total_chunks": 1,
+    "failed_chunks": 0,
+    "files_not_reviewed": [],
+    "files_partially_reviewed": []
+  }
+}

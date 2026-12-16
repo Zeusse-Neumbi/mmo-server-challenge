@@ -1,6 +1,6 @@
 # PR-Agent shadow review settings (see docs/PR_AGENT.md).
-# Model and provider credentials are supplied by the workflow environment,
-# not committed here.
+# Model, reasoning effort, context limit, and provider credentials are
+# supplied by the workflow environment, not committed here.
 
 [config]
 skip_unchanged_diff = true

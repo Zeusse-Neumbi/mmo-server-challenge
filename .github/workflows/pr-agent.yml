@@ -47,7 +47,7 @@ jobs:
       - name: Check PR-Agent provider configuration
         id: preflight
         env:
-          MODEL: ${{ vars.PR_AGENT_MODEL || 'openrouter/anthropic/claude-sonnet-5.5' }}
+          MODEL: ${{ vars.PR_AGENT_MODEL || 'openrouter/openai/gpt-6.2-sol' }}
           OPENROUTER_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENCODE_KEY: ${{ secrets.OPENCODE_API_KEY }}
           ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -82,8 +82,10 @@ jobs:
         uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CONFIG__MODEL: ${{ vars.PR_AGENT_MODEL || 'openrouter/anthropic/claude-sonnet-5.5' }}
+          CONFIG__MODEL: ${{ vars.PR_AGENT_MODEL || 'openrouter/openai/gpt-6.2-sol' }}
           CONFIG__FALLBACK_MODELS: ${{ vars.PR_AGENT_FALLBACK_MODELS || '[]' }}
+          CONFIG__REASONING_EFFORT: ${{ vars.PR_AGENT_REASONING_EFFORT || 'high' }}
+          CONFIG__CUSTOM_MODEL_MAX_TOKENS: ${{ vars.PR_AGENT_MODEL_MAX_TOKENS || '200000' }}
           OPENROUTER__KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_API_KEY }}

@@ -1,0 +1,78 @@
+{
+  "review": {
+    "estimated_effort_to_review_[1-5]": 4,
+    "relevant_tests": "Yes\n",
+    "key_issues_to_review": [
+      {
+        "relevant_file": "research/bench/cpu_ab.sh\n",
+        "issue_header": "Failed Runs\n",
+        "issue_content": "Blocking: If a benchmark prints valid JSON and then exits nonzero, the Python scorer recovers that JSON from the log and can return `PASS`. A failed command must produce `INCONCLUSIVE` regardless of what it wrote. Stop scoring on a nonzero exit and include the failed run in the verdict.\n",
+        "start_line": 81,
+        "end_line": 83,
+        "existing_code": "if ! bash -c \"$CMD\" > \"$OUT.log\" 2>&1; then\n  echo \"cpu_ab: WARNING command failed (side $SIDE run $IDX); verdict will be INCONCLUSIVE unless JSON recovered from log\" >&2\nfi\n",
+        "improved_code": "if ! bash -c \"$CMD\" > \"$OUT.log\" 2>&1; then\n  printf '{\"verdict\":\"INCONCLUSIVE\",\"exit_code\":2,\"errors\":[\"benchmark command failed: block %s side %s run %s\"]}\\n' \"$BLOCK\" \"$SIDE\" \"$IDX\"\n  exit 2\nfi\n",
+        "confidence": 10
+      },
+      {
+        "relevant_file": "research/bench/cpu_ab.sh\n",
+        "issue_header": "Stale Results\n",
+        "issue_content": "Blocking: Reusing `--out-dir` after a file-writing run and switching to commands that print JSON to stdout silently scores the old files. The reader prefers the existing `.json` over the fresh log, so a rerun can report `PASS` using measurements from a different binary. Use a fresh run directory or refuse to score an existing output path.\n",
+        "start_line": 78,
+        "end_line": 78,
+        "existing_code": "OUT=\"$OUTDIR/block${BLOCK}-${SIDE}${IDX}.json\"\n",
+        "improved_code": "OUT=\"$OUTDIR/block${BLOCK}-${SIDE}${IDX}.json\"\nif [ -e \"$OUT\" ] || [ -L \"$OUT\" ]; then\n  printf '{\"verdict\":\"INCONCLUSIVE\",\"exit_code\":2,\"errors\":[\"output already exists: block %s side %s run %s; choose a fresh --out-dir\"]}\\n' \"$BLOCK\" \"$SIDE\" \"$IDX\"\n  exit 2\nfi\n",
+        "confidence": 10
+      },
+      {
+        "relevant_file": "research/bench/cpu_verdict.py\n",
+        "issue_header": "Skipped Gates\n",
+        "issue_content": "Blocking: One candidate run with a missing `total_tick_ms_p50` disables the default guard and moves CV to the primary metric. A fanout improvement can therefore pass even when every reported candidate total tick is 6% slower. An incomplete traffic metric can likewise hide drift. Treat partially reported gate metrics as `INCONCLUSIVE`; keep allowing metrics that are absent from every run for benchmark formats that do not emit them.\n",
+        "start_line": 129,
+        "end_line": 131,
+        "existing_code": "complete = sorted(k for k in keys\n                  if base and cand and all(num(r.get(k)) is not None for r in base + cand))\nmetrics = {}\n",
+        "improved_code": "complete = sorted(k for k in keys\n                  if base and cand and all(num(r.get(k)) is not None for r in base + cand))\ngated = set(cfg[\"drift_metrics\"]) - set(cfg.get(\"allow_drift_metrics\", []))\ngated.update(k for k in (cfg.get(\"cv_metric\"), cfg.get(\"guard_metric\")) if k and k != \"none\")\nif not cfg.get(\"cv_metric\") or cfg.get(\"guard_metric\") is None:\n    gated.add(\"total_tick_ms_p50\")\nfor k in sorted(gated - set(complete)):\n    if any(k in r for r in base + cand):\n        errors.append(f\"gate metric {k!r} missing/non-numeric on one or more runs\")\nmetrics = {}\n",
+        "confidence": 10
+      },
+      {
+        "relevant_file": "research/bench/cpu_verdict.py\n",
+        "issue_header": "Marginal Wins\n",
+        "issue_content": "Blocking: The runner always accepts two improved signs out of three. With baseline ticks of `100, 100, 100` and candidate ticks of `94.99, 94.99, 100`, it returns `PASS` on a 5.01% median gain, although the v4 gate requires three improved signs for a marginal result. Make the stricter sign requirement configurable at pre-registration and enforce it for marginal results before emitting `PASS`.\n",
+        "start_line": 156,
+        "end_line": 156,
+        "confidence": 9
+      },
+      {
+        "relevant_file": "research/bench/cpu_verdict.py\n",
+        "issue_header": "Nonfinite Thresholds\n",
+        "issue_content": "Blocking: `--min-improvement-pct nan` is accepted, and the comparison against `NaN` is always false. Three consistent 1% improvements can then return `PASS` instead of failing the primary gate; the verdict also contains a nonstandard JSON `NaN` value. Reject nonfinite thresholds as usage errors before scoring.\n",
+        "start_line": 292,
+        "end_line": 292,
+        "existing_code": "args = p.parse_args(argv)\n",
+        "improved_code": "args = p.parse_args(argv)\nfor name in (\"min_improvement_pct\", \"cv_max_pct\", \"guard_max_regression_pct\", \"drift_pct\"):\n    value = getattr(args, name)\n    if value is not None and not math.isfinite(value):\n        p.error(f\"--{name.replace('_', '-')} must be finite\")\n",
+        "confidence": 10
+      },
+      {
+        "relevant_file": "research/bench/cpu_ab.sh\n",
+        "issue_header": "Dry-Run Execution\n",
+        "issue_content": "Minor: Adding `--dry-run` to an exec-mode command still launches every benchmark. The wrapper forwards the flag only after the commands finish, even though the CLI says dry-run runs nothing. Reject `--dry-run` in exec mode and direct users to `--dry-run-order`.\n",
+        "start_line": 55,
+        "end_line": 55,
+        "existing_code": "--dry-run) PASS_ARGS+=(--dry-run); shift ;;\n",
+        "improved_code": "--dry-run) echo \"cpu_ab.sh: --dry-run is file-mode only; use --dry-run-order for exec mode\" >&2; exit 64 ;;\n",
+        "confidence": 10
+      }
+    ],
+    "security_concerns": "No"
+  },
+  "usage": {
+    "prompt_tokens": 19305,
+    "completion_tokens": 2269,
+    "total_tokens": 21574
+  },
+  "coverage": {
+    "total_chunks": 1,
+    "failed_chunks": 0,
+    "files_not_reviewed": [],
+    "files_partially_reviewed": []
+  }
+}
