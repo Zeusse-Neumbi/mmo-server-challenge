@@ -67,6 +67,13 @@ thread_local! {
     static BENCH_TL: RefCell<Tl> = RefCell::new(Tl::default());
 }
 
+/// Phase timers (scan/pack/send) are sampled every Nth viewer per
+/// worker task and scaled by viewers/sampled (E1.2 timer-overhead
+/// gate: per-viewer `Instant` on all 20k viewers would skew the very
+/// fanout time being measured). Reported as summed `*_worker_ms`,
+/// never wall time.
+const PHASE_SAMPLE_EVERY: u64 = 16;
+
 /// Count framed messages in a byte stream (cpu-mode wire estimate).
 fn count_frames_light(buf: &[u8]) -> u64 {
     let (mut n, mut p) = (0u64, 0usize);
@@ -130,6 +137,9 @@ fn main() {
     let mut grid_ms: Vec<f64> = Vec::new();
     let mut fan_ms: Vec<f64> = Vec::new();
     let mut tot_ms: Vec<f64> = Vec::new();
+    let mut scan_worker_ms: Vec<f64> = Vec::new();
+    let mut pack_worker_ms: Vec<f64> = Vec::new();
+    let mut send_worker_ms: Vec<f64> = Vec::new();
     let mut tick_wire: Vec<u64> = Vec::new();
     let mut tick_dgrams: Vec<u64> = Vec::new();
     let mut tick_neigh_avg: Vec<f64> = Vec::new();
@@ -226,6 +236,7 @@ fn main() {
         use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
         let (wire_a, dg_a, e_a, l_a, ns_a, nn_a) =
             (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+        let (scan_a, pack_a, send_a, sampled_a) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
         let nm_a = AtomicU32::new(0);
         let cursor = AtomicUsize::new(0);
         let units: &[u32] = &world.grid.work_cells;
@@ -241,6 +252,7 @@ fn main() {
         (0..args.workers.max(1) * 2).into_par_iter().for_each(|_| {
             // Local accumulation, merged into shared totals once per task.
             let (mut wl, mut dgl, mut el, mut ll, mut nsl, mut nnl, mut nml) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u32);
+            let (mut scan_l, mut pack_l, mut send_l, mut sampled_l, mut seen) = (0u64, 0u64, 0u64, 0u64, 0u64);
             loop {
                 let i = cursor.fetch_add(1, Ordering::Relaxed);
                 if i >= units.len() {
@@ -253,17 +265,23 @@ fn main() {
                     if !ctx.alive[slot] {
                         continue;
                     }
+                    let sampled = seen % PHASE_SAMPLE_EVERY == 0;
+                    seen += 1;
+                    if sampled { sampled_l += 1; }
                     BENCH_TL.with(|tl| {
                         let tl = &mut *tl.borrow_mut();
                         // SAFETY: see views_ptr note above.
                         let view = unsafe { &mut *(views_ptr as *mut tide_server::game::View).add(slot) };
+                        let t_scan = sampled.then(Instant::now);
                         let nsent = build_view(slot, view, &ctx, tl);
+                        if let Some(t) = t_scan { scan_l += t.elapsed().as_nanos() as u64; }
                         el += tl.enters.len() as u64;
                         ll += tl.leaves.len() as u64;
                         nsl += nsent as u64;
                         nnl += 1;
                         nml = nml.max(nsent);
                         if args.mode == "cpu" {
+                            let t_pack = sampled.then(Instant::now);
                             // No-Packer wire estimate (pre-2.4 cpu semantics):
                             // frame bytes + REL_HDR per reliable frame.
                             let rel_frames = (count_frames_light(&view.events) + count_frames_light(&tl.rel_buf)) as usize;
@@ -273,9 +291,11 @@ fn main() {
                             let dg = ((payload + DGRAM_MAX - 1) / DGRAM_MAX).max(1) as u64;
                             wl += payload as u64 + dg * 28;
                             dgl += dg;
+                            if let Some(t) = t_pack { pack_l += t.elapsed().as_nanos() as u64; }
                             view.events.clear();
                             return;
                         }
+                        let t_pack = sampled.then(Instant::now);
                         // SAFETY: disjoint per-slot bench state.
                         let seq = unsafe { &mut *(seqs_ptr as *mut u32).add(slot) };
                         let buf_slot = unsafe { &mut *(bufs_ptr as *mut Vec<u8>).add(slot) };
@@ -301,13 +321,18 @@ fn main() {
                         pk.unrel(out.bob_frames);
                         pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
                         let (buf, segs) = pk.finish();
+                        if let Some(t) = t_pack { pack_l += t.elapsed().as_nanos() as u64; }
                         let w = buf.len() as u64 + (segs as u64) * 28; // +28 IPv4/UDP header per datagram
                         wl += w;
                         dgl += segs as u64;
+                        // Send phase: real sends only in send-null mode;
+                        // in pack mode this is the documented 0 placeholder.
                         if let Some(sock) = null_sock_ref {
+                            let t_send = sampled.then(Instant::now);
                             for chunk in buf.chunks(DGRAM_MAX) {
                                 let _ = sock.send_to(chunk, discard);
                             }
+                            if let Some(t) = t_send { send_l += t.elapsed().as_nanos() as u64; }
                         }
                         *buf_slot = buf;
                         view.events.clear();
@@ -316,6 +341,10 @@ fn main() {
                 }
             }
             wire_a.fetch_add(wl, Ordering::Relaxed);
+            scan_a.fetch_add(scan_l, Ordering::Relaxed);
+            pack_a.fetch_add(pack_l, Ordering::Relaxed);
+            send_a.fetch_add(send_l, Ordering::Relaxed);
+            sampled_a.fetch_add(sampled_l, Ordering::Relaxed);
             dg_a.fetch_add(dgl, Ordering::Relaxed);
             e_a.fetch_add(el, Ordering::Relaxed);
             l_a.fetch_add(ll, Ordering::Relaxed);
@@ -328,6 +357,12 @@ fn main() {
             ns_a.into_inner(), nn_a.into_inner(), nm_a.into_inner(),
         );
         let _ = (&mut wire, &mut dgrams, &mut enters, &mut leaves, &mut neigh_sum, &mut neigh_n, &mut neigh_max_tick);
+        // Scale sampled phase ns to all viewers (== neigh_n processed).
+        let sampled_n = sampled_a.into_inner() as f64;
+        let scale = if sampled_n > 0.0 { neigh_n as f64 / sampled_n } else { 0.0 };
+        let worker_ms = |ns: u64| ns as f64 / 1e6 * scale;
+        let (scan_tick, pack_tick, send_tick) = (
+            worker_ms(scan_a.into_inner()), worker_ms(pack_a.into_inner()), worker_ms(send_a.into_inner()));
         world.end_tick();
         let t3 = Instant::now();
         #[cfg(feature = "count-allocs")]
@@ -345,6 +380,9 @@ fn main() {
             sim_ms.push((t1 - t0).as_secs_f64() * 1000.0);
             grid_ms.push((t2 - t1).as_secs_f64() * 1000.0);
             fan_ms.push((t3 - t2).as_secs_f64() * 1000.0);
+            scan_worker_ms.push(scan_tick);
+            pack_worker_ms.push(pack_tick);
+            send_worker_ms.push(send_tick);
             tot_ms.push((t3 - t0).as_secs_f64() * 1000.0);
             tick_wire.push(wire);
             tick_dgrams.push(dgrams);
@@ -368,6 +406,7 @@ fn main() {
 
     let report = build_report(
         &args, &sim_ms, &grid_ms, &fan_ms, &tot_ms,
+        &scan_worker_ms, &pack_worker_ms, &send_worker_ms, PHASE_SAMPLE_EVERY,
         &tick_wire, &tick_dgrams, &tick_neigh_avg, max_neigh,
         enters_tot, leaves_tot, allocs_pt, alloc_bytes_pt,
     );

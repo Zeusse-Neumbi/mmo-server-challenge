@@ -41,7 +41,7 @@ GOVERNOR=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null
 TIMESTAMP=$(date -u +%FT%TZ)
 OUTDIR="research/runs-cpu/$EXP"; mkdir -p "$OUTDIR"
 CSV="research/cpu_results.csv"
-JSON_KEYS="players workers terrain seed ticks warmup scenario mode zeroset sim_ms_p50 sim_ms_p95 sim_ms_p99 grid_ms_p50 grid_ms_p95 grid_ms_p99 fanout_pack_ms_p50 fanout_pack_ms_p95 fanout_pack_ms_p99 total_tick_ms_p50 total_tick_ms_p95 total_tick_ms_p99 total_tick_ms_max avg_bytes_per_player_s peak_bytes_per_player_s avg_dgrams_per_player_s peak_dgrams_per_player_s avg_wire_gbps peak_wire_gbps avg_wire_kpps avg_neighbors max_neighbors enters_per_tick leaves_per_tick rss_mib allocs_per_tick alloc_bytes_per_tick rusage_user_ms rusage_sys_ms rusage_minor_faults rusage_vol_ctx_sw rusage_invol_ctx_sw"
+JSON_KEYS="players workers terrain seed ticks warmup scenario mode zeroset sim_ms_p50 sim_ms_p95 sim_ms_p99 grid_ms_p50 grid_ms_p95 grid_ms_p99 fanout_pack_ms_p50 fanout_pack_ms_p95 fanout_pack_ms_p99 total_tick_ms_p50 total_tick_ms_p95 total_tick_ms_p99 total_tick_ms_max avg_bytes_per_player_s peak_bytes_per_player_s avg_dgrams_per_player_s peak_dgrams_per_player_s avg_wire_gbps peak_wire_gbps avg_wire_kpps avg_neighbors max_neighbors enters_per_tick leaves_per_tick rss_mib allocs_per_tick alloc_bytes_per_tick rusage_user_ms rusage_sys_ms rusage_minor_faults rusage_vol_ctx_sw rusage_invol_ctx_sw schema scan_worker_ms_p50 scan_worker_ms_p95 scan_worker_ms_p99 scan_worker_ms_max pack_worker_ms_p50 pack_worker_ms_p95 pack_worker_ms_p99 pack_worker_ms_max send_worker_ms_p50 send_worker_ms_p95 send_worker_ms_p99 send_worker_ms_max phase_sample_every late_ticks_total window5s_count window5s_late_ticks_max window5s_peak_fanout_ms_max window5s_peak_fanout_ms_median window5s_mean_fanout_ms_median window5s_peak_bytes_per_player_s_max window5s_mean_bytes_per_player_s_median"
 HEADER="timestamp,exp,label,git_sha,governor,rep,count_allocs,$(echo $JSON_KEYS | tr ' ' ','),perf_ipc,perf_llc_miss_rate,cv_total_tick_ms_p50_pct"
 [ -f "$CSV" ] && [ -s "$CSV" ] || echo "$HEADER" > "$CSV"
 
@@ -122,15 +122,37 @@ keys = ("players workers terrain seed ticks warmup scenario mode zeroset sim_ms_
         "peak_bytes_per_player_s avg_dgrams_per_player_s peak_dgrams_per_player_s avg_wire_gbps "
         "peak_wire_gbps avg_wire_kpps avg_neighbors max_neighbors enters_per_tick leaves_per_tick rss_mib "
         "allocs_per_tick alloc_bytes_per_tick rusage_user_ms rusage_sys_ms rusage_minor_faults "
-        "rusage_vol_ctx_sw rusage_invol_ctx_sw").split()
+        "rusage_vol_ctx_sw rusage_invol_ctx_sw schema scan_worker_ms_p50 scan_worker_ms_p95 "
+        "scan_worker_ms_p99 scan_worker_ms_max pack_worker_ms_p50 pack_worker_ms_p95 pack_worker_ms_p99 "
+        "pack_worker_ms_max send_worker_ms_p50 send_worker_ms_p95 send_worker_ms_p99 send_worker_ms_max "
+        "phase_sample_every late_ticks_total window5s_count window5s_late_ticks_max "
+        "window5s_peak_fanout_ms_max window5s_peak_fanout_ms_median window5s_mean_fanout_ms_median "
+        "window5s_peak_bytes_per_player_s_max window5s_mean_bytes_per_player_s_median").split()
+# window5s_* arrays stay in the raw JSON only; CSV carries their scalars.
 row = {"timestamp": ts, "exp": exp, "label": label, "git_sha": sha[:12], "governor": gov,
        "rep": rep, "count_allocs": ca, "perf_ipc": ipc, "perf_llc_miss_rate": llc,
        "cv_total_tick_ms_p50_pct": ""}
 row.update({k: ("" if d.get(k) is None else d.get(k)) for k in keys})
 with open(csv_path, newline="") as fh:
-    fields = next(csv.reader(fh), list(row.keys()))
-missing = [f for f in fields if f not in row]
-row.update({f: "" for f in missing})
+    fields = next(csv.reader(fh), [])
+desired = ("timestamp exp label git_sha governor rep count_allocs " + " ".join(keys)
+           + " perf_ipc perf_llc_miss_rate cv_total_tick_ms_p50_pct").split()
+if fields and fields != desired:
+    # Safe existing-header migration (schema v2): insert new columns at
+    # their desired positions, backfill old rows with "", keep any
+    # unknown legacy columns appended at the end.
+    merged = desired + [f for f in fields if f not in desired]
+    with open(csv_path, newline="") as fh:
+        old_rows = list(csv.DictReader(fh))
+    with open(csv_path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=merged)
+        w.writeheader()
+        for r in old_rows:
+            w.writerow({f: r.get(f, "") for f in merged})
+    fields = merged
+elif not fields:
+    fields = desired
+row = {f: row.get(f, "") for f in fields}
 with open(csv_path, "a", newline="") as fh:
     csv.DictWriter(fh, fieldnames=fields).writerow(row)
 PY
