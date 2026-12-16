@@ -120,7 +120,12 @@ impl super::World {
     pub(crate) fn fanout(&mut self, stats: &NetStats) -> u64 {
         let n = self.fanout_with_sink(&ProdSink { stats });
         if self.udp {
-            crate::udp::flush_workers(stats);
+            if crate::udp::tx_mode() == crate::udp::TxMode::Sender {
+                // E2.3: no broadcast flush barrier; local drain is the stub until E2.4.
+                crate::udp::drain_local(stats);
+            } else {
+                crate::udp::flush_workers(stats);
+            }
         }
         n
     }

@@ -12,7 +12,12 @@ pub struct Args {
     #[allow(dead_code)]
     pub workers: usize,
     pub terrain: String, pub seed: u64, pub ticks: usize,
-    pub warmup: usize, pub scenario: String, pub mode: String, pub json: bool,
+    pub warmup: usize, pub scenario: String, pub mode: String,
+    /// Historical parity field for the shared `bench_fanout` scenario `Args`
+    /// shape; sender-mode TX is a `bench_fanout`-only experiment (E2.3).
+    #[allow(dead_code)]
+    pub tx_mode: String,
+    pub json: bool,
 }
 
 /// Resolved thread/core budget for this run (B5). `active_threads` is the
@@ -178,7 +183,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     let mut args = Args {
         players, workers: cores.min(4), terrain: "data/tidepool_terrain.txt".into(), seed: 42,
-        ticks, warmup, scenario: scenario.into(), mode: mode_sel, json: false,
+        ticks, warmup, scenario: scenario.into(), mode: mode_sel, tx_mode: "inline".into(), json: false,
     };
     let (mut ports, mut allow_long) = (16usize, false);
     let mut out = None;
