@@ -521,3 +521,30 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   Details: `research/experiments/0033-v4-txqueue/README.md`.
   Rollback: revert PR (behaviour-neutral). Next: E2.3 enqueue wiring
   (default off), E2.4 claims the gain vs M0.
+
+## 2026-12-16 — E2.1 socket-level UDP_SEGMENT GSO (#34, exp 0032): REJECTED (evidence-only)
+- Candidate built on `2363ca6`: new `udp/gso.rs` (`setsockopt(SOL_UDP,
+  UDP_SEGMENT, 1400)` as 4-byte `int` — 2-byte is EINVAL, unlike the
+  `u16` cmsg; `getsockopt` readback verified), per-socket registry +
+  cmsg fallback (`TIDE_GSO=cmsg` rollback knob), `tx.rs` skips cmsg
+  when active, `bench_tx --gso cmsg|socket|auto` (default cmsg).
+  218 code LOC; `session.rs` 499/500 via helper extraction.
+- Kernel probe (6.14): option accepted, v4/v6 segmentation identical
+  to cmsg (`[1400,1400,200]`, boundaries exact). Candidate tests:
+  lib 25 + bench_tx 4 pass incl. socket-GSO byte-identical delivery.
+- CPU gate (20k steady, batch 32, seed 42, core 0, powersave,
+  `cpu_ab.sh` 3 ABBA blocks = 6 pairs): `send_tick_ms_p50` median
+  62.989 → 62.182 ms = **−1.28%** (all 6 pairs improved, −1.0…−2.0%),
+  sys CPU −1.30%, guard tick −1.07%, syscalls identical (62,500),
+  bytes/segments/dropped identical every rep. Runner INCONCLUSIVE on
+  CV (18% vs 5%: pair 1 both sides in the host's ~92 ms slow-send
+  regime vs ~62 ms elsewhere — known bimodality, exps 0027/0031);
+  gate fails on magnitude (≪5%) regardless. Peak pilot ~−1%
+  (pair 1 regime-switch invalid, disclosed).
+- Verdict: **rejected** per pre-registered gate — real ~1% effect,
+  below the 5% bar. Candidate code reverted on-branch; evidence-only
+  PR (0 code LOC): exp 0032 README + INDEX/SESSION + 16 CSV rows
+  (`bench_tx-gso32-*`). Final tree: `cargo test --release` 68 pass,
+  file-limits OK, `crates/` identical to origin/main. Rollback:
+  none needed (nothing merged); revive only by re-gating the
+  described 218-LOC candidate in a staging-dominated design.
