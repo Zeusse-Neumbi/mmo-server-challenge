@@ -6,6 +6,8 @@
 
 use super::pack::{Packer, StateOut};
 use super::session::{Body, RelOut, Session, SessState, NEVER, RESEND_TICKS};
+use super::txmode::TxMode;
+use super::txqueue::TxBlock;
 use crate::net::{NetStats, MAX_BACKLOG};
 use std::cell::RefCell;
 use std::io::ErrorKind;
@@ -30,6 +32,10 @@ struct Out {
 struct Tx {
     queues: Vec<Vec<Out>>,
     pool: Vec<Vec<u8>>,
+    /// Sender-mode local-drain scratch (E2.3): popped blocks and their staged
+    /// `Out`s, reused every drain so the stub allocates nothing in steady state.
+    drain_blocks: Vec<TxBlock>,
+    drain_outs: Vec<Out>,
     #[cfg(target_os = "linux")]
     scratch: SendScratch,
 }
@@ -111,7 +117,7 @@ fn flush_batch() -> usize {
     *V.get_or_init(|| std::env::var("TIDE_FLUSH_BATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(32).clamp(1, 256))
 }
 /// UDP GSO allows at most 64 segments (and 64 KB) per message.
-const MAX_SEGS: usize = 40;
+pub(super) const MAX_SEGS: usize = 40;
 
 impl Tx {
     fn buf(&mut self) -> Vec<u8> {
@@ -321,7 +327,16 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
     let total = buf.len() as u64;
     TX.with(|tx| {
         let tx = &mut *tx.borrow_mut();
-        if segs <= MAX_SEGS {
+        if super::txmode::tx_mode() == TxMode::Sender {
+            // E2.3: enqueue exact bytes, no kernel send on this worker (game thread drains).
+            let mut spare = buf;
+            super::txmode::enqueue(s.sock, s.addr, &mut spare, segs);
+            // Bounded spare pool: one block-sized buffer per worker is enough
+            // to keep the packer allocation-free without pinning many.
+            if tx.pool.len() < 32 {
+                tx.pool.push(spare);
+            }
+        } else if segs <= MAX_SEGS {
             tx.push(s.sock, Out { addr: s.addr, buf, segs }, stats);
         } else {
             // too many segments for one message: send in slices
@@ -337,14 +352,65 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
     total
 }
 
+/// Drain sender-mode port queues on this thread (E2.3 stub; E2.4: sender
+/// threads). FIFO sent per port; ports without a socket (bench/tests) recycle.
+pub fn drain_local(stats: &NetStats) {
+    let socks = super::session::sockets();
+    TX.with(|tx| {
+        let tx = &mut *tx.borrow_mut();
+        for (i, q) in super::txmode::queues().iter().enumerate() {
+            match socks.get(i) {
+                Some(sock) => drain_port(q, sock, tx, stats),
+                None => while let Some(b) = q.try_pop() {
+                    q.recycle(b);
+                },
+            }
+        }
+    });
+}
+
+fn drain_port(q: &super::txqueue::TxQueue, sock: &UdpSocket, tx: &mut Tx, stats: &NetStats) {
+    let batch = flush_batch();
+    loop {
+        tx.drain_blocks.clear();
+        while tx.drain_blocks.len() < batch {
+            match q.try_pop() {
+                Some(b) => tx.drain_blocks.push(b),
+                None => break,
+            }
+        }
+        if tx.drain_blocks.is_empty() {
+            return;
+        }
+        tx.drain_outs.clear();
+        tx.drain_outs.extend(tx.drain_blocks.iter_mut().map(|b| Out {
+            addr: b.addr().expect("queued block has an address"),
+            buf: std::mem::take(b.buf_mut()),
+            segs: b.segs(),
+        }));
+        #[cfg(target_os = "linux")]
+        let (dropped, bytes) = send_batch(sock, &tx.drain_outs, &mut tx.scratch);
+        #[cfg(not(target_os = "linux"))]
+        let (dropped, bytes) = send_batch(sock, &tx.drain_outs);
+        stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
+        if dropped > 0 {
+            stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
+        }
+        for (mut b, o) in tx.drain_blocks.drain(..).zip(tx.drain_outs.drain(..)) {
+            *b.buf_mut() = o.buf;
+            q.recycle(b);
+        }
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use crate::udp::txmode::set_tx_mode;
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     #[test]
-    fn stage_addr_handles_ipv4_and_ipv6() {
-        let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+    fn stage_addr_handles_ipv4_and_ipv6() {        let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
         let n4 = stage_addr(&SocketAddr::from((Ipv4Addr::new(127, 0, 0, 1), 7100)), &mut ss);
         assert_eq!(n4 as usize, std::mem::size_of::<libc::sockaddr_in>());
         assert_eq!(ss.ss_family, libc::AF_INET as u16);
@@ -358,5 +424,70 @@ mod tests {
         let s6 = unsafe { &*(&ss as *const libc::sockaddr_storage as *const libc::sockaddr_in6) };
         assert_eq!(u16::from_be(s6.sin6_port), 7101);
         assert_eq!(s6.sin6_addr.s6_addr, Ipv6Addr::LOCALHOST.octets());
+    }
+
+    /// Global sender mode/queues are process-wide: serialize the tests that
+    /// touch them (the queue set is created once).
+    static SENDER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn sender_fixture() -> (std::sync::MutexGuard<'static, ()>, Session, NetStats) {
+        let g = SENDER_TEST_LOCK.lock().unwrap();
+        set_tx_mode(TxMode::Sender);
+        let _ = super::super::txmode::init_tx_queues(1);
+        (g, sender_session(), NetStats::default())
+    }
+
+    fn sender_session() -> Session {
+        Session {
+            id: 7,
+            addr: "127.0.0.1:7000".parse().unwrap(),
+            sock: 0,
+            kill: std::sync::atomic::AtomicBool::new(false),
+            st: std::sync::Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
+        }
+    }
+
+    fn empty_out(tick: u32) -> StateOut<'static> {
+        StateOut { spans: &[], rec: &[], bob_frames: &[], tick, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 }
+    }
+
+    /// Sender mode keeps the inline reliable bookkeeping: a due message is
+    /// packed once and `sent_tick` stamped, skipped until `RESEND_TICKS`
+    /// elapse, then re-packed and re-stamped; an ack removes it.
+    #[test]
+    fn sender_mode_preserves_resend_bookkeeping() {
+        let (_g, s, stats) = sender_fixture();
+        let ev = [1u8, 0, 0xA0]; // one reliable frame
+        assert!(send_tick(&s, &ev, &[], &[], 10, &stats, &empty_out(10)) > 0);
+        assert_eq!(s.st.lock().unwrap().out.front().unwrap().sent_tick, 10);
+        // Within RESEND_TICKS: not re-packed, stamp unchanged.
+        assert!(send_tick(&s, &[], &[], &[], 11, &stats, &empty_out(11)) > 0);
+        assert_eq!(s.st.lock().unwrap().out.front().unwrap().sent_tick, 10);
+        // Due again: re-packed and re-stamped.
+        send_tick(&s, &[], &[], &[], 10 + RESEND_TICKS, &stats, &empty_out(15));
+        assert_eq!(s.st.lock().unwrap().out.front().unwrap().sent_tick, 15);
+        // Ack drops it from the resend queue.
+        {
+            let mut st = s.st.lock().unwrap();
+            let m = st.out.pop_front().unwrap();
+            st.out_bytes -= m.body.bytes().len();
+        }
+        send_tick(&s, &[], &[], &[], 20, &stats, &empty_out(20));
+        assert!(s.st.lock().unwrap().out.is_empty());
+        drain_local(&stats);
+        set_tx_mode(TxMode::Inline);
+    }
+
+    /// The MAX_BACKLOG slow-kick precheck runs before any sender enqueue:
+    /// an over-backlog client is killed, nothing is packed or queued.
+    #[test]
+    fn sender_mode_keeps_backlog_kick_precheck() {
+        let (_g, s, stats) = sender_fixture();
+        s.st.lock().unwrap().out_bytes = MAX_BACKLOG + 1;
+        assert_eq!(send_tick(&s, &[], &[], &[], 1, &stats, &empty_out(1)), 0);
+        assert!(s.kill.load(Ordering::Relaxed));
+        assert_eq!(stats.slow_kicks.load(Ordering::Relaxed), 1);
+        drain_local(&stats);
+        set_tx_mode(TxMode::Inline);
     }
 }

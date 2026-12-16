@@ -548,3 +548,35 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   file-limits OK, `crates/` identical to origin/main. Rollback:
   none needed (nothing merged); revive only by re-gating the
   described 218-LOC candidate in a staging-dominated design.
+
+## 2026-12-16 — E2.3 sender-mode fanout enqueue, local drain stub (#36, exp 0034): KEPT (default inline)
+- `--tx-mode inline|sender` (default inline) in `main.rs`, `bench_fanout` and
+  `cpu_bench.sh` passthrough; new `udp/txmode.rs` (mode + bounded per-port queues
+  + enqueue/backpressure counters); `udp/tx.rs` sender branch (pack exactly as
+  inline, then enqueue; no kernel send on workers) + `drain_local` (game-thread
+  stub, batched sendmmsg); `game/fanout.rs` skips the `flush_workers` broadcast
+  barrier in sender mode. Reliable `sent_tick`/resend, `MAX_BACKLOG` slow-kick
+  precheck, per-client/port FIFO unchanged; inline path/default untouched.
+- Bounds: 32 queued x 56,000 B and 40 blocks/port; 16 ports <=28.7 MiB queued /
+  <=35.8 MiB pool, lazily allocated; `Full` -> explicit dropped_blocks/bytes
+  counter + recycle, never blocks or grows.
+- Gate (preparatory neutrality, locked ABBA x3 = 6 pairs, 20k converge 700
+  ticks/warmup 40, taskset 0-3, native release, seed 42, openwater terrain,
+  powersave, CV 3.50/2.41% valid): total_tick p50 39.383 -> 36.551 ms
+  (**-7.19%**, 5/6 pairs; runner PASS), p99 78.808 -> 77.428 (**-1.75%**; runner
+  NO-WIN only on the win-hunting sign rule 3/6<4, median inside the <=2% gate),
+  guard p50 pass; bytes/dgrams/neighbours EXACTLY identical (drift 0); RSS
+  640 -> 59 MiB. No win claimed: the p50 delta is a stub artifact (one spare per
+  worker vs per-slot buffers, `pack_worker_ms_p50` -31.8%); E2.4 claims the
+  send-path win.
+- Pilot (pre-fix, disclosed): +11.6% p50, RSS 1.63 GB — the buffer swap pinned
+  one 56 KB block buffer per viewer slot; fixed with one spare/worker and a
+  32-entry production spare cap.
+- Tests: `cargo test --release` 80 pass (new: FIFO across ticks + explicit
+  backpressure, packed-bytes identity via local drain, resend
+  stamp/defer/re-stamp/ack, backlog kick, default-inline parsing); clippy clean
+  on touched files; file limits OK; PR 498 code LOC.
+- Conformance: inline tidepool **25/25**, inline openwater **24/24 applicable**
+  (no locked layers there), sender-mode openwater **24/24** CONFORMANT;
+  oracle 0 violations in `cargo test`.
+- Rollback: inline is the default and sender is opt-in; revert the PR otherwise.
