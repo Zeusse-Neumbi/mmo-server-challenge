@@ -24,6 +24,9 @@ mod pack;
 mod rx;
 mod session;
 mod tx;
+// E2.2 (#35): bounded per-port TxBlock queue/pool, default unused.
+#[allow(dead_code)]
+mod txqueue;
 
 pub(crate) use session::CURRENT_TICK;
 pub use pack::{chunk_broadcast, Packer, StateOut};
