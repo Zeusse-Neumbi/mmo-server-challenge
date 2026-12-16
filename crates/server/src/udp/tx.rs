@@ -15,6 +15,7 @@ use std::sync::atomic::Ordering;
 use std::sync::atomic::AtomicU64;
 use std::sync::OnceLock;
 use tide::udp::{split_frames, DGRAM_MAX};
+pub(super) mod sender;
 /// Bench-only staging counters (Bench v2 B4/#83). Production runs the exact
 /// same code; the benchmark reads deltas at tick boundaries (after the
 /// `flush_workers` barrier, so no worker is still updating them).
@@ -350,7 +351,6 @@ fn pooled(st: &mut SessState, chunk: &[u8]) -> Vec<u8> {
     v.extend_from_slice(chunk);
     v
 }
-
 /// Queue one tick's output for a client and send it: reliable messages
 /// (`events`, the shared broadcast chunks, `rel`) are added to the client's
 /// resend queue, then everything due goes out with the unreliable snapshot.

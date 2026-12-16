@@ -9,9 +9,10 @@
 //!                 parallel shortens the time to reach the last client)
 //!   --workers N   fan-out threads, default = cores
 //!   --transport T udp (default, as in official runs; see tide::udp) or tcp; UDP RX uses 2 epoll threads for all ports (Phase 2.5)
-//!   --senders N   accepted for CLI compatibility; ignored since Step 02 Phase 2.1 (TX is always inline on fan-out workers)
-//!   --tx-mode M   inline (default) or sender: enqueue per-port TxBlocks instead
-//!                 of kernel-sending on fan-out workers (E2.3; game thread drains)
+//!   --senders N   sender threads for --tx-mode sender (default 2 on 4 cores, clamped 2-8; TIDE_SENDERS)
+//!   --tx-mode M   inline (default) or sender: enqueue per-port TxBlocks; sender threads drain
+//!                 (the bench still drains locally)
+//!   TIDE_TX_BATCH / TIDE_TXQ_DEPTH  sender batch (64-128) / queued blocks per port (4-64)
 //!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default data/tidepool_terrain.txt;
 //!                 `none` = the open map. Pass the same file to tide-bot --terrain.
 
@@ -52,7 +53,11 @@ fn main() {
     let ios = if udp {
         udp::set_tx_mode(tx_mode);
         udp::init_tx_queues(nports as usize);
-        udp::start(&bind, port..port + nports, senders, stats.clone()).expect("failed to bind")
+        let ios = udp::start(&bind, port..port + nports, senders, stats.clone()).expect("failed to bind");
+        if tx_mode == udp::TxMode::Sender {
+            udp::start_senders(nports as usize, senders, stats.clone());
+        }
+        ios
     } else {
         net::start(&bind, port..port + nports, io, stats.clone()).expect("failed to listen")
     };
