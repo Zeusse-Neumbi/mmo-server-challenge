@@ -134,9 +134,9 @@ impl Tx {
         }
         let mut q = std::mem::take(&mut self.queues[sock]);
         #[cfg(target_os = "linux")]
-        let (dropped, bytes) = send_batch(&super::session::sockets()[sock], &q, &mut self.scratch);
+        let (dropped, bytes, _) = send_batch(&super::session::sockets()[sock], &q, &mut self.scratch);
         #[cfg(not(target_os = "linux"))]
-        let (dropped, bytes) = send_batch(&super::session::sockets()[sock], &q);
+        let (dropped, bytes, _) = send_batch(&super::session::sockets()[sock], &q);
         stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
         if dropped > 0 {
             stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
@@ -163,12 +163,13 @@ pub fn flush_workers(stats: &NetStats) {
     rayon::broadcast(|_| TX.with(|tx| tx.borrow_mut().flush_all(stats)));
 }
 
-/// Returns (datagrams dropped, bytes sent). Datagrams the kernel won't take
-/// right now are dropped: they're this tick's data, and the reliable ones
-/// will be resent. All staging vectors live in the caller's thread-local
-/// `SendScratch` — zero allocations per call after warmup.
+/// Returns (segments dropped, bytes sent, sendmmsg calls). Datagrams the
+/// kernel won't take right now are dropped: they're this tick's data, and
+/// the reliable ones will be resent. All staging vectors live in the
+/// caller's thread-local `SendScratch` — zero allocations per call after
+/// warmup.
 #[cfg(target_os = "linux")]
-fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usize) {
+fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usize, usize) {
     use std::os::fd::AsRawFd;
     const SOL_UDP: libc::c_int = 17;
     const UDP_SEGMENT: libc::c_int = 103;
@@ -205,8 +206,9 @@ fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usiz
         }
         sc.msgs.push(libc::mmsghdr { msg_hdr: h, msg_len: 0 });
     }
-    let (mut done, mut bytes, mut skipped) = (0usize, 0usize, 0usize);
+    let (mut done, mut bytes, mut skipped, mut calls) = (0usize, 0usize, 0usize, 0usize);
     while done < sc.msgs.len() {
+        calls += 1;
         let r = unsafe { libc::sendmmsg(sock.as_raw_fd(), sc.msgs[done..].as_mut_ptr(), (sc.msgs.len() - done) as u32, 0) };
         if r <= 0 {
             match std::io::Error::last_os_error().kind() {
@@ -229,21 +231,42 @@ fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usiz
         }
         done += r as usize;
     }
-    (skipped + sc.segs[done..].iter().sum::<usize>(), bytes)
+    (skipped + sc.segs[done..].iter().sum::<usize>(), bytes, calls)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {
-    let (mut dropped, mut bytes) = (0, 0);
+fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize, usize) {
+    let (mut dropped, mut bytes, mut calls) = (0, 0, 0);
     for o in q {
         for d in o.buf.chunks(DGRAM_MAX) {
+            calls += 1;
             match sock.send_to(d, o.addr) {
                 Ok(n) => bytes += n,
                 Err(_) => dropped += 1,
             }
         }
     }
-    (dropped, bytes)
+    (dropped, bytes, calls)
+}
+
+/// Send one batch of already-packed buffers through the exact production
+/// `sendmmsg` + UDP_SEGMENT GSO staging (`send_batch`) used by `flush_one`.
+/// Each item is `(dest, buffer, segment count)` as from `Packer::finish`;
+/// segment counts must respect the production `MAX_SEGS` slicing in
+/// `send_tick` (<= 40). Buffers are taken for the call and restored in
+/// place, so bench/test callers reuse allocations with no copy; production
+/// fan-out itself queues `Out`s via `Tx::push` and never calls this.
+/// Returns (dropped segments, kernel bytes, send calls).
+pub fn send_packed_batch(sock: &UdpSocket, batch: &mut [(SocketAddr, Vec<u8>, usize)]) -> (usize, usize, usize) {
+    let q: Vec<Out> = batch.iter_mut().map(|(addr, buf, segs)| Out { addr: *addr, buf: std::mem::take(buf), segs: *segs }).collect();
+    #[cfg(target_os = "linux")]
+    let r = TX.with(|tx| send_batch(sock, &q, &mut tx.borrow_mut().scratch));
+    #[cfg(not(target_os = "linux"))]
+    let r = send_batch(sock, &q);
+    for ((_, buf, _), o) in batch.iter_mut().zip(q) {
+        *buf = o.buf;
+    }
+    r
 }
 
 /// Take a recycled staging buffer from the session pool (Phase 2.4):
@@ -358,5 +381,39 @@ mod tests {
         let s6 = unsafe { &*(&ss as *const libc::sockaddr_storage as *const libc::sockaddr_in6) };
         assert_eq!(u16::from_be(s6.sin6_port), 7101);
         assert_eq!(s6.sin6_addr.s6_addr, Ipv6Addr::LOCALHOST.octets());
+    }
+
+    /// E1.3 (`bench_tx`): the bench send entry point must deliver exactly
+    /// the production `Packer` buffer — same segment count/sizes and byte
+    /// content — over a real loopback socket via sendmmsg/GSO.
+    #[test]
+    fn send_packed_batch_delivers_packer_buffer_byte_identical() {
+        use std::time::Duration;
+        let recv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        recv.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let dest = recv.local_addr().unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender.set_nonblocking(true).unwrap();
+        let recs = vec![[9u8; tide::proto::STATE_RECORD]; 300];
+        let mut pk = Packer::new(Vec::new(), (7, 1, 42, 2));
+        assert!(pk.rel(2, &[1, 0, 0xA0]));
+        pk.push_state_slice(42, &recs);
+        pk.push_tick_end(42, 3, 1.5, -2.5, 1, 0);
+        let (buf, segs) = pk.finish();
+        assert!(segs > 1, "300 records must span multiple GSO segments, segs={segs}");
+        assert!((segs - 1) * DGRAM_MAX < buf.len() && buf.len() <= segs * DGRAM_MAX, "only the final GSO segment may be short");
+        let expect = buf.clone();
+        let mut batch = vec![(dest, buf, segs)];
+        let (dropped, bytes, calls) = send_packed_batch(&sender, &mut batch);
+        assert_eq!((dropped, bytes), (0, expect.len()), "calls={calls}");
+        assert!(calls >= 1);
+        assert_eq!(batch[0].1, expect, "buffers restored in place for reuse");
+        let mut got = Vec::new();
+        let mut dgram = vec![0u8; DGRAM_MAX];
+        for _ in 0..segs {
+            let (n, _) = recv.recv_from(&mut dgram).expect("every GSO segment arrives");
+            got.extend_from_slice(&dgram[..n]);
+        }
+        assert_eq!(got, expect, "loopback segments byte-identical to Packer output");
     }
 }
