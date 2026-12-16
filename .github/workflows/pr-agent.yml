@@ -1,0 +1,100 @@
+name: PR-Agent (shadow)
+
+# Shadow-only, bring-your-own-key reviewer used to compare PR-Agent with
+# CodeRabbit before changing the repository review policy. It is not a required
+# check, skips cleanly when no provider credential is configured, and never
+# approves, requests changes, or pushes code.
+#
+# This workflow uses pull_request_target so fork PRs can be reviewed through
+# the GitHub API with repository secrets. Do NOT add actions/checkout or run
+# any PR-controlled code in this workflow.
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-agent:
+    name: PR-Agent shadow review
+    if: >-
+      github.event.sender.type != 'Bot' &&
+      (
+        (
+          github.event_name == 'pull_request_target' &&
+          (!github.event.pull_request.draft || github.event.action == 'synchronize')
+        ) ||
+        (
+          github.event_name == 'issue_comment' &&
+          github.event.issue.pull_request != null &&
+          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+          startsWith(github.event.comment.body, '/')
+        )
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Check PR-Agent provider configuration
+        id: preflight
+        env:
+          MODEL: ${{ vars.PR_AGENT_MODEL || 'openrouter/anthropic/claude-sonnet-5.5' }}
+          OPENROUTER_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENCODE_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$MODEL" in
+            openrouter/*) key="$OPENROUTER_KEY"; secret="OPENROUTER_API_KEY" ;;
+            opencode_go/*) key="$OPENCODE_KEY"; secret="OPENCODE_API_KEY" ;;
+            anthropic/*) key="$ANTHROPIC_KEY"; secret="ANTHROPIC_API_KEY" ;;
+            openai/*) key="$OPENAI_KEY"; secret="OPENAI_API_KEY" ;;
+            gemini/*) key="$GEMINI_KEY"; secret="GEMINI_API_KEY" ;;
+            *)
+              echo "::notice::PR-Agent shadow skipped: unsupported PR_AGENT_MODEL prefix in '$MODEL' (see docs/PR_AGENT.md)"
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          if [[ -z "$key" ]]; then
+            echo "::notice::PR-Agent shadow skipped: set repository variable PR_AGENT_MODEL or add secret $secret"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Run PR-Agent shadow review
+        id: pr_agent
+        if: steps.preflight.outputs.enabled == 'true'
+        continue-on-error: true
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONFIG__MODEL: ${{ vars.PR_AGENT_MODEL || 'openrouter/anthropic/claude-sonnet-5.5' }}
+          CONFIG__FALLBACK_MODELS: ${{ vars.PR_AGENT_FALLBACK_MODELS || '[]' }}
+          OPENROUTER__KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          ANTHROPIC__KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_AI_STUDIO__GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LITELLM__ADD_SESSION_ID_TO_REQUESTS: "true"
+          GITHUB_ACTION_CONFIG__AUTO_REVIEW: "true"
+          GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: "true"
+          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: "false"
+          GITHUB_ACTION_CONFIG__PR_ACTIONS: '["opened","reopened","ready_for_review"]'
+          GITHUB_ACTION_CONFIG__HANDLE_PUSH_TRIGGER: "true"
+          GITHUB_ACTION_CONFIG__PUSH_COMMANDS: '["/describe","/review"]'
+          GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS: "false"

@@ -1,0 +1,49 @@
+# PR-Agent shadow review settings (see docs/PR_AGENT.md).
+# Model and provider credentials are supplied by the workflow environment,
+# not committed here.
+
+[config]
+skip_unchanged_diff = true
+persistent_inline_comments = true
+repo_context_files = ["CONTRIBUTING.md", "ARCHITECTURE.md"]
+repo_context_max_lines = 500
+output_run_details = true
+output_run_cost = true
+
+[pr_reviewer]
+review_heading = "PR-Agent shadow review"
+require_tests_review = true
+require_security_review = true
+require_estimate_effort_to_review = true
+persistent_finding_state = true
+show_previous_findings_summary = true
+min_finding_confidence = 6
+num_max_findings = 6
+extra_instructions = """\
+Review this repository under the v4 delivery rules in CONTRIBUTING.md and the
+invariants in ARCHITECTURE.md. Report only concrete, evidence-backed defects
+introduced or exposed by this PR; do not restate CI output or flag unchanged
+code. Treat major/critical blocking findings separately from minor/nitpick
+suggestions (minor items are non-blocking after the 3-round limit).
+
+Check, as relevant to the changed files:
+- Rust correctness and regressions: protocol bounds, tick timing, AOI
+  invariants, allocation-free hot paths, unsafe/concurrency, overflow and
+  error handling.
+- Frozen v1, fair-play, and action-reply invariants from ARCHITECTURE.md and
+  docs/.
+- Tests for changed behavior, and benchmark evidence for engine/gameplay
+  changes (CPU-bench-first gate in CONTRIBUTING.md).
+- PR-size/file-limit policy, absence of build artifacts, and isolation of the
+  upstream submission copy.
+
+For each finding give the file, changed line, a concrete failure scenario,
+and a minimal fix. Keep style-only suggestions out unless they violate a repo
+rule. If nothing actionable is found, say so briefly.
+"""
+
+[pr_description]
+publish_description_as_comment = true
+
+[pr_code_suggestions]
+committable_code_suggestions = true
