@@ -36,15 +36,15 @@ labels: enhancement
 
 - [ ]
 - [ ] `bash scripts/check_file_limits.sh` + `cargo test --release` green
-- [ ] PR diff ≤500 changed code LOC (PR-size check green via `git diff --numstat origin/main...HEAD`; CI gate once E0.1/#27 lands) or issue split into smaller leaves
+- [ ] PR diff ≤500 changed code LOC (PR-size check green via `git diff --numstat origin/main...HEAD`; CI gate once E0.1/#27 lands) — an oversized issue must be split into smaller leaves before the PR, so the resulting PR is ≤500
 - [ ] Benchmark/conformance evidence attached or N/A
 - [ ] Evidence recorded (experiment README, `research/cpu_results.csv`/`results_v2.csv` if applicable, `research/INDEX.md`, `research/SESSION.md`) and verdict (`kept`/`rejected`/`rolled back`) stated, or N/A explained
 
 ## Completeness checklist
 
-- [ ] Pre-registered hypothesis + baseline/candidate commands + thresholds
-- [ ] CPU bench A/B runs recorded (≥3 pairs, or explicit pilot reject); CV/governor noted; void runs reported as void
-- [ ] Declared acceptance gate met, OR explicitly rejected with an evidence-only PR (0 code LOC) and verdict
+- [ ] Pre-registered hypothesis + baseline/candidate commands + thresholds (or benchmark N/A — docs/tooling-only leaf — explained)
+- [ ] CPU bench A/B runs recorded (≥3 pairs, or explicit pilot reject); CV/governor noted; void runs reported as void (or benchmark N/A — docs/tooling-only leaf — explained)
+- [ ] Declared acceptance gate met, OR explicitly rejected with an evidence-only PR (0 code LOC) and verdict (or benchmark N/A — docs/tooling-only leaf — explained)
 - [ ] If server-affecting: oracle 0 violations + `tide-bot --mode check` 25/25 both terrains + fair-play audit
 - [ ] CodeRabbit: majors resolved (zero unresolved major threads); deferred minors → `coderabbit-minor` issue + `research/CODE_REVIEW_FOLLOWUPS.md`
 

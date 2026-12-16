@@ -122,13 +122,20 @@ reason instead.
    builds one fixed `./target/release/examples/bench_fanout` path from the
    working tree (`SKIP_BUILD=1` reuses it). So run **single reps and alternate
    the base/candidate binaries** (`A B B A` …; rebuild/switch the binary
-   between sides) instead of `AAA BBB` blocks. One rep (plan §4.1 shape; exact
-   harness flags finalized in E1):
+   between sides) instead of `AAA BBB` blocks. One rep (runnable today; the
+   plan §4.1 `converge` scenario arrives in E1 — current CLI: `steady`/`transit`/`mixed`):
    ```bash
-   bash research/bench/cpu_bench.sh --exp NNNN --label <base|cand> --scenario converge --players 20000 --workers 4 --ticks 700 --warmup 40 --reps 1 --terrain submissions/openwater-zeusse-neumbi/terrain.txt --seed 42
+   bash research/bench/cpu_bench.sh --exp NNNN --label base --scenario steady --players 20000 --workers 4 --ticks 700 --warmup 40 --reps 1 --terrain submissions/openwater-zeusse-neumbi/terrain.txt --seed 42
+   # candidate rep: same command with --label cand, run with the candidate binary checked out/built in ABBA order
    ```
    Report medians and per-pair signs; `total_tick_ms_p50` CV must be <3%
    (performance) or <5% (powersave, documented), with governor/load recorded.
+   Single-rep invocations leave `cv_total_tick_ms_p50_pct` empty (the harness
+   computes CV only within a multi-rep invocation), so aggregate per side:
+   collect that label's `total_tick_ms_p50` values from its
+   `research/cpu_results.csv` rows and compute
+   `CV% = 100 × sample stdev / mean` (the harness's own formula), recording it
+   in the experiment README.
 3. **Default acceptance gate** (all must hold on valid, CV-passing runs; a leaf
    may tighten, and tuning leaves may not lower the 5% bar):
    - declared primary metric improves in the predicted direction by **≥5%**

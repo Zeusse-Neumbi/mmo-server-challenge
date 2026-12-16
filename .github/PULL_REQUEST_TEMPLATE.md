@@ -5,7 +5,7 @@
 ## Scope
 
 - [ ] Issue → Branch → PR workflow followed (branch off `origin/main`, no direct `main` commits)
-- [ ] Leaf size: PR diff is ≤500 changed code LOC (add+del over `.rs`/`.js`/`.mjs`/`.html`/`.sh`/`.py`/`.css`/`.toml`/`.yml`/`.yaml`; excl. `Cargo.lock`, `*.md` docs, byte-identical mirror copies — divergent mirrors count); PR-size check green (`git diff --numstat origin/main...HEAD`; CI gate once E0.1/#27 lands), or the issue was split into smaller leaves before opening (see `CONTRIBUTING.md`)
+- [ ] Leaf size: PR diff is ≤500 changed code LOC (add+del over `.rs`/`.js`/`.mjs`/`.html`/`.sh`/`.py`/`.css`/`.toml`/`.yml`/`.yaml`; excl. `Cargo.lock`, `*.md` docs, byte-identical mirror copies — divergent mirrors count); PR-size check green (`git diff --numstat origin/main...HEAD`; CI gate once E0.1/#27 lands) — this resulting PR is ≤500 changed code LOC (if the issue was oversized it was split into smaller leaves before opening, so the resulting PR meets the limit; see `CONTRIBUTING.md`)
 - [ ] No build artifacts committed (`target/`, `node_modules/`, `*.log`, `research/runs/`)
 - [ ] Upstream PR #13 untouched, or submission copy synced under `submissions/openwater-zeusse-neumbi/` only
 
