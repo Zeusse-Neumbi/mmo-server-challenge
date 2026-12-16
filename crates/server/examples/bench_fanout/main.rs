@@ -11,13 +11,14 @@
 
 mod cli;
 mod metrics;
+mod nav;
 mod scenario;
 
 use rayon::prelude::*;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Instant;
-use tide::core::HotspotPath;
+use tide::core::{core, HotspotPath};
 use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
 use tide::udp::{split_frames, DATA_HDR, DGRAM_MAX};
@@ -161,6 +162,8 @@ fn main() {
     #[allow(unused_mut)]
     let (mut alloc_tot, mut alloc_bytes_tot) = (0u64, 0u64);
     let mut churn_cursor: usize = 0;
+    // E4.1: one cached BFS flow per converge hotspot jump (flow mode only).
+    let mut flow: Option<nav::Flow> = None;
 
     let total_iters = args.warmup + args.ticks;
     for iter in 0..total_iters {
@@ -179,6 +182,12 @@ fn main() {
         let jump = should_jump(&args.scenario, m_idx, args.ticks);
         if jump && args.scenario == "converge" {
             apply_converge_jump(&mut world, &mut bots, &bench_map, &mut path, &mut spots);
+            flow = if args.converge_nav == "flow" {
+                let spot = *spots.last().unwrap();
+                Some(nav::Flow::toward(&bench_map, spot.0, spot.1, core().hotspot.radius as f32))
+            } else {
+                None
+            };
         } else if jump {
             apply_jump(&mut world, &mut bots, &bench_map, &mut rng, &mut path, &mut spots);
         }
@@ -191,7 +200,7 @@ fn main() {
             seqs.resize(world.alive.len(), 1);
             pack_bufs.resize_with(world.alive.len(), Vec::new);
         }
-        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, args.scenario == "converge", tick_no);
+        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, args.scenario == "converge", flow.as_ref(), tick_no);
 
         // ---- timed server tick ----
         #[cfg(feature = "count-allocs")]
