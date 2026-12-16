@@ -548,3 +548,34 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   file-limits OK, `crates/` identical to origin/main. Rollback:
   none needed (nothing merged); revive only by re-gating the
   described 218-LOC candidate in a staging-dominated design.
+
+## 2026-12-16 — E3.1 cell size 32 u vs 25 u (#40, exp 0035): REJECTED (evidence-only)
+- Candidate `8acacbf` (branch `feat/e3-1-cells32`): `CELL` 25→32 u,
+  `GRID = ceil(WORLD/CELL) = 313` (must cover the world; floor leaves a
+  wider last cell and breaks AOI box bounds). Spawn decode (uniform in
+  `game/mod.rs`, `archipelago_spawn` in `game/casts.rs`) kept on
+  `TERRAIN_GRID=400`/`TERRAIN_CELL=25 u` because `spawn_cells` indexes the
+  terrain map, not the spatial grid; new spawn test on open + archipelago
+  maps (bounds + layer-0 legality) fails if `GRID` is used there.
+- CPU gate (`cpu_ab.sh`, 3 ABBA blocks = 6 pairs per scenario, native
+  release, cores 0–3, seed 42, submission terrain, powersave, every
+  invocation under `flock /tmp/opencode/mmo-cpu-bench.lock`; concurrent
+  #36 benches serialized by the lock, shared-host load disclosed):
+  - converge 20k×700 attempt2 (CV-valid 3.21/3.52%): primary
+    `scan_worker_ms_p50` **−3.84%** (6/6 pairs), below the 5% gate;
+    `fanout_pack_ms_p99` **+2.09%**, total p50 −3.38%, grid p50 −0.73%,
+    pack p50 +3.01%. Attempt1 CV-invalid (boost outlier): −3.93%.
+  - transit 22k×200 attempt2 (CV-valid 0.24/0.31%): **PASS** −7.85%
+    scan (6/6), fanout p99 −12.37%, total p50 −5.40%, late 5→1.5.
+    Attempt1 CV-invalid (warm-up ramp): −14.9% retained.
+  - bytes/neighbors 0.0% drift in every attempt (deterministic).
+- Mechanism: fewer cell classifications, but larger partial cells add
+  per-entity work; grid metadata is a small share (grid p50 barely moves).
+  The official-like converge peak misses the bar, so no behavior merge.
+- Correctness on candidate: `cargo test --release` 75 pass (oracle 0
+  violations at 32 u, spawn tests, bench suites); file limits OK;
+  candidate PR size 64 code LOC. Code reverted on-branch; final PR is
+  evidence-only (0 code LOC: exp 0035 README + verdict JSONs + meta.txt +
+  INDEX/SESSION + 48 CSV rows). Numbered 0035 (0034 claimed concurrently).
+  Details: `research/experiments/0035-e3-1-cells32/README.md`.
+  Rollback: already applied; default stays 25 u.

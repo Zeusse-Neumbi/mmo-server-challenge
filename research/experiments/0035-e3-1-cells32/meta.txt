@@ -1,0 +1,15 @@
+exp 0035 E3.1 cells32 A/B meta
+date_utc: 2026-12-16T11:27:45Z
+host: 4 vCPU laptop (i7-1165G7 class), shared with concurrent agent worktrees
+governor: powersave
+loadavg_at_write: 1.57 3.39 4.24 4/2074 944871
+rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+baseline_tree: /tmp/opencode/e31-baseline = git archive origin/main (8a22f3c)
+candidate_tree: this worktree at commit 8acacbf (CELL=32 prototype)
+baseline_bin_sha256: c2b6105be81d90354916beadec7c772c5e0dc0616089f87fd417fe9bcde60010
+candidate_bin_sha256: adeca065b1ee2426dfcd8654a039ba5fe91f2ae1bf2c769a8f08c97889230b6e
+terrain: submissions/openwater-zeusse-neumbi/terrain.txt sha256 18c4a0449b3bbb4d1950a1bab3826f8dc31213aca3639519de27a33e9f79d1ac
+protocol: every bench/build invocation under flock /tmp/opencode/mmo-cpu-bench.lock;
+  pgrep -af 'bench_fanout|bench_tx' checked before runs (concurrent #36 benches serialized by the lock).
+raw_runs: research/runs-cpu/0035-cells32-ab-{converge,converge-attempt2,transit,transit-attempt2}/ (gitignored)
+attempts: all retained; attempt1s are CV-invalid (host boost/ramp) and are NOT primary.
