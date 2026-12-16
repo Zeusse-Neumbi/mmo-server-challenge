@@ -77,8 +77,13 @@ with evidence); golden M0 recorded with CV <5% (powersave) at 20k converge
   (`t_end - window_start >= 5 s`, pre-sleep `t_end`) before counting the
   current tick's late status; that late status increments the next window.
   At the end of the measured run, flush/report the final partial window if
-  any ticks were recorded since the last close (trailing flush), rather than
-  dropping it. Test vectors: `[99 × 40 ms, 60 ms]` → first 5 s window reports
+  any ticks were recorded **or any late event was counted** since the last
+  close (trailing flush), rather than dropping it — a late event from the
+  closing tick belongs to the next window, so a late-event-only final window
+  must still flush. The flushed partial window is reported **separately** and
+  excluded from per-5 s peak fanout, peak wire bytes, and M0/gate anchors
+  (peaks/anchors use closed full 5 s windows only). Test vectors:
+  `[99 × 40 ms, 60 ms]` → first 5 s window reports
   **0** late ticks and the 60 ms tick's late event appears in the following
   window; `[100 × 40 ms, 99 × 40 ms, 60 ms, 40 ms]` → window late counts
   **`[0, 1, 1]`** (final `1` via the trailing flush). Keep fixed
@@ -91,7 +96,9 @@ with evidence); golden M0 recorded with CV <5% (powersave) at 20k converge
   ticks, `[40,20,15,60]` → one late tick (early-tick sleep advances clock),
   `[10,60]` → one late tick, `[99×40,60]` → first window 0 late / next
   window 1 late, and `[100×40, 99×40, 60, 40]` → window late counts
-  `[0, 1, 1]` (including the trailing flush of the final partial window);
+  `[0, 1, 1]` (including the trailing flush of the final partial window;
+  the flushed partial window is used only for these late-count vectors and
+  never as a peak/M0/gate anchor);
   tests for elapsed-time window closure on pre-sleep `t_end`;
   baseline 20k converge run prints phases/windows; measured overhead of timers
   on golden bench ≤1% (take timestamps outside hot loops / coarse buckets as

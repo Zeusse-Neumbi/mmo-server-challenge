@@ -217,7 +217,10 @@ start E2/E3/E4 code before E1's golden baseline is merged and accepted.
   following window; and `[100×40 ms, 99×40 ms, 60 ms, 40 ms]` →
   window late counts **`[0, 1, 1]`** (the final `1` is the trailing flush:
   at the end of the measured run, flush/report the final partial window if any
-  ticks were recorded since the last close, rather than dropping it).
+  ticks were recorded **or any late event was counted** since the last close,
+  rather than dropping it — a closing tick's late event can leave a
+  late-event-only final window; the flushed partial window is reported
+  separately and excluded from per-5 s peaks and M0/gate anchors).
   Record total late ticks and per-5 s windows grouped by **modeled
   elapsed time** (close a window at the first tick end where
   `t_end - window_start >= 5 s`, using pre-sleep `t_end` as above); fixed
