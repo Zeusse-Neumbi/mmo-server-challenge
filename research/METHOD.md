@@ -108,6 +108,53 @@ pinned to cores 0-3, `RUSTFLAGS="-C target-cpu=native"` unless `NATIVE=0`,
 for the standard `openwest@13k` / `venue@20k` / `venue@22k` cells. Rows
 (one per rep) land in `research/cpu_results.csv`.
 
+## v4 workflow: leaf / CPU-bench-first / CodeRabbit / rollback
+
+Authoritative text: `research/plans/06-v4-scale/README.md` (§2 rules, §4
+protocol, §6 ladder) and `research/plans/06-v4-scale/00-governance.md`;
+short checklist in `CONTRIBUTING.md`. Summary:
+
+- **Leaf split rule.** One issue = one leaf = one small PR, ≤500 changed code
+  LOC (add+del over `.rs`/`.js`/`.mjs`/`.html`/`.sh`/`.py`/`.css`/`.toml`/
+  `.yml`/`.yaml`; excl. `Cargo.lock`, `*.md` docs, byte-identical mirror
+  copies — divergent mirrors count). If a change would exceed 500, STOP and
+  split it into smaller leaf issues before implementation/opening the PR.
+  Check with `bash scripts/check_pr_size.sh` (E0.1; CI runs that same gate)
+  or manually via `git diff --numstat origin/main...HEAD`.
+- **CPU-bench-first pre-registration & acceptance (plan §4).** Every
+  engine/gameplay leaf pre-registers one falsifiable hypothesis, one variable,
+  baseline/candidate commands and exact thresholds in
+  `experiments/NNNN-<slug>/README.md` **before** running, with controls fixed
+  (pinned cores 0-3, native release build, hotspot seed 42 / bot seed 12345,
+  same terrain/scenario/build, sequential ABBA pairs, CV <3% performance /
+  <5% powersave documented). Default gate on valid CV-passing runs: primary
+  metric ≥5% in the predicted direction (≥3 pairs), `total_tick_ms_p50`
+  regression ≤2%, traffic/correctness invariants within ±3%. Explicitly-marked
+  preparatory leaves use the neutrality gate instead (≤2% p50/p99 regression,
+  tests green, bounded memory) and cannot be claimed as wins. **Verdict drives
+  action:** PASS → ≤500-LOC PR with evidence; FAIL → no behavior merge,
+  evidence-only PR (0 code LOC), close as `rejected` (or split).
+- **Evidence/verdict tracking.** Raw run dirs (git-ignored `research/runs*/`)
+  path-recorded; durable rows in `research/cpu_results.csv` /
+  `research/results_v2.csv`; experiment README (Results/Bottleneck/Next) and
+  `research/INDEX.md` + `research/SESSION.md` updated with an explicit verdict
+  (`kept`/`rejected`/`inconclusive`; runner `PASS`/`NO-WIN`/`INCONCLUSIVE`).
+  Corrections are new runs/rows, never edits to old artifacts.
+- **CodeRabbit policy (plan §2 rule 6).** Max **3 review rounds per PR**.
+  Major/critical/blocking findings are merge stoppers at any round: fix (or
+  explicitly justify/waive) to **zero unresolved major threads** before merge.
+  Minor/nitpick findings remaining after the round limit are non-blocking:
+  file a follow-up issue labelled `coderabbit-minor`, add a row to
+  `research/CODE_REVIEW_FOLLOWUPS.md`, ack the thread with that link, and move
+  forward. Fix quick minors earlier when possible.
+- **Rollback ladder (plan §6).** Every leaf states its rollback (reject
+  branch/no merge, revert PR, flag default-off, restore previous map).
+  Milestone official runs always keep the **current highest-scoring proven
+  green SHA at rollback time** (initially `37d1723` = 19,000, superseded when
+  an official milestone improves and passes CI) — never a hard-coded older
+  SHA. Local numbers are A/B deltas only; they never override an official
+  score or a failed gate.
+
 ## Bottleneck taxonomy (see findings/BOTTLENECKS.md)
 
 - **B1 fan-out scan CPU** — candidate checks per viewer per tick.
