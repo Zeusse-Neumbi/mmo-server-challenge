@@ -3,6 +3,11 @@
 Solo-maintainer production workflow for the Openwater v3 fork. Keep changes small,
 measured, and reviewable — every PR should state what it changes and how it was verified.
 
+The v4 delivery rules (leaf size, CPU-bench-first, CodeRabbit, rollback) are
+codified in `research/plans/06-v4-scale/README.md` §2/§4/§6 and
+`research/plans/06-v4-scale/00-governance.md`. This file is the short checklist;
+the plan is authoritative where they differ in detail.
+
 ## Workflow: Issue → Branch → PR → merge
 
 1. **Issue first.** Pick or file an Issue (`bug` / `feature` / `experiment` templates in
@@ -23,6 +28,46 @@ measured, and reviewable — every PR should state what it changes and how it wa
 
 Work in an isolated worktree when parallel agents/sessions are active; never reset or
 checkout another session's working tree.
+
+### Leaf lifecycle (v4)
+
+One issue = one leaf = one small PR (see the ≤500 rule below). Lifecycle:
+`Open` → prototype on branch + CPU bench + evidence → **Keep** (open code PR,
+CodeRabbit + CI green, merge) **or Reject** (open a docs/evidence-only PR with
+0 code LOC, record the verdict, close the issue — no behavior merge) **or
+Rollback** (revert a merged PR with a small PR, record it). A leaf closes only
+when its evidence is merged/linked and its completeness checklist is complete —
+not on chat context. Epics (one epic issue listing sub-issues, exit gate and
+rollback rule) exit only when every sub-issue is closed with a recorded verdict
+and the aggregate gate passes.
+
+## Leaf definition & PR size gate: ≤500 changed code LOC
+
+A leaf whose diff would exceed **500 changed lines of code is not a leaf**:
+**STOP and split it into smaller leaf issues before opening a PR** (and before
+implementation, if you can already tell). Do not open an oversized PR and trim
+later.
+
+Definition (plan §2 rule 5): sum of additions + deletions from
+`git diff --numstat origin/main...HEAD` over hand-written code files
+(`.rs`, `.js`, `.mjs`, `.html`, `.sh`, `.py`, `.css`, `.toml`, `.yml`, `.yaml`).
+Excluded: `Cargo.lock`, docs (`*.md`), and mirror copies under
+`submissions/openwater-zeusse-neumbi/` **only when byte-identical** to the
+corresponding already-reviewed root file. A divergent mirror copy counts in
+full. This PR-size gate is separate from the ≤500-lines/file modularity gate
+below (which does not count `.html`); both must pass.
+
+Check locally before opening a PR:
+
+```bash
+git diff --numstat origin/main...HEAD   # sum add+del per the definition above
+bash scripts/check_pr_size.sh           # PR-size gate (E0.1 — once landed, CI runs the same check; until then the git diff above is the check)
+bash scripts/check_file_limits.sh       # ≤500 lines/file gate
+```
+
+If the number is >500: split the issue into smaller leaves (file them, link
+them from the parent epic), implement only one leaf per branch/PR, and note the
+split in the PR. Docs-only PRs are 0 code LOC by this definition.
 
 ## Local gates (must pass before requesting review)
 
@@ -58,6 +103,94 @@ Follow `research/METHOD.md` (lands with Issue #2) and `research/plans/`:
   server-internal fan-out time. Append every run to `research/results.csv`; update
   `research/INDEX.md` + `research/SESSION.md` with the verdict and mechanism.
 - Local loopback deltas only; official `c6in.2xlarge` runs are scored by upstream.
+
+### CPU-bench-first gate (v4, plan §4 — mandatory for engine/gameplay leaves)
+
+Every engine/gameplay leaf is **pre-registered and benched before** its code PR
+is opened or merged. Docs/tooling-only leaves record `benchmark: N/A` with the
+reason instead.
+
+1. **Pre-register** in the issue and in `research/experiments/NNNN-<slug>/README.md`
+   before running: one falsifiable hypothesis, one variable, baseline/candidate
+   commands, and exact acceptance thresholds. Controls fixed: pinned cores 0-3,
+   native release build (`RUSTFLAGS="-C target-cpu=native"` unless `NATIVE=0`),
+   hotspot seed 42 / bot seed 12345, same terrain/scenario/players/ticks/build
+   flags, strictly sequential runs, ABBA interleaved pairs.
+2. **Run** (example, plan §4.1 — exact harness flags finalized in E1):
+   ```bash
+   bash research/bench/cpu_bench.sh --exp NNNN --label <base|cand> --scenario converge --players 20000 --workers 4 --ticks 700 --warmup 40 --reps 3 --terrain submissions/openwater-zeusse-neumbi/terrain.txt --seed 42
+   ```
+   Report medians and per-pair signs; `total_tick_ms_p50` CV must be <3%
+   (performance) or <5% (powersave, documented), with governor/load recorded.
+3. **Default acceptance gate** (all must hold on valid, CV-passing runs; a leaf
+   may tighten, and tuning leaves may not lower the 5% bar):
+   - declared primary metric improves in the predicted direction by **≥5%**
+     (median of ≥3 pairs; consistent sign in ≥2/3 pairs, 3/3 if marginal;
+     a pilot pair may only produce a binary reject);
+   - `total_tick_ms_p50` does not regress **>2%**;
+   - traffic/correctness invariants within ±3% (`avg_bytes_per_player_s`,
+     neighbors) unless the leaf explicitly targets bytes; oracle/malformed
+     tests unchanged; `allocs_per_tick`/RSS within stated bounds.
+   - Explicitly-marked preparatory/infrastructure leaves (no primary gain to
+     claim) use a **neutrality gate** instead: ≤2% p50/p99 regression when
+     disabled/inline, correctness/bounds tests green, memory bounded — and
+     cannot be claimed as wins.
+4. **Verdict drives action.** PASS → proceed to the ≤500-LOC PR with evidence
+   linked. FAIL → do **not** merge the behavior: reject/rollback the branch,
+   open an evidence-only PR (0 code LOC) with the experiment README + CSV rows
+   + `research/INDEX.md`/`research/SESSION.md` updates, and close the issue as
+   `rejected` (or split it). If a merged change later regresses integration,
+   revert it with a small PR.
+
+### Evidence & verdict requirements
+
+Every leaf records, on the filesystem (never only in chat):
+
+- pre-registration (hypothesis, variable, controls, commands, thresholds);
+- baseline/candidate raw run paths (git-ignored `research/runs*/`) plus durable
+  CSV rows (`research/cpu_results.csv`, `research/results_v2.csv` where
+  relevant; `bash scripts/check_file_limits.sh` and touched-syntax checks
+  green, or N/A explained);
+- the experiment `README.md` (Results, Bottleneck, Next) and updates to
+  `research/INDEX.md` + `research/SESSION.md`;
+- for server-affecting leaves: oracle 0 violations + `tide-bot --mode check`
+  25/25 on both terrains + fair-play audit;
+- an explicit verdict — `kept` / `rejected` / `rolled back` (runner:
+  `PASS` → kept; `NO-WIN`/`INCONCLUSIVE` → not merged) — on the issue and in
+  the PR. Corrections are new runs/rows; never edit old raw artifacts.
+
+## CodeRabbit policy (plan §2 rule 6)
+
+Every PR keeps CodeRabbit enabled and waits for its review. **Max 3 CodeRabbit
+review rounds per PR.**
+
+- **Major/critical/blocking findings are merge stoppers** at any round: fix
+  them, or explicitly justify/waive them in the PR, and reach **zero unresolved
+  major threads** before merge. A new major in a later round is still fixed
+  before merge (deferring majors is not allowed).
+- **Minor/nitpick findings** are non-blocking **after the 3-round limit**:
+  record them in a follow-up GitHub issue labelled `coderabbit-minor` (linked
+  from the PR), append a row to `research/CODE_REVIEW_FOLLOWUPS.md`, resolve/
+  ack the thread with the follow-up link, and move forward. Fix quick minors
+  earlier when possible. Do not burn extra rounds chasing minors.
+- Fork CI (`Modularity & syntax`, `Rust tests`, PR-size gate once landed) and
+  upstream submission CI (if touched) must be green. No direct `main` commits.
+
+## Rollback: best-proven ladder (plan §2 rule 8, §6)
+
+State the rollback in every leaf/PR (reject branch/no merge; revert PR; env
+flag default off; or restore previous map). Rules:
+
+- Local numbers are **A/B deltas only** — they never justify keeping a change
+  whose gate failed, and never replace an official score.
+- Milestone official runs always keep the **current highest-scoring proven
+  green SHA at rollback time** (initially v3 `37d1723` = 19,000; superseded
+  whenever an official milestone improves and passes CI). A worse official
+  score triggers restoring upstream PR #13 to that best-proven SHA — never a
+  hard-coded older SHA — via the documented explicit-lease force-push
+  procedure (plan 05 §5.5), then verify CI and update `SESSION.md`/`INDEX.md`.
+- Near the deadline (after the Dec 24 code freeze): no speculative pushes;
+  rollback only. Never leave PR #13 HEAD on an unbenchmarked commit.
 
 ## Upstream PR #13 isolation rule (hard)
 
