@@ -438,3 +438,58 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   plan/#55 vectors); file limits OK (metrics.rs 490L); PR-size 360.
   Details: `research/experiments/0030-e1-2-window-metrics/README.md`.
   Rollback: revert PR. Next: E1.5 golden M0 can freeze 5 s anchors.
+
+## 2026-12-16 — E1.5 golden M0 baseline (#33, exp 0031): KEPT — M0 FROZEN (evidence-only)
+- Engine manifest verified BEFORE benchmarking: `crates/common/src/**` +
+  `crates/server/src/**` 43/43 files and `crates/common/Cargo.toml`
+  byte-identical to v3 `37d1723` submission mirror (combined SHA-256
+  `03e3a923…b7d`); harness diffs (`[[example]]` test registrations, root
+  `crates/bot` member) hashed/recorded separately in exp `meta.txt`/`meta.json`
+  — harness metadata, not engine divergence. Renumbered: planned 0026 is
+  E0.1's, so M0 is **0031**.
+- M0 (20k converge 700t, warmup 40, seed 42, archipelago, cores 0–3, native,
+  powersave; primary = warm back-to-back attempt 2): `total_tick_ms_p50`
+  **29.97 ms CV 1.07%**, fanout p50 28.58 / p99 45.78, peak-5s fanout anchor
+  **82.78 ms** (median of 67.52/88.33/82.78; peak-window-mean 39.02 ms),
+  peak **207,620 B/p/s** deterministic, late median **7** (max/window 4),
+  scan 83.37 / pack 28.36 worker-ms p50 (send 0 placeholder), RSS 630 MiB,
+  allocs 9/tick (separate count-allocs sample). Closed-window ratios
+  (trailing flush excluded, median-of-reps): **bytes 1.848×, fanout 2.840×**
+  (gates 1.6/1.25 ✓; scalar-incl-trailing sensitivity 2.103×/3.000×).
+  Per-rep peak-fanout CV is 13.55% (single-tick-max statistic, cf. exp 0030)
+  — disclosed in the README; M0 freezes the median + the stable
+  peak-window-mean anchor, later leaves gate on ABBA paired medians.
+- Closure: 19k converge ratios 1.833×/2.497× (CV 2.11%); 22k transit CV 2.88%,
+  22k steady primary CV 0.79% (attempt 3 after marginal 4.44%); 19k/20k
+  steady+transit primaries CV 0.03–2.14%. All attempts retained (CSV exp 0031:
+  39 fanout + 9 TX rows; first-run boost att1 CV 11.82% and late thermal-drift
+  att3 disclosed, none silently discarded).
+- TX: frozen baseline cited from #65 rows (identical `bench_tx` code;
+  steady 67.6 ms CV 0.16%, peak 84.9 ms CV 4.71%); fresh 0031 reruns retained
+  (steady send-bimodal CV 6.6% both attempts, peak CV 0.68%; segment/byte/
+  syscall/dropped counts identical every rep).
+- 0 code LOC. Details: `research/experiments/0031-v4-bench-baseline/README.md`
+  (+`meta.txt`/`meta.json`). Rollback: revert PR (M0 unfrozen, E2+ blocked again).
+  Next: E2 bounded TX pipeline gates against frozen M0 (≤0.85×M0).
+
+## 2026-12-16 — E1.5 M0 CodeRabbit round-1 correction (PR #67, exp 0031): KEPT (corrected)
+- Major fixed: peak anchors/ratios redefined on closed-window **mean**
+  aggregates (plan rationale: single tick must not pass while 5 s average
+  flat); fresh confirmation set (attempt 4, warmup-led, powersave, CVs:
+  tot50 0.59%, peak-mean fanout 0.40%, peak-mean bytes 0.31%) is the
+  corrected primary. Corrected M0: tot50 30.046 ms, peak-window mean
+  fanout **38.8431 ms**, peak-window mean bytes **186,037 B/p/s**, late
+  anchor **8 closed-window total / 5 per-window max**, ratios **1.656×
+  bytes / 1.334× fanout**. Single-tick peak (86.31 ms, CV 23.6%) demoted
+  to diagnostic. Attempt 2 (39.02 ms peak-mean, CV 1.50%) retained as
+  sensitivity — mean anchors agree within 0.5%. Supersedes the frozen
+  values in the entry above; raw artifacts unedited, attempt-4 CSV rows
+  appended (exp 0031 now 42 fanout + 9 TX rows).
+- Minors fixed: manifest framing text (no trailing NUL after final
+  `crates/common/Cargo.toml` record; digest unchanged), `meta.json`
+  peak-window-mean fields recomputed as max-closed-window-mean, TX
+  `--profile` command as explicit loop, A/B-pair checklist explicit N/A
+  waiver (evidence-only baseline; recorded in exp README + on #33),
+  late anchor = closed-window sum, SESSION gate typo ≤0.85×M1→×M0.
+  Details: exp 0031 README `Correction (CodeRabbit round 1)`.
+  Rollback: revert PR. Next: E2 gates against corrected M0 (≤0.85×M0).

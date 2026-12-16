@@ -267,6 +267,17 @@ E1 `converge` scenario at 20k (golden baseline E1.5). The observed official
 If M1 passes locally but official is ≤19,000, or M2 regresses: **rollback**
 (restore PR #13 to best-proven SHA; revert/fix leaf PR behind flag).
 
+**M0 frozen (E1.5, exp 0031):** engine manifest 43/43 byte-identical to
+`37d1723` (combined SHA-256 `03e3a923…b7d`, harness diffs recorded separately);
+20k converge primary set `total_tick_ms_p50` 30.05 ms (CV 0.59%, powersave),
+peak-window **mean** fanout anchor 38.84 ms (CV 0.40%; single-tick peak
+86.31 ms is diagnostic only), peak-window mean bytes 186,037 B/p/s
+(CV 0.31%), late median 8 closed-window total / 5 per-window max (full-run
+median also 8), mean-based closed-window ratios 1.656× bytes / 1.334×
+fanout (trailing flush excluded; CodeRabbit round-1 correction, exp 0031).
+Full evidence: `research/experiments/0031-v4-bench-baseline/README.md`
+(+ `meta.txt`/`meta.json`). E2+ gates measure against these frozen values.
+
 ---
 
 ## 5. Epic & leaf index (GitHub issues; numbers filled after creation)
