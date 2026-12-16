@@ -1,6 +1,8 @@
 # 0027 — E1.3 TX/send microbenchmark (`bench_tx`, production Packer + sendmmsg/GSO)
 
-**Status:** kept (shipped name **`bench_tx`** for all later E2 gates)
+**Status:** kept (shipped name **`bench_tx`** for all later E2 gates);
+wrapper location corrected by #65 — see Correction (#65) below, which
+supersedes the `send_packed_batch` location references in this file
 **Source:** own, leaf issue #31 (Epic 1, `research/plans/06-v4-scale/01-benchmark-fidelity.md` E1.3)
 **Bottleneck:** bench fidelity — `bench_fanout --mode pack` excludes kernel send cost, and its
 `--mode send-null` sends per-chunk `send_to`, so neither measures production `sendmmsg`/GSO.
@@ -112,3 +114,108 @@ actual peak runs. Pre-fix numbers are discarded.
 `send_packed_batch` wrapper/call-count; no behavior change to revert behind a flag.
 Next: E1.5 golden M0 records this baseline; E1.1 `converge` can later replace the
 profile-scaled record counts with true converge packet distributions.
+
+## Correction (#65, E1.3-fix): engine manifest byte-identity restored
+
+**Why:** E1.5 (#33) requires the root engine files to be byte-identical to the
+v3 submission baseline `37d1723` (`submissions/openwater-zeusse-neumbi/`
+mirror). The #31 PR had added `udp::send_packed_batch` (plus a `calls` count in
+`send_batch`) to `crates/server/src/udp/{tx.rs,mod.rs}`, so those two files no
+longer matched v3. The fix restores both files to exact `37d1723` content and
+moves the staging wrapper into example-local code only:
+`crates/server/examples/bench_tx/send.rs` (`mod send` in `main.rs`). It still
+uses the production `tide_server::udp::Packer` (no duplicate packer) and
+replicates production `send_batch` staging exactly: nonblocking `sendmmsg` on
+an unconnected socket with explicit destination per message, 32 MiB send
+buffer set by `bench_tx` (unchanged), UDP_SEGMENT cmsg (`DGRAM_MAX`) only when
+`segs > 1`, reusable thread-local staging, `WouldBlock` breaks the batch,
+other errors drop only that entry, tail segments counted dropped, and the
+`calls` syscall count (one per `sendmmsg` attempt incl. EINTR retries) that
+`bench_tx` reports. Non-Linux fallback is per-datagram `send_to`, as before.
+One deliberate non-behavioral difference: the example stages directly from the
+caller's buffers instead of collecting a temporary `Vec<Out>` per batch (the
+former engine wrapper's allocation); staging order, cmsgs, counts and wire
+bytes are unchanged. The loopback byte-identical test moved with the wrapper
+to `send::tests::send_packed_batch_delivers_packer_buffer_byte_identical`, and
+`crates/server/Cargo.toml` gains a `[[example]] bench_tx test = true` stanza
+(mirroring the pre-existing `bench_fanout` one) so `cargo test --release`
+actually runs it — examples are skipped by default otherwise.
+
+**Pre-registered rerun protocol** (fixed before rerunning, identical settings
+to exp 0027): native release build, `taskset -c 0`, governor `powersave`
+(recorded), seed 42, batch 32, 100 ticks + 10 warmup, 20k players, primary
+cells steady x3 and peak x3. Equivalence thresholds: segments/bytes/
+syscalls/dropped identical to #31 in every rep; steady tick p50 median within
+±5% of the 0027 baseline (67.9 ms); CV <5% on tick p50 (powersave gate).
+
+**Engine manifest verification** (worktree bytes vs `37d1723` mirror; rerun
+after commit with `HEAD:` in place of the worktree read):
+
+```bash
+python3 - <<'PY'
+import subprocess, hashlib, sys
+def show(p): return subprocess.check_output(["git", "show", p])
+def ls(r, p): return subprocess.check_output(
+    ["git", "ls-tree", "-r", "--name-only", r, p], text=True).split()
+B, V3 = "submissions/openwater-zeusse-neumbi", "37d1723"
+bad, h, n = [], hashlib.sha256(), 0
+for area in ("crates/common/src", "crates/server/src"):
+    for f in ls(V3, f"{B}/{area}"):
+        root = f[len(B) + 1:]; n += 1
+        cur = open(root, "rb").read()
+        h.update(root.encode() + b"\0" + cur + b"\0")
+        if cur != show(f"{V3}:{f}"): bad.append(root)  # incl. udp/tx.rs, udp/mod.rs
+cc = open("crates/common/Cargo.toml", "rb").read()
+h.update(b"crates/common/Cargo.toml\0" + cc)
+if cc != show(f"{V3}:{B}/crates/common/Cargo.toml"): bad.append("crates/common/Cargo.toml")
+# Permitted harness-only diffs: reported, not fatal (see below).
+for f in ("crates/server/Cargo.toml", "Cargo.toml"):
+    print(f, "identical" if open(f, "rb").read() == show(f"{V3}:{B}/{f}") else "DIFF (harness-only)")
+print(f"engine identical {n - len(bad)}/{n}; combined_sha256={h.hexdigest()}")
+sys.exit(1 if bad else 0)
+PY
+```
+
+Result: **43/43** `crates/common/src/**` + `crates/server/src/**` files
+byte-identical (combined SHA-256 over `path \\0 bytes \\0` for those 43 files
+plus `crates/common/Cargo.toml`:
+`03e3a9238393bd1b68d64f6bd5834e3929be5c5f45b746d7609ef2a9e0246b7d`, identical
+for v3 and root); `udp/tx.rs` SHA-256
+`903ed4f86cb55d3c8157390d59f7b0a5bc12d0cba7132bc708ad14e3662661d1`,
+`udp/mod.rs` `8e2b1e20c0d31de4bdb8ad07151dc8dcdcc3ff137996a3f988e0e7a9c17096db`;
+`crates/common/Cargo.toml` identical
+(`4cc84b02ba88742418a6f174923b9d3de333bc3a70c44d389cc243b2c8e4a71d`).
+Two pre-existing, unrelated diffs remain and are **not** engine-package
+changes: (1) `crates/server/Cargo.toml` differs from v3 only by `[[example]]`
+`test = true` registrations (`bench_fanout` from #29, plus `bench_tx` here) —
+no dependency/feature/lib change; a #33 manifest script must exclude example
+registrations or record them as harness diff. (2) Root `Cargo.toml` differs
+only by the `crates/bot` workspace member (root harness crate absent from the
+v3 submission tree).
+
+**Rerun results** (medians of reps 1-3; raw JSON in
+`research/runs/0027-e1-3-tx-fix65/` steady-20k-rep{1,2,3}.json,
+peak-20k-rep{1,2,3}.json, gitignored; governor `powersave`):
+
+| Cell | tick p50/p95 ms | pack p50 ms | send/tick p50 ms | send/batch p50/p95 ms | syscalls/tick | wall | RSS MiB | CV tick p50 |
+|---|---|---|---|---|---|---|---|---|
+| steady 20k (rerun) | 67.6 / 69.6 | 11.2 | 56.3 | 0.089 / 0.104 | 625 | 7.5 s | 378 | 0.16% |
+| steady 20k (#31) | 67.9 / 69.8 | 11.1 | 56.6 | 0.090 / 0.105 | 625 | 7.5 s | 378 | 0.46% |
+| peak 20k (rerun reps 1-3) | 84.9 / 86.4 | 14.6 | 70.5 | 0.111 / 0.123 | 625 | 9.2 s | 462 | 4.71% |
+| peak 20k (#31) | 85.7 / 88.1 | 14.5 | 71.1 | 0.113 / 0.127 | 625 | 9.6 s | 462 | 0.66% |
+
+Counts identical in every rep: steady 6,162,891 segments / 7,307,954,308
+bytes attempted = sent / 0 dropped / 62,500 syscalls; peak 8,319,851 /
+10,293,443,799 / 0 / 62,500. Steady equivalence is within 0.5% of baseline —
+the wrapper move is behavior-neutral there. Peak reps 1-3 CV (4.71%) passes
+the <5% powersave gate but is marginal: three extra exploratory reps (4-6,
+same raw dir) showed send/tick bimodality (62.3 / 62.6 / 70.1 ms) with pack
+stable (14.6 ms) and counts identical, i.e. loopback send-time host variance,
+not a wrapper effect; pooled 6-rep peak tick median is 81.7 ms (−4.7% vs
+#31). CSV rows added for the primary reps 1-3 only (labels
+`bench_tx-fix65-{steady,peak}-20000`). All CLI text/JSON keys unchanged.
+
+**Verdict (#65): kept** — engine `src` trees byte-identical to `37d1723`,
+`bench_tx` loopback test + `cargo test --release` green, steady/peak counts
+and medians equivalent to #31. Rollback: revert this PR (restores the engine
+wrapper; engine-manifest issue then remains open for #33).

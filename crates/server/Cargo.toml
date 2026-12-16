@@ -6,11 +6,16 @@ edition.workspace = true
 [lib]
 path = "src/lib.rs"
 
-# Unit tests live in bench_fanout/scenario.rs; examples are not tested by
-# default, so opt this (sole) example in or `cargo test` silently skips them.
+# Unit tests live in bench examples; examples are not tested by
+# default, so opt them in or `cargo test` silently skips them.
 [[example]]
 name = "bench_fanout"
 path = "examples/bench_fanout/main.rs"
+test = true
+
+[[example]]
+name = "bench_tx"
+path = "examples/bench_tx/main.rs"
 test = true
 
 [features]
