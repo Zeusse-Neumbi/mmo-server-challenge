@@ -28,4 +28,4 @@ mod tx;
 pub(crate) use session::CURRENT_TICK;
 pub use pack::{chunk_broadcast, Packer, StateOut};
 pub use session::{start, Session, SessState};
-pub use tx::{flush_workers, send_tick};
+pub use tx::{flush_workers, send_packed_batch, send_tick};
