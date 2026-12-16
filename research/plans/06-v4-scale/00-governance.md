@@ -31,8 +31,11 @@ rules; docs PRs merged with CodeRabbit green.
 - **Scope:** update `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md`,
   `.github/ISSUE_TEMPLATE/` (add concise epic/leaf fields or update
   feature/experiment templates), and `research/METHOD.md` with: leaf split rule
-  (≤500 code LOC → else split issue/PR), mandatory CodeRabbit wait/address/
-  resolve-before-merge, CPU-bench-first pre-registration & acceptance/rollback,
+  (≤500 code LOC → else split issue/PR), CodeRabbit policy (**major/critical
+  findings block merge; minor/nitpick findings after the 3-round limit are
+  recorded in a follow-up issue labelled `coderabbit-minor` +
+  `research/CODE_REVIEW_FOLLOWUPS.md` and are non-blocking; max 3 review
+  rounds per PR**), CPU-bench-first pre-registration & acceptance/rollback,
   evidence/verdict requirements, best-proven rollback ladder.
 - **Acceptance:** docs describe exact commands and checklists; no code change;
   links to `research/plans/06-v4-scale/`; CodeRabbit/CI green.

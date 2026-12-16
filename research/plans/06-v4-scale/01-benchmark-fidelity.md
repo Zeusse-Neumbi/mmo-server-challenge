@@ -44,8 +44,11 @@ with evidence); golden M0 recorded with CV <5% (powersave) at 20k converge
   (ms). Baseline shows peak/steady bytes ratio ≥1.6× and peak fanout/steady ≥1.25×
   (if not, fix kinematics before proceeding). No dependency on E1.2's new 5 s
   window fields. Deterministic seed; existing scenarios unchanged (± no code
-  path change). E1.2 then adds 5 s-window aggregation on top of this scenario.
-  Evidence in experiment README + CSV.
+  path change). This is a **preliminary single-tick gate only**: the full M0
+  freeze acceptance in E1.5 requires the **5 s-window** peak/steady ratios to
+  meet the same thresholds (≥1.6× bytes, ≥1.25× fanout) so a single spike
+  tick cannot pass while the 5 s average is flat. E1.2 then adds 5 s-window
+  aggregation on top of this scenario. Evidence in experiment README + CSV.
 - **Rollback:** branch only until gate; revert if ratios/regression fail.
 
 ### E1.2 — Phase, late-tick & peak-window instrumentation
@@ -121,7 +124,9 @@ with evidence); golden M0 recorded with CV <5% (powersave) at 20k converge
   (plus extra rep if CV marginal), 22k transit ×3, 22k steady ×3, 20k/19k
   reference closure; phases, late windows, TX baseline.
 - **CPU gate/completeness:** engine manifest equality verified and recorded;
-  all runs valid, CV <5% (powersave) on p50 and peak anchors; official-like
-  peak/steady ratios documented; define M0 numbers and freeze them in
-  experiment README; no engine code changes; docs PR CodeRabbit green.
+  all runs valid, CV <5% (powersave) on p50 and peak anchors; **5 s-window
+  peak/steady ratios must meet ≥1.6× bytes and ≥1.25× fanout before M0
+  freezes** (E1.1 single-tick check is only a preliminary gate); define M0
+  numbers and freeze them in experiment README; no engine code changes; docs
+  PR CodeRabbit major findings resolved (minors per policy §2.6).
 - **Rollback:** if CV/ratios fail, fix harness leaf and rerun before E2 starts.

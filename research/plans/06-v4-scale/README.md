@@ -116,10 +116,17 @@ Comparisons:
    (`.rs`, `.js`, `.mjs`, `.html`, `.sh`, `.py`, `.css`, `.toml`, `.yml`, `.yaml`), excluding
    `Cargo.lock` and generated/mirror copies that are byte-identical to already
    reviewed root files. The existing ≤500 lines/file gate remains.
-6. **CodeRabbit before merge:** every PR waits for CodeRabbit review, addresses
-   every actionable comment, and has **zero unresolved actionable threads**
-   before merge. Also Fork CI (`Modularity & syntax`, `Rust tests`) and upstream
-   submission CI (if touched) must be green. No direct `main` commits.
+6. **CodeRabbit before merge (major-blocking, minor-deferrable):** every PR
+   keeps CodeRabbit enabled and waits for review. **Major/critical/blocking**
+   findings are merge stoppers: fix them (or explicitly justify/waive in the
+   PR) and have **zero unresolved major threads** before merge.
+   **Minor/nitpick** findings are non-blocking after the per-PR round limit:
+   record them in a follow-up GitHub issue labelled `coderabbit-minor` (linked
+   from the PR and `research/CODE_REVIEW_FOLLOWUPS.md`) and proceed. **Max 3
+   CodeRabbit review rounds per PR**; if a later round surfaces remaining
+   minors, defer/record them; if a later round surfaces a new major, fix that
+   major before merge. Fork CI (`Modularity & syntax`, `Rust tests`) and
+   upstream submission CI (if touched) must be green. No direct `main` commits.
 7. **Evidence on the filesystem:** every leaf records pre-registration,
    baseline/candidate raw run paths (git-ignored `research/runs*/`), durable CSV
    rows (`research/cpu_results.csv`, `research/results_v2.csv` where relevant),
