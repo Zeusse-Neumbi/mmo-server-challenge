@@ -12,6 +12,36 @@ use std::cmp::Reverse;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+/// Work-unit viewer bound for ordinary cells. A dense hotspot cell can
+/// hold hundreds of viewers; whole-cell units would let one worker
+/// straggle while others idle.
+const UNIT_VIEWERS: u32 = 64;
+/// Dense cells get finer units: more, smaller claims let the cursor
+/// balance the hotspot tail across workers instead of one worker
+/// finishing a long unit last.
+const DENSE_UNIT_VIEWERS: u32 = 32;
+/// Cell occupancy at which the finer dense-cell unit applies.
+const DENSE_CELL_MIN: u32 = 128;
+
+#[inline]
+fn unit_viewers(cell_len: u32) -> u32 {
+    if cell_len >= DENSE_CELL_MIN { DENSE_UNIT_VIEWERS } else { UNIT_VIEWERS }
+}
+
+/// Push the bounded viewer ranges of one cell, in ascending slot order.
+/// A cell of `len` viewers becomes `ceil(len / unit_viewers(len))`
+/// contiguous, gap-free units covering exactly `off..off + len`.
+#[inline]
+fn push_units(off: u32, len: u32, out: &mut Vec<(u32, u32)>) {
+    let unit = unit_viewers(len);
+    let (mut s0, b0) = (off, off + len);
+    while s0 < b0 {
+        let e0 = (s0 + unit).min(b0);
+        out.push((s0, e0));
+        s0 = e0;
+    }
+}
+
 /// Raw pointer to the views array (disjoint-slot access, below).
 struct ViewSlice(*mut View);
 // SAFETY (established at both use sites): `grid.items` is a
@@ -36,21 +66,14 @@ impl super::World {
             work.par_sort_unstable_by_key(|&c| Reverse(cells[c as usize].len));
         }
 
-        // Bounded work units (≤64 viewers): a dense hotspot cell can
-        // hold hundreds of viewers; whole-cell units would let one
-        // worker straggle while others idle.
+        // Bounded work units, finer inside dense hotspot cells.
         {
             let ncells = self.grid.work_cells.len();
             self.grid.work_units.clear();
             for ci in 0..ncells {
                 let cell = self.grid.work_cells[ci] as usize;
                 let meta = &self.grid.cells[cell];
-                let (mut s0, b0) = (meta.off, meta.off + meta.len);
-                while s0 < b0 {
-                    let e0 = (s0 + 64).min(b0);
-                    self.grid.work_units.push((s0, e0));
-                    s0 = e0;
-                }
+                push_units(meta.off, meta.len, &mut self.grid.work_units);
             }
         }
         let ctx = FanCtx {
@@ -160,5 +183,45 @@ impl super::World {
             }
         }
         total.into_inner()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn units(off: u32, len: u32) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        push_units(off, len, &mut out);
+        out
+    }
+
+    #[test]
+    fn unit_boundary_sparse_and_dense() {
+        assert_eq!(unit_viewers(0), UNIT_VIEWERS);
+        assert_eq!(unit_viewers(DENSE_CELL_MIN - 1), UNIT_VIEWERS);
+        assert_eq!(unit_viewers(DENSE_CELL_MIN), DENSE_UNIT_VIEWERS);
+        assert_eq!(unit_viewers(DENSE_CELL_MIN + 1000), DENSE_UNIT_VIEWERS);
+    }
+
+    #[test]
+    fn push_units_covers_cell_exactly() {
+        for &(off, len) in &[(0u32, 0u32), (0, 1), (0, 64), (0, 65), (0, 127), (0, 128), (0, 129), (100, 130), (7, 5000)] {
+            let u = units(off, len);
+            if len == 0 {
+                assert!(u.is_empty());
+                continue;
+            }
+            assert_eq!(u.first().unwrap().0, off);
+            assert_eq!(u.last().unwrap().1, off + len);
+            let mut prev = off;
+            for &(a, b) in &u {
+                assert_eq!(a, prev, "gap or overlap at off={off} len={len}");
+                assert!(b > a);
+                let expected = unit_viewers(len).min(off + len - a);
+                assert_eq!(b - a, expected, "unit not bounded at off={off} len={len}");
+                prev = b;
+            }
+        }
     }
 }
