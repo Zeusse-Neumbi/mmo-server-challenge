@@ -493,3 +493,31 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   late anchor = closed-window sum, SESSION gate typo ≤0.85×M1→×M0.
   Details: exp 0031 README `Correction (CodeRabbit round 1)`.
   Rollback: revert PR. Next: E2 gates against corrected M0 (≤0.85×M0).
+
+## 2026-12-16 — E2.2 bounded per-port TxBlock queue module (#35, exp 0033): KEPT (unwired)
+- New std-only `crates/server/src/udp/txqueue.rs` (492L incl. 6 tests) +
+  `#[allow(dead_code)] mod txqueue;` in `udp/mod.rs`; nothing wired,
+  inline TX/defaults unchanged, zero new deps. Bounds: block ≤56,000 B
+  (40×1400), ≤8 queued/port ⇒ ≤448,000 B queued/port (437.5 KiB, plan
+  256–512 KiB window), ≤12 total blocks/port; 16 ports ≤7.17 MB queued /
+  ≤10.75 MB pool capacity. `try_push` returns block on
+  `Full`/`TooLarge`/`Invalid` (never alloc-grow); recycle clears
+  addr/len/segs and restores capacity ≤ cap; per-port mutex, MPMC
+  producers → single consumer, stats (depth/high-water/enqueued/
+  dequeued/recycled/backpressure/oversized/invalid/pool-exhausted).
+- Tests: `cargo test --release` 74 pass (68+6: FIFO/stats, full
+  backpressure recovers block, oversized/invalid, pool cap + recycle
+  reset, default bounds, 4-producer→1-consumer per-producer order);
+  clippy clean on module; file limits OK; PR size 495 ≤500.
+- Neutrality (preparatory exception, no win claimed): `bench_fanout`
+  baseline (`2363ca6`) vs candidate (`a7a0fd2`) binaries **byte-identical**
+  (SHA-256 `80d612b2…cb0`) ⇒ 0% unwired overhead ≤2%. 18 A/B rows
+  (20k converge ×200, warmup 40, powersave, interleaved) in exp 0033 /
+  `cpu_results.csv`: sets 2–3 medians +0.27%/−0.21%; CVs invalid under
+  concurrent #34 `bench_tx` on the shared host (observed PIDs, waited +
+  rechecked per protocol) — all attempts retained, disclosed. Oracle/
+  tide-bot N/A: unwired + identical binary, no behaviour surface.
+  Numbered 0033 (0032 expected by concurrent #34).
+  Details: `research/experiments/0033-v4-txqueue/README.md`.
+  Rollback: revert PR (behaviour-neutral). Next: E2.3 enqueue wiring
+  (default off), E2.4 claims the gain vs M0.
