@@ -1,0 +1,168 @@
+{
+  "base_map": "archipelago::map_with(7)",
+  "baseline": {
+    "counts": {
+      "atoll_cells": 441,
+      "hotspot_cells": 441
+    },
+    "deterministic": true,
+    "hotspot": {
+      "jump_max": 3000.000000000001,
+      "jump_mean": 3000.0,
+      "jump_min": 2999.999999999999,
+      "jumps": 14000,
+      "p0_fallback": 28,
+      "p0_fallback_pct": 2.8,
+      "periods_per_seed": 15,
+      "rest_fallback": 0,
+      "rest_pct": 0.0,
+      "seeds": 1000
+    },
+    "map_fnv1a": "65c3d154821216ef",
+    "name": "current-archipelago",
+    "params": "shipped archipelago::map_with(7)",
+    "seed": null,
+    "validate": {
+      "blocked": 0,
+      "blocked_pct": 0.0,
+      "cells": 160000,
+      "layers": 2,
+      "ok": true,
+      "states": 160441
+    }
+  },
+  "candidates": [
+    {
+      "counts": {
+        "atoll_cells": 441,
+        "hotspot_cells": 441
+      },
+      "deterministic": true,
+      "hotspot": {
+        "jump_max": 3000.000000000001,
+        "jump_mean": 3000.0,
+        "jump_min": 2999.999999999999,
+        "jumps": 14000,
+        "p0_fallback": 28,
+        "p0_fallback_pct": 2.8,
+        "periods_per_seed": 15,
+        "rest_fallback": 0,
+        "rest_pct": 0.0,
+        "seeds": 1000
+      },
+      "map_fnv1a": "9c62b71e0068633f",
+      "name": "walled-2gates",
+      "params": "ring d=10, 2 gates (N,S), gate w=3",
+      "seed": 4701,
+      "validate": {
+        "blocked": 882,
+        "blocked_pct": 0.55125,
+        "cells": 160000,
+        "layers": 2,
+        "ok": true,
+        "states": 159559
+      }
+    },
+    {
+      "counts": {
+        "atoll_cells": 441,
+        "hotspot_cells": 441
+      },
+      "deterministic": true,
+      "hotspot": {
+        "jump_max": 3000.000000000001,
+        "jump_mean": 3000.0,
+        "jump_min": 2999.999999999999,
+        "jumps": 14000,
+        "p0_fallback": 28,
+        "p0_fallback_pct": 2.8,
+        "periods_per_seed": 15,
+        "rest_fallback": 0,
+        "rest_pct": 0.0,
+        "seeds": 1000
+      },
+      "map_fnv1a": "d5553e0364976e97",
+      "name": "walled-4gates",
+      "params": "ring d=10, 4 gates (N,E,S,W), gate w=3",
+      "seed": 4702,
+      "validate": {
+        "blocked": 828,
+        "blocked_pct": 0.5175,
+        "cells": 160000,
+        "layers": 2,
+        "ok": true,
+        "states": 159613
+      }
+    },
+    {
+      "counts": {
+        "atoll_cells": 441,
+        "hotspot_cells": 441
+      },
+      "deterministic": true,
+      "hotspot": {
+        "jump_max": 3000.000000000001,
+        "jump_mean": 3000.0,
+        "jump_min": 2999.999999999999,
+        "jumps": 14000,
+        "p0_fallback": 28,
+        "p0_fallback_pct": 2.8,
+        "periods_per_seed": 15,
+        "rest_fallback": 0,
+        "rest_pct": 0.0,
+        "seeds": 1000
+      },
+      "map_fnv1a": "f829d9e0f5858723",
+      "name": "channels",
+      "params": "2 full-width walls at rows 128/248, 3 gaps w=3 each",
+      "seed": 4703,
+      "validate": {
+        "blocked": 782,
+        "blocked_pct": 0.48875,
+        "cells": 160000,
+        "layers": 2,
+        "ok": true,
+        "states": 159659
+      }
+    },
+    {
+      "counts": {
+        "atoll_cells": 441,
+        "hotspot_cells": 441
+      },
+      "deterministic": true,
+      "hotspot": {
+        "jump_max": 3000.000000000001,
+        "jump_mean": 3000.0,
+        "jump_min": 2999.999999999999,
+        "jumps": 14000,
+        "p0_fallback": 28,
+        "p0_fallback_pct": 2.8,
+        "periods_per_seed": 15,
+        "rest_fallback": 0,
+        "rest_pct": 0.0,
+        "seeds": 1000
+      },
+      "map_fnv1a": "96962ff41eb51b11",
+      "name": "asym-gates",
+      "params": "ring d=10, 2 gates/atoll drawn (side,pos), gate w=3",
+      "seed": 4704,
+      "validate": {
+        "blocked": 882,
+        "blocked_pct": 0.55125,
+        "cells": 160000,
+        "layers": 2,
+        "ok": true,
+        "states": 159559
+      }
+    }
+  ],
+  "experiment": "0038-e4-2-map-candidates",
+  "free_mask": "3",
+  "generator": "crates/common/examples/gen_map_candidates.rs",
+  "grid": 400,
+  "hotspot_mask": "2",
+  "issue": 47,
+  "periods_per_seed": 15,
+  "seeds": 1000
+}

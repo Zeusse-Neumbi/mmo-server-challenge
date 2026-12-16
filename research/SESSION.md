@@ -548,3 +548,25 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   file-limits OK, `crates/` identical to origin/main. Rollback:
   none needed (nothing merged); revive only by re-gating the
   described 218-LOC candidate in a staging-dominated design.
+
+## 2026-12-16 — E4.2 map candidate generator & validator (#47, exp 0038): KEPT (offline tool)
+- New `crates/common/examples/gen_map_candidates.rs` (481L, 3 tests;
+  `[[example]] test = true`): 4 deterministic, bounded SplitMix64
+  coral-wall transforms on the shipped 9-atoll `archipelago::map_with(7)`
+  (`free 3`/`hot 2`) — `walled-2gates` (4701), `walled-4gates` (4702),
+  `channels` (4703), `asym-gates` (4704); atoll `'3'` cells never written.
+- All 4 pass `TerrainMap::validate()`: blocked 0.49–0.55% (≤20%),
+  connected (incl. free layers), no dead 10×10 window, 441 atoll /
+  441 hotspot cells preserved. 1,000 seeds ×15 periods (`gen_archipelago`
+  scan): p0 snap **2.80%** (baseline 2.80%, ≤5%), later fallback 0%,
+  jumps exact 3,000 u. Rebuild twice byte-identical; text round-trip exact.
+- Outputs: `research/experiments/0038-e4-2-map-candidates/`
+  (`candidates/*.txt`, `summary.md`, `summary.json`). `cargo test
+  --release` green (example 3/3); file-limits OK; changed code LOC ≈485
+  ≤500; clippy clean for the new example (5 pre-existing lib warnings).
+- No runtime/shipped-terrain change → CPU CSV N/A (gate is E4.3);
+  server-affecting checks N/A. E4.1 (#46) not merged yet: branch
+  `feat/e4-2-map-candidates` pushed, **no PR opened** until it lands.
+  E4.3 note: blocked cells defeat `is_archipelago_map()` → force
+  `TIDE_RULES=archipelago`. Rollback: delete tool/candidates, no runtime
+  change. Details: `research/experiments/0038-e4-2-map-candidates/README.md`.
