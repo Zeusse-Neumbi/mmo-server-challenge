@@ -147,9 +147,13 @@ metric), and CV (sample stdev/mean, per side) on `total_tick_ms_p50`
 default; `--cv-max-pct` overrides). Partial evidence is **not** skipped:
 a CV/guard/drift metric present on some runs but missing on others is
 `INCONCLUSIVE` (a metric absent from every run is skipped, so other
-schemas such as `bench_tx` still work), and a drift metric moving off a
-zero baseline median counts as drift. In exec mode each run's output path
-is removed first, so a reused `--out-dir` cannot resurrect stale JSON. Verdict JSON (deterministic,
+schemas such as `bench_tx` still work — absent-everywhere drift metrics
+raise a warning so a required-but-missing check is visible in the verdict,
+not silent), and a drift metric moving off a zero baseline median counts
+as drift. In exec mode each invocation gets an isolated
+`<out-dir>/<timestamp>-<pid>` run dir (and each run's output path is
+removed first), so retries or concurrent invocations reusing one
+`--out-dir` cannot resurrect or clobber another attempt's evidence. Verdict JSON (deterministic,
 `sort_keys`, rounded) carries medians/ranges for every complete numeric
 metric, per-pair deltas/signs, CV/guard/drift results, warnings/errors,
 sources and config. Exit codes: **`PASS` 0 → kept; `NO-WIN` 1** (primary,

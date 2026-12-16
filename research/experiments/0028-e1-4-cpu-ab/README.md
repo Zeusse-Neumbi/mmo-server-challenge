@@ -89,6 +89,11 @@ metric present on some runs but missing on others is now INCONCLUSIVE
 off a zero baseline counts as drift, and exec mode deletes each run's
 `$CPU_AB_OUT` before executing so a reused `--out-dir` cannot resurrect
 stale JSON over fresh stdout measurements.
+CodeRabbit round 2 (architecture minors, fixed):
+exec mode now isolates each invocation in `<out-dir>/<timestamp>-<pid>/`
+so retries/concurrent runs cannot clobber preserved evidence, and a drift
+metric absent from every run emits an explicit waiver warning in the
+verdict instead of silently skipping a possibly-required check.
 
 Cases: pass = A `[100,102,101]` vs B `[90,91,92]` ms (+unknown future key
 `future_5s_peak_ms`, which appears in the metric table); no-win = B no

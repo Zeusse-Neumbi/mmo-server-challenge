@@ -67,7 +67,8 @@ if [ "$DRY_ORDER" = 1 ]; then
 fi
 if [ -z "$BASE_CMD" ] || [ -z "$CAND_CMD" ]; then usage; fi
 [ -n "$OUTDIR" ] || OUTDIR="research/runs-cpu/cpu-ab-$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$OUTDIR"
+OUTDIR="$OUTDIR/$(date +%Y%m%d-%H%M%S)-$$"; mkdir -p "$OUTDIR"  # isolated per invocation: retries/concurrent runs cannot clobber evidence
+echo "cpu_ab: run dir $OUTDIR"
 export CPU_AB_ORDER_LOG="${ORDER_LOG:-${CPU_AB_ORDER_LOG:-/dev/null}}"
 
 A_FILES=(); B_FILES=(); IDX_A=0; IDX_B=0

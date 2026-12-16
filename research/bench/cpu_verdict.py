@@ -199,6 +199,7 @@ def evaluate(base_paths, cand_paths, cfg):
                 drift.append({"metric": k, "error": "present but incomplete"})
             else:
                 drift.append({"metric": k, "skipped": "absent in all runs"})
+                warnings.append(f"drift metric {k!r} absent in all runs; check skipped (waive explicitly in the experiment README if this leaf requires it)")
             continue
         bm, cm = metrics[k]["baseline_median"], metrics[k]["candidate_median"]
         d = metrics[k]["delta_pct"]
