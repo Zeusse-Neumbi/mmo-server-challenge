@@ -1,0 +1,441 @@
+//! Dedicated sender threads (E2.4a, #74): own disjoint port subsets, drain
+//! each port's bounded `TxBlock` queue FIFO with `sendmmsg` batches, recycle
+//! every block, and sleep on a coalesced per-tick wake.
+//!
+//! Each port has exactly one owner (`port % senders`) using its own
+//! `try_clone` of the socket; originals/RX clones are untouched (a port without
+//! a socket just recycles). The wake bumps a generation under a mutex and
+//! broadcasts a condvar, and the predicate is re-checked under the same lock so
+//! notifies are never lost; one batch per port per round-robin pass keeps it
+//! fair. Shutdown drains every owned port, then joins. `WouldBlock` drops this
+//! batch's unsent tail (reliable frames retry after `RESEND_TICKS`); blocks are always recycled, never requeued.
+
+use super::super::txmode;
+use super::super::txqueue::{TxBlock, TxQueue};
+use super::{send_batch, Out, SendScratch};
+use crate::net::NetStats;
+use std::net::UdpSocket;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::thread::JoinHandle;
+
+/// Sender thread bounds (plan E2.4: 2-8 threads, batch 64-128).
+pub(crate) const MIN_SENDERS: usize = 2;
+pub(crate) const MAX_SENDERS: usize = 8;
+pub(crate) const MIN_BATCH: usize = 64;
+pub(crate) const MAX_BATCH: usize = 128;
+pub(crate) const DEFAULT_BATCH: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SenderConfig {
+    senders: usize,
+    batch: usize,
+}
+
+fn env_usize(name: &str) -> Option<usize> { std::env::var(name).ok().and_then(|s| s.parse().ok()) }
+
+/// Default sender count: half the cores (2 on a 4-core host), clamped 2-8.
+fn default_senders() -> usize { (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(MIN_SENDERS, MAX_SENDERS) }
+
+fn resolve_for(nports: usize, cli: Option<usize>, env_senders: Option<usize>, env_batch: Option<usize>, default: usize) -> SenderConfig {
+    let want = cli.filter(|n| *n > 0).or(env_senders).unwrap_or(default);
+    SenderConfig { senders: want.clamp(MIN_SENDERS, MAX_SENDERS).min(nports), batch: env_batch.unwrap_or(DEFAULT_BATCH).clamp(MIN_BATCH, MAX_BATCH) }
+}
+
+impl SenderConfig {
+    fn resolve(nports: usize, cli_senders: usize) -> Self {
+        resolve_for(nports, Some(cli_senders), env_usize("TIDE_SENDERS"), env_usize("TIDE_TX_BATCH"), default_senders())
+    }
+}
+
+/// Per-sender counters. `recycled == blocks` by construction (every dequeued
+/// block is recycled on every path, including dropped/backpressured ones).
+#[derive(Default)]
+struct SenderCounters {
+    passes: AtomicU64,
+    batches: AtomicU64,
+    blocks: AtomicU64,
+    bytes: AtomicU64,
+    recycled: AtomicU64,
+    dropped: AtomicU64,
+}
+
+impl SenderCounters {
+    fn record(&self, blocks: usize, bytes: usize, dropped: usize) {
+        self.batches.fetch_add(1, Ordering::Relaxed);
+        self.blocks.fetch_add(blocks as u64, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+        self.recycled.fetch_add(blocks as u64, Ordering::Relaxed);
+        self.dropped.fetch_add(dropped as u64, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+struct WakeState {
+    generation: u64,
+    shutdown: bool,
+}
+
+/// Coalesced wake: one generation bump per tick, broadcast to every sender.
+#[derive(Default)]
+struct Wake {
+    state: Mutex<WakeState>,
+    cv: Condvar,
+}
+
+impl Wake {
+    fn notify(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.generation = s.generation.wrapping_add(1);
+        self.cv.notify_all();
+    }
+
+    fn generation(&self) -> u64 {
+        self.state.lock().unwrap().generation
+    }
+
+    /// Block until the generation moves past `seen` or shutdown. Lost-wake safe:
+    /// the predicate is evaluated under the same mutex `notify` bumps.
+    fn wait(&self, seen: u64) -> Option<u64> {
+        let mut s = self.state.lock().unwrap();
+        while s.generation == seen && !s.shutdown {
+            s = self.cv.wait(s).unwrap();
+        }
+        if s.shutdown { None } else { Some(s.generation) }
+    }
+
+    fn shutdown(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.shutdown = true;
+        self.cv.notify_all();
+    }
+}
+
+struct SenderPort { q: &'static TxQueue, sock: Option<UdpSocket> }
+
+struct SenderPool {
+    wake: Arc<Wake>,
+    handles: Mutex<Vec<JoinHandle<()>>>,
+    #[allow(dead_code)] // counters are asserted by tests; NetStats is the runtime log
+    counters: Arc<SenderCounters>,
+}
+
+impl SenderPool {
+    fn spawn(ports: Vec<SenderPort>, cfg: SenderConfig, stats: Arc<NetStats>) -> Self {
+        let wake = Arc::new(Wake::default());
+        let counters = Arc::new(SenderCounters::default());
+        let mut groups: Vec<Vec<SenderPort>> = (0..cfg.senders).map(|_| Vec::new()).collect();
+        for (i, p) in ports.into_iter().enumerate() {
+            groups[i % cfg.senders].push(p);
+        }
+        let mut handles = Vec::with_capacity(groups.len());
+        for (id, group) in groups.into_iter().enumerate() {
+            let wake = Arc::clone(&wake);
+            let counters = Arc::clone(&counters);
+            let stats = Arc::clone(&stats);
+            let batch = cfg.batch;
+            handles.push(
+                std::thread::Builder::new()
+                    .name(format!("tx-sender-{id}"))
+                    .spawn(move || run(group, wake, counters, stats, batch))
+                    .expect("spawn tx sender"),
+            );
+        }
+        SenderPool { wake, handles: Mutex::new(handles), counters }
+    }
+
+    fn wake(&self) {
+        self.wake.notify();
+    }
+
+
+
+    /// Stop: wake, drain every owned port to empty, join.
+    fn shutdown(&self) {
+        self.wake.shutdown();
+        let handles = std::mem::take(&mut *self.handles.lock().unwrap());
+        for h in handles {
+            h.join().expect("tx sender panicked");
+        }
+    }
+}
+
+impl Drop for SenderPool {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Per-thread batch staging, reusing `tx`'s `Out`/`SendScratch`/`send_batch`
+/// (no duplicated packer or kernel staging). Allocated once per sender thread.
+#[derive(Default)]
+struct Drain {
+    blocks: Vec<TxBlock>,
+    outs: Vec<Out>,
+    #[cfg(target_os = "linux")]
+    scratch: SendScratch,
+}
+
+impl Drain {
+    /// Pop at most one batch from one port (FIFO), send it from `sock` (or just
+    /// recycle without a socket), and recycle every block. `None` = empty.
+    /// On `WouldBlock` the unsent tail is dropped (reliable frames retry from
+    /// the session queue after `RESEND_TICKS`); blocks are never requeued.
+    fn drain_once(&mut self, q: &TxQueue, sock: Option<&UdpSocket>, stats: &NetStats, batch: usize) -> Option<(usize, usize, usize)> {
+        self.blocks.clear();
+        while self.blocks.len() < batch {
+            match q.try_pop() {
+                Some(b) => self.blocks.push(b),
+                None => break,
+            }
+        }
+        if self.blocks.is_empty() {
+            return None;
+        }
+        let blocks = self.blocks.len();
+        let (mut bytes, mut dropped) = (0, 0);
+        if let Some(sock) = sock {
+            self.outs.clear();
+            self.outs.extend(self.blocks.iter_mut().map(|b| Out {
+                addr: b.addr().expect("queued block has an address"),
+                buf: std::mem::take(b.buf_mut()),
+                segs: b.segs(),
+            }));
+            #[cfg(target_os = "linux")]
+            let r = send_batch(sock, &self.outs, &mut self.scratch);
+            #[cfg(not(target_os = "linux"))]
+            let r = send_batch(sock, &self.outs);
+            (dropped, bytes) = r;
+            stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
+            if dropped > 0 {
+                stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
+            }
+            for (mut b, o) in self.blocks.drain(..).zip(self.outs.drain(..)) {
+                *b.buf_mut() = o.buf;
+                q.recycle(b);
+            }
+        } else {
+            for b in self.blocks.drain(..) {
+                q.recycle(b);
+            }
+        }
+        Some((blocks, bytes, dropped))
+    }
+}
+
+fn run(ports: Vec<SenderPort>, wake: Arc<Wake>, counters: Arc<SenderCounters>, stats: Arc<NetStats>, batch: usize) {
+    let mut drain = Drain::default();
+    let mut seen;
+    let mut next = 0usize;
+    loop {
+        let mut did_work = false;
+        loop {
+            let before = wake.generation();
+            let mut worked = false;
+            if !ports.is_empty() {
+                for k in 0..ports.len() {
+                    let p = &ports[(next + k) % ports.len()];
+                    if let Some((blocks, bytes, dropped)) = drain.drain_once(p.q, p.sock.as_ref(), &stats, batch) {
+                        counters.record(blocks, bytes, dropped);
+                        worked = true;
+                    }
+                }
+                next = (next + 1) % ports.len();
+            }
+            did_work |= worked;
+            let after = wake.generation();
+            seen = after;
+            // Keep draining while a port still has backlog, or new work arrived.
+            if !worked && after == before {
+                break;
+            }
+        }
+        if did_work {
+            counters.passes.fetch_add(1, Ordering::Relaxed);
+        }
+        match wake.wait(seen) {
+            Some(_) => {}
+            None => {
+                for p in &ports {
+                    while let Some((blocks, bytes, dropped)) = drain.drain_once(p.q, p.sock.as_ref(), &stats, batch) {
+                        counters.record(blocks, bytes, dropped);
+                    }
+                }
+                return;
+            }
+        }
+    }
+}
+
+static POOL: OnceLock<SenderPool> = OnceLock::new();
+
+/// Spawn the production sender threads once (sender TX mode only): `--senders`
+/// when > 0, then `TIDE_SENDERS`; `TIDE_TX_BATCH` sets the batch.
+pub fn start_senders(nports: usize, cli_senders: usize, stats: Arc<NetStats>) -> bool {
+    if nports == 0 || POOL.get().is_some() {
+        return false;
+    }
+    let cfg = SenderConfig::resolve(nports, cli_senders);
+    let queues: &'static [TxQueue] = txmode::queues();
+    let socks = super::super::session::sockets();
+    let ports = queues
+        .iter()
+        .enumerate()
+        .map(|(i, q)| SenderPort { q, sock: socks.get(i).and_then(|s| s.try_clone().ok()) })
+        .collect();
+    POOL.set(SenderPool::spawn(ports, cfg, stats)).is_ok()
+}
+
+/// Tick-end handoff: wake sender threads when they exist, otherwise keep the
+/// E2.3 local-drain stub (bench/tests and inline-less setups).
+pub fn drain_or_wake(stats: &NetStats) {
+    match POOL.get() {
+        Some(p) => p.wake(),
+        None => super::drain_local(stats),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::udp::txqueue::TxQueueConfig;
+    use std::time::Duration;
+
+    fn leak_queue(cfg: TxQueueConfig) -> &'static TxQueue {
+        Box::leak(Box::new(TxQueue::with_config(cfg)))
+    }
+
+    fn small() -> TxQueueConfig {
+        TxQueueConfig { max_blocks: 8, max_queued_blocks: 8, block_bytes: 56_000 }
+    }
+    fn wait_until(mut f: impl FnMut() -> bool) {
+        for _ in 0..3000 {
+            if f() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("timed out waiting");
+    }
+
+    fn push(q: &'static TxQueue, addr: std::net::SocketAddr, data: &[u8]) {
+        let mut b = q.acquire().expect("pool slot");
+        b.buf_mut().extend_from_slice(data);
+        b.set_addr(addr);
+        q.try_push(b).unwrap();
+    }
+
+    fn pool(ports: Vec<SenderPort>, senders: usize) -> SenderPool {
+        SenderPool::spawn(ports, SenderConfig { senders, batch: 64 }, Arc::new(NetStats::default()))
+    }
+
+    #[test]
+    fn config_defaults_and_clamps() {
+        assert_eq!(resolve_for(16, None, None, None, 4), SenderConfig { senders: 4, batch: 64 });
+        assert_eq!(resolve_for(16, Some(99), None, None, 4).senders, 8);
+        assert_eq!(resolve_for(16, None, Some(1), Some(96), 4), SenderConfig { senders: 2, batch: 96 });
+        assert_eq!(resolve_for(16, Some(3), Some(8), None, 4).senders, 3, "CLI wins over env");
+        assert_eq!(resolve_for(2, Some(8), None, None, 4).senders, 2, "one owner per port");
+        assert_eq!(resolve_for(0, Some(8), None, None, 4).senders, 0);
+        assert_eq!(resolve_for(16, None, None, Some(1000), 4).batch, MAX_BATCH);
+    }
+
+    /// Per-port FIFO across ticks + byte-identical loopback delivery + full
+    /// recycling accounting (checked_out 0, free+queued = pool, recycled =
+    /// dequeued).
+    #[test]
+    fn per_port_fifo_bytes_identical_and_no_leak() {
+        let q = leak_queue(small());
+        let recv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let send = UdpSocket::bind("127.0.0.1:0").unwrap();
+        recv.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let addr = recv.local_addr().unwrap();
+        for m in [b"a1".as_slice(), b"b1", b"a2"] {
+            push(q, addr, m);
+        }
+        let p = pool(vec![SenderPort { q, sock: Some(send) }], 1);
+        p.wake();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 2048];
+        for _ in 0..3 {
+            let (n, _) = recv.recv_from(&mut buf).unwrap();
+            got.extend_from_slice(&buf[..n]);
+        }
+        assert_eq!(got, b"a1b1a2", "FIFO and exact bytes");
+        p.shutdown();
+        let s = q.stats();
+        assert_eq!((s.checked_out_blocks, s.queued_depth), (0, 0));
+        assert_eq!(s.free_blocks + s.queued_depth, 3, "every block back in the pool");
+        assert_eq!(s.recycled_blocks, s.dequeued_blocks);
+        assert_eq!(p.counters.recycled.load(Ordering::Relaxed), p.counters.blocks.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn full_backpressure_recovers_after_drain() {
+        let q = leak_queue(TxQueueConfig { max_blocks: 4, max_queued_blocks: 2, block_bytes: 16 });
+        let addr = "127.0.0.1:7000".parse().unwrap();
+        push(q, addr, b"aa");
+        push(q, addr, b"bb");
+        let mut third = q.acquire().unwrap();
+        third.buf_mut().extend_from_slice(b"cc");
+        third.set_addr(addr);
+        let mut third = q.try_push(third).unwrap_err().into_block();
+        assert_eq!(q.stats().backpressure_blocks, 1);
+        let p = pool(vec![SenderPort { q, sock: None }], 1);
+        p.wake();
+        wait_until(|| q.stats().queued_depth == 0);
+        // Retry the preserved block once the sender recycled the backlog.
+        while let Err(e) = q.try_push(third) {
+            third = e.into_block();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        p.wake();
+        wait_until(|| q.stats().queued_depth == 0);
+        p.shutdown();
+        assert_eq!(q.stats().checked_out_blocks, 0);
+    }
+
+    /// Idle senders sleep (no busy pass), a coalesced wake drains, and shutdown
+    /// performs a final drain of work enqueued without a wake.
+    #[test]
+    fn wake_liveness_idle_and_final_drain() {
+        let q = leak_queue(small());
+        let addr = "127.0.0.1:7000".parse().unwrap();
+        let p = pool(vec![SenderPort { q, sock: None }], 1);
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(p.counters.passes.load(Ordering::Relaxed), 0, "idle sender must not spin");
+        (0..6).for_each(|_| push(q, addr, b"x"));
+        p.wake();
+        p.wake(); // coalesced: generations collapse into one drain
+        wait_until(|| q.stats().dequeued_blocks >= 6);
+        push(q, addr, b"tail"); // no wake: only the shutdown final drain sees it
+        p.shutdown();
+        assert_eq!((q.stats().queued_depth, q.stats().checked_out_blocks), (0, 0));
+        assert_eq!(q.stats().dequeued_blocks, q.stats().recycled_blocks);
+    }
+
+    /// Each port is owned by exactly one sender and sends from that port's
+    /// socket, so the source port is preserved.
+    #[test]
+    fn each_port_sends_from_its_own_socket() {
+        let recv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        recv.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let addr = recv.local_addr().unwrap();
+        let (q0, q1) = (leak_queue(small()), leak_queue(small()));
+        let s0 = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let s1 = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut want = [s0.local_addr().unwrap().port(), s1.local_addr().unwrap().port()];
+        want.sort();
+        push(q0, addr, b"p0");
+        push(q1, addr, b"p1");
+        let p = pool(vec![SenderPort { q: q0, sock: Some(s0) }, SenderPort { q: q1, sock: Some(s1) }], 2);
+        p.wake();
+        let mut got = [0u16; 2];
+        for g in &mut got {
+            *g = recv.recv_from(&mut [0u8; 64]).unwrap().1.port();
+        }
+        got.sort();
+        assert_eq!(got, want);
+        p.shutdown();
+    }
+}

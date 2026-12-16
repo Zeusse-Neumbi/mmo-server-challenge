@@ -16,6 +16,10 @@ use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 use tide::udp::{split_frames, DGRAM_MAX};
 
+// E2.4a (#74): sender threads live under TX so they reuse its staging
+// (`Out`/`SendScratch`/`send_batch`) without duplicating the packer.
+pub(super) mod sender;
+
 thread_local! {
     static TX: RefCell<Tx> = RefCell::new(Tx::default());
 }
