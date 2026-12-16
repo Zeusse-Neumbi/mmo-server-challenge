@@ -293,3 +293,30 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   05 submission sync from `origin/main`, PR #13 v3 push (`37d1723`), CI 2/2.
   Official progression: v1 11,500 → v2 11,000 → v3 pending benchmark label.
   Deadline Dec 26, 2026; freeze code by Dec 24, autopsy on score post.
+
+## 2026-12-16 — v3 official result **19,000** + v4 epic/leaf plan
+- PR #13 `37d1723` official run `49636474991` (seed 684978865): **19,000**
+  (ramp best 19,000; hold 19k PASS p50 12 / p95 25 / p99 47 ms, input 84/90,
+  visibility 100%, 0 missed/dropped, hold-step 72,056 B/p/s, ENA all 0).
+  19.5k ramp fail p95 63/p99 100; 20k fail p50 106/p95 122/p99 130.
+- Root cause: every hotspot jump produces a ~30 s convergence spike (fanout
+  35→47.3 ms avg / 53.8 worst, out 1.1→2.01 GB/s, 63 late ticks/5 s) that
+  crosses the 50 ms budget; schedule rebase ~100 ms then poisons bot's 30 s
+  rolling baseline (20k p50 106). Steady state is fine; ENA clean (not NIC).
+- Local bench gap: `apply_jump` translates Swarmers in parallel instead of
+  flow-to-center compression; role mix 45/25/20/5/5 vs 40/40/20; no phase/
+  late-window/send-cost metrics.
+- Scoreboard now: Hell 22k, DOORBUSTER 20k, **Openwater 19k (tied 3rd, ahead
+  on p99 tie-break)**, ABYSS 19k, Ghost 19k, Snow 17k. Top-5 floor 19k.
+  Best-proven/fallback = `37d1723` (19,000). v1 11.5k/v2 11k superseded.
+- **v4 plan written:** `research/plans/06-v4-scale/` (master README + 6 epic
+  docs + 27 leaf issues, all CPU-bench-first, PR ≤500 changed code LOC,
+  CodeRabbit review/resolve before merge, evidence + rollback gates).
+  Epic order: E0 governance → E1 bench fidelity (converge scenario, phases,
+  TX microbench, golden M0) → E2 bounded TX pipeline (target 20k) →
+  E3 hot-path CPU ∥ E4 peak-flattening map (21-22k) → E5 validation/sync/
+  official benchmark/rollback. Freeze Dec 24; deadline Dec 26.
+  GitHub issues created: epics #21 (E0) #22 (E1) #23 (E2) #24 (E3) #25 (E4)
+  #26 (E5), leaves #27–#53 linked as sub-issues; start with E0 #21 then E1
+  #22 (bench fidelity/golden M0) before any engine PR. Official v3 autopsy:
+  `research/experiments/0025-v3-official-19k/`.
