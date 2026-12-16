@@ -50,7 +50,7 @@ pub fn parse_args() -> Args {
             "--mode" => { a.mode = val(i, &raw); i += 2; }
             "--json" => { a.json = true; i += 1; }
             "--help" | "-h" => {
-                println!("usage: bench_fanout [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed] [--mode cpu|pack|send-null] (cpu = no-Packer wire estimate; pack = direct Packer path) [--json]");
+                println!("usage: bench_fanout [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge] [--mode cpu|pack|send-null] (cpu = no-Packer wire estimate; pack = direct Packer path) [--json]");
                 std::process::exit(0);
             }
             other => { eprintln!("unknown flag {other}"); std::process::exit(2); }
@@ -60,8 +60,8 @@ pub fn parse_args() -> Args {
         eprintln!("--players/--ticks/--workers must be > 0");
         std::process::exit(2);
     }
-    if !matches!(a.scenario.as_str(), "steady" | "transit" | "mixed") {
-        eprintln!("--scenario must be steady|transit|mixed");
+    if !matches!(a.scenario.as_str(), "steady" | "transit" | "mixed" | "converge") {
+        eprintln!("--scenario must be steady|transit|mixed|converge");
         std::process::exit(2);
     }
     if !matches!(a.mode.as_str(), "cpu" | "pack" | "send-null") {
