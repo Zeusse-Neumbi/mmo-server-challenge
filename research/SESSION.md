@@ -395,3 +395,19 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   `experiments/0028-e1-4-cpu-ab/` (0028 = next unused at branching; E1.1
   #29 landed as 0029 during review — no collision; rebased onto 5f63708,
   INDEX/SESSION appends kept for both). Rollback: revert PR.
+
+## 2026-12-16 — E1.3-fix engine manifest restore (#65, exp 0027 correction): KEPT (harness)
+- Restored `crates/server/src/udp/{tx.rs,mod.rs}` to exact `37d1723` v3
+  submission content; moved `send_packed_batch` staging to example-local
+  `crates/server/examples/bench_tx/send.rs` (production `Packer` unchanged,
+  staging replicated), loopback test moved with it, `bench_tx` example
+  registered `test = true` so `cargo test --release` runs it.
+- Manifest: 43/43 `crates/common/src/**` + `crates/server/src/**` files and
+  `crates/common/Cargo.toml` byte-identical to `37d1723` mirror (combined
+  SHA-256 `03e3a923…b7d`). Remaining diffs are pre-existing harness-only:
+  server `Cargo.toml` `[[example]]` test registrations, root `Cargo.toml`
+  `crates/bot` member. Details: exp 0027 README `Correction (#65)`.
+- Rerun (20k, seed 42, batch 32, 100+10 ticks, core 0, powersave): steady
+  tick p50 median 67.6 ms CV 0.16% (vs 67.9 #31), peak reps 1-3 84.9 ms CV
+  4.71% (vs 85.7); segments/bytes/syscalls/dropped identical every rep.
+  Raw: `research/runs/0027-e1-3-tx-fix65/` (gitignored). Rollback: revert PR.

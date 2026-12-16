@@ -5,10 +5,11 @@
 //!
 //! What it measures that `bench_fanout --mode pack` excludes: kernel
 //! send cost of the *production* path — buffers are packed with the
-//! production `tide_server::udp::Packer` and sent with the production
-//! `sendmmsg` + UDP_SEGMENT GSO staging exposed as
-//! `tide_server::udp::send_packed_batch` (same `send_batch` as
-//! `flush_one`; no packer/send implementation is duplicated here).
+//! production `tide_server::udp::Packer` and sent with `sendmmsg` +
+//! UDP_SEGMENT GSO staging in the example-local `send` module, which
+//! replicates production `send_batch` (the staging `flush_one` uses)
+//! exactly without touching engine files (issue #65); no packer
+//! implementation is duplicated here.
 //!
 //! Traffic: synthetic per-viewer STATE record counts from a fixed
 //! mixture (see `record_count`), scaled by `--profile`
@@ -36,7 +37,10 @@ use std::time::Instant;
 use tide::proto::STATE_RECORD;
 use tide::rng::SplitMix64;
 use tide::udp::DGRAM_MAX;
-use tide_server::udp::{send_packed_batch, Packer};
+use tide_server::udp::Packer;
+
+mod send;
+use send::send_packed_batch;
 
 const REC_POOL: usize = 8192;
 const REL_BODY: [u8; 36] = [7u8; 36];
