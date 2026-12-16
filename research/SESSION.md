@@ -580,3 +580,29 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   (no locked layers there), sender-mode openwater **24/24** CONFORMANT;
   oracle 0 violations in `cargo test`.
 - Rollback: inline is the default and sender is opt-in; revert the PR otherwise.
+
+## 2026-12-16 — E3.2 dense-cell fanout work units (#41, exp 0040): REJECTED (evidence-only)
+- Prototype on top of #36 (PR #71): `unit_viewers(len)` = 32 for cells with
+  `len >= 128`, 64 otherwise; `push_units(off, len, out)` keeps ascending slot
+  order and exact gap-free coverage (2 new tests). 81 changed code LOC.
+- Pilot screening (temporary env knobs, disclosed, raw retained): 32-viewer
+  units everywhere gave p99 -8.1% but p50 +6.9%; occupancy-bucket dispatch and
+  no-sort cell order were both worse; dense-32 gave the only CV-valid pilot
+  PASS (4 pairs, p99 -10.3%, p50 +1.1%) but its absolute times were inflated by
+  concurrent host load.
+- Official ABBA (converge 20k, 700 ticks, warmup 40, 4 workers, seed 42,
+  openwater terrain, taskset 0-3, native release, powersave, host-wide flock;
+  baseline = `origin/feat/e2-3-enqueue` export): five attempts retained
+  (`research/runs-cpu/0040-*`), **all CV-invalid** on `total_tick_ms_p50`
+  (21.4/14.6, 50.0/10.1, 19.0/6.5, 5.7/6.9, 9.0/5.3% vs the 5% powersave
+  limit; shared 4-core laptop at 80-86 C with concurrent agent load). Primary
+  p99 deltas -0.1, -0.8, +13.3, -9.0 (5/6 signs), -1.0%; p50 deltas +11.4,
+  -2.1, -0.3, -2.4, +0.6%. Best attempt (4) is promising but not gate evidence.
+- Verdict: **rejected** per the pre-registered gate (no CV-valid >=5% win).
+  Prototype reverted; uniform 64-viewer units restored. Correctness on the
+  prototype: `cargo test --release` 82 pass (oracle 0 violations), tide-bot
+  check tidepool 25/25 + openwater 24/24 applicable CONFORMANT, slow-kicks 0,
+  udp-tx-drops 0, clippy clean on fanout.rs, file limits OK. 72 CSV rows added
+  (exp 0040, base/dense32 labels). Evidence-only PR, 0 code LOC.
+- Rollback: revert/branch-discard; `origin/feat/e2-3-enqueue` and `origin/main`
+  untouched. Revive only by re-gating the described candidate on a quiet host.
