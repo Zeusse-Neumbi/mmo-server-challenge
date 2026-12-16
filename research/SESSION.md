@@ -555,8 +555,9 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   `mask_now_scalar`) + `game/cells.rs` integration: NEAR perimeter
   filter and both INSIDE_NOW prev4 loops (bulk-span INFO test, survey
   in-now branch) driven by mask bits over the unchanged per-entity
-  body. 349-line patch (gitignored `research/runs-cpu/0037-ab/
-  candidate-simd.patch`); files 452/370 lines. Candidate binary
+  body. 349-line patch (tracked at
+  `research/experiments/0037-e3-3-simd-near-inside/candidate-simd.patch`);
+  files 452/370 lines. Candidate binary
   SHA-256 `3dba3fe6…d8f8` vs baseline `3af91ba7…b068`.
 - Correctness: 2 new adversarial bit-exact tests (8/16-wide chunks +
   scalar tails; exact boundary, ±1 ulp, NaN, ±inf, −0.0, subnormal,
@@ -569,12 +570,15 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   fanout anchor 35.510 → 38.363 ms **+8.03%** (slower), p99 +7.20%,
   tot50 guard +6.30%, signs 1/6; attempt 2 anchor 35.807 → 38.578 ms
   **+7.74%**, p99 +7.02%, guard +6.70%, signs 2/6. Gate was ≥5%
-  *improvement* with p50 ≤2% regression ⇒ NO-WIN direction. Both
+  *improvement* with p50 ≤2% regression ⇒ no improvement, opposite
+  direction. Both
   attempts CV-invalid on ≥1 side (powersave laptop; runner
   INCONCLUSIVE) and both retained. Bytes/neighbors identical in all
   24 runs (no output change). Scan worker p50 +9.7%/+11.4%.
-- Verdict: **rejected** per pre-registered gate (matches exp 0012 and
-  the exp 0021 extended-SIMD revert). Code reverted; `simd` stays
+- Verdict: **rejected for merge** (not kept); the formal gate is
+  INCONCLUSIVE on CV and would need a rerun per METHOD, but the observed
+  direction is slower in both attempts, so there is no basis to keep it
+  (matches exp 0012 and the exp 0021 extended-SIMD revert). Code reverted; `simd` stays
   runtime-detected with scalar fallback, defaults unchanged. 0 code
   LOC PR: exp 0037 README + INDEX + this note + 24 `cpu_results.csv`
   rows (`e33-{a,b}-20000-converge`, git_sha `8a22f3cbb8b2` both sides,

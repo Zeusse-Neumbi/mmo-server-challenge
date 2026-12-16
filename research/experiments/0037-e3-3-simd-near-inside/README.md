@@ -84,8 +84,11 @@ paired A/B JSONs.
 ## Acceptance criteria (pre-registered; exact issue/plan threshold)
 
 1. **Primary:** `window5s_mean_fanout_ms_median` (the frozen M0 peak-window
-   mean fanout anchor, exp 0031) improves **≥5%** (median over 6 ABBA pairs),
-   sign improved in ≥4/6 pairs, `cpu_ab.sh` verdict **PASS**.
+   mean fanout anchor, exp 0031) improves **≥5%**, sign improved in ≥4/6
+   pairs, `cpu_ab.sh` verdict **PASS**. *Gate statistic:* `cpu_verdict.py`
+   compares the **median of each side** (6 A runs vs 6 B runs) and reports the
+   relative change between those two medians; the per-pair signs are counted
+   separately and are not the gate statistic.
    *Interpretation note:* the issue says "peak p99/fanout ≥5%". M0 deliberately
    demotes single-tick/p99-like maxima to diagnostics (CV 23% on this host,
    exp 0031), so the pre-registered primary is the stable M0 peak-window mean
@@ -121,8 +124,10 @@ used the existing `mask_prev` in both `INSIDE_NOW` prev4 loops (bulk-span INFO
 test and the survey in-now branch). Every vector lane's per-entity body is the
 unchanged scalar code, driven by mask bits, so emitted sets/order are
 identical by construction. 169+/2− lines in `simd.rs`, 101+/30− in `cells.rs`
-(349-line patch saved at `research/runs-cpu/0037-ab/candidate-simd.patch`,
-gitignored); both files stay ≤500 lines (452 / 370).
+(349-line patch tracked at
+`research/experiments/0037-e3-3-simd-near-inside/candidate-simd.patch`,
+SHA-256 `4adbcf41…c085f`; applies to `origin/main` `8a22f3c`); both files stay
+≤500 lines (452 / 370).
 
 New unit tests (passed on this AVX-512 host, `RUSTFLAGS="-C target-cpu=native"
 cargo test --release -p tide-server --lib simd`: 4 pass):
@@ -149,7 +154,10 @@ before each set. A = baseline `8a22f3c`, B = SIMD candidate.
 | 1 | `20261216-130406-982394` | 35.510 → 38.363 ms | **+8.03%** | +7.20% | 38.655 → 41.089 ms | **+6.30%** | 1/6 |
 | 2 | `20261216-131310-989767` | 35.807 → 38.578 ms | **+7.74%** | +7.02% | 38.481 → 41.061 ms | **+6.70%** | 2/6 |
 
-Positive Δ = candidate **slower** (lower is better). Verdict JSONs regenerated
+Positive Δ = candidate **slower** (lower is better). The Δ column is the
+change between side medians (the gate statistic). For transparency, the median
+of the six per-pair deltas is +10.90% (attempt 1) and +4.14% (attempt 2) — same
+direction, but not the gate statistic. Verdict JSONs regenerated
 deterministically from the retained runs in file mode:
 `verdict-peak-<attempt>.json`, `verdict-p99-<attempt>.json` (all four:
 `INCONCLUSIVE`, primary Δ +7.0…+8.0%).
@@ -166,14 +174,18 @@ Governor **powersave** on every invocation. Anchor CVs per side: attempt 1
 A 4.03% / B 6.13%; attempt 2 A 11.04% / B 3.85%; `total_tick_ms_p50` CVs
 inform the p99 verdicts (A 2.79% / B 5.57%; A 5.77% / B 5.39%). Both attempts
 are therefore formally CV-invalid on at least one side (runner `INCONCLUSIVE`,
-exit 2) on this shared powersave laptop. This does not change the verdict:
-(a) the pre-registered threshold is ≥5% *improvement* and both attempts show a
-+7.7…8.0% **regression** on the stable anchor and +7.0…7.2% on p99; (b) the
-`total_tick_ms_p50` guard regression (+6.3/+6.7% vs a 2% limit) is a hard
-NO-WIN on its own; (c) sign consistency is 1/6 and 2/6, never the required
-4/6; (d) the pair deltas are adjacent-run matched, so host drift affects both
-sides of a pair. No rerun could rescue a gate that fails in the wrong
-direction. Both attempts are retained; no run was discarded.
+exit 2) on this shared powersave laptop. Per `research/METHOD.md` the formal
+gate result is therefore **inconclusive and calls for a rerun**, not a measured
+loss or win. The candidate is still **rejected for merge** (not kept) and stays
+reverted, because there is no evidence of improvement and the observed
+direction is consistently worse: (a) the pre-registered threshold is ≥5%
+*improvement* and both attempts show a +7.7…8.0% **regression** on the stable
+anchor and +7.0…7.2% on p99; (b) the `total_tick_ms_p50` guard regression
+(+6.3/+6.7% vs a 2% limit) also points the wrong way, though it inherits the CV
+caveat; (c) sign consistency is 1/6 and 2/6, never the required 4/6; (d) the
+pair deltas are adjacent-run matched, so host drift affects both sides of a
+pair. Reviving requires a valid rerun on a quieter host; these attempts are
+retained and no run was discarded.
 
 ## Bottleneck addressed / mechanism
 
@@ -188,14 +200,17 @@ official box; the gate result is the same as the prior attempts.
 
 ## Verdict
 
-**rejected** per the pre-registered gate (NO-WIN direction; runner
-`INCONCLUSIVE` on CV only). Candidate code reverted on-branch: `game/simd.rs`
-and `game/cells.rs` are byte-identical to `origin/main` `8a22f3c`; the only
-merged changes are this README, INDEX/SESSION notes and the 24 retained
-`cpu_results.csv` rows (exp `0037`, labels `e33-a-20000-converge` /
-`e33-b-20000-converge`, `git_sha 8a22f3cbb8b2` for both sides since the
-candidate was uncommitted; durable candidate identity = binary SHA-256 above +
-the saved patch). 0 code LOC.
+**rejected for merge** (not kept): the formal runner verdict is
+`INCONCLUSIVE` because the CV gate failed, so per `research/METHOD.md` the
+performance conclusion is inconclusive and would need a rerun; the observed
+direction is slower in both attempts, so there is no basis to keep the
+candidate. Candidate code reverted on-branch: `game/simd.rs` and
+`game/cells.rs` are byte-identical to `origin/main` `8a22f3c`; the only merged
+changes are this README (+ tracked patch), INDEX/SESSION notes and the 24
+retained `cpu_results.csv` rows (exp `0037`, labels
+`e33-a-20000-converge` / `e33-b-20000-converge`, `git_sha 8a22f3cbb8b2` for
+both sides since the candidate was uncommitted; durable candidate identity =
+binary SHA-256 above + `candidate-simd.patch`). 0 code LOC.
 
 **Rollback:** already applied on this branch (code reverted). `simd` stays
 runtime-detected with the scalar fallback and no default changed. To revive:
