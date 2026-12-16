@@ -26,7 +26,7 @@ use tide_server::udp::{chunk_broadcast, Packer, StateOut};
 
 use cli::parse_args;
 use metrics::build_report;
-use scenario::{apply_jump, churn_step, seed_population, should_jump, think_step};
+use scenario::{apply_converge_jump, apply_jump, churn_step, seed_population, should_jump, think_step};
 
 // ------------------------------------------------------------ counting allocator
 
@@ -155,7 +155,9 @@ fn main() {
         }
         // Scenario hotspot jumps (bench mirror path + world's active hotspot).
         let jump = should_jump(&args.scenario, m_idx, args.ticks);
-        if jump {
+        if jump && args.scenario == "converge" {
+            apply_converge_jump(&mut world, &mut bots, &bench_map, &mut path, &mut spots);
+        } else if jump {
             apply_jump(&mut world, &mut bots, &bench_map, &mut rng, &mut path, &mut spots);
         }
         let cur_spot = spots[path.k as usize];
@@ -167,7 +169,7 @@ fn main() {
             seqs.resize(world.alive.len(), 1);
             pack_bufs.resize_with(world.alive.len(), Vec::new);
         }
-        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, tick_no);
+        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, args.scenario == "converge", tick_no);
 
         // ---- timed server tick ----
         #[cfg(feature = "count-allocs")]

@@ -2,5 +2,6 @@ target/
 *.log
 results/
 research/runs/
+research/runs-cpu/
 submissions/*/target/
 /tmp/

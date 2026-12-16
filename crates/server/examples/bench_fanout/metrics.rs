@@ -1,5 +1,7 @@
 //! Percentile math, RSS/rusage helpers, wire accounting, and output
-//! formatting (JSON with the exact 41-key schema, plus human table).
+//! formatting (JSON with the 41-key base schema, plus human table).
+//! `converge` runs append three `converge_tail_*` keys (see `Report`);
+//! official 5 s-window fields are E1.2's job, not this file's.
 
 use tide::core::core;
 
@@ -91,6 +93,17 @@ pub struct Report {
     pub ru_user: f64, pub ru_sys: f64,
     pub ru_minflt: i64, pub ru_vol: i64, pub ru_invol: i64,
     pub zeroset: u64,
+    /// Settled-tail sample for `converge` only: mean over the last
+    /// `tail_ticks` measured ticks. `tail_bps` is computed identically to
+    /// `peak_bps` (per-tick total bytes / players * tick_hz, averaged),
+    /// and `tail_fan_mean` is the plain mean of `fanout_pack_ms` over the
+    /// same ticks — the steady-state denominator for the E1.1 peak/steady
+    /// gate. Taken on a long converge run (after Swarmers settle, before
+    /// the next hotspot period) this is a separate steady sample; on the
+    /// 700-tick gate run it is the final 100 ticks.
+    pub tail_ticks: usize,
+    pub tail_bps: f64,
+    pub tail_fan_mean: f64,
 }
 
 pub fn build_report(
@@ -122,6 +135,13 @@ pub fn build_report(
     let avg_dps = if per_tick_dg.is_empty() { 0.0 } else { per_tick_dg.iter().sum::<f64>() / per_tick_dg.len() as f64 };
     let peak_dps = per_tick_dg.iter().cloned().fold(0.0f64, f64::max);
     let avg_neigh = if tick_neigh_avg.is_empty() { 0.0 } else { tick_neigh_avg.iter().sum::<f64>() / tick_neigh_avg.len() as f64 };
+    // Settled tail (last up-to-100 measured ticks); only emitted for
+    // `converge`, where the tail is the post-settle steady sample.
+    let tail_ticks = per_tick_bytes.len().min(100);
+    let tail_start = per_tick_bytes.len() - tail_ticks;
+    let tail_bps = if tail_ticks == 0 { 0.0 } else { per_tick_bytes[tail_start..].iter().sum::<f64>() / tail_ticks as f64 };
+    let fan_tail_start = fan_ms.len().saturating_sub(tail_ticks);
+    let tail_fan_mean = if tail_ticks == 0 || fan_ms.len() < tail_ticks { 0.0 } else { fan_ms[fan_tail_start..].iter().sum::<f64>() / tail_ticks as f64 };
     let (ru_user, ru_sys, ru_minflt, ru_vol, ru_invol) = rusage();
     Report {
         sim50, sim95, sim99, sim_max,
@@ -140,16 +160,19 @@ pub fn build_report(
         ru_user, ru_sys, ru_minflt, ru_vol, ru_invol,
         // Phase 2.3: true zero-set prev4 AOI (no per-viewer set at all).
         zeroset: 1,
+        tail_ticks, tail_bps, tail_fan_mean,
     }
 }
 
 impl Report {
-    /// Exact 41-key JSON schema — do not add/remove/reorder keys.
+    /// 41-key base JSON schema — do not add/remove/reorder base keys.
+    /// `converge` appends three `converge_tail_*` keys after them;
+    /// consumers that read by key name (incl. `cpu_bench.sh`) are unaffected.
     pub fn print_json(&self, args: &Args) {
         let aj = self.allocs_pt.map(|v| v.to_string()).unwrap_or_else(|| "null".into());
         let bj = self.alloc_bytes_pt.map(|v| v.to_string()).unwrap_or_else(|| "null".into());
-        println!(
-            "{{\"players\":{},\"workers\":{},\"terrain\":\"{}\",\"seed\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"mode\":\"{}\",\"zeroset\":{},\"sim_ms_p50\":{},\"sim_ms_p95\":{},\"sim_ms_p99\":{},\"grid_ms_p50\":{},\"grid_ms_p95\":{},\"grid_ms_p99\":{},\"fanout_pack_ms_p50\":{},\"fanout_pack_ms_p95\":{},\"fanout_pack_ms_p99\":{},\"total_tick_ms_p50\":{},\"total_tick_ms_p95\":{},\"total_tick_ms_p99\":{},\"total_tick_ms_max\":{},\"avg_bytes_per_player_s\":{},\"peak_bytes_per_player_s\":{},\"avg_dgrams_per_player_s\":{},\"peak_dgrams_per_player_s\":{},\"avg_wire_gbps\":{},\"peak_wire_gbps\":{},\"avg_wire_kpps\":{},\"avg_neighbors\":{},\"max_neighbors\":{},\"enters_per_tick\":{},\"leaves_per_tick\":{},\"rss_mib\":{},\"allocs_per_tick\":{},\"alloc_bytes_per_tick\":{},\"rusage_user_ms\":{},\"rusage_sys_ms\":{},\"rusage_minor_faults\":{},\"rusage_vol_ctx_sw\":{},\"rusage_invol_ctx_sw\":{}}}",
+        let base = format!(
+            "{{\"players\":{},\"workers\":{},\"terrain\":\"{}\",\"seed\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"mode\":\"{}\",\"zeroset\":{},\"sim_ms_p50\":{},\"sim_ms_p95\":{},\"sim_ms_p99\":{},\"grid_ms_p50\":{},\"grid_ms_p95\":{},\"grid_ms_p99\":{},\"fanout_pack_ms_p50\":{},\"fanout_pack_ms_p95\":{},\"fanout_pack_ms_p99\":{},\"total_tick_ms_p50\":{},\"total_tick_ms_p95\":{},\"total_tick_ms_p99\":{},\"total_tick_ms_max\":{},\"avg_bytes_per_player_s\":{},\"peak_bytes_per_player_s\":{},\"avg_dgrams_per_player_s\":{},\"peak_dgrams_per_player_s\":{},\"avg_wire_gbps\":{},\"peak_wire_gbps\":{},\"avg_wire_kpps\":{},\"avg_neighbors\":{},\"max_neighbors\":{},\"enters_per_tick\":{},\"leaves_per_tick\":{},\"rss_mib\":{},\"allocs_per_tick\":{},\"alloc_bytes_per_tick\":{},\"rusage_user_ms\":{},\"rusage_sys_ms\":{},\"rusage_minor_faults\":{},\"rusage_vol_ctx_sw\":{},\"rusage_invol_ctx_sw\":{}",
             args.players, args.workers, esc(&args.terrain), args.seed, args.ticks, args.warmup,
             esc(&args.scenario), esc(&args.mode), self.zeroset,
             fnum(self.sim50), fnum(self.sim95), fnum(self.sim99),
@@ -161,6 +184,11 @@ impl Report {
             fnum(self.avg_neigh), self.max_neigh, fnum(self.enters_pt), fnum(self.leaves_pt),
             fnum(self.rss), aj, bj, fnum(self.ru_user), fnum(self.ru_sys), self.ru_minflt, self.ru_vol, self.ru_invol
         );
+        if args.scenario == "converge" {
+            println!("{base},\"converge_tail_ticks\":{},\"converge_tail_bytes_per_player_s\":{},\"converge_tail_fanout_pack_ms_mean\":{}}}", self.tail_ticks, fnum(self.tail_bps), fnum(self.tail_fan_mean));
+        } else {
+            println!("{base}}}");
+        }
     }
 
     pub fn print_human(&self, args: &Args) {
@@ -188,5 +216,9 @@ impl Report {
         }
         println!("rusage user/sys ms       {:.1} / {:.1}  minor_faults {}  vol_ctx {}  invol_ctx {}",
             self.ru_user, self.ru_sys, self.ru_minflt, self.ru_vol, self.ru_invol);
+        if args.scenario == "converge" {
+            println!("converge_tail ({} ticks)     bytes_per_player_s {:.1}  fanout_pack_ms_mean {:.3}",
+                self.tail_ticks, self.tail_bps, self.tail_fan_mean);
+        }
     }
 }
