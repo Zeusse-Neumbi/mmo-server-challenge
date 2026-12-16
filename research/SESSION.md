@@ -320,3 +320,14 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   #26 (E5), leaves #27–#53 linked as sub-issues; start with E0 #21 then E1
   #22 (bench fidelity/golden M0) before any engine PR. Official v3 autopsy:
   `research/experiments/0025-v3-official-19k/`.
+
+## 2026-12-16 — E0.1 PR size gate (#27, exp 0026): KEPT (tooling, bench N/A)
+- `scripts/check_pr_size.sh`: add+del over code extensions (incl. `.html`) in
+  `origin/main...HEAD` (args/env overridable for fixtures); excludes `Cargo.lock`,
+  `*.md`, binaries, and byte-identical `submissions/openwater-zeusse-neumbi/` mirrors
+  (blob hash at HEAD, else working-tree hash); renames/deletes handled. Limit 500.
+- Fork CI: new `PR size gate (<= 500 code LOC)` job on `pull_request` only,
+  `fetch-depth: 0`. PR template gains the ≤500-code-LOC checkbox.
+- Fixtures (temp repos, not committed): 500 pass / 501 fail; +501 `sim_parity.mjs`
+  and +501 `web/index.html` fail; identical mirror excluded, divergent counts+fails.
+  Details: `research/experiments/0026-e0-1-pr-size-gate/README.md`. Rollback: revert PR.

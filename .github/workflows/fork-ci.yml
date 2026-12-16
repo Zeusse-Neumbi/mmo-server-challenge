@@ -38,6 +38,28 @@ jobs:
           set -euo pipefail
           while IFS= read -r f; do node --check "$f"; done < <(git ls-files -- 'web/*.js')
 
+  pr-size-gate:
+    name: PR size gate (<= 500 code LOC)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ensure origin/main is fetched (for merge-base diff)
+        run: git fetch origin "${GITHUB_BASE_REF:-main}"
+
+      - name: Changed-code LOC gate (add+del over code files, <= 500)
+        run: |
+          # Trust policy from the base branch, not the PR head, when it exists
+          # (first PR introducing the gate falls back to the PR copy).
+          if git show "origin/${GITHUB_BASE_REF:-main}:scripts/check_pr_size.sh" > /tmp/check_pr_size_base.sh 2>/dev/null; then
+            bash /tmp/check_pr_size_base.sh origin/main HEAD
+          else
+            bash scripts/check_pr_size.sh origin/main HEAD
+          fi
+
   rust-tests:
     name: Rust tests
     runs-on: ubuntu-24.04
