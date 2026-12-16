@@ -376,3 +376,22 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   0028). Details: `research/experiments/0029-e1-1-converge/README.md`.
   Rollback: revert PR (harness only, default scenario still `mixed`).
   Next: E1.2 windows.
+## 2026-12-16 — E1.4 CPU A/B verdict runner (#32, exp 0028): KEPT (tooling, bench N/A)
+- `research/bench/cpu_ab.sh` + `cpu_verdict.py`: metric-agnostic ABBA runner
+  (A B B A per block, exec or saved-JSON file mode), medians/ranges/per-pair
+  signs, CV gate (<3% performance / <5% powersave), guard ≤2% regression,
+  bytes/neighbors ±3% drift WARN→NO-WIN, pre-registered primary ≥5%
+  (defaults per master plan §4.2, all configurable). Deterministic verdict
+  JSON; exit PASS 0 / NO-WIN 1 / INCONCLUSIVE 2 / usage 64. Malformed or
+  missing data is INCONCLUSIVE, never a crash (empty-side crash found in
+  testing and fixed).
+- Self-test 13/13 fixtures green (pass, no-win, CV-warn, byte-drift,
+  guard-regression, partial CV/guard/drift, zero-baseline drift,
+  bench_tx-shaped primary, malformed, exec ABBA + stale-outdir; the last
+  five added fixing CodeRabbit round-1 majors/minor on PR #62);
+  file-mode dry-run PASS (+9.90% median, CV ~1%) byte-identical on repeat.
+  No cpu_results.csv rows: fixtures/dry-runs only, no engine change gated.
+- Docs: METHOD.md "CPU A/B verdict runner" section; experiment README
+  `experiments/0028-e1-4-cpu-ab/` (0028 = next unused at branching; E1.1
+  #29 landed as 0029 during review — no collision; rebased onto 5f63708,
+  INDEX/SESSION appends kept for both). Rollback: revert PR.

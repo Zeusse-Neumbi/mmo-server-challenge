@@ -108,6 +108,61 @@ pinned to cores 0-3, `RUSTFLAGS="-C target-cpu=native"` unless `NATIVE=0`,
 for the standard `openwest@13k` / `venue@20k` / `venue@22k` cells. Rows
 (one per rep) land in `research/cpu_results.csv`.
 
+### CPU A/B verdict runner (`bench/cpu_ab.sh`, E1.4)
+
+`cpu_ab.sh` + `cpu_verdict.py` make the §4.2 CPU gate mechanical. They are
+metric-agnostic (any numeric JSON key from `bench_fanout`, `bench_tx`, or
+future E1.2 keys works; whole-file JSON or the last JSON line of a bench log
+are both accepted). Pre-register the primary metric/direction/threshold in
+the experiment README, then either score saved runs or execute fresh ones
+interleaved **`A B B A` per block** (each block = 2 matched pairs; default
+`--pairs 3` blocks = 6 pairs; pair *i* = *i*-th A vs *i*-th B in run order):
+
+```bash
+# File mode / dry-run against saved JSONs (runs nothing):
+bash research/bench/cpu_ab.sh --dry-run \
+  --baseline 'research/runs-cpu/<exp>-a/*.json' \
+  --candidate 'research/runs-cpu/<exp>-b/*.json' \
+  --primary total_tick_ms_p50 --direction lower --min-improvement-pct 5 \
+  --out research/runs-cpu/<exp>-verdict.json
+# Exec mode (CMD gets $CPU_AB_SIDE/A|B, $CPU_AB_INDEX, $CPU_AB_BLOCK, $CPU_AB_OUT;
+# it may write $CPU_AB_OUT or print the bench JSON line to stdout):
+bash research/bench/cpu_ab.sh --pairs 3 --out-dir research/runs-cpu/<exp>-ab \
+  --baseline-cmd '<baseline bench command>' --candidate-cmd '<candidate bench command>' \
+  --primary total_tick_ms_p50 --direction lower --min-improvement-pct 5
+bash research/bench/cpu_ab.sh --pairs 3 --dry-run-order   # print the ABBA plan only
+bash research/bench/cpu_ab.sh --self-test                # golden fixtures (temp dir)
+```
+
+Defaults implement master plan §4.2 (`research/plans/06-v4-scale/README.md`):
+primary `total_tick_ms_p50`, lower-better, ≥5% median improvement, signs
+improved in ≥⌈2n/3⌉ of *n* pairs (≥3 pairs unless `--min-pairs` is lowered
+for a pilot), guard `total_tick_ms_p50` regression ≤2% (`--guard-metric`,
+`none` disables; auto-skipped if absent), drift WARN on
+`avg_bytes_per_player_s,avg_neighbors` beyond ±3% (`--drift-metrics`;
+exempt with `--allow-drift-metrics` when the leaf explicitly targets a
+metric), and CV (sample stdev/mean, per side) on `total_tick_ms_p50`
+(or `--cv-metric`) <3% on `performance` / <5% on `powersave`
+(`--governor`, `$CPU_AB_GOVERNOR`, sysfs, else documented powersave
+default; `--cv-max-pct` overrides). Partial evidence is **not** skipped:
+a CV/guard/drift metric present on some runs but missing on others is
+`INCONCLUSIVE` (a metric absent from every run is skipped, so other
+schemas such as `bench_tx` still work — absent-everywhere drift metrics
+raise a warning so a required-but-missing check is visible in the verdict,
+not silent), and a drift metric moving off a zero baseline median counts
+as drift. In exec mode each invocation gets an isolated
+`<out-dir>/<timestamp>-<pid>` run dir (and each run's output path is
+removed first), so retries or concurrent invocations reusing one
+`--out-dir` cannot resurrect or clobber another attempt's evidence. Verdict JSON (deterministic,
+`sort_keys`, rounded) carries medians/ranges for every complete numeric
+metric, per-pair deltas/signs, CV/guard/drift results, warnings/errors,
+sources and config. Exit codes: **`PASS` 0 → kept; `NO-WIN` 1** (primary,
+guard, or drift gate failed on valid runs) **→ not kept; `INCONCLUSIVE` 2**
+(measurement invalid: malformed/missing/non-numeric data, unequal counts,
+too few pairs, or CV gate failed) **→ not kept, rerun**; usage errors 64.
+`ab_compare.py` remains the loopback/bot-latency comparator; `cpu_ab.sh`
+is the CPU-bench comparator and does not replace it.
+
 ## v4 workflow: leaf / CPU-bench-first / CodeRabbit / rollback
 
 Authoritative text: `research/plans/06-v4-scale/README.md` (§2 rules, §4
