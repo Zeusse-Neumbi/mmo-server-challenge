@@ -27,6 +27,6 @@ labels: bug
 - [ ] Root cause identified (experiment or test added under `research/` if benchmark-related)
 - [ ] Fix verified: `cargo test --release` and (if server-affecting) `tide-bot --mode check` green
 - [ ] `bash scripts/check_file_limits.sh` green
-- [ ] CPU-bench-first evidence/verdict recorded, or N/A (non-performance fix) explained; regression test added where possible
+- [ ] CPU-bench-first evidence/verdict recorded, or N/A (docs/tooling-only leaf) explained; regression test added where possible
 - [ ] PR diff ≤500 changed code LOC (add+del over code files excl. `Cargo.lock`/`*.md`/byte-identical mirrors; divergent mirrors count) — or issue split into smaller leaves before opening the PR
 - [ ] Rollback stated (revert PR / flag default-off / restore best-proven SHA); CodeRabbit majors resolved, deferred minors linked to a `coderabbit-minor` issue if any

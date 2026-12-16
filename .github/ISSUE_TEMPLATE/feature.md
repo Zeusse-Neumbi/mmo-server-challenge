@@ -36,7 +36,7 @@ labels: enhancement
 
 - [ ]
 - [ ] `bash scripts/check_file_limits.sh` + `cargo test --release` green
-- [ ] PR diff ≤500 changed code LOC (CI PR-size gate green) or issue split into smaller leaves
+- [ ] PR diff ≤500 changed code LOC (PR-size check green via `git diff --numstat origin/main...HEAD`; CI gate once E0.1/#27 lands) or issue split into smaller leaves
 - [ ] Benchmark/conformance evidence attached or N/A
 - [ ] Evidence recorded (experiment README, `research/cpu_results.csv`/`results_v2.csv` if applicable, `research/INDEX.md`, `research/SESSION.md`) and verdict (`kept`/`rejected`/`rolled back`) stated, or N/A explained
 

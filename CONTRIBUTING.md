@@ -116,9 +116,16 @@ reason instead.
    native release build (`RUSTFLAGS="-C target-cpu=native"` unless `NATIVE=0`),
    hotspot seed 42 / bot seed 12345, same terrain/scenario/players/ticks/build
    flags, strictly sequential runs, ABBA interleaved pairs.
-2. **Run** (example, plan §4.1 — exact harness flags finalized in E1):
+2. **Run ABBA interleaved pairs** (see the ABBA workflow in `research/METHOD.md`).
+   Each `cpu_bench.sh` invocation runs all its reps for one label — `--label`
+   only names the output rows, it does not select a binary, and the harness
+   builds one fixed `./target/release/examples/bench_fanout` path from the
+   working tree (`SKIP_BUILD=1` reuses it). So run **single reps and alternate
+   the base/candidate binaries** (`A B B A` …; rebuild/switch the binary
+   between sides) instead of `AAA BBB` blocks. One rep (plan §4.1 shape; exact
+   harness flags finalized in E1):
    ```bash
-   bash research/bench/cpu_bench.sh --exp NNNN --label <base|cand> --scenario converge --players 20000 --workers 4 --ticks 700 --warmup 40 --reps 3 --terrain submissions/openwater-zeusse-neumbi/terrain.txt --seed 42
+   bash research/bench/cpu_bench.sh --exp NNNN --label <base|cand> --scenario converge --players 20000 --workers 4 --ticks 700 --warmup 40 --reps 1 --terrain submissions/openwater-zeusse-neumbi/terrain.txt --seed 42
    ```
    Report medians and per-pair signs; `total_tick_ms_p50` CV must be <3%
    (performance) or <5% (powersave, documented), with governor/load recorded.
