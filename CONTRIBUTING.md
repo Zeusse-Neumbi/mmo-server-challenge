@@ -61,7 +61,7 @@ Check locally before opening a PR:
 
 ```bash
 git diff --numstat origin/main...HEAD   # sum add+del per the definition above
-bash scripts/check_pr_size.sh           # PR-size gate (E0.1 — once landed, CI runs the same check; until then the git diff above is the check)
+bash scripts/check_pr_size.sh           # PR-size gate (E0.1); CI runs the same check
 bash scripts/check_file_limits.sh       # ≤500 lines/file gate
 ```
 
@@ -187,7 +187,7 @@ review rounds per PR.**
   from the PR), append a row to `research/CODE_REVIEW_FOLLOWUPS.md`, resolve/
   ack the thread with the follow-up link, and move forward. Fix quick minors
   earlier when possible. Do not burn extra rounds chasing minors.
-- Fork CI (`Modularity & syntax`, `Rust tests`, PR-size gate once landed) and
+- Fork CI (`Modularity & syntax`, `Rust tests`, PR-size gate) and
   upstream submission CI (if touched) must be green. No direct `main` commits.
 
 ## Rollback: best-proven ladder (plan §2 rule 8, §6)

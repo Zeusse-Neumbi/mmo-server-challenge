@@ -5,7 +5,6 @@
 ## Scope
 
 - [ ] Issue → Branch → PR workflow followed (branch off `origin/main`, no direct `main` commits)
-- [ ] Leaf size: PR diff is ≤500 changed code LOC (add+del over `.rs`/`.js`/`.mjs`/`.html`/`.sh`/`.py`/`.css`/`.toml`/`.yml`/`.yaml`; excl. `Cargo.lock`, `*.md` docs, byte-identical mirror copies — divergent mirrors count); PR-size check green (`git diff --numstat origin/main...HEAD`; CI gate once E0.1/#27 lands) — this resulting PR is ≤500 changed code LOC (if the issue was oversized it was split into smaller leaves before opening, so the resulting PR meets the limit; see `CONTRIBUTING.md`)
 - [ ] No build artifacts committed (`target/`, `node_modules/`, `*.log`, `research/runs/`)
 - [ ] Upstream PR #13 untouched, or submission copy synced under `submissions/openwater-zeusse-neumbi/` only
 
@@ -14,7 +13,7 @@
 <!-- Paste commands + results. Local numbers are A/B deltas only. -->
 
 - [ ] `bash scripts/check_file_limits.sh` passes (≤500 lines/file; allowlist entry removed if a file shrank ≤500)
-- [ ] PR diff is ≤500 changed code LOC (add+del over code files; CI PR-size gate green) or issue split into smaller leaf PRs before opening
+- [ ] PR diff is ≤500 changed code LOC (add+del over `.rs`/`.js`/`.mjs`/`.html`/`.sh`/`.py`/`.css`/`.toml`/`.yml`/`.yaml`; excl. `Cargo.lock`, `*.md` docs, byte-identical mirror copies — divergent mirrors count); `bash scripts/check_pr_size.sh` + CI PR-size gate green — this resulting PR is ≤500 (if the issue was oversized it was split into smaller leaves before opening; see `CONTRIBUTING.md`)
 - [ ] `bash -n` on touched `*.sh`; `node --check` on touched `web/*.js`; `py_compile` on touched `*.py`
 - [ ] `cargo test --release` passes
 - [ ] Benchmark/experiment evidence recorded (`research/results.csv`, `INDEX.md`, `SESSION.md`) or N/A — explain:

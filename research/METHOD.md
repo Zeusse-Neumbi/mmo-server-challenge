@@ -119,9 +119,8 @@ short checklist in `CONTRIBUTING.md`. Summary:
   `.yml`/`.yaml`; excl. `Cargo.lock`, `*.md` docs, byte-identical mirror
   copies — divergent mirrors count). If a change would exceed 500, STOP and
   split it into smaller leaf issues before implementation/opening the PR.
-  Check with `git diff --numstat origin/main...HEAD`. (Once E0.1/#27 lands
-  `bash scripts/check_pr_size.sh`, CI runs that same gate; until then the
-  manual diff check is the gate.)
+  Check with `bash scripts/check_pr_size.sh` (E0.1; CI runs that same gate)
+  or manually via `git diff --numstat origin/main...HEAD`.
 - **CPU-bench-first pre-registration & acceptance (plan §4).** Every
   engine/gameplay leaf pre-registers one falsifiable hypothesis, one variable,
   baseline/candidate commands and exact thresholds in
