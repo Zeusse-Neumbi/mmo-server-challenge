@@ -15,11 +15,9 @@ bench cannot measure the map's effect.
 connected, no dead 10×10 window, free 3 / hotspot 2, layer 0 free, hotspot
 cells exist, free-layer connectivity); 1000-seed `HotspotPath` jump/fallback
 scan; official hold chase rule ≥50% chasers within 1.5 r at 1 s before every
-jump — target **≥65% on ≥3 seeds** (`research/bench/run.sh --preset chase-hold`,
-3000×180 s, ramp warmup); visual/game theme preserved (coral walls/channels/
-reef gates, not a stub); no bot special-casing; identical bot/human rules.
-Map/data files are data artifacts; code/JS diffs must stay ≤500 LOC/PR (split
-map data update vs client rendering if needed).
+jump — target **≥65% on ≥3 explicit seeds**, checked per-period independently
+of runner verdict: run
+`SEED=<seed> bash research/bench/run.sh --exp NNNN --label <cand>-s<seed> --terrain <candidate-map> --preset chase-hold` (run.sh takes the hotspot seed via the `SEED` env var and the candidate via `--terrain`; verify command in E4.1) for seeds `42`, `567781045`, `1337`; parse `bot.log` per-period `within 1.5 radii` lines and require **complete per-period results for every seed, each period ≥65%**. Do NOT rely on `run.sh`'s PASS verdict alone (it reports pass at 55% and may aggregate whole-run when period lines are missing). Visual/game theme preserved (coral walls/channels/reef gates, not a stub); no bot special-casing; identical bot/human rules. **Map generator consistency:** if a candidate replaces `data/archipelago_terrain.txt`, existing tests compare it with `archipelago_map()` — the acceptance workflow must also update the generator/constants (`crates/common/src/archipelago.rs`, `gen_archipelago` example / any map tests) in the same accepted change set so tests pass. Map/data files are data artifacts; code/JS diffs must stay ≤500 LOC/PR (split map data update vs client rendering if needed).
 
 **Epic exit gate:** either one accepted map candidate proven by E4 CPU bench
 (peak fanout/bytes ≥15% better at 20k converge-map) + map validator + multi-seed
@@ -60,12 +58,19 @@ E3 cumulative peak ≤0.65×M0 if pursuing 22k. Rollback = keep current
 ### E4.3 — Map candidate A experiment (converge-map CPU bench + chase gate)
 - **Files:** candidate map data + bench script/evidence (no server code change).
 - **Run:** converge-map 20k A/B current map vs candidate A ×3 pairs (CPU bench
-  first); then real-bot `chase-hold` ≥3 seeds (65% near target) + check map
-  validation; compare peak bytes/fanout; record in experiment README/CSV.
+  first); then real-bot `chase-hold` on ≥3 explicit seeds (42, 567781045,
+  1337) with `SEED=<seed> ... --terrain <candidate map> --exp NNNN --preset
+  chase-hold`, parsing every period's `within 1.5 radii` line and requiring
+  complete per-period results ≥65% per seed (do not rely on runner
+  verdict/55%/aggregate fallback); check map validation; compare peak
+  bytes/fanout; record in experiment README/CSV.
 - **Gate:** peak fanout or peak bytes **≥15% lower** at 20k with bytes/steady
-  not worse >3%, chase-hold every period ≥65% across seeds, map valid; if fail
-  → reject with evidence, try next candidate leaf; if pass → PR map file(s)
-  (data artifacts; if browser/terrain needs change split E4.5).
+  not worse >3%, chase-hold every period ≥65% across all seeds with complete
+  period data, map valid; if accepted and map data replaces
+  `data/archipelago_terrain.txt`, update generator/constants (`archipelago.rs`
+  / map tests) so committed-map equality tests pass; if fail → reject with
+  evidence, try next candidate leaf; if pass → PR map file(s) + generator
+  update (data artifacts; if browser/terrain needs change split E4.5).
 - **Rollback:** keep current map; no runtime change until accepted PR.
 
 ### E4.4 — Map candidate B/C experiments (optional, one variable each)

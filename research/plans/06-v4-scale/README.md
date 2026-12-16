@@ -113,7 +113,7 @@ Comparisons:
    lines means the issue is not a leaf: split it into smaller issues/PRs before
    implementation. Definition: sum of additions + deletions from
    `git diff --numstat origin/main...HEAD` over hand-written code files
-   (`.rs`, `.js`, `.sh`, `.py`, `.css`, `.toml`, `.yml`, `.yaml`), excluding
+   (`.rs`, `.js`, `.mjs`, `.sh`, `.py`, `.css`, `.toml`, `.yml`, `.yaml`), excluding
    `Cargo.lock` and generated/mirror copies that are byte-identical to already
    reviewed root files. The existing ≤500 lines/file gate remains.
 6. **CodeRabbit before merge:** every PR waits for CodeRabbit review, addresses
@@ -127,8 +127,10 @@ Comparisons:
    Corrections are new runs/rows; never edit old raw artifacts.
 8. **Rollback is explicit:** each leaf states its rollback (reject branch/no
    merge, revert PR, env flag default off, or restore previous map). Milestone
-   official runs keep best-proven SHA; a worse official score triggers rollback
-   of upstream PR #13 to the best-proven SHA (`37d1723` = 19,000).
+   official runs always keep the **current highest-scoring proven green SHA**
+   at rollback time (initially `37d1723` = 19,000; superseded whenever M1/M2
+   official improves and passes CI). A worse official score triggers rollback
+   of upstream PR #13 to that best-proven SHA — never a hard-coded older SHA.
 9. **Deadlines/budget:** code freeze **Dec 24**; deadline **Dec 26**. Plan for
    at most 2–3 more official runs (maintainer label turnaround + 30–60 min
    run). Never leave an unproven commit at PR #13 HEAD.
@@ -187,19 +189,38 @@ start E2/E3/E4 code before E1's golden baseline is merged and accepted.
 - ABBA×3 interleaved pairs baseline/candidate where practical; if pilot is
   marginal, run full 3 pairs. Report medians and per-pair signs; CV on
   `total_tick_ms_p50` must be <3% (performance) or <5% (powersave, documented).
+- **Deadline model:** modeled late-tick windows must follow production's
+  absolute schedule: each tick advances a wall clock by its measured duration,
+  compares against a cumulative `next_deadline += 50 ms`, counts a late tick
+  whenever `now >= next_deadline` (including carryover from prior overruns),
+  and when `now - next_deadline > 2 × 50 ms` rebases `next_deadline = now`
+  (matching `rebase_ticks=2` in `crates/server/src/game/mod.rs`). A 55 ms tick
+  followed by a 46 ms tick must count **two** late ticks. Record both total
+  late ticks and per-5 s windows.
 
 ### 4.2 Pre-registered CPU acceptance gate (defaults; each leaf may tighten)
+
+**Exception for preparatory/infrastructure leaves** (explicitly marked in the
+issue, e.g. E2.2 queue module, E2.3 enqueue plumbing): they have no primary
+performance gain to declare and instead pass on a **neutrality gate** — ≤2%
+p50/p99 regression when disabled/inline, correctness/ordering/bounds tests
+green, memory bounded — and cannot be claimed as wins; a later primary leaf
+must show the gain. Every other leaf (including all tuning/default changes and
+E2.6/E3.x) uses the default gate below; tuning leaves may not lower the 5% bar.
 
 A leaf passes its CPU gate only when **all** hold on valid, CV-passing runs:
 1. Its declared primary metric improves in the predicted direction by **≥5%**
    (median of ≥3 pairs for full; pilot pair allowed for binary reject only),
-   with sign consistent across ≥2/3 pairs (or 3/3 for marginal).
+   with sign consistent across ≥2/3 pairs (or 3/3 for marginal). Preparatory
+   leaves use the neutrality exception above instead.
 2. `total_tick_ms_p50` does not regress **>2%**.
 3. Traffic/correctness invariants do not regress: `avg_bytes_per_player_s` /
    neighbors within ±3% unless the leaf explicitly targets bytes; visibility/
    oracle/malformed tests unchanged; `allocs_per_tick`/RSS within stated bounds.
 4. Evidence is recorded in the experiment README, `cpu_results.csv`, `INDEX.md`,
-   `SESSION.md`; verdict is explicit `kept` / `rejected` / `inconclusive`.
+   `SESSION.md`; verdict is explicit `kept` / `rejected` / `inconclusive`
+   (CPU runner verdicts: `PASS` → kept; `NO-WIN`/`INCONCLUSIVE` → not merged,
+   reject/rollback branch with evidence-only PR).
 5. **Verdict drives action:** pass → proceed to PR (≤500 loc) with evidence;
    fail → reject/rollback, record evidence-only PR, close or split issue.
 
@@ -255,10 +276,12 @@ Leaf issue map (all are GitHub sub-issues of their epic):
 **Rollback ladder (always preserve):**
 1. Rejected/uncertain leaf: revert code PR (small PR) or keep behavior off by
    default; record experiment evidence; never force hidden defaults.
-2. Milestone official run ≤ previous best (19,000) or fails differently/worse:
-   restore upstream PR #13 branch to best-proven SHA (`37d1723`, 19,000) using
-   the documented explicit-lease force-push procedure (plan 05 §5.5); verify CI
-   and comment; update SESSION/INDEX.
+2. Milestone official run ≤ previous best (initial baseline 19,000) or fails
+   differently/worse: restore upstream PR #13 branch to the **current
+   highest-scoring proven green SHA at rollback time** (initially `37d1723`,
+   19,000; after a kept M1 it is the M1 SHA, etc.) using the documented
+   explicit-lease force-push procedure (plan 05 §5.5); verify CI and comment;
+   update SESSION/INDEX.
 3. Near deadline (after Dec 24): no speculative pushes; only rollback to the
    highest proven score. Never leave PR #13 HEAD unbenchmarked.
 

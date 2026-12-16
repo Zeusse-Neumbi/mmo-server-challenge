@@ -23,11 +23,20 @@ complete. If gate missed, stop at best proven/epic boundary; no forced tweaks.
 ### E3.1 — Cell size 32 u vs 25 u experiment
 - **Hypothesis:** 32 u cells (313×313) cut cell metadata/grid scans vs 25 u
   (400×400 = 160k cells) while keeping classification accuracy; Hell uses 32 u.
-- **Files:** `game/{types,grid,cells,history}.rs` constants/assertions/tests
-  (≤500 LOC total diff); oracle tests must pass unchanged.
+- **Files:** `game/{types,grid,cells,history}.rs` + `game/mod.rs` spawn
+  consumers if needed (≤500 LOC total diff); oracle tests must pass unchanged.
+- **Spawn-grid safety (required):** terrain map remains 400 cells wide; do NOT
+  decode terrain spawn cell indices with a changed `GRID` (currently
+  `game/mod.rs:161-190` derives spawn coordinates using `GRID`). Either keep a
+  separate `TERRAIN_GRID = 400` for terrain/spawn decoding or audit and update
+  all spawn paths (`spawn_cells` in World construction, uniform/archipelago
+  spawn in `game/mod.rs`) so positions stay clamped inside 0..10,000 and legal
+  for layer 0; add a spawn test on open map and archipelago map (bounds +
+  `allowed_at` + no out-of-world index) before benchmarking.
 - **CPU gate:** converge 20k + transit 22k A/B: peak p99/fanout ≥5% better or
-  material phase reduction with no p50/bytes regression; CV gate; if rejected,
-  restore constants via branch discard + evidence PR.
+  material phase reduction with no p50/bytes regression; CV gate; oracle +
+  spawn tests green; if rejected, restore constants via branch discard +
+  evidence PR.
 - **Rollback:** reject branch / revert PR (keep 25 u).
 
 ### E3.2 — LPT scheduling / work-unit layout experiment

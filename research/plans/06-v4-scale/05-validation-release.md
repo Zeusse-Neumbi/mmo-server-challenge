@@ -5,7 +5,10 @@ strict gates, recorded evidence, explicit rollback and deadline protection.
 Official runs are scarce (maintainer `benchmark` label + 30–60 min); only run
 them at milestones after all leaf/epic gates and validation pass.
 
-**Baseline/best-proven:** v3 `37d1723` = **19,000** (hold p95 25/p99 47 ms).
+**Baseline/best-proven:** initially v3 `37d1723` = **19,000** (hold p95 25/p99
+47 ms). Always maintain a **best-proven table**; rollback target is the current
+highest-scoring proven green SHA at rollback time (becomes the M1 SHA after a
+kept ≥20k official run, then M2 if better) — never a hard-coded older SHA.
 Targets: M1 ≥20,000; M2 ≥21,000 (stretch 22,000+). Freeze Dec 24; deadline Dec 26.
 
 **Rules:** every evidence/sync PR ≤500 changed code LOC (mirror copies verified
@@ -23,7 +26,9 @@ force-push (plan 05 §5.5) and record.
 - **Run/checklist:** `cargo test --release` + `clippy`; `check_file_limits.sh`;
   oracle 0 violations; malformed-frame tests; `tide-bot --mode check --count 200
   --secs 120` seeds 42/1337/987654321 on tidepool + submission terrain; chase-hold
-  seeds 42/567781045 (`--preset chase-hold`) min ≥65% every period; loopback
+  seeds 42/567781045 (`SEED=<seed> ... --terrain <submission terrain> --preset
+  chase-hold`) with complete per-period bot.log lines independently checked
+  ≥65% every period; loopback
   `ab-hold` 6k valid (not void; host load documented); clean `ubuntu:24.04`
   Docker install→build→run→check CONFORMANT; browser bridge E2E full flow
   (join/move/USE/cast/bite/hook/catch/cooler/anchor auto-sell/shop/chat, 0
@@ -44,9 +49,12 @@ force-push (plan 05 §5.5) and record.
   `research/experiments/0027-v4-official-m1/README.md` (JSON/log excerpts +
   INDEX/SESSION/README scoreboard).
 - **Decision gate:** keep new commit only if official score >19,000 (target
-  ≥20,000) and hold validates all thresholds; if ≤19,000 / CI fail / regression:
-  rollback PR #13 to best-proven SHA `37d1723` per explicit-lease procedure,
-  verify CI, record rollback. No code changes after result without new leaf.
+  ≥20,000) and hold validates all thresholds; if kept, update best-proven
+  table to the new M1 SHA (only if CI 2/2 green). If ≤19,000 / CI fail /
+  regression: rollback PR #13 to the **current highest-scoring proven green SHA
+  at rollback time** (initially `37d1723` at 19,000) per explicit-lease
+  procedure, verify CI, record rollback. No code changes after result without
+  new leaf.
 - **Rollback:** as above; keep 19k fallback documented.
 
 ### E5.3 — Milestone 2 validation, sync, official benchmark & final freeze
@@ -57,10 +65,13 @@ force-push (plan 05 §5.5) and record.
   2/2 green; request label; official run before Dec 24; autopsy with phase
   split/prefix; compare vs M1 and best-proven.
 - **Gate:** if official score improves over best-proven (target ≥21,000, stretch
-  22,000+) keep and update best-proven; else rollback PR #13 to best-proven SHA
-  and record. Freeze code by **Dec 24** (no new behavior after; emergency
+  22,000+) and CI green, keep and update best-proven to M2 SHA; else rollback
+  PR #13 to the **current highest-scoring proven green SHA at rollback time**
+  (M1 SHA if it passed ≥20k, otherwise `37d1723` 19k) and record. Freeze code
+  by **Dec 24** (no new behavior after; emergency
   rollback only Dec 25–26); final verification: PR #13 green on HEAD, official
   score for HEAD recorded, only submission folder in PR diff, docs synced,
   fallback SHA and artifacts archived.
-- **Rollback:** best-proven SHA restore via explicit-lease force-push, CI/score
+- **Rollback:** restore the **current highest-scoring proven green SHA at
+  rollback time** (best-proven table) via explicit-lease force-push, CI/score
   verified, SESSION/INDEX updated.

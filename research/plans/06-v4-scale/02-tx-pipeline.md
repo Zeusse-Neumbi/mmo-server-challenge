@@ -12,28 +12,35 @@ inline; local synthetic app-only fanout was ~30 ms at 20k on a slower laptop.
 Leaders pass 20–22k with decoupled send pipelines and far fewer late ticks
 (DOORBUSTER 20k: 26 vs our 213). Target removes ~5–12 ms from peak tick.
 
-**Precondition:** E1.5 golden M0 merged. **Each leaf:** CPU bench first (`bench_tx`
-and/or `bench_fanout --scenario converge` A/B), PR ≤500 code LOC, CodeRabbit
-reviewed/resolved, evidence recorded; reject/rollback if gate fails.
+**Precondition:** E1.5 golden M0 merged. **Each leaf:** CPU bench first, using
+the TX microbenchmark **whichever E1.3 shipped** (`bench_tx` or
+`bench_fanout --mode send-null`) and/or `bench_fanout --scenario converge` A/B;
+PR ≤500 code LOC, CodeRabbit reviewed/resolved, evidence recorded;
+reject/rollback if gate fails. Preparatory leaves (E2.2, E2.3) use the
+neutrality exception in master §4.2; all primary/tuning leaves require ≥5%.
 
 **Epic exit gate:** on converge 20k A/B (median ≥3 pairs):
 peak fanout and modeled late ticks **≤0.85 × M0**; `total_tick_ms_p50` not
 regressed >2%; bytes/neighbors ±3%; queue memory bounded/tested; RSS/alloc
-bounds pass; `tide-bot --mode check` 25/25 on tidepool + openwater/archipelago
+bounds pass; real send-path target-load test (shipped E1.3 microbench at 20k
+mix + valid loopback ab-hold) shows delivered/dropped work and backpressure
+safe; `tide-bot --mode check` 25/25 on tidepool + openwater/archipelago
 terrain; oracle 0 violations; loopback ab-hold valid (no void wins); evidence
 merged; default chosen only from benchmarked winner (inline remains fallback).
 
 ## Leaves (≤500 code LOC each; split if diff would exceed 500)
 
 ### E2.1 — Socket-level UDP_SEGMENT GSO option helper
-- **Files:** `crates/server/src/udp/tx.rs`, tests/helper module; bench_tx toggle.
+- **Files:** `crates/server/src/udp/tx.rs`, tests/helper module; microbench toggle.
 - **Change:** set `UDP_SEGMENT` default segment size (1400) once per socket via
   `setsockopt` where supported; sender path uses one `iovec` per client message
   in `sendmmsg` without per-message cmsg construction; keep cmsg fallback when
   socket-level option fails; IPv4/IPv6 correct.
-- **CPU bench gate:** `bench_tx` A/B (cmsg vs socket-level) same message mix:
-  syscall CPU/wall or syscalls reduced ≥5%, bytes/segment correctness identical,
-  CV gate; if no measurable gain → record rejected evidence PR and stop.
+- **CPU bench gate:** shipped TX microbench (E1.3 `bench_tx` **or**
+  `bench_fanout --mode send-null`) A/B (cmsg vs socket-level) on the same
+  message mix: syscall CPU/wall or syscalls reduced ≥5%, bytes/segment
+  correctness identical, CV gate; if no measurable gain → record rejected
+  evidence PR and stop.
 - **Rollback:** branch only until gate; feature fallback behind env if kept.
 
 ### E2.2 — Bounded per-port TxBlock ring/pool module (new, not yet wired)
@@ -44,9 +51,11 @@ merged; default chosen only from benchmarked winner (inline remains fallback).
   backpressure/full behavior explicit (no unbounded growth), per-client
   buffer ownership semantics, stats counters (queued depth, high-water,
   drops/backpressure); pure module default unused/inline.
-- **CPU gate:** unit tests (order, bounds, recycling, concurrent single-producer
-  safety); microbench/inline neutrality ≤2% overhead when not enabled; memory
-  bound test asserts total queued bytes cap. Reject branch if unbounded/races.
+- **CPU gate (preparatory leaf — neutrality exception per master §4.2; cannot
+  claim a performance win):** unit tests (order, bounds, recycling, concurrent
+  single-producer safety); microbench/inline neutrality ≤2% overhead when not
+  enabled; memory bound test asserts total queued bytes cap. Reject branch if
+  unbounded/races. Gain is claimed only in E2.4.
 - **Rollback:** branch only until gate.
 
 ### E2.3 — Fanout enqueue integration (sender mode, default off)
@@ -58,10 +67,11 @@ merged; default chosen only from benchmarked winner (inline remains fallback).
   fanout workers; remove `rayon::broadcast(flush_workers)` barrier in sender
   mode; preserve wire order, reliable resend bookkeeping, per-client order,
   MAX_BACKLOG/slow-kick behavior; inline mode unchanged default.
-- **CPU bench gate:** with a stub/queue drain or paired E2.4? This leaf must be
-  benchmarkable: include local inline-drain of queue if no sender threads yet,
-  proving queue handoff overhead/neutral; primary win verified in E2.4; CPU bench
-  A/B overhead ≤2% vs inline at 20k; if >2% improve/split.
+- **CPU bench gate (preparatory leaf — neutrality exception per master §4.2;
+  primary win is claimed in E2.4):** with a stub/queue drain or paired E2.4,
+  include local inline-drain of queue if no sender threads yet, proving queue
+  handoff overhead/neutral; CPU bench converge A/B overhead ≤2% vs inline at
+  20k; wire bytes exact; if >2% improve/split.
 - **Rollback:** default off; revert branch if gate fails.
 
 ### E2.4 — Dedicated sender threads + sendmmsg batching (default switch after win)
@@ -72,17 +82,22 @@ merged; default chosen only from benchmarked winner (inline remains fallback).
   pool without global mutex, bounded queues; env flags for sender count/batch/
   queue depth; enable `--tx-mode sender` default only if benchmark wins.
 - **CPU bench gate (primary):** `bench_fanout --tx-mode sender` (with real
-  sender threads emitting to null/bench sink or `bench_tx` end-to-end) +
-  integrate timing: converge 20k A/B peak fanout/late **≤0.85×M0** (or ≥10%
-  peak improvement over inline if M0 still pending split), p50 ≤1.02× baseline,
-  RSS/queue depth bounded; `tide-bot --mode check` 25/25 + oracle + tests green;
-  evidence recorded. Fail → reject/revert and keep inline default.
+  sender threads emitting to null/bench sink) + integrate timing: converge 20k
+  A/B peak fanout/late **≤0.85×M0** (or ≥10% peak improvement over inline if
+  M0 still pending split), p50 ≤1.02× baseline, RSS/queue depth bounded.
+  **Before changing the default**, also run a target-load test through the
+  **real kernel send path** (shipped E1.3 TX microbench at the 20k converge
+  packet mix + a valid loopback `ab-hold` at the highest locally sustainable
+  count) and verify delivered vs dropped work, backpressure, queue high-water
+  and no overflow/slow-kick/RSS blowup — a 200-bot `--mode check` alone is
+  insufficient. `tide-bot --mode check` 25/25 + oracle + tests green; evidence
+  recorded. Fail → reject/revert and keep inline default.
 - **Rollback:** set sender mode default off / revert PR; inline fallback always.
 
 ### E2.5 — Sender count / batch / queue-depth tuning sweep (one-variable sweep)
 - **Files:** env/CLI defaults + evidence docs (no structural change; ≤500 LOC).
 - **Change:** sweep `senders ∈ {2,4,8}`, `batch ∈ {64,128}`, queue depth on
-  converge 20k + bench_tx; pre-register chosen best.
+  converge 20k + shipped TX microbench (E1.3); pre-register chosen best.
 - **CPU gate:** best config beats current default in peak metric ≥5% with p50
   no regression >2% and bounded memory; if no config beats default, keep
   default and close with evidence. PR updates defaults/docs only.
@@ -93,7 +108,8 @@ merged; default chosen only from benchmarked winner (inline remains fallback).
 - **Change:** CPU-bench sweep workers {4,6,7,8} / optional affinity pinning for
   RX/fanout/senders on the same 4-core host (relative per-core efficiency) +
   record; only keep a default/config change if bench wins.
-- **CPU gate:** improves peak p99/fanout ≥3–5% with p50 no regression; loopback
-  check 25/25; if no reproducible CPU-bench win, reject with evidence (no
-  speculative pinning).
+- **CPU gate:** default 5% bar (master §4.2): improves peak p99/fanout **≥5%**
+  with p50 no regression >2% and CV gate; loopback check 25/25; if no
+  reproducible CPU-bench win ≥5%, reject with evidence (no speculative
+  pinning/default change).
 - **Rollback:** revert/default unchanged.
