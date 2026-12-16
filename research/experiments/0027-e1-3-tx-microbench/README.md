@@ -152,13 +152,28 @@ syscalls/dropped identical to #31 in every rep; steady tick p50 median within
 after commit with `HEAD:` in place of the worktree read):
 
 ```bash
-python3 - <<'PY'   # compares every
-# git show 37d1723:submissions/openwater-zeusse-neumbi/<path> with the root
-# path for crates/common/src/**, crates/server/src/** (43 files), plus
-# crates/common/Cargo.toml, crates/server/Cargo.toml, Cargo.toml
+python3 - <<'PY'
+import subprocess, hashlib, sys
+def show(p): return subprocess.check_output(["git", "show", p])
+def ls(r, p): return subprocess.check_output(
+    ["git", "ls-tree", "-r", "--name-only", r, p], text=True).split()
+B, V3 = "submissions/openwater-zeusse-neumbi", "37d1723"
+bad, h, n = [], hashlib.sha256(), 0
+for area in ("crates/common/src", "crates/server/src"):
+    for f in ls(V3, f"{B}/{area}"):
+        root = f[len(B) + 1:]; n += 1
+        cur = open(root, "rb").read()
+        h.update(root.encode() + b"\0" + cur + b"\0")
+        if cur != show(f"{V3}:{f}"): bad.append(root)  # incl. udp/tx.rs, udp/mod.rs
+cc = open("crates/common/Cargo.toml", "rb").read()
+h.update(b"crates/common/Cargo.toml\0" + cc)
+if cc != show(f"{V3}:{B}/crates/common/Cargo.toml"): bad.append("crates/common/Cargo.toml")
+# Permitted harness-only diffs: reported, not fatal (see below).
+for f in ("crates/server/Cargo.toml", "Cargo.toml"):
+    print(f, "identical" if open(f, "rb").read() == show(f"{V3}:{B}/{f}") else "DIFF (harness-only)")
+print(f"engine identical {n - len(bad)}/{n}; combined_sha256={h.hexdigest()}")
+sys.exit(1 if bad else 0)
 PY
-diff <(git show 37d1723:submissions/openwater-zeusse-neumbi/crates/server/src/udp/tx.rs) \
-     crates/server/src/udp/tx.rs   # empty
 ```
 
 Result: **43/43** `crates/common/src/**` + `crates/server/src/**` files
