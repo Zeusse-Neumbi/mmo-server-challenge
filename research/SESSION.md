@@ -548,3 +548,27 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   file-limits OK, `crates/` identical to origin/main. Rollback:
   none needed (nothing merged); revive only by re-gating the
   described 218-LOC candidate in a staging-dominated design.
+
+## 2026-12-16 — E3.5 grid/history metadata share gate (#44, exp 0036): REJECTED / not worth it (evidence-only)
+- Prerequisite gate from #44 / plan E3.5: optimize the grid metadata /
+  history pass only if it is ≥10% of the tick. Measured from frozen M0
+  (exp 0031 corrected primary, attempt 4, 20k converge, engine
+  byte-identical to `37d1723`): `grid_ms_p50` 1.059762 ms (reps
+  1.066246 / 1.059568 / 1.059762) over `total_tick_ms_p50` 30.046141 ms
+  (30.046141 / 29.749563 / 30.065696) = **3.55%** median per-rep
+  (3.549 / 3.562 / 3.525), 3.53% ratio of medians; adding the whole
+  simulation step gives 4.62% as an upper bound. 10% would need
+  `grid_ms` ≥ 3.005 ms = 2.83× the measured value.
+- Robustness: exp 0031 closure/ref cells 3.25–3.84%, exp 0033 converge
+  3.80–4.18%, and the maximum over every row in `research/cpu_results.csv`
+  is 5.72% (exp 0020 pre-optimization grid) — no evidence anywhere near
+  10%. `scan_worker_ms` (83.39 worker-ms p50 ≈ 20.85 ms wall /4) is AOI
+  `build_view`, not grid/history; `history.rs` helpers run only on rare
+  scan event paths, so it is not attributable to this pass.
+- No new CPU runs (share decision; avoids host contention with the
+  concurrent benchmark), no CSV rows, no raw dirs. 0 code LOC: exp 0036
+  README + INDEX/SESSION only. `check_pr_size.sh` 0, file limits OK;
+  `cargo test --release`/clippy/oracle/tide-bot N/A (docs-only, code tree
+  identical to `origin/main`). Rollback: N/A (nothing merged; revert docs PR).
+  Next: #44 closes as not-worth-it; E3 continues with leaves whose
+  measured shares clear their gates.
