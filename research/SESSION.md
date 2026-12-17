@@ -743,3 +743,24 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   predecessors merge. Rollback: revert PR (inline-send opt-in).
   (Corrects the pre-fix 8.21 s / CV 3.38% / smoke 0.19 s / flush 2.31 ms /
   bench_v2 14 entries; latest host-locked set quoted above.)
+
+## 2026-12-17 — Bench v2 B7 (#86, exp 0054): seed sets + multi-period hold
+- `bench_v2` seed sets are explicit and recorded (`seed_manifest`): official v3
+  `684978865`, regression `42/567781045/1337/987654321`, reproducible `random`
+  (`--random-root`), numeric tokens; `--seed` remains one deterministic run.
+  quick/smoke default stays the named screening seed 42; standard defaults to
+  official-v3. Multi-seed runs one isolated child process per seed and wraps the
+  schema-v3 envelopes (same seed list for A/B pairing).
+- New `hold`/`multi` scenario: `--periods P` (2..8) × `--period-ticks`
+  (default 1200 = 60 s at 20 Hz) with a converge jump at each period start,
+  `--converge-window` steady/converge split and a per-period JSON breakdown
+  (windows, fanout/payload means+peaks, phases, late). quick/smoke and >2
+  periods or >1 seed require `--allow-long` (prints the work envelope).
+- Runs (host locked, powersave): smoke 0.15 s; quick 20k×120 3.44 s (cap 45 s);
+  hold-smoke 2×100 ticks 0.24 s; multi-seed smoke 0.29 s. Fixed-seed content
+  bytes/neighbours identical across repeats, seed order and direct-vs-wrapper;
+  legacy steady/transit/mixed/converge still run.
+- 19 bench_v2 tests + all release tests green; clippy no bench_v2 warning; file
+  limits OK; **428 changed code LOC** vs the B4c base (≤500). No engine change.
+  Evidence: `research/experiments/0054-benchv2-b7-seeds/`. PR held until B1–B4c
+  predecessors merge.
