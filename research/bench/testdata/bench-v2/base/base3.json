@@ -1,0 +1,1 @@
+{"schema":3,"bench":"bench_v2","mode":"pack","profile":"quick","status":"ok","valid":true,"gate_scope":"pack-local","screening":true,"total_tick_ms_p50":101,"fanout_pack_ms_p50":49,"avg_payload_bytes_per_player_s":70000,"avg_neighbors":500,"rss_mib":100}
