@@ -569,3 +569,24 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   CodeRabbit/CI/evidence/rollback policy. Historical `bench_fanout`/`bench_tx`
   M0 evidence preserved; old pack-mode E2/E3.2 conclusions marked provisional
   pending Bench v2 re-gate.
+
+## 2026-12-17 — Bench v2 B3 (0046, #82): share production TX send staging
+- One send-staging implementation in `crates/server/src/udp/tx.rs`
+  (`SendScratch`/`stage_addr`/`send_batch`, now counting `sendmmsg` calls);
+  production `Tx::flush_one`/`flush_workers` and `bench_tx` both use it via
+  `udp::send_packed_batch`. Duplicate `examples/bench_tx/send.rs` deleted;
+  its loopback byte-identity test moved to `bench_tx/main.rs` and now
+  exercises the production implementation.
+- Neutrality A/B, 20k steady ×3 interleaved, host-locked, powersave:
+  counters byte-identical every run (62,500 syscalls, 6,162,891 segments,
+  7,307,954,308 B attempted=sent, 0 dropped); tick p50 median −0.54%
+  (CV 0.52/1.05%), send_tick p50 −0.48%, RSS 378.5 MiB. Absolute tick
+  times (~108 ms) sit above historical M0 rows (~68–70 ms) on the current
+  slower host; same-session ratio is the signal.
+- `cargo test --release` all pass (bench_tx 3 incl. moved byte test),
+  clippy no new warnings in touched files, `tide-bot --mode check`
+  CONFORMANT both terrains, file limits OK, PR 341 changed code LOC.
+- Non-Linux compile path not runnable here: only Linux std installed;
+  `rustup target add x86_64-pc-windows-gnu` failed on network reset. Path is
+  the previous std-only `send_to` fallback, disclosed in the evidence README.
+- Verdict: **kept** (exact refactor, no win claimed). Rollback: revert PR.
