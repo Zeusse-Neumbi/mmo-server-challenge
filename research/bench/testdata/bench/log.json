@@ -1,0 +1,2 @@
+noise line
+{"schema": 3, "mode": "pack", "players": 1000, "seed": 7, "fanout_pack_ms_p50": 5.0}
