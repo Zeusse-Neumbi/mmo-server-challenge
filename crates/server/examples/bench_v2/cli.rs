@@ -1,31 +1,15 @@
-//! Flags, fast profiles and validation for `bench_v2`.
-//!
-//! `Args` intentionally keeps the exact field set of the historical
-//! `bench_fanout` args so `scenario.rs` can be shared verbatim (parity).
-//! Fast-profile selection lives beside it in [`Config`].
+//! Flags, fast profiles and validation for `bench_v2`. `Args` keeps the exact
+//! field set of the historical `bench_fanout` args so its scenario module can
+//! be shared verbatim for parity; profile selection lives in `Config`.
 
 pub struct Args {
-    pub players: usize,
-    pub workers: usize,
-    pub terrain: String,
-    pub seed: u64,
-    pub ticks: usize,
-    pub warmup: usize,
-    pub scenario: String,
-    pub mode: String,
-    pub json: bool,
+    pub players: usize, pub workers: usize, pub terrain: String, pub seed: u64, pub ticks: usize,
+    pub warmup: usize, pub scenario: String, pub mode: String, pub json: bool,
 }
 
-pub struct Config {
-    pub args: Args,
-    pub profile: String,
-    pub out: Option<String>,
-}
+pub struct Config { pub args: Args, pub profile: String, pub out: Option<String> }
 
-fn bad(msg: &str) -> ! {
-    eprintln!("bench_v2: {msg}");
-    std::process::exit(64)
-}
+fn bad(msg: &str) -> ! { eprintln!("bench_v2: {msg}"); std::process::exit(64) }
 
 fn val(raw: &[String], i: usize) -> String {
     raw.get(i + 1).cloned().unwrap_or_else(|| bad(&format!("missing value for {}", raw[i])))
@@ -39,30 +23,18 @@ pub fn parse_args() -> Config {
 pub fn parse_from(raw: &[String]) -> Config {
     // Profile first: explicit flags below override the profile defaults.
     let mut profile = String::from("quick");
-    for (i, a) in raw.iter().enumerate() {
-        if a == "--profile" {
-            profile = val(raw, i);
-        }
-    }
+    for (i, a) in raw.iter().enumerate() { if a == "--profile" { profile = val(raw, i); } }
     let (mut players, mut ticks, mut warmup, scenario) = match profile.as_str() {
         "smoke" => (2_000, 100, 10, "mixed"),
-        // Short converge screening window: official 40/40/20 mix, jump at the
-        // first measured tick. Tagged screening; never official calibration.
+        // Short converge screening window (official mix, jump at tick 0).
         "quick" => (20_000, 120, 20, "converge"),
         "custom" => (20_000, 200, 20, "mixed"),
         other => bad(&format!("--profile must be smoke|quick|custom (got {other})")),
     };
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     let mut args = Args {
-        players,
-        workers: cores.min(4),
-        terrain: "data/tidepool_terrain.txt".into(),
-        seed: 42,
-        ticks,
-        warmup,
-        scenario: scenario.into(),
-        mode: "pack".into(),
-        json: false,
+        players, workers: cores.min(4), terrain: "data/tidepool_terrain.txt".into(), seed: 42,
+        ticks, warmup, scenario: scenario.into(), mode: "pack".into(), json: false,
     };
     let mut out = None;
     let mut i = 1;
@@ -90,18 +62,10 @@ pub fn parse_from(raw: &[String]) -> Config {
     args.players = players;
     args.ticks = ticks;
     args.warmup = warmup;
-    if args.players == 0 || args.ticks == 0 || args.workers == 0 {
-        bad("--players/--ticks/--workers must be > 0");
-    }
-    if args.warmup >= 1200 {
-        bad("--warmup must be < 1200 (hotspot period boundary)");
-    }
-    if !matches!(args.scenario.as_str(), "steady" | "transit" | "mixed" | "converge") {
-        bad("--scenario must be steady|transit|mixed|converge");
-    }
-    if args.mode != "pack" {
-        bad("B2 supports --mode pack only (inline-send is B4)");
-    }
+    if args.players == 0 || args.ticks == 0 || args.workers == 0 { bad("--players/--ticks/--workers must be > 0"); }
+    if args.warmup >= 1200 { bad("--warmup must be < 1200 (hotspot period boundary)"); }
+    if !matches!(args.scenario.as_str(), "steady" | "transit" | "mixed" | "converge") { bad("--scenario must be steady|transit|mixed|converge"); }
+    if args.mode != "pack" { bad("B2 supports --mode pack only (inline-send is B4)"); }
     Config { args, profile, out }
 }
 
@@ -116,11 +80,9 @@ mod tests {
     #[test]
     fn profiles_set_defaults_and_flags_override() {
         let c = parse_from(&argv(&["--profile", "smoke"]));
-        assert_eq!((c.args.players, c.args.ticks, c.args.warmup), (2_000, 100, 10));
-        assert_eq!(c.profile, "smoke");
+        assert_eq!((c.args.players, c.args.ticks, c.args.warmup, c.args.scenario.as_str()), (2_000, 100, 10, "mixed"));
         let c = parse_from(&argv(&["--profile", "quick", "--ticks", "7", "--players", "11"]));
-        assert_eq!((c.args.players, c.args.ticks, c.args.warmup), (11, 7, 20));
-        assert!(!c.args.json);
+        assert_eq!((c.args.players, c.args.ticks, c.args.warmup, c.args.scenario.as_str()), (11, 7, 20, "converge"));
         let c = parse_from(&argv(&["--json", "--out", "/tmp/x.json"]));
         assert!(c.args.json && c.out.as_deref() == Some("/tmp/x.json"));
     }

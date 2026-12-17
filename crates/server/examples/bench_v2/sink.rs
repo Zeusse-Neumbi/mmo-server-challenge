@@ -1,9 +1,7 @@
-//! Pack-only sink: production `Packer` over the production fanout seam.
-//!
-//! No scheduler and no packing rules are copied here: the B1 core builds the
-//! view and the work units, and this adapter feeds the exact `Packer` API that
-//! `udp::send_tick` uses (reliable frames, grid-order STATE spans, bobbers,
-//! TICK_END) into a buffer instead of a socket.
+//! Pack-only sink over the production fanout seam: the B1 core schedules the
+//! work units and builds each view; this adapter feeds the exact `Packer` API
+//! used by `udp::send_tick` (reliable frames, grid-order STATE spans, bobbers,
+//! TICK_END) into a buffer instead of a socket. No packing rules are copied.
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -21,69 +19,35 @@ thread_local! {
     static SEEN: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Per-tick counters (one sink instance per tick, so `neigh_max` is per tick).
+/// Per-tick counters (one sink per tick, so `neigh_max` is per tick).
 #[derive(Default)]
 pub struct PackStats {
-    pub payload: AtomicU64,
-    pub wire: AtomicU64,
-    pub segs: AtomicU64,
-    pub neigh: AtomicU64,
-    pub neigh_max: AtomicU32,
-    pub viewers: AtomicU64,
-    pub enters: AtomicU64,
-    pub leaves: AtomicU64,
-    pub scan_ns: AtomicU64,
-    pub scan_n: AtomicU64,
-    pub pack_ns: AtomicU64,
-    pub pack_n: AtomicU64,
+    pub payload: AtomicU64, pub wire: AtomicU64, pub segs: AtomicU64, pub neigh: AtomicU64,
+    pub neigh_max: AtomicU32, pub viewers: AtomicU64, pub enters: AtomicU64, pub leaves: AtomicU64,
+    pub scan_ns: AtomicU64, pub scan_n: AtomicU64, pub pack_ns: AtomicU64, pub pack_n: AtomicU64,
 }
 
-pub struct PackSink<'a> {
-    seqs: &'a [AtomicU32],
-    pub st: PackStats,
-}
+pub struct PackSink<'a> { seqs: &'a [AtomicU32], pub st: PackStats }
 
 impl<'a> PackSink<'a> {
-    pub fn new(seqs: &'a [AtomicU32]) -> Self {
-        Self { seqs, st: PackStats::default() }
-    }
+    pub fn new(seqs: &'a [AtomicU32]) -> Self { Self { seqs, st: PackStats::default() } }
 }
 
 impl FanSink for PackSink<'_> {
     fn deliver(&self, v: usize, view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[std::sync::Arc<Vec<u8>>]) -> u64 {
-        let sampled = SEEN.with(|s| {
-            let n = s.get();
-            s.set(n + 1);
-            n.is_multiple_of(SAMPLE_EVERY)
-        });
+        let sampled = SEEN.with(|s| { let n = s.get(); s.set(n + 1); n.is_multiple_of(SAMPLE_EVERY) });
         let t = sampled.then(Instant::now);
         let mut seq = self.seqs[v].load(Ordering::Relaxed);
         let mut buf = BUF.with(|b| b.take());
         buf.clear();
         let mut pk = Packer::new(buf, (ctx.ids[v], 1, ctx.tick, seq));
-        split_frames(&view.events, |c| {
-            pk.rel(seq, c);
-            seq += 1;
-        });
-        for chunk in bchunks {
-            pk.rel(seq, chunk);
-            seq += 1;
-        }
-        split_frames(&tl.rel_buf, |c| {
-            pk.rel(seq, c);
-            seq += 1;
-        });
+        split_frames(&view.events, |c| { pk.rel(seq, c); seq += 1; });
+        for chunk in bchunks { pk.rel(seq, chunk); seq += 1; }
+        split_frames(&tl.rel_buf, |c| { pk.rel(seq, c); seq += 1; });
         self.seqs[v].store(seq, Ordering::Relaxed);
         let out = StateOut {
-            spans: &tl.state_spans,
-            rec: &ctx.grid.rec,
-            bob_frames: &tl.bob_buf,
-            tick: ctx.tick,
-            move_seq: ctx.move_seq[v],
-            x: ctx.xs[v],
-            y: ctx.ys[v],
-            state: ctx.states[v],
-            layer: ctx.layers[v],
+            spans: &tl.state_spans, rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
+            move_seq: ctx.move_seq[v], x: ctx.xs[v], y: ctx.ys[v], state: ctx.states[v], layer: ctx.layers[v],
         };
         pk.push_state_spans(out.tick, out.spans, out.rec);
         pk.unrel(out.bob_frames);
@@ -110,9 +74,7 @@ impl FanSink for PackSink<'_> {
         wire
     }
 
-    fn scan_sample_every(&self) -> u64 {
-        SAMPLE_EVERY
-    }
+    fn scan_sample_every(&self) -> u64 { SAMPLE_EVERY }
 
     fn on_scan(&self, ns: u64) {
         self.st.scan_ns.fetch_add(ns, Ordering::Relaxed);
