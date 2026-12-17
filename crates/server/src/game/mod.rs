@@ -32,6 +32,8 @@ mod oracle_tests;
 mod tests;
 
 pub use aoi::build_view;
+#[cfg(feature = "bench")]
+pub use fanout::{FanSink, ProdSink};
 pub use types::*;
 
 use crate::net::{IoHandle, NetStats, Peer};
