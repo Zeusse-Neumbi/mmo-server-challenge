@@ -19,6 +19,7 @@ use tide::udp::{split_frames, DGRAM_MAX};
 // E2.4a (#74): sender threads live under TX so they reuse its staging
 // (`Out`/`SendScratch`/`send_batch`) without duplicating the packer.
 pub(super) mod sender;
+pub(crate) use sender::notify_work_available;
 
 thread_local! {
     static TX: RefCell<Tx> = RefCell::new(Tx::default());
