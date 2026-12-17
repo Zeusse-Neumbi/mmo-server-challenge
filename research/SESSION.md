@@ -636,3 +636,26 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   file limits OK; conformance inline tidepool 25/25, openwater 24/24
   applicable, sender tidepool 25/25.
 - Rollback: inline stays default; revert branch.
+
+## 2026-12-17 — E2.4c concurrent sender wake + bounded queue sizing (#78, exp 0043): REJECTED for promotion (inline stays default; fix kept opt-in)
+- Branch `feat/e2-4c-sender-wake` on `origin/feat/e2-4b-sender-bench`
+  (8a67f7d); no PR opened (predecessors unmerged).
+- Fix: producer-side coalesced wake at quarter queue depth (pending flag,
+  lost-wake-safe, no idle spin), batched per-port pop/recycle under one lock,
+  bounded producer retries on backpressure, queue depth default 64+8 pool.
+  Drops fell **14.6 M → ~20 k per 15 M enqueued (0.13 %)**, all blocks
+  recycled, high-water ≤1.65 MB/port, RSS 92.6 MiB.
+- CPU gate (ABBA×3, 6 pairs, 20k converge pack, 700 ticks, 4 workers, seed 42,
+  openwater, native, taskset 0-3, powersave, host flock): peak-window mean
+  fanout median A 40.64 / B 42.87 vs M0 38.84 → gate ≤33.02 **FAIL**; late
+  16.5/33 vs M0 8 **FAIL**; total p50 31.645/32.678 (+3.26 %, guard >2 %),
+  A CV **9.89 %** → cpu_ab **INCONCLUSIVE**. Inline reproduces M0 within 5 %
+  (+4.62 %), so the M0 gate is valid and sender is worse than inline.
+- Real path: `bench_tx` 20k tick 79.22 ms, 8.601 GB sent, 0 dropped segments;
+  loopback ab-hold 3000 sender valid=True FAIL (3000/3000 connected, missed
+  5.25 %, input p99 301 ms, tx-drops 0, late 0) vs inline valid=True FAIL
+  (missed 0 %, input p99 65 ms, tick p95 79 ms). results_v2 rows appended.
+- Checks: 88 tests pass (oracle 0 violations); clippy no new warnings in
+  touched files; file limits OK; both terrains CONFORMANT; PR size ≤500.
+- Rollback: inline is the default; sender opt-in (`--tx-mode sender`) with
+  inline fallback; revert the branch if the opt-in fix is not wanted.

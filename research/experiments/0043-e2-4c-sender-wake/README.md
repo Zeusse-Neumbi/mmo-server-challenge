@@ -169,8 +169,99 @@ only; the committed defaults are the ones measured below.
 
 ## Results
 
-_pending official runs_
+Official ABBA×3 set (12 runs, one host-wide lock, same binary, governor
+`powersave`), raw JSON/logs in git-ignored `research/runs-cpu/0043/`, CSV rows
+appended to `research/cpu_results.csv`. No repeat attempt was run; every run is
+reported (the first A run is a disclosed outlier at 25.05 ms).
+
+### Pair table (index pairing as `cpu_ab.sh`; A = inline, B = sender)
+
+| Pair | total p50 A/B (ms) | peak-window mean fan A/B (ms) | closed late A/B |
+|---|---|---|---|
+| 1 | 25.05 / 33.38 | 41.72 / 43.33 | 11 / 36 |
+| 2 | 32.92 / 32.91 | 40.54 / 50.39 | 19 / 104 |
+| 3 | 33.63 / 32.51 | 40.73 / 42.40 | 32 / 30 |
+| 4 | 31.90 / 32.84 | 39.60 / 42.31 | 14 / 35 |
+| 5 | 31.33 / 32.44 | 39.87 / 42.37 | 9 / 26 |
+| 6 | 31.39 / 32.25 | 41.42 / 43.46 | 25 / 31 |
+| **median** | **31.645 / 32.678** | **40.637 / 42.866** | **16.5 / 33** |
+
+`total_tick_ms_p50` B/A = **+3.26 %** (signs improved 2/6, required 4). Peak-window
+mean fanout B/A = **+5.49 %**. `avg_bytes_per_player_s` and `avg_neighbors` are
+**exactly identical** on both sides (115,064.6 B/player/s, 413.3523 neighbours):
+the wire workload is unchanged. RSS A 632.9 MiB / B 92.6 MiB.
+
+### M0 comparison (frozen 0031 anchors)
+
+| Anchor | M0 | A (inline) | Δ A | B (sender) | Δ B |
+|---|---|---|---|---|---|
+| Peak-window mean fanout | 38.8431 ms | 40.6367 | **+4.62 %** | 42.8662 | **+10.36 %** |
+| Closed late total | 8 | 16.5 | +106 % | 33 | +313 % |
+| `total_tick_ms_p50` | 30.046 ms | 31.645 | +5.32 % | 32.678 | +8.76 % |
+
+The inline control reproduces M0 within 5 % (+4.62 % peak), so the M0 gate is
+**valid** today and B fails it decisively: `42.87 ms > 33.02 ms` (0.85 × M0) and
+`late 33 > 6`.
+
+### CV / validity
+
+`total_tick_ms_p50` CV: **A 9.89 %** (FAIL > 5 %, powersave; driven by pair-1
+25.05 ms, all other A runs 31.3–33.6), **B 1.25 %** (pass). `cpu_ab.sh` verdict:
+**INCONCLUSIVE** (CV gate) with a **guard failure** (`total_tick_ms_p50`
++3.26 % > 2 %).
+
+### Queue / drops (the 0042 defect is fixed)
+
+Each B rep: **~15,000,000 enqueued blocks**, `dequeued == enqueued`, queued
+depth 0 at exit, all blocks recycled, per-port high-water ≤ 1.65 MB,
+`pool_exhausted 0`, ~1.5–1.9 M bounded retries, and **17,857–24,207 dropped
+blocks (median ~20 k = 0.13 %)** vs **14.6 M** in 0042. Wakeups 272 k–284 k
+(~390/tick) instead of a per-block futex storm. Drops are honest queue-full
+drops after `ENQ_RETRIES` retries; 0.13 % is slightly above the pre-registered
+0.1 % but is reported exactly, not hidden.
+
+### Target-load real kernel path
+
+- `bench_tx` 20k mix, batch 32, core 0: tick p50 **79.22 ms** (pack 12.68,
+  send 66.42), 62,500 syscalls, 7,157,665 segments, **8.601 GB attempted ==
+  sent, 0 dropped segments**, RSS 416 MiB.
+- Loopback `ab-hold` at 3000 (the highest count tried; 6000 was not
+  sustainable in 0042), server pinned 0–1 (`--workers 2`), bot 2–3:
+  - **sender: FAIL but valid=True** — 3000/3000 connected (dropped 0 %),
+    missed ticks 5.25 %, input p95/p99 97/301 ms, server late 0, slow-kicks 0,
+    **tx-drops 0**, fanout 16.25 ms (peak 17.77). Compare 0042: 568/6000
+    connected. The queue no longer collapses connections.
+  - **inline control: FAIL but valid=True** (tick p95 79 ms) — 3000/3000
+    connected, missed 0 %, input p95/p99 57/65 ms, fanout 15.75 ms.
+  - Both rows appended to `research/results_v2.csv`; sender trades lower tick
+    latency for higher input latency/missed ticks at this count.
+
+### Tests / static checks
+
+- `cargo test --release`: **88 passed, 0 failed** (common 28, bot 2, bridge 2,
+  server lib 43 incl. `game::oracle_tests::zero_set_visibility_oracle` ⇒
+  **oracle 0 violations**, bench_fanout 10, bench_tx 3). New: coalesced-wake
+  edge test, concurrent producer burst drained with no tick-end wake and no
+  leak, idle no-wake/no-spin assertion, plus the existing FIFO/bytes/no-leak,
+  backpressure recovery, source-port, resend and IPv4/IPv6 staging tests.
+- Clippy: no new warnings in touched files (the remaining warnings are
+  pre-existing in other crates/modules).
+- `check_file_limits.sh`: **OK** (sender.rs 374, sender_tests.rs 288,
+  txqueue.rs 494, txqueue/batch.rs 52, txmode.rs 349).
+- `check_pr_size.sh --base origin/feat/e2-4b-sender-bench HEAD`: see committed
+  result (≤ 500 code LOC).
+- Conformance (`tide-bot --mode check`, 200 bots, inline default): tidepool
+  **CONFORMANT**, openwater **CONFORMANT**.
+- Fair play: ordinary UDP sockets, no raw sockets/kernel bypass, no bot
+  special-casing.
 
 ## Verdict
 
-_pending_
+**FAIL for default promotion** (primary M0 gate, late-ticks and p50 guard all
+fail; A-side CV makes the A/B total-p50 verdict INCONCLUSIVE). `inline` stays
+the default. The wake/queue fix itself is kept **opt-in only**: it eliminates
+the 14.6 M-block drop collapse (0.13 % residual, bounded, reported), keeps
+memory bounded (92.6 MiB vs 632.9 inline), and makes the real loopback path
+connect all 3000 clients instead of 568/6000. It does **not** make sender mode
+beat inline in pack mode on this 4-core host, so no promotion and no default
+change. Rollback: `--tx-mode inline` (default) or revert the branch.

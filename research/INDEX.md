@@ -57,5 +57,7 @@ Local results are A/B deltas only (see METHOD.md validity limits). Raw data: `re
 
 \* kept on scaling/proven-pattern grounds; local effect neutral at pilot sizes.
 
+| 0043 | e2-4c-sender-wake | own (#78, v4 E2.4c) | producer-side coalesced sender wake (quarter-depth threshold, lost-wake-safe pending flag), batched TxQueue pop/recycle under one lock, bounded producer retry backpressure, default queue depth 32→64 (clamp 4..=64, pool +8) | **rejected for promotion** (inline stays default; fix kept opt-in) | ABBA×3 20k converge pack: peak-window mean fanout A 40.64 / B 42.87 vs M0 38.84 (gate ≤33.02) → FAIL, late A 16.5 / B 33 vs 8 → FAIL, p50 B/A +3.26 % (guard >2 %, A CV 9.89 % → INCONCLUSIVE); bytes/neighbours identical, RSS A 632.9 / B 92.6 MiB; drops **14.6 M → ~20 k/15 M (0.13 %)** with ~1.7 M bounded retries, high-water ≤1.65 MB/port, pool_exhausted 0; `bench_tx` 20k 8.601 GB sent 0 dropped; loopback ab-hold 3000 sender valid 3000/3000 connected (vs 568/6000 in 0042), tx-drops 0, missed 5.25 %, input p99 301 ms; inline control 3000 missed 0 % but tick p95 79 ms; check CONFORMANT both terrains; 88 tests, oracle 0 (see experiments/0043-e2-4c-sender-wake/README.md) |
+
 Latency targets: local pilot = 2,000 players × 60 s (fan-out-bound locally);
 full = 3,000 × 120 s or ramp. Official confirmation only via maintainer benchmark label.
