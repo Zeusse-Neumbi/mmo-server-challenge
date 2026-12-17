@@ -5,6 +5,15 @@ Baseline: **v3 `37d1723` official = 19,000 players** (PR #13, run `49636474991`)
 Fallback/best-proven snapshot: v3 `37d1723` (19,000); v1 `3db025b` (11,500); v2
 `d01b7f5` (11,000, do not use — server died near 12k).
 
+> **2026-12-17 benchmark addendum:** the local benchmark audit found that the
+> old pack-mode `bench_fanout` omits production fanout work-units, session/TX,
+> kernel send and `flush_workers`, and runs on 4 local cores vs hosted 8 vCPU.
+> Its gate assumptions are superseded by `research/plans/07-bench-v2/` (Epic
+> #79): only shared hot-path CPU and deterministic invariants are hard-gated
+> locally; TX/sender/topology changes require full-send + matched budget or
+> official evidence. Old pack-mode E2/E3.2 conclusions are provisional and will
+> be re-gated after Bench v2 foundation lands.
+
 This plan replaces the ad-hoc experiment queue with **6 epics → 27 leaf issues**.
 Each phase is an epic issue; each leaf is one small, benchmark-first PR. A leaf
 whose diff would exceed **500 changed lines of code** is not a leaf: split the

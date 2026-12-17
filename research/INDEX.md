@@ -7,7 +7,8 @@ Ghost Town #6 = 19,000 · Snow Man's Land #7 = 17,000 · Starfall Arena #4 = 15,
 Starfall Meadow #5 = 14,000 · Million-Pound Fish #11 = 10,000 · Tidepool = 13,000
 (pre-terrain) · Openwater v1 = 11,500 · v2 = 11,000. Top-5 floor = 19,000.
 v3 autopsy: `experiments/0025-v3-official-19k/`; v4 plan:
-`plans/06-v4-scale/`.
+`plans/06-v4-scale/`. Bench v2 plan (hosted-fidelity fast benchmark, Epic #79):
+`plans/07-bench-v2/`.
 
 Local results are A/B deltas only (see METHOD.md validity limits). Raw data: `results.csv`.
 
