@@ -608,3 +608,31 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   stub, so a sender-mode CPU delta would be a stub artifact; E2.4b owns the
   ABBA gate. `research/cpu_results.csv` N/A with that waiver.
 - Rollback: inline is the default and sender is opt-in; revert the branch.
+
+## 2026-12-17 — E2.4b bench real-sender integration + primary CPU gate (#75, exp 0042): REJECTED for default promotion (inline stays default)
+- Branch `feat/e2-4b-sender-bench` prepared on the unmerged
+  `origin/feat/e2-4a-sender-core` (HEAD a2f2229, itself on #71); no PR opened.
+- Bench: `bench_fanout --tx-mode sender` now starts the real E2.4a sender pool
+  (`start_senders_on` with caller-supplied port sockets), wakes it once at tick
+  end, and stops/final-drains before the queue snapshot. `send-null` binds
+  per-port loopback sockets + an unread discard sink (real kernel send);
+  `pack` drains/recycles without a send, exactly like inline `pack`. Sender
+  busy wall time fills the existing `send_worker_ms` field (documented).
+  Inline/default behavior and deterministic outputs unchanged.
+- CPU gate (ABBA×3, 6 pairs, 20k converge pack, 700 ticks, 4 workers, seed 42,
+  openwater terrain, native, taskset 0-3, powersave, host-wide flock):
+  peak-window mean fanout median 42.95 (A) / 40.94 (B) vs M0 38.84;
+  M0 gate needs ≤33.02 → **FAIL**; late 39/20 vs M0 8 → **FAIL**;
+  total p50 31.883/31.369 (−1.61 %, signs 3/6) with **A CV 9.65 %** →
+  cpu_ab **INCONCLUSIVE**; inline itself is +10.6 % off M0 (host drift).
+- Decisive: sender runs drop **14.6 M blocks each** (40-block/port pool can
+  not absorb a 20k burst with the tick-end wake); inline drops none.
+  RSS 632→102 MiB; bytes/neighbors exactly identical.
+- Real path: `bench_tx` 20k mix tick p50 79.57 ms (send 65.97, 0 dropped
+  segments, 8.60 GB sent); loopback `ab-hold` 6000 sender **FAIL** (568/6000
+  connected, 99.68 % dropped connections, 679 protocol violations) vs inline
+  control VOID(bot-saturated) but 6000/6000 connected.
+- Checks: tests 86 pass (oracle 0); clippy no new warnings in touched files;
+  file limits OK; conformance inline tidepool 25/25, openwater 24/24
+  applicable, sender tidepool 25/25.
+- Rollback: inline stays default; revert branch.
