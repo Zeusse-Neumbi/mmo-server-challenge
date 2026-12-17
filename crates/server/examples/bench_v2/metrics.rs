@@ -12,25 +12,63 @@ mod legacy;
 pub use legacy::{esc, fnum, model_late_windows, rss_mib, rusage, stats_ms, Window5s};
 
 pub struct Host {
-    pub cpu: String, pub cores: usize, pub logical: usize, pub governor: String,
-    pub freq_mhz: f64, pub load1: f64, pub temp_c: Option<f64>, pub kernel: String,
+    pub cpu: String, pub cores: usize, pub logical: usize, pub physical: usize, pub smt: bool,
+    pub governor: String, pub freq_mhz: f64, pub freq_max_mhz: f64, pub load1: f64,
+    pub temp_c: Option<f64>, pub kernel: String, pub arch: String,
 }
 
 fn read(path: &str) -> Option<String> { std::fs::read_to_string(path).ok().map(|s| s.trim().to_string()) }
+
+fn khz_mhz(path: &str) -> f64 { read(path).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0 }
+
+/// Unique (physical id, core id) pairs in `/proc/cpuinfo`; `None` when the
+/// platform does not expose them (then logical cores are the best estimate).
+fn physical_cores() -> Option<usize> {
+    let text = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+    let mut ids = std::collections::HashSet::new();
+    let mut phys = String::new();
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once(':') else { continue };
+        match k.trim() {
+            "physical id" => phys = v.trim().to_string(),
+            "core id" if !phys.is_empty() => { ids.insert((phys.clone(), v.trim().to_string())); }
+            _ => {}
+        }
+    }
+    (!ids.is_empty()).then_some(ids.len())
+}
 
 pub fn host() -> Host {
     let cpu = std::fs::read_to_string("/proc/cpuinfo").ok()
         .and_then(|t| t.lines().find(|l| l.starts_with("model name")).map(|l| l.split(':').nth(1).unwrap_or("").trim().to_string()))
         .unwrap_or_default();
     let par = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
+    let physical = physical_cores().unwrap_or(par);
     Host {
-        cpu, cores: par, logical: par,
+        cpu, cores: par, logical: par, physical, smt: par > physical,
         governor: read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").unwrap_or_default(),
-        freq_mhz: read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0,
+        freq_mhz: khz_mhz("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"),
+        freq_max_mhz: khz_mhz("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"),
         load1: read("/proc/loadavg").and_then(|v| v.split_whitespace().next()?.parse().ok()).unwrap_or(0.0),
         temp_c: read("/sys/class/thermal/thermal_zone0/temp").and_then(|v| v.parse::<f64>().ok()).map(|v| v / 1000.0),
         kernel: read("/proc/sys/kernel/osrelease").unwrap_or_default(),
+        arch: std::env::consts::ARCH.to_string(),
     }
+}
+
+/// Wall time expressed in core-milliseconds: `wall_ms * active_threads`.
+pub fn normalized_wall_ms(wall_ms: f64, threads: usize) -> f64 {
+    if threads == 0 { 0.0 } else { wall_ms * threads as f64 }
+}
+
+/// Parallel efficiency of the measured fanout scope:
+/// `sum_phase_worker_ms / (fanout_wall_ms * active_compute_threads)`.
+/// `*_worker_ms` are sampled-and-extrapolated worker sums (not wall), so the
+/// value is an estimate and can exceed 1 under sampling noise; it is a
+/// topology-aware secondary metric, never a replacement for wall time.
+pub fn parallel_efficiency(work_ms: f64, wall_ms: f64, threads: usize) -> f64 {
+    let denom = normalized_wall_ms(wall_ms, threads);
+    if denom > 0.0 { work_ms / denom } else { 0.0 }
 }
 
 pub fn git_sha() -> String {
@@ -81,6 +119,13 @@ pub fn emit(cfg: &Config, d: &Data<'_>, h: &Host) {
 
 pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let a = &cfg.args;
+    let topo = &cfg.topo;
+    let work_worker_ms: f64 = d.scan.iter().chain(d.pack.iter()).sum::<f64>()
+        + d.full.map(|f| f.send.iter().sum::<f64>()).unwrap_or(0.0);
+    let fanout_wall_ms: f64 = d.fan.iter().sum();
+    let norm_wall_ms = normalized_wall_ms(fanout_wall_ms, topo.active_threads);
+    let efficiency = parallel_efficiency(work_worker_ms, fanout_wall_ms, topo.active_threads);
+    let next_step = if topo.next_step.is_empty() { "null".to_string() } else { format!("\"{}\"", esc(&topo.next_step)) };
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
     let tick_ms = if hz > 0.0 { 1000.0 / hz } else { 50.0 };
@@ -94,23 +139,24 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
         Some(f) => ("inline-send", "full-send-local", stats_ms(f.pack), stats_ms(f.full), stats_ms(f.flush), stats_ms(f.send), full_extra(f)),
     };
     let arr = |v: Vec<String>| v.join(",");
-    let host = format!("{{\"cpu\":\"{}\",\"cores\":{},\"logical\":{},\"governor\":\"{}\",\"freq_mhz\":{},\"load1\":{},\"temp_c\":{},\"kernel\":\"{}\"}}",
-        esc(&h.cpu), h.cores, h.logical, esc(&h.governor), fnum(h.freq_mhz), fnum(h.load1),
-        h.temp_c.map(fnum).unwrap_or_else(|| "null".into()), esc(&h.kernel));
+    let host = format!("{{\"cpu\":\"{}\",\"cores\":{},\"logical\":{},\"physical\":{},\"smt\":{},\"governor\":\"{}\",\"freq_mhz\":{},\"freq_max_mhz\":{},\"load1\":{},\"temp_c\":{},\"kernel\":\"{}\",\"arch\":\"{}\"}}",
+        esc(&h.cpu), h.cores, h.logical, h.physical, h.smt, esc(&h.governor), fnum(h.freq_mhz), fnum(h.freq_max_mhz),
+        fnum(h.load1), h.temp_c.map(fnum).unwrap_or_else(|| "null".into()), esc(&h.kernel), esc(&h.arch));
     let (ru, rss) = (rusage(), rss_mib());
     let (sent, messages, calls, drops, errors, slow) = match d.full {
         None => (0, 0, 0, 0, 0, 0),
         Some(f) => (f.sent, f.messages, f.calls, f.dropped, f.errors, f.slow_kicks),
     };
     format!(
-        "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"ok\",\"valid\":true,\"invalid_reason\":null,\"gate_scope\":\"{}\",\"screening\":true,\"workload_version\":\"b2-legacy-workload-v1\",\"calibration\":\"screening\",\"host\":{},\"workers\":{},\"senders\":0,\"active_threads\":{},\"core_budget\":\"all\",\"topology_limited\":{},\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":1,\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
+        "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"ok\",\"valid\":true,\"invalid_reason\":null,\"gate_scope\":\"{}\",\"screening\":true,\"workload_version\":\"b2-legacy-workload-v1\",\"calibration\":\"screening\",\"host\":{},\"workers\":{},\"senders\":{},\"rx_threads\":{},\"active_threads\":{},\"total_threads\":{},\"core_budget\":\"{}\",\"oversubscribed\":{},\"topology_limited\":{},\"next_step\":{},\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":1,\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
 \"sim_ms_p50\":{},\"sim_ms_p95\":{},\"sim_ms_p99\":{},\"sim_ms_max\":{},\"grid_ms_p50\":{},\"grid_ms_p95\":{},\"grid_ms_p99\":{},\"grid_ms_max\":{},\"fanout_pack_ms_p50\":{},\"fanout_pack_ms_p95\":{},\"fanout_pack_ms_p99\":{},\"fanout_pack_ms_max\":{},\"fanout_full_ms_p50\":{},\"fanout_full_ms_p95\":{},\"fanout_full_ms_p99\":{},\"fanout_full_ms_max\":{},\"flush_worker_ms_p50\":{},\"flush_worker_ms_p95\":{},\"flush_worker_ms_p99\":{},\"flush_worker_ms_max\":{},\"total_tick_ms_p50\":{},\"total_tick_ms_p95\":{},\"total_tick_ms_p99\":{},\"total_tick_ms_max\":{},\
 \"scan_worker_ms_p50\":{},\"scan_worker_ms_p95\":{},\"scan_worker_ms_p99\":{},\"scan_worker_ms_max\":{},\"pack_worker_ms_p50\":{},\"pack_worker_ms_p95\":{},\"pack_worker_ms_p99\":{},\"pack_worker_ms_max\":{},\"send_worker_ms_p50\":{},\"send_worker_ms_p95\":{},\"send_worker_ms_p99\":{},\"send_worker_ms_max\":{},\"phase_sample_every\":{},\
 \"avg_payload_bytes_per_player_s\":{},\"peak_payload_bytes_per_player_s\":{},\"avg_wire_bytes_per_player_s\":{},\"peak_wire_bytes_per_player_s\":{},\"avg_dgrams_per_player_s\":{},\"peak_dgrams_per_player_s\":{},\"avg_neighbors\":{},\"max_neighbors\":{},\"enters_per_tick\":{},\"leaves_per_tick\":{},\
 \"segments\":{},\"payload_bytes\":{},\"wire_bytes\":{},\"bytes_sent\":{},\"messages\":{},\"send_calls\":{},\"drops\":{},\"send_errors\":{},\"queue_high_water\":0,\"backpressure\":0,\"slow_kicks\":{},\"spins\":0,\
 \"late_ticks_total\":{},\"window5s_count\":{},\"window5s_late_ticks_max\":{},\"window5s_peak_fanout_ms_max\":{},\"window5s_peak_fanout_ms_median\":{},\"window5s_mean_fanout_ms_median\":{},\"window5s_peak_bytes_per_player_s_max\":{},\"window5s_mean_bytes_per_player_s_median\":{},\"window5s_late_ticks\":[{}],\"window5s_peak_fanout_ms\":[{}],\"window5s_mean_fanout_ms\":[{}],\"window5s_peak_bytes_per_player_s\":[{}],\"window5s_mean_bytes_per_player_s\":[{}],\
-\"rss_mib\":{},\"allocs_per_tick\":null,\"rusage_user_ms\":{},\"rusage_sys_ms\":{},\"rusage_minor_faults\":{},\"rusage_vol_ctx_sw\":{},\"rusage_invol_ctx_sw\":{}{}}}",
-        mode, esc(&cfg.profile), gate, host, a.workers, a.workers, d.full.is_some() && h.cores < 8, a.players, a.ticks, a.warmup, esc(&a.scenario), a.seed, a.seed,
+\"work_worker_ms\":{},\"fanout_wall_ms\":{},\"normalized_wall_ms\":{},\"parallel_efficiency\":{},\"efficiency_formula\":\"sum_phase_worker_ms/(fanout_wall_ms*active_threads)\",\"rss_mib\":{},\"allocs_per_tick\":null,\"rusage_user_ms\":{},\"rusage_sys_ms\":{},\"rusage_minor_faults\":{},\"rusage_vol_ctx_sw\":{},\"rusage_invol_ctx_sw\":{}{}}}",
+        mode, esc(&cfg.profile), gate, host, topo.workers, topo.senders, topo.rx_threads, topo.active_threads,
+        topo.total_threads, esc(&topo.core_budget), topo.oversubscribed, topo.topology_limited, next_step, a.players, a.ticks, a.warmup, esc(&a.scenario), a.seed, a.seed,
         esc(&a.terrain), esc(&git_sha()), esc(&std::env::var("RUSTFLAGS").unwrap_or_default()),
         fnum(sim.0), fnum(sim.1), fnum(sim.2), fnum(sim.3), fnum(grid.0), fnum(grid.1), fnum(grid.2), fnum(grid.3),
         fnum(pack_s.0), fnum(pack_s.1), fnum(pack_s.2), fnum(pack_s.3), fnum(full_s.0), fnum(full_s.1), fnum(full_s.2), fnum(full_s.3),
@@ -132,6 +178,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
         arr(w.iter().map(|x| x.late_ticks.to_string()).collect()), arr(w.iter().map(|x| fnum(x.peak_fanout_ms)).collect()),
         arr(w.iter().map(|x| fnum(x.mean_fanout_ms)).collect()), arr(w.iter().map(|x| fnum(x.peak_bytes_per_player_s)).collect()),
         arr(w.iter().map(|x| fnum(x.mean_bytes_per_player_s)).collect()),
+        fnum(work_worker_ms), fnum(fanout_wall_ms), fnum(norm_wall_ms), fnum(efficiency),
         fnum(rss), fnum(ru.0), fnum(ru.1), ru.2, ru.3, ru.4, extra
     )
 }
@@ -173,8 +220,13 @@ fn full_extra(f: &Full<'_>) -> String {
 
 fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let a = &cfg.args;
-    println!("bench_v2 {} profile={} scenario={} players={} ticks={} warmup={} workers={} seed={} host={} cores={} governor={}",
-        a.mode, cfg.profile, a.scenario, a.players, a.ticks, a.warmup, a.workers, a.seed, h.cpu, h.cores, h.governor);
+    let topo = &cfg.topo;
+    println!("bench_v2 {} profile={} scenario={} players={} ticks={} warmup={} workers={} senders={} active={} cores={} budget={} seed={}",
+        a.mode, cfg.profile, a.scenario, a.players, a.ticks, a.warmup, topo.workers, topo.senders,
+        topo.active_threads, topo.cores, topo.core_budget, a.seed);
+    println!("host={} logical={} physical={} smt={} governor={} freq={:.0}/{:.0} MHz load1={:.2} temp={} kernel={}",
+        h.cpu, h.logical, h.physical, h.smt, h.governor, h.freq_mhz, h.freq_max_mhz, h.load1,
+        h.temp_c.map(|t| format!("{t:.1}C")).unwrap_or_else(|| "n/a".into()), h.kernel);
     println!("{:<22} {:>10} {:>10} {:>10} {:>10}", "metric", "p50", "p95", "p99", "max");
     let zero = (0.0, 0.0, 0.0, 0.0);
     let (pack_s, full_s, flush_s, send_s, barrier_s) = match d.full {
@@ -204,11 +256,19 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
             f.ports, f.sndbuf, f.rcvbuf, f.sink_rcvbuf, f.sink_dgrams, f.sink_bytes, f.sink_missing);
         println!("sessions {} reliable_acked {} valid {} {}", f.sessions, f.acked, f.valid, f.invalid_reason.as_deref().unwrap_or(""));
     }
+    let work_worker_ms: f64 = d.scan.iter().chain(d.pack.iter()).sum::<f64>()
+        + d.full.map(|f| f.send.iter().sum::<f64>()).unwrap_or(0.0);
+    let fanout_wall_ms: f64 = d.fan.iter().sum();
+    println!("work_worker_ms {:.3} fanout_wall_ms {:.3} normalized_wall_ms {:.3} parallel_efficiency {:.3} (active threads {})",
+        work_worker_ms, fanout_wall_ms, normalized_wall_ms(fanout_wall_ms, topo.active_threads),
+        parallel_efficiency(work_worker_ms, fanout_wall_ms, topo.active_threads), topo.active_threads);
     let ru = rusage();
     println!("rss_mib {:.1}   rusage user/sys ms {:.1}/{:.1}", rss_mib(), ru.0, ru.1);
     let gate = if d.full.is_some() { "full-send-local" } else { "pack-local" };
     let drops = d.full.map(|f| f.dropped).unwrap_or(0);
-    println!("mode={} gate_scope={} screening=true calibration=screening drops={} send_errors={}", a.mode, gate, drops, d.full.map(|f| f.errors).unwrap_or(0));
+    println!("mode={} gate_scope={} topology_limited={} oversubscribed={} core_budget={} screening=true calibration=screening drops={} send_errors={}",
+        a.mode, gate, topo.topology_limited, topo.oversubscribed, topo.core_budget, drops, d.full.map(|f| f.errors).unwrap_or(0));
+    if !topo.next_step.is_empty() { println!("next: {}", topo.next_step); }
 }
 
 #[cfg(test)]
@@ -222,7 +282,15 @@ mod tests {
         let (v, b) = (vec![1.0, 2.0, 3.0], vec![100u64, 200, 300]);
         let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, full: None };
         let j = render(&cfg, &d, &host());
-        for k in ["\"schema\":3", "\"bench\":\"bench_v2\"", "\"mode\":\"pack\"", "\"gate_scope\":\"pack-local\"", "\"host\":{", "\"payload_bytes\"", "\"window5s_late_ticks\":[", "\"rusage_user_ms\""] {
+        for k in [
+            "\"schema\":3", "\"bench\":\"bench_v2\"", "\"mode\":\"pack\"", "\"gate_scope\":\"pack-local\"",
+            "\"host\":{", "\"physical\":", "\"smt\":", "\"arch\":\"", "\"freq_max_mhz\":",
+            "\"senders\":0", "\"rx_threads\":0", "\"active_threads\":", "\"total_threads\":",
+            "\"core_budget\":\"all\"", "\"oversubscribed\":false", "\"topology_limited\":",
+            "\"next_step\":null", "\"work_worker_ms\":", "\"fanout_wall_ms\":", "\"normalized_wall_ms\":",
+            "\"parallel_efficiency\":", "\"efficiency_formula\":",
+            "\"payload_bytes\"", "\"window5s_late_ticks\":[", "\"rusage_user_ms\"",
+        ] {
             assert!(j.contains(k), "missing {k}");
         }
         assert_eq!(j.matches('{').count(), j.matches('}').count());
@@ -230,10 +298,33 @@ mod tests {
     }
 
     #[test]
+    fn matched_core_budget_is_rendered() {
+        let raw = ["bench_v2", "--profile", "smoke", "--ticks", "2", "--players", "10", "--core-budget", "matched"].map(String::from);
+        let cfg = crate::cli::parse_from(&raw);
+        let (v, b) = (vec![1.0, 2.0, 3.0], vec![100u64, 200, 300]);
+        let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, full: None };
+        let j = render(&cfg, &d, &host());
+        assert!(j.contains("\"core_budget\":\"matched\""));
+        assert!(j.contains(&format!("\"workers\":{}", cfg.topo.cores)));
+        assert_eq!(cfg.topo.active_threads, cfg.topo.cores, "pack matched uses workers=cores");
+    }
+
+    #[test]
+    fn efficiency_and_normalized_wall_fixtures() {
+        assert!((normalized_wall_ms(12.5, 8) - 100.0).abs() < 1e-9);
+        assert_eq!(normalized_wall_ms(12.5, 0), 0.0);
+        assert!((parallel_efficiency(400.0, 200.0, 2) - 1.0).abs() < 1e-9);
+        assert!((parallel_efficiency(400.0, 400.0, 4) - 0.25).abs() < 1e-9);
+        assert_eq!(parallel_efficiency(10.0, 0.0, 4), 0.0);
+        assert_eq!(parallel_efficiency(10.0, 10.0, 0), 0.0);
+        // Sampled worker sums can exceed the wall*threads estimate: keep raw, no clamp.
+        assert!(parallel_efficiency(900.0, 200.0, 4) > 1.0);
+    }
+
+    #[test]
     fn schema_v3_full_fixture_has_send_path_fields() {
-        let raw = ["bench_v2", "--profile", "smoke", "--ticks", "2", "--players", "10"].map(String::from);
-        let mut cfg = crate::cli::parse_from(&raw);
-        cfg.args.mode = "inline-send".into();
+        let raw = ["bench_v2", "--profile", "smoke", "--mode", "inline-send", "--ticks", "2", "--players", "10"].map(String::from);
+        let cfg = crate::cli::parse_from(&raw);
         let (v, b) = (vec![1.0, 2.0, 3.0], vec![100u64, 200, 300]);
         let f = Full {
             full: &v, fanout: &v, flush: &v, barrier: &v, session: &v, pack: &v, queue: &v, send: &v,

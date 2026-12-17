@@ -27,6 +27,21 @@ fresh boxes, seed random, check→ramp→holds stepping down 1,000. Details: ups
   counting-sort grid, recvmmsg RX, uniform spawns, openwest terrain, native build,
   sysctl setup.sh. Local conformance 25/25 PASS.
 
+## Bench v2 B5 (0053, issue #84) — topology/core-budget + host fingerprint: KEPT (stacked)
+Branch `feat/benchv2-b5-topology` off the B4c integration stack (`5be0665`).
+`bench_v2` now resolves `--core-budget all|matched|explicit` + `--senders` into a
+`Topology` (workers/senders/rx/active/total, `oversubscribed`,
+`topology_limited`), records an expanded host fingerprint (physical cores/SMT/
+arch/freq-max), prints gate scope + next step in human output, supports
+`--explain`, and emits `normalized_wall_ms`/`parallel_efficiency`
+(`sum_phase_worker_ms/(fanout_wall_ms*active_threads)`). Matched formula:
+inline workers=cores; sender workers=max(1,cores−senders). Local 4-core
+inline/sender runs are `topology_limited=true`; 8-vCPU matched is not limited.
+Quick pack 4.31–5.91 s, quick inline 8.01–8.94 s (cap 60 s), smoke ≤0.98 s
+(cap 5 s); content/defaults unchanged; 311 code LOC; bench_v2 20 tests.
+PR held until predecessors merge. Details:
+`research/experiments/0053-benchv2-b5-topology/README.md`.
+
 ## Step 03A (0022, Dec 14) — Archipelago map + fair-play rules: KEPT (PR1 of 2 for #5)
 Branch `feat/step-03a-archipelago-map-server`. New `crates/common/src/archipelago.rs`
 (9 named atolls, zones/town/water helpers, `is_archipelago_map`: blocked0/layers2/
