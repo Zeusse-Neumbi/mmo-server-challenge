@@ -54,7 +54,7 @@ range. No governor/CV applies: this leaf makes no timing measurements.
 
 ```bash
 python3 -m py_compile research/bench/compare_bench_log.py
-python3 research/bench/compare_bench_log.py --self-test          # 15/15
+python3 research/bench/compare_bench_log.py --self-test          # 16/16
 # Baseline calibration (pack-only M0 fixture vs official-shaped log fixture):
 python3 research/bench/compare_bench_log.py \
   --server-log research/bench/testdata/server/hold19k-sample.log \
@@ -90,6 +90,7 @@ self-test bench-pack-unmatched: ok
 self-test bench-full-supported-seeds: ok
 self-test bench-missing-fields: ok
 self-test bench-window-arrays: ok
+self-test bench-b2-schema-pack: ok
 self-test bench-dir-multi-file-malformed: ok
 self-test bench-log-line-json: ok
 self-test bench-no-runs: ok
@@ -99,7 +100,7 @@ self-test tolerance-pass-pack-allowed: ok
 self-test tolerance-fail: ok
 self-test usage-error: ok
 self-test deterministic: ok
-self-test: 15/15 passed
+self-test: 16/16 passed
 ```
 
 Fixture mechanics (pack-only M0 fixture vs the official-shaped 6-window log
@@ -109,8 +110,8 @@ official raw log):
 ```
 == official server log == windows=6 population=6 online0=0 ignored=0 malformed=0
 fanout ms steady=36.55 peak=47.3 worst=53.8 | payload B/p/s steady=57947.5 peak=105844 | late total=75 max/window=63
-== bench v3 == runs=1 used=1 modes=['pack'] gate_scope=['local-cpu'] seeds=['42'] periods=[]
-ratios fanout=1.358042 bytes=1.656003 late={'total': 8.0, 'per_window_max': 5.0}
+== bench v3 == runs=1 used=1 modes=['pack'] gate_scope=['local-cpu'] seeds=['42'] periods=[] governors=[] workers=[]
+steady={'fanout_ms': {'n': 1, 'median': 28.6, 'min': 28.6, 'max': 28.6}, 'payload_bytes_per_player_s': {'n': 1, 'median': 112341.0, 'min': 112341.0, 'max': 112341.0}, 'wire_bytes_per_player_s': None, 'sim_ms': None, 'grid_ms': None} peak={'fanout_ms': {'n': 1, 'median': 38.84, 'min': 38.84, 'max': 38.84}, 'payload_bytes_per_player_s': {'n': 1, 'median': 186037.0, 'min': 186037.0, 'max': 186037.0}} ratios={'fanout': {'n': 1, 'median': 1.358042, 'min': 1.358042, 'max': 1.358042}, 'bytes': {'n': 1, 'median': 1.656003, 'min': 1.656003, 'max': 1.656003}} late={'total': {'n': 1, 'median': 8.0, 'min': 8.0, 'max': 8.0}, 'per_window_max': {'n': 1, 'median': 5.0, 'min': 5.0, 'max': 5.0}}
 WARN: pack-only: local fanout_pack_ms excludes send_tick/Tx/flush_workers; official `fanout` includes send/flush
 == comparison (local vs official) ==
 metric                                      local     official     offset   offset%  support
@@ -118,10 +119,14 @@ bytes_ratio                                  1.66         1.83      -0.17     -9
 fanout_peak_ms                              38.84        47.30      -8.46    -17.89  unmatched
 fanout_ratio                                 1.36         1.29       0.06      4.94  unmatched
 fanout_steady_ms                            28.60        36.55      -7.95    -21.75  unmatched
+grid_ms                                         -         0.45          -         -  relative
 late_per_window_max                          5.00        63.00     -58.00    -92.06  modeled-vs-real
 late_total                                   8.00        75.00     -67.00    -89.33  modeled-vs-real
 payload_peak_bytes_per_player_s         186037.00    105844.00   80193.00     75.77  comparable
 payload_steady_bytes_per_player_s       112341.00     57947.50   54393.50     93.87  comparable
+sim_ms                                          -         1.20          -         -  relative
+wire_bytes_per_player_s                         -            -          -         -  missing
+worst_fanout_ms                                 -        53.80          -         -  unmatched
 == tolerance (plan 02 SS4.3) ==
 fanout_ratio     value=1.358042 target=1.3 range=[1.15, 1.5] SKIP (unmatched allowed (--allow-unmatched))
 bytes_ratio      value=1.656003 target=1.8 range=[1.5, 2.1] PASS
@@ -133,6 +138,42 @@ Without `--allow-unmatched` the same inputs give `fanout_ratio … WARN
 full-send fixture (`bench/full.json`) gives `fanout_ratio 1.342857 PASS`,
 `bytes_ratio 1.766667 PASS`, `VERDICT: PASS (exit 0)`, and `wire_bytes_per_player_s`
 support `official-missing`.
+
+### B2 schema v3 compatibility (follow-up, `origin/feat/benchv2-b2-pack` @ 23ff3c3)
+
+Source-inspected `crates/server/examples/bench_v2/metrics.rs` on the unmerged B2
+branch (no B2 build/run: compiling there would write its `target/`; the B2
+worktree was left untouched). The emitted envelope is `schema`, `bench`, `mode`,
+`profile`, `status`, `valid`, `invalid_reason`, `gate_scope`, `screening`,
+`workload_version`, `calibration`, `host{cpu,cores,logical,governor,freq_mhz,
+load1,temp_c,kernel}`, workers/senders/active_threads/core_budget/
+topology_limited, workload (players/ticks/warmup/scenario/seed/seeds/periods/
+terrain/git_sha/build_flags), phase percentiles (`sim/grid/fanout_pack/
+fanout_full/flush/total` + `scan/pack/send_worker_ms`),
+`avg/peak_payload_bytes_per_player_s`, `avg/peak_wire_bytes_per_player_s`,
+dgrams/neighbors/enters/leaves, segments/payload/wire totals,
+send/drop/backpressure fields, late/window scalars + arrays, RSS, allocs (null
+in B2) and rusage.
+
+Differences from the plan assumptions handled by the comparator:
+
+- **`fanout_full_ms_*` is emitted in pack mode with the same values as
+  `fanout_pack_ms_*`.** Support classification now keys off `mode`/`gate_scope`
+  (`pack-local`) first, so a pack run is `unmatched` even though a `fanout_full`
+  key exists. Without this B2 pack would have been misread as full-send.
+- Actual payload names are `avg_payload_bytes_per_player_s` /
+  `peak_payload_bytes_per_player_s` (aliased), and wire peak is
+  `peak_wire_bytes_per_player_s`; wire is reported steady-only because the
+  official log has no wire metric at all.
+- `window5s_*` arrays have no `window5s_closed_count`/`window5s_partial_last`;
+  when `window5s_count` matches the array length the trailing flush window is
+  excluded per the exp 0031 convention. Steady prefers
+  `window5s_mean_fanout_ms_median` when present.
+- `host` (governor/cores), `workers` and `core_budget` are carried into the
+  normalized report; `periods` may be a scalar (B2 emits `1`).
+
+Fixture: `research/bench/testdata/bench/b2-pack.json` mirrors this shape
+(synthetic values) and is covered by the `bench-b2-schema-pack` self-test.
 
 ### Baseline calibration: local M0 vs official v3 19k
 
@@ -206,7 +247,7 @@ durable record; same policy as exp 0028). Raw dirs: none. Governor/CV/host:
 not applicable (deterministic parser fixtures only; fixture invocation ran on
 the local i7-1165G7/powersave laptop, but no timing is claimed).
 `cargo test --release`/clippy/oracle/`tide-bot check`: N/A (no Rust, server or
-production behavior touched). Verification is `py_compile`, the 15-case
+production behavior touched). Verification is `py_compile`, the 16-case
 self-test, file limits and PR size.
 
 ## Verdict
@@ -221,4 +262,6 @@ behavior changes.
 
 **Held:** B2 (#81) and B7 (#86) were still unmerged on `origin/main` at
 completion, so the branch is pushed and the PR is held for re-verification
-after they land.
+after they land. Follow-up: re-verified against the pushed B2 branch
+(`origin/feat/benchv2-b2-pack` @ 23ff3c3) by source inspection and a
+B2-shaped fixture; B7 remains unavailable.
