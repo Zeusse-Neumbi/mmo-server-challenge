@@ -627,3 +627,25 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   `rustup target add x86_64-pc-windows-gnu` failed on network reset. Path is
   the previous std-only `send_to` fallback, disclosed in the evidence README.
 - Verdict: **kept** (exact refactor, no win claimed). Rollback: revert PR.
+
+## 2026-12-17 — Bench v2 B4: full-send inline mode (#83, exp 0049)
+- `bench_v2 --mode inline-send`: B1 production fanout + production
+  `send_tick`/session reliable lock + Tx inline queue + `flush_workers`
+  barrier over 16 real loopback UDP/GSO port sockets and a drained discard
+  sink. New `udp/bench_support.rs` (bench-only) installs loopback sockets
+  without RX threads, records actual `SO_SNDBUF`/`SO_RCVBUF` (clamped to
+  425,984 B here), builds synthetic production `Session`s and ack/queue
+  helpers; Tx gains bench-only staging/phase counters. No production default
+  change; hooks compile out without `--features bench`.
+- Exact pack-vs-full content parity on 2k×30 and 20k×60 seed 42 (payload
+  5,981,119,200 B, 5,038,809 segments, neighbors/enters/leaves identical);
+  quick full 7.3 s (fanout_full p50 CV 5.12%), standard 700-tick rep 74 s;
+  0 sender drops/errors/slow-kicks/truncation. Discard-sink overflow is
+  disclosed (kernel-clamped buffers), not a send-path drop.
+- Session/reliable/ack fixture (lock, suppress <5 ticks, resend at 5, ack,
+  no re-pack, no false kick, real datagrams) green; 15 bench_v2 tests,
+  cargo tests bench + default green, clippy no new warnings, check
+  CONFORMANT both terrains, file limits OK.
+- **PR held:** 797 changed code LOC > 500 leaf cap. Split into B4a
+  (production loopback/session hooks + fixture) and B4b (bench_v2 mode +
+  metrics/CLI). Rollback: drop the branch; inline-send is opt-in.
