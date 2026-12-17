@@ -654,3 +654,20 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   green; bench_v2 16 tests pass; pack smoke 2k×30 content identical to the B2
   reference. Production untouched (example-only), so server conformance/oracle
   checks are N/A. Rollback: revert PR.
+
+## 2026-12-17 — Bench v2 B4c: inline-send loopback mode (#96, exp 0052)
+- `bench_v2 --mode inline-send` on top of B4a hooks and B4b fields: CLI
+  mode/ports/profile caps (no silent pack fallback), 16 production loopback
+  port sockets, drained discard sink, per-slot production `Session`s,
+  `FullSendSink` through production `send_tick`/Tx inline queue, tick-end
+  `flush_workers` barrier, phase/wall timing and real send/drop stats.
+- Exact pack-vs-full parity on smoke 2k×30 and quick 20k×60 (payload
+  5,981,119,200 B, 5,038,809 segments, neighbors/enters/leaves identical);
+  quick full 8.21 s (cap 60 s, fanout CV 3.38% over 3 reps), smoke 0.19 s
+  (cap 5 s); 0 sender drops/errors/slow-kicks/truncation; `flush_worker_ms`
+  p50 2.31 ms inside `fanout_full_ms`; socket buffers clamped to 425,984 B and
+  discard-sink overflow disclosed.
+- cargo tests bench (lib 33 incl. fixture + oracle 0, bench_v2 14) and default
+  green; clippy no new warnings; file limits OK; conformance inherited from
+  B4a (production code identical). Stacked on B4a/B4b; PR held until
+  predecessors merge. Rollback: revert PR (inline-send opt-in).

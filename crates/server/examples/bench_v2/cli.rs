@@ -7,7 +7,7 @@ pub struct Args {
     pub warmup: usize, pub scenario: String, pub mode: String, pub json: bool,
 }
 
-pub struct Config { pub args: Args, pub profile: String, pub out: Option<String> }
+pub struct Config { pub args: Args, pub profile: String, pub out: Option<String>, pub ports: usize }
 
 fn bad(msg: &str) -> ! { eprintln!("bench_v2: {msg}"); std::process::exit(64) }
 
@@ -21,21 +21,29 @@ pub fn parse_args() -> Config {
 }
 
 pub fn parse_from(raw: &[String]) -> Config {
-    // Profile first: explicit flags below override the profile defaults.
+    // Profile and mode first: explicit flags below override the defaults.
     let mut profile = String::from("quick");
-    for (i, a) in raw.iter().enumerate() { if a == "--profile" { profile = val(raw, i); } }
+    let mut mode_sel = String::from("pack");
+    for (i, a) in raw.iter().enumerate() {
+        if a == "--profile" { profile = val(raw, i); }
+        if a == "--mode" { mode_sel = val(raw, i); }
+    }
+    let inline = mode_sel == "inline-send";
     let (mut players, mut ticks, mut warmup, scenario) = match profile.as_str() {
-        "smoke" => (2_000, 100, 10, "mixed"),
+        "smoke" => (2_000, if inline { 30 } else { 100 }, 10, "mixed"),
         // Short converge screening window (official mix, jump at tick 0).
-        "quick" => (20_000, 120, 20, "converge"),
+        "quick" => (20_000, if inline { 60 } else { 120 }, 20, "converge"),
+        // Full-path evidence rep (B4 gate): one 700-tick converge rep.
+        "standard" => (20_000, 700, 40, "converge"),
         "custom" => (20_000, 200, 20, "mixed"),
-        other => bad(&format!("--profile must be smoke|quick|custom (got {other})")),
+        other => bad(&format!("--profile must be smoke|quick|standard|custom (got {other})")),
     };
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     let mut args = Args {
         players, workers: cores.min(4), terrain: "data/tidepool_terrain.txt".into(), seed: 42,
         ticks, warmup, scenario: scenario.into(), mode: "pack".into(), json: false,
     };
+    let (mut ports, mut allow_long) = (16usize, false);
     let mut out = None;
     let mut i = 1;
     while i < raw.len() {
@@ -48,12 +56,20 @@ pub fn parse_from(raw: &[String]) -> Config {
             "--warmup" => { warmup = val(raw, i).parse().unwrap_or_else(|_| bad("bad --warmup")); i += 2; }
             "--scenario" => { args.scenario = val(raw, i); i += 2; }
             "--mode" => { args.mode = val(raw, i); i += 2; }
+            "--ports" => { ports = val(raw, i).parse().unwrap_or_else(|_| bad("bad --ports")); i += 2; }
             "--out" => { out = Some(val(raw, i)); i += 2; }
             "--json" => { args.json = true; i += 1; }
+            "--allow-long" => { allow_long = true; i += 1; }
             "--profile" => i += 2,
             "--help" | "-h" => {
-                println!("usage: bench_v2 [--profile smoke|quick|custom] [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge] [--mode pack] [--out PATH] [--json]");
-                println!("pack mode calls the production fanout core + production Packer (no sockets). Profiles are screening defaults, not official evidence.");
+                println!("usage: bench_v2 [--profile smoke|quick|standard|custom] [--players N] [--workers W] [--terrain PATH]");
+                println!("                [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge]");
+                println!("                [--mode pack|inline-send] [--ports P] [--allow-long] [--out PATH] [--json]");
+                println!("pack        production fanout core + production Packer, no sockets (default).");
+                println!("inline-send production fanout + send_tick/Tx + flush_workers barrier + real loopback");
+                println!("            UDP/GSO over --ports (default 16) sockets and a discard sink.");
+                println!("Profiles are screening defaults (smoke/quick), not official evidence. quick inline-send");
+                println!("is capped at 120 ticks and smoke inline-send at 100 unless --allow-long.");
                 std::process::exit(0);
             }
             other => bad(&format!("unknown flag {other}")),
@@ -62,11 +78,16 @@ pub fn parse_from(raw: &[String]) -> Config {
     args.players = players;
     args.ticks = ticks;
     args.warmup = warmup;
-    if args.players == 0 || args.ticks == 0 || args.workers == 0 { bad("--players/--ticks/--workers must be > 0"); }
+    if args.players == 0 || args.ticks == 0 || args.workers == 0 || ports == 0 { bad("--players/--ticks/--workers/--ports must be > 0"); }
     if args.warmup >= 1200 { bad("--warmup must be < 1200 (hotspot period boundary)"); }
     if !matches!(args.scenario.as_str(), "steady" | "transit" | "mixed" | "converge") { bad("--scenario must be steady|transit|mixed|converge"); }
-    if args.mode != "pack" { bad("B2 supports --mode pack only (inline-send is B4)"); }
-    Config { args, profile, out }
+    if !matches!(args.mode.as_str(), "pack" | "inline-send") { bad("--mode must be pack|inline-send (no silent fallback)"); }
+    // Default-profile caps (03-cli-ux-and-profiles.md): never ship a default over them.
+    if !allow_long {
+        if args.mode == "inline-send" && profile == "quick" && args.ticks > 120 { bad("quick inline-send cap is 120 ticks (--allow-long to override)"); }
+        if args.mode == "inline-send" && profile == "smoke" && args.ticks > 100 { bad("smoke inline-send cap is 100 ticks (--allow-long to override)"); }
+    }
+    Config { args, profile, out, ports }
 }
 
 #[cfg(test)]
@@ -85,5 +106,17 @@ mod tests {
         assert_eq!((c.args.players, c.args.ticks, c.args.warmup, c.args.scenario.as_str()), (11, 7, 20, "converge"));
         let c = parse_from(&argv(&["--json", "--out", "/tmp/x.json"]));
         assert!(c.args.json && c.out.as_deref() == Some("/tmp/x.json"));
+    }
+
+    #[test]
+    fn inline_send_profile_defaults_and_caps() {
+        let c = parse_from(&argv(&["--profile", "smoke", "--mode", "inline-send"]));
+        assert_eq!((c.args.ticks, c.args.mode.as_str(), c.ports), (30, "inline-send", 16));
+        let c = parse_from(&argv(&["--mode", "inline-send"]));
+        assert_eq!(c.args.ticks, 60, "quick inline-send default");
+        let c = parse_from(&argv(&["--profile", "quick", "--mode", "inline-send", "--ticks", "120"]));
+        assert_eq!(c.args.ticks, 120, "cap itself is allowed");
+        let c = parse_from(&argv(&["--profile", "quick", "--mode", "inline-send", "--ticks", "121", "--allow-long"]));
+        assert_eq!(c.args.ticks, 121, "--allow-long overrides");
     }
 }
