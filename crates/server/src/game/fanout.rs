@@ -56,6 +56,12 @@ pub(crate) fn build_work_units(cells: &[CellMeta], dirty: &[u32], work_cells: &m
 /// (already chunked). Returns the bytes attributed to the viewer.
 pub trait FanSink: Sync {
     fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[Arc<Vec<u8>>]) -> u64;
+    /// Bench v2: sample stride for `build_view` (scan) timing; 0 = untimed.
+    #[cfg(feature = "bench")]
+    fn scan_sample_every(&self) -> u64 { 0 }
+    /// Bench v2: sampled `build_view` duration in nanoseconds.
+    #[cfg(feature = "bench")]
+    fn on_scan(&self, _ns: u64) {}
 }
 
 /// Production sink: exactly the previous inline UDP/TCP delivery.
@@ -161,8 +167,12 @@ impl super::World {
         let cursor = AtomicUsize::new(0);
         let total = AtomicU64::new(0);
         let nworkers = rayon::current_num_threads().max(1);
+        #[cfg(feature = "bench")]
+        let scan_every = sink.scan_sample_every();
         (0..nworkers * TASKS_PER_WORKER).into_par_iter().for_each(|_| {
             let mut local = 0u64;
+            #[cfg(feature = "bench")]
+            let mut seen = 0u64;
             loop {
                 let i = cursor.fetch_add(1, Ordering::Relaxed);
                 if i >= units.len() {
@@ -182,7 +192,16 @@ impl super::World {
                     let p = players[v].as_ref().unwrap();
                     local += TL.with(|tl| {
                         let tl = &mut *tl.borrow_mut();
+                        #[cfg(feature = "bench")]
+                        let t_scan = (scan_every != 0 && seen.is_multiple_of(scan_every)).then(std::time::Instant::now);
                         build_view(v, view, &ctx, tl);
+                        #[cfg(feature = "bench")]
+                        {
+                            if let Some(t) = t_scan {
+                                sink.on_scan(t.elapsed().as_nanos() as u64);
+                            }
+                            seen += 1;
+                        }
                         sink.deliver(v, view, &p.shared, &ctx, tl, &bchunks)
                     });
                 }
