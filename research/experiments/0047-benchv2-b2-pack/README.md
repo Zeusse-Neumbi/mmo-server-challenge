@@ -82,16 +82,18 @@ Host: i7-1165G7, 4 cores / 4 logical, `powersave`, load ≈1.6, kernel
 6.14.0-37-generic, ~1.58 GHz. Pinned `taskset -c 0-3`, host `flock` held, no
 other bench/tx process. Raw: `research/runs-cpu/bench-v2/0047-b2-pack/`.
 
-| profile | workload | wall (3 reps) | total_tick_ms_p50 CV | fanout_pack_ms_p50 CV | content CV |
-|---|---|---:|---:|---:|---:|
-| `smoke` | mixed, 2k×100, warmup 10 | 0.26 / 0.29 / 0.27 s | 7.80% | 7.43% | **0.00%** |
-| `quick` | converge screening, 20k×120, warmup 20 | 4.16 / 4.89 / 4.74 s | 7.61% | 7.18% | **0.00%** |
+| profile | workload | wall (reps) | total_tick_ms_p50 median [range] | CV | content CV |
+|---|---|---|---:|---:|---:|
+| `smoke` | mixed, 2k×100, warmup 10 | 0.13–0.14 s (3) | 0.98 ms [0.93–1.04] | 4.3% | **0.00%** |
+| `quick` | converge screening, 20k×120, warmup 20 | 3.28–5.57 s (6) | 22.79 ms [21.27–35.67] | **23.8%** | **0.00%** |
 
-Both caps pass by a wide margin (smoke ≪5 s, quick ≪45–60 s). The timing CV is
-7–8% on this `powersave` shared laptop (>5%), so timings are **screening only**,
-not a performance verdict; all three reps are retained in the raw directory.
+Both caps pass by a wide margin (smoke ≪5 s, quick ≤5.57 s ≪45–60 s). The
+`quick` timings are bimodal (~21–23 ms vs ~33–36 ms per tick, two frequency/
+power regimes on this shared `powersave` laptop), so the CV is 24% (≫5%): the
+timings are **screening only**, not a performance verdict. All reps are
+retained in the raw directory; the median, not the best rep, is quoted.
 Content fields (wire/payload/dgrams/neighbors/enters/leaves) have 0% CV across
-reps, as required.
+every rep, as required.
 
 ## Schema v3
 
