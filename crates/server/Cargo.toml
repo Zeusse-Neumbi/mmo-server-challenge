@@ -18,6 +18,12 @@ name = "bench_tx"
 path = "examples/bench_tx/main.rs"
 test = true
 
+[[example]]
+name = "bench_v2"
+path = "examples/bench_v2/main.rs"
+test = true
+required-features = ["bench"]
+
 [features]
 count-allocs = []
 bench = []
