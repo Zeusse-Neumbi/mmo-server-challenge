@@ -42,6 +42,18 @@ pub struct Config {
     pub periods: usize,
     pub period_ticks: usize,
     pub converge_window: usize,
+    /// `realistic` (B8 default) or `legacy` (pre-B8 workload for comparisons).
+    pub workload: String,
+}
+
+impl Config {
+    pub fn workload_version(&self) -> &'static str {
+        if self.workload == "legacy" { crate::workload::LEGACY_VERSION } else { crate::workload::REALISTIC_VERSION }
+    }
+
+    pub fn workload_preset(&self) -> &'static str {
+        if self.workload == "legacy" { "legacy" } else { crate::workload::DEFAULT_PRESET }
+    }
 }
 
 fn bad(msg: &str) -> ! { eprintln!("bench_v2: {msg}"); std::process::exit(64) }
@@ -171,6 +183,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     let mut period_ticks = 1200usize;
     let mut period_ticks_set = false;
     let mut converge_window = 300usize;
+    let mut workload = String::from("realistic");
     let mut ticks_explicit = false;
     let mut scenario_explicit = false;
     let mut i = 1;
@@ -192,6 +205,7 @@ pub fn parse_from(raw: &[String]) -> Config {
             "--periods" => { periods_flag = Some(val(raw, i).parse().unwrap_or_else(|_| bad("bad --periods"))); i += 2; }
             "--period-ticks" => { period_ticks = val(raw, i).parse().unwrap_or_else(|_| bad("bad --period-ticks")); period_ticks_set = true; i += 2; }
             "--converge-window" => { converge_window = val(raw, i).parse().unwrap_or_else(|_| bad("bad --converge-window")); i += 2; }
+            "--workload" => { workload = val(raw, i); i += 2; }
             "--ticks" => { ticks = val(raw, i).parse().unwrap_or_else(|_| bad("bad --ticks")); ticks_explicit = true; i += 2; }
             "--warmup" => { warmup = val(raw, i).parse().unwrap_or_else(|_| bad("bad --warmup")); i += 2; }
             "--scenario" => { args.scenario = val(raw, i); scenario_explicit = true; i += 2; }
@@ -209,6 +223,7 @@ pub fn parse_from(raw: &[String]) -> Config {
                 println!("                [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge|hold]");
                 println!("                [--periods P] [--period-ticks T] [--converge-window C]");
                 println!("                [--mode pack|inline-send] [--ports P] [--allow-long] [--explain] [--out PATH] [--json]");
+                println!("                [--workload realistic|legacy]");
                 println!("pack        production fanout core + production Packer, no sockets (default).");
                 println!("inline-send production fanout + send_tick/Tx + flush_workers barrier + real loopback");
                 println!("            UDP/GSO over --ports (default 16) sockets and a discard sink.");
@@ -223,6 +238,8 @@ pub fn parse_from(raw: &[String]) -> Config {
                 println!("periods     --scenario hold (alias multi) runs --periods P (2..8) hotspot periods of");
                 println!("            --period-ticks (default 1200 = 60 s at 20 Hz), each starting with a converge");
                 println!("            jump; quick/smoke and >2 periods or >1 seed require --allow-long.");
+                println!("workload    realistic (default, B8: timed User actions through the production handler");
+                println!("            + session ack/reliable policy) or legacy (pre-B8 synthetic workload).");
                 println!("Profiles are screening defaults (smoke/quick), not official evidence. quick inline-send");
                 println!("is capped at 120 ticks and smoke inline-send at 100 unless --allow-long.");
                 std::process::exit(0);
@@ -255,6 +272,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     if args.warmup >= 1200 { bad("--warmup must be < 1200 (hotspot period boundary)"); }
     if !matches!(args.scenario.as_str(), "steady" | "transit" | "mixed" | "converge" | "hold") { bad("--scenario must be steady|transit|mixed|converge|hold"); }
     if !matches!(args.mode.as_str(), "pack" | "inline-send") { bad("--mode must be pack|inline-send (no silent fallback)"); }
+    if !matches!(workload.as_str(), "realistic" | "legacy") { bad("--workload must be realistic|legacy"); }
     if single_seed.is_some() && seed_spec.is_some() { bad("--seed and --seeds/--seed-set are mutually exclusive"); }
     if seed_count_set && !seed_spec.as_deref().unwrap_or("").contains("random") { bad("--seed-count requires --seeds random"); }
     if random_root.is_some() && !seed_spec.as_deref().unwrap_or("").contains("random") { bad("--random-root requires --seeds random"); }
@@ -294,7 +312,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     Config {
         args, profile, out, ports, topo, raw: raw.to_vec(),
         seeds: resolved.seeds, seed_source, screening, random_root: resolved.random_root,
-        periods, period_ticks, converge_window,
+        periods, period_ticks, converge_window, workload,
     }
 }
 
