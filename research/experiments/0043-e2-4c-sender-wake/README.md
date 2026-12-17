@@ -220,6 +220,10 @@ blocks (median ~20 k = 0.13 %)** vs **14.6 M** in 0042. Wakeups 272 k–284 k
 drops after `ENQ_RETRIES` retries; 0.13 % is slightly above the pre-registered
 0.1 % but is reported exactly, not hidden.
 
+The final tree extracts the coalesced wake into `udp/tx/sender/wake.rs` (pure
+move + accessors) after the measured commit `aff4239`; behavior is identical
+(all UDP tests pass) and the CPU rows carry that git sha.
+
 ### Target-load real kernel path
 
 - `bench_tx` 20k mix, batch 32, core 0: tick p50 **79.22 ms** (pack 12.68,
@@ -246,7 +250,7 @@ drops after `ENQ_RETRIES` retries; 0.13 % is slightly above the pre-registered
   backpressure recovery, source-port, resend and IPv4/IPv6 staging tests.
 - Clippy: no new warnings in touched files (the remaining warnings are
   pre-existing in other crates/modules).
-- `check_file_limits.sh`: **OK** (sender.rs 374, sender_tests.rs 288,
+- `check_file_limits.sh`: **OK** (sender.rs 457, sender/wake.rs 118,
   txqueue.rs 494, txqueue/batch.rs 52, txmode.rs 349).
 - `check_pr_size.sh --base origin/feat/e2-4b-sender-bench HEAD`: see committed
   result (≤ 500 code LOC).
