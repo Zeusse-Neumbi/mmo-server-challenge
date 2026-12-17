@@ -548,3 +548,24 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   file-limits OK, `crates/` identical to origin/main. Rollback:
   none needed (nothing merged); revive only by re-gating the
   described 218-LOC candidate in a staging-dominated design.
+
+## 2026-12-17 — Bench v2 plan published (Epic #79, leaves #80–#90)
+- New plan: `research/plans/07-bench-v2/README.md` + `01-architecture.md`,
+  `02-workload-and-calibration.md`, `03-cli-ux-and-profiles.md`,
+  `04-execution-gates.md`; GitHub Epic #79 with leaf issues #80–#90.
+- Audit basis: old `bench_fanout` pack mode duplicates scheduler/work_units,
+  omits session/`send_tick`/Tx/`flush_workers`/kernel send, models late ticks
+  offline (8 vs official 63/5 s), single seed/synthetic over-concentration,
+  local 4-core powersave vs official 8-vCPU+loadgen; `bench_tx` duplicates send
+  staging; local loopback shares 2+2 cores. Result: only shared hot-path CPU/
+  invariants are legitimate local hard gates; TX/sender/topology needs
+  full-send + matched-budget/target-like or official evidence.
+- New benchmark goals: production single source of truth (shared fanout/TX),
+  pack + real full-send loopback UDP/GSO modes, schema v3, topology/core-budget
+  metrics, multi-seed/multi-period + realistic timed input/session workload,
+  server-log calibration comparator, paced real-wall late validation, and fast
+  UX profiles (smoke ≤5 s, quick ≤60 s, default A/B ≤5 min, no default >15 min).
+- No benchmark code in this plan PR; each leaf gated ≤500 code LOC/files ≤500,
+  CodeRabbit/CI/evidence/rollback policy. Historical `bench_fanout`/`bench_tx`
+  M0 evidence preserved; old pack-mode E2/E3.2 conclusions marked provisional
+  pending Bench v2 re-gate.
