@@ -768,3 +768,29 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   (B5 branch) were stale or mixed-base and are superseded by 499/38 against
   `origin/main`. No engine change.
   Evidence: `research/experiments/0054-benchv2-b7-seeds/`. PR #110 (base `main`).
+
+## 2026-12-17 — Bench v2 B8 (#87, exp 0055): realistic timed workload + reliable/ack
+- New `bench_v2/workload.rs` with two selectable versions: legacy
+  `b2-legacy-workload-v1` and realistic `b8-realistic-v1`. Realistic User
+  clients emit MOVE/USE/CAST/HOOK/FIGHT_END/CHAT/town messages through the real
+  production `handle` dispatch (bench-gated `bench_drain_msgs` hook) inside the
+  timed tick; Swarmer flow steering uses a BFS `tide::map::Field` toward the
+  active hotspot. Rates live in one documented `Rates` table (bot-code sources
+  where they exist, approximations otherwise).
+- Full-send sessions now run a deterministic ack policy: viewer `v` acks frames
+  older than `1 + v%8` ticks via production-equivalent `ack_older`, so ages >5
+  cross the RESEND window while the queue stays tiny. Schema v3 reports
+  `reliable_depth`, `reliable_resends`, ingress counts/input p50 and an
+  order-sensitive `workload_fingerprint`; `workload_version` is no longer
+  hardcoded. `--workload realistic|legacy` selects the path.
+- Runs (host locked, powersave): smoke pack 0.18 s; quick pack 6.74 s (cap
+  45–60 s) vs legacy 3.60 s; quick inline 9.85 s (cap 60 s) with depth 75,
+  2,628,112 resend events, 0 slow-kicks/0 tx drops. Content is deterministic:
+  payload/segments/neighbours/fingerprint identical across repeats (realistic
+  quick payload 19.02 GB vs legacy 13.78 GB, +38%).
+- cargo tests default and `--features bench` green (bench_v2 27, server lib 33,
+  oracle 0); clippy no bench_v2 warning; file limits OK; **500 changed code
+  LOC** exactly vs the B7 base (≤500); CONFORMANT both terrains. No production
+  rule change (hook is bench-only). Evidence:
+  `research/experiments/0055-benchv2-b8-workload/`. PR held until B1–B7
+  predecessors merge.
