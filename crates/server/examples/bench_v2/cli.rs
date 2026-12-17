@@ -44,6 +44,10 @@ pub struct Config {
     pub converge_window: usize,
     /// `realistic` (B8 default) or `legacy` (pre-B8 workload for comparisons).
     pub workload: String,
+    /// Run the full-send workload under real-wall production pacing.
+    pub paced: bool,
+    /// Hard wall guard for paced runs (90 s unless `--allow-long`).
+    pub pace_cap_s: u64,
 }
 
 impl Config {
@@ -128,7 +132,7 @@ pub fn resolve_topology(cores: usize, mode: &str, budget: &str, workers: Option<
     })
 }
 
-fn explain(profile: &str, a: &Args, topo: &Topology) {
+fn explain(profile: &str, a: &Args, topo: &Topology, paced: bool) {
     println!("bench_v2 explain: mode={} profile={} core_budget={}", a.mode, profile, topo.core_budget);
     if a.mode == "inline-send" {
         println!("  includes: B1 production fanout core, production send_tick/Tx inline queue, flush_workers barrier,");
@@ -137,6 +141,10 @@ fn explain(profile: &str, a: &Args, topo: &Topology) {
     } else {
         println!("  includes: B1 production fanout core + production Packer (no sockets); gate_scope=pack-local");
         println!("  excludes: send/Tx/flush/barrier, kernel path, official calibration; best for shared CPU/AOI/packing");
+    }
+    if paced {
+        println!("  paced: production absolute-deadline TickPacer (50 ms, late/rebase), real wall windows vs model;");
+        println!("          no RX epoll threads (discard-sink thread only); wall guard 90 s (--allow-long raises it).");
     }
     println!("  topology: cores={} workers={} senders={} rx={} active={} total={} oversubscribed={} topology_limited={}",
         topo.cores, topo.workers, topo.senders, topo.rx_threads, topo.active_threads, topo.total_threads,
@@ -149,24 +157,31 @@ pub fn parse_from(raw: &[String]) -> Config {
     // Profile and mode first: explicit flags below override the defaults.
     let mut profile = String::from("quick");
     let mut mode_sel = String::from("pack");
+    let mut pace_flag = false;
+    let mut mode_explicit = false;
     for (i, a) in raw.iter().enumerate() {
         if a == "--profile" { profile = val(raw, i); }
-        if a == "--mode" { mode_sel = val(raw, i); }
+        if a == "--mode" { mode_sel = val(raw, i); mode_explicit = true; }
+        if a == "--pace" { pace_flag = true; }
     }
+    let paced = pace_flag || profile == "paced";
+    if paced && !mode_explicit { mode_sel = "inline-send".into(); }
     let inline = mode_sel == "inline-send";
     let (mut players, mut ticks, mut warmup, scenario) = match profile.as_str() {
         "smoke" => (2_000, if inline { 30 } else { 100 }, 10, "mixed"),
         // Short converge screening window (official mix, jump at tick 0).
         "quick" => (20_000, if inline { 60 } else { 120 }, 20, "converge"),
+        // Paced: bounded real-wall run; 10k inline ticks run late but under the guard.
+        "paced" => (10_000, 120, 10, "converge"),
         // Full-path evidence rep (B4 gate): one 700-tick converge rep.
         "standard" => (20_000, 700, 40, "converge"),
         "custom" => (20_000, 200, 20, "mixed"),
-        other => bad(&format!("--profile must be smoke|quick|standard|custom (got {other})")),
+        other => bad(&format!("--profile must be smoke|quick|paced|standard|custom (got {other})")),
     };
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     let mut args = Args {
         players, workers: cores.min(4), terrain: "data/tidepool_terrain.txt".into(), seed: 42,
-        ticks, warmup, scenario: scenario.into(), mode: "pack".into(), json: false,
+        ticks, warmup, scenario: scenario.into(), mode: mode_sel, json: false,
     };
     let (mut ports, mut allow_long) = (16usize, false);
     let mut out = None;
@@ -214,19 +229,22 @@ pub fn parse_from(raw: &[String]) -> Config {
             "--out" => { out = Some(val(raw, i)); i += 2; }
             "--json" => { args.json = true; i += 1; }
             "--allow-long" => { allow_long = true; i += 1; }
+            "--pace" => { i += 1; }
             "--explain" => { explain_run = true; i += 1; }
             "--profile" => i += 2,
             "--help" | "-h" => {
-                println!("usage: bench_v2 [--profile smoke|quick|standard|custom] [--players N] [--workers W] [--senders N]");
+                println!("usage: bench_v2 [--profile smoke|quick|paced|standard|custom] [--players N] [--workers W] [--senders N]");
                 println!("                [--core-budget all|matched|explicit] [--terrain PATH]");
                 println!("                [--seed U64 | --seeds SET] [--seed-count N] [--random-root U64]");
                 println!("                [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge|hold]");
                 println!("                [--periods P] [--period-ticks T] [--converge-window C]");
-                println!("                [--mode pack|inline-send] [--ports P] [--allow-long] [--explain] [--out PATH] [--json]");
+                println!("                [--mode pack|inline-send] [--ports P] [--pace] [--allow-long] [--explain] [--out PATH] [--json]");
                 println!("                [--workload realistic|legacy]");
                 println!("pack        production fanout core + production Packer, no sockets (default).");
                 println!("inline-send production fanout + send_tick/Tx + flush_workers barrier + real loopback");
                 println!("            UDP/GSO over --ports (default 16) sockets and a discard sink.");
+                println!("paced       --pace (or --profile paced) runs inline-send under the production absolute-deadline");
+                println!("            TickPacer and reports real wall tick/window peaks next to the offline model (120 ticks, 90 s cap)");
                 println!("topology    --core-budget all keeps defaults; matched sets inline workers=cores and sender");
                 println!("            workers=max(1,cores-senders); explicit keeps flags and labels oversubscription.");
                 println!("            --senders is recorded for a future sender backend (0/inline today).");
@@ -293,26 +311,31 @@ pub fn parse_from(raw: &[String]) -> Config {
             senders.unwrap_or(0), args.mode);
     }
     args.workers = topo.workers;
-    if explain_run { explain(&profile, &args, &topo); std::process::exit(0); }
+    if paced && args.mode != "inline-send" {
+        bad("--pace runs the full-send path: use --mode inline-send (or omit --mode)");
+    }
+    if explain_run { explain(&profile, &args, &topo, paced); std::process::exit(0); }
     // Default-profile caps (03-cli-ux-and-profiles.md): never ship a default over them.
     if !allow_long {
         if args.scenario == "hold" {
-            if matches!(profile.as_str(), "quick" | "smoke") { bad("multi-period hold requires --allow-long (quick/smoke caps)"); }
+            if matches!(profile.as_str(), "quick" | "smoke" | "paced") { bad("multi-period hold requires --allow-long (quick/smoke/paced caps)"); }
             if resolved.seeds.len() > 1 || periods > 2 { bad("hold with >2 periods or multiple seeds requires --allow-long"); }
         } else {
             let max = if profile == "standard" { 3 } else { 4 };
             if resolved.seeds.len() > max { bad(&format!("{profile} profile allows at most {max} seeds without --allow-long")); }
         }
-        if args.mode == "inline-send" && profile == "quick" && args.ticks > 120 { bad("quick inline-send cap is 120 ticks (--allow-long to override)"); }
+        if args.mode == "inline-send" && matches!(profile.as_str(), "quick" | "paced") && args.ticks > 120 { bad("quick/paced inline-send cap is 120 ticks (--allow-long to override)"); }
         if args.mode == "inline-send" && profile == "smoke" && args.ticks > 100 { bad("smoke inline-send cap is 100 ticks (--allow-long to override)"); }
+        if paced && resolved.seeds.len() > 1 { bad("paced multi-seed runs require --allow-long"); }
     } else {
         eprintln!("bench_v2: --allow-long: {} seed(s) x {} ticks x {} players = {} tick-players",
             resolved.seeds.len(), args.ticks, args.players, resolved.seeds.len() as u128 * args.ticks as u128 * args.players as u128);
     }
+    let pace_cap_s = if allow_long { 900 } else { 90 };
     Config {
         args, profile, out, ports, topo, raw: raw.to_vec(),
         seeds: resolved.seeds, seed_source, screening, random_root: resolved.random_root,
-        periods, period_ticks, converge_window, workload,
+        periods, period_ticks, converge_window, workload, paced, pace_cap_s,
     }
 }
 

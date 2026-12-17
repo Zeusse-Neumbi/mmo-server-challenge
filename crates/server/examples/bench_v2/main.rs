@@ -7,6 +7,7 @@
 
 mod cli;
 mod metrics;
+mod paced;
 mod seeds;
 mod sender_bench;
 mod sink;
@@ -17,11 +18,14 @@ mod workload;
 mod scenario;
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tide::core::HotspotPath;
 use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
+use tide_server::game::pacing::{Pace, TickPacer};
+#[cfg(target_os = "linux")]
+use tide_server::game::{deadline_timespec, mono_timespec, sleep_until_abs};
 use tide_server::game::World;
 use tide_server::net::NetStats;
 use tide_server::udp::{bench_send, bench_support, flush_workers};
@@ -98,8 +102,28 @@ fn main() {
     let (mut t_neigh, mut t_viewers, mut t_enters, mut t_leaves) = (0u64, 0u64, 0u64, 0u64);
     let mut t_neigh_max = 0u32;
 
+    // Real-wall pacing (B10): production absolute-deadline schedule starts at
+    // the first measured tick; warmup stays an unpaced setup phase.
+    let pace_start = Instant::now();
+    #[cfg(target_os = "linux")]
+    let mut pace_mono0: Option<libc::timespec> = None;
+    let mut pacer: Option<TickPacer> = None;
+    let pace_cap = Duration::from_secs(cfg.pace_cap_s);
+    let mut paced_ticks: Vec<paced::PacedTick> = Vec::new();
+    let mut paced_origin: Option<Instant> = None;
+    let mut pace_stopped: Option<&'static str> = None;
+
     for iter in 0..a.warmup + a.ticks {
+        let iter_start = Instant::now();
         let warm = iter < a.warmup;
+        // Start pacing at the first measured tick, sampling the monotonic base
+        // at the same instant so absolute deadlines never inherit warmup drift.
+        if cfg.paced && !warm && pacer.is_none() {
+            paced_origin = Some(iter_start);
+            pacer = Some(TickPacer::production(iter_start));
+            #[cfg(target_os = "linux")]
+            { pace_mono0 = Some(mono_timespec()); }
+        }
         let m_idx = if warm { None } else { Some(iter - a.warmup) };
         let tick_no = world.tick;
         if iter == a.warmup {
@@ -209,6 +233,8 @@ fn main() {
             }
         }
         world.end_tick();
+        let cur_fan = full_tick.as_ref().map(|f| f.full).unwrap_or(0.0);
+        let cur_wire = full_tick.as_ref().map(|f| f.queued + 28 * f.segments).unwrap_or(0);
 
         if !warm {
             input_series.push(if legacy { 0.0 } else { input_ms });
@@ -251,6 +277,30 @@ fn main() {
                 leaves += f.leaves;
             }
         }
+
+        if !warm && cfg.paced {
+            let origin = paced_origin.unwrap();
+            let p = pacer.as_mut().unwrap();
+            let work_end = Instant::now();
+            let (late, rebased) = match p.advance(work_end) {
+                Pace::OnTime { deadline } => {
+                    #[cfg(target_os = "linux")]
+                    sleep_until_abs(&deadline_timespec(pace_mono0.unwrap(), origin, deadline));
+                    #[cfg(not(target_os = "linux"))]
+                    std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                    (false, false)
+                }
+                Pace::Late { rebased } => (true, rebased),
+            };
+            paced_ticks.push(paced::PacedTick {
+                end_ms: ms(work_end - origin), tick_ms: ms(Instant::now() - iter_start),
+                work_ms: ms(work_end - iter_start), fan_ms: cur_fan, wire: cur_wire, late, rebased,
+            });
+            if pace_start.elapsed() > pace_cap {
+                pace_stopped = Some("cap");
+                break;
+            }
+        }
     }
 
     let full_data = if full {
@@ -280,10 +330,15 @@ fn main() {
         })
     } else { None };
 
+    let paced_run = pacer.is_some().then(|| paced::PacedRun {
+        ticks: &paced_ticks,
+        elapsed_ms: paced_origin.map(|o| ms(o.elapsed())).unwrap_or(0.0),
+        stopped: pace_stopped,
+    });
     let data = Data {
         sim: &sim_ms, grid: &grid_ms, fan: &fan_ms, tot: &tot_ms, scan: &scan_worker_ms, pack: &pack_worker_ms,
         payload: &tick_payload, wire: &tick_wire, dgrams: &tick_dgrams, neigh_avg: &tick_neigh_avg,
-        neigh_max: max_neigh, enters, leaves, full: full_data.as_ref(),
+        neigh_max: max_neigh, enters, leaves, full: full_data.as_ref(), paced: paced_run.as_ref(),
         periods: cfg.periods, period_ticks: cfg.period_ticks, converge_window: cfg.converge_window,
         input: &input_series, workload: &wl.stats,
     };
