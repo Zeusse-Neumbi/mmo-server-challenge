@@ -607,7 +607,7 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   wire bytes, dgrams, neighbors, enters/leaves bit-identical; payload matches
   `wire − 28·dgrams` within 1e-5 (legacy reports wire only).
 - Runtime: smoke 0.26–0.29 s; quick 4.2–4.9 s (caps 5 s / 45–60 s). Content CV
-  0.00% across reps; timing CV 7–8% on this powersave host (screening only).
+  0.00% across reps; timing CV 24% quick / 4% smoke on this powersave host (bimodal; screening only).
 - `cargo test --release --features bench` green (bench_v2 12 tests incl. schema
   fixture/CLI), clippy no new warnings, file limits OK. Conformance both terrains
   CONFORMANT (Tidepool 25/25, Openwater 24/24 applicable, 0 violations).
