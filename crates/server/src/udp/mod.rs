@@ -37,6 +37,6 @@ mod txmode;
 pub(crate) use session::CURRENT_TICK;
 pub use pack::{chunk_broadcast, Packer, StateOut};
 pub use session::{start, Session, SessState};
-pub use tx::sender::{drain_or_wake, start_senders};
+pub use tx::sender::{drain_or_wake, sender_busy_ns, start_senders, start_senders_on, stop_senders};
 pub use tx::{drain_local, flush_workers, send_tick};
 pub use txmode::{enqueue, init_tx_queues, parse_tx_mode_arg, set_tx_mode, tx_mode, txq_snapshot, TxMode, TxqSnapshot};

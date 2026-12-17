@@ -18,6 +18,7 @@ use std::net::UdpSocket;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 /// Sender thread bounds (plan E2.4: 2-8 threads, batch 64-128).
 pub(crate) const MIN_SENDERS: usize = 2;
@@ -58,6 +59,9 @@ struct SenderCounters {
     bytes: AtomicU64,
     recycled: AtomicU64,
     dropped: AtomicU64,
+    /// Wall time spent inside successful `drain_once` calls, across all sender
+    /// threads. Reported by the bench as the documented sender-busy metric.
+    busy_ns: AtomicU64,
 }
 
 impl SenderCounters {
@@ -235,8 +239,10 @@ fn run(ports: Vec<SenderPort>, wake: Arc<Wake>, counters: Arc<SenderCounters>, s
             if !ports.is_empty() {
                 for k in 0..ports.len() {
                     let p = &ports[(next + k) % ports.len()];
+                    let t = Instant::now();
                     if let Some((blocks, bytes, dropped)) = drain.drain_once(p.q, p.sock.as_ref(), &stats, batch) {
                         counters.record(blocks, bytes, dropped);
+                        counters.busy_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                         worked = true;
                     }
                 }
@@ -257,8 +263,15 @@ fn run(ports: Vec<SenderPort>, wake: Arc<Wake>, counters: Arc<SenderCounters>, s
             Some(_) => {}
             None => {
                 for p in &ports {
-                    while let Some((blocks, bytes, dropped)) = drain.drain_once(p.q, p.sock.as_ref(), &stats, batch) {
-                        counters.record(blocks, bytes, dropped);
+                    loop {
+                        let t = Instant::now();
+                        match drain.drain_once(p.q, p.sock.as_ref(), &stats, batch) {
+                            Some((blocks, bytes, dropped)) => {
+                                counters.record(blocks, bytes, dropped);
+                                counters.busy_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                            }
+                            None => break,
+                        }
                     }
                 }
                 return;
@@ -272,18 +285,41 @@ static POOL: OnceLock<SenderPool> = OnceLock::new();
 /// Spawn the production sender threads once (sender TX mode only): `--senders`
 /// when > 0, then `TIDE_SENDERS`; `TIDE_TX_BATCH` sets the batch.
 pub fn start_senders(nports: usize, cli_senders: usize, stats: Arc<NetStats>) -> bool {
+    spawn_pool(nports, super::super::session::sockets(), cli_senders, stats)
+}
+
+/// Same as [`start_senders`] but with caller-provided port sockets (bench and
+/// tests). `sockets[i]` is `try_clone`d for port i; a missing entry means that
+/// port drains and recycles without a kernel send.
+pub fn start_senders_on(nports: usize, sockets: &[UdpSocket], cli_senders: usize, stats: Arc<NetStats>) -> bool {
+    spawn_pool(nports, sockets, cli_senders, stats)
+}
+
+fn spawn_pool(nports: usize, sockets: &[UdpSocket], cli_senders: usize, stats: Arc<NetStats>) -> bool {
     if nports == 0 || POOL.get().is_some() {
         return false;
     }
     let cfg = SenderConfig::resolve(nports, cli_senders);
     let queues: &'static [TxQueue] = txmode::queues();
-    let socks = super::super::session::sockets();
     let ports = queues
         .iter()
         .enumerate()
-        .map(|(i, q)| SenderPort { q, sock: socks.get(i).and_then(|s| s.try_clone().ok()) })
+        .map(|(i, q)| SenderPort { q, sock: sockets.get(i).and_then(|s| s.try_clone().ok()) })
         .collect();
     POOL.set(SenderPool::spawn(ports, cfg, stats)).is_ok()
+}
+
+/// Accumulated sender-thread busy wall time in nanoseconds (0 before start).
+pub fn sender_busy_ns() -> u64 {
+    POOL.get().map(|p| p.counters.busy_ns.load(Ordering::Relaxed)).unwrap_or(0)
+}
+
+/// Wake, drain every port to empty and join the sender threads. Idempotent;
+/// used by the bench before reading final queue/busy counters.
+pub fn stop_senders() {
+    if let Some(p) = POOL.get() {
+        p.shutdown();
+    }
 }
 
 /// Tick-end handoff: wake sender threads when they exist, otherwise keep the

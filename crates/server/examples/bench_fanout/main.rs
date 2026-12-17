@@ -12,6 +12,7 @@
 mod cli;
 mod metrics;
 mod scenario;
+mod sender_bench;
 
 use rayon::prelude::*;
 use std::cell::RefCell;
@@ -23,11 +24,12 @@ use tide::rng::SplitMix64;
 use tide::udp::{split_frames, DATA_HDR, DGRAM_MAX};
 use tide_server::game::{build_view, FanCtx, Tl, World};
 use tide_server::net::NetStats;
-use tide_server::udp::{chunk_broadcast, drain_local, enqueue, init_tx_queues, set_tx_mode, txq_snapshot, Packer, StateOut, TxMode};
+use tide_server::udp::{chunk_broadcast, enqueue, init_tx_queues, set_tx_mode, txq_snapshot, Packer, StateOut, TxMode};
 
 use cli::parse_args;
 use metrics::build_report;
 use scenario::{apply_converge_jump, apply_jump, churn_step, seed_population, should_jump, think_step};
+use sender_bench::SenderBench;
 
 // ------------------------------------------------------------ counting allocator
 
@@ -103,7 +105,11 @@ fn main() {
         set_tx_mode(TxMode::Sender);
         init_tx_queues(BENCH_PORTS);
     }
-    let net_stats = NetStats::default();
+    let net_stats = Arc::new(NetStats::default());
+    // E2.4b: real sender threads. `send-null` attaches loopback sink sockets;
+    // `pack` drains/recycles only, matching inline pack (no kernel send).
+    let mut sbench = sender.then(|| SenderBench::start(args.mode == "send-null", BENCH_PORTS, Arc::clone(&net_stats)));
+    let tx_dest = sbench.as_ref().map(|s| s.dest()).unwrap_or_else(|| "127.0.0.1:9".parse().unwrap());
 
     rayon::ThreadPoolBuilder::new()
         .num_threads(args.workers)
@@ -353,13 +359,10 @@ fn main() {
                             }
                         }
                         if sender {
-                            // E2.3: enqueue exact bytes; stub drain recycles (no send on workers).
+                            // E2.3/E2.4b: enqueue exact bytes; sender threads drain.
                             let mut buf = buf;
-                            enqueue(slot % BENCH_PORTS, discard, &mut buf, segs);
+                            enqueue(slot % BENCH_PORTS, tx_dest, &mut buf, segs);
                             SENDER_SPARE.with(|s| *s.borrow_mut() = buf);
-                            if seen % 16 == 0 {
-                                drain_local(&net_stats);
-                            }
                         } else {
                             *buf_slot = buf;
                         }
@@ -380,6 +383,11 @@ fn main() {
             nn_a.fetch_add(nnl, Ordering::Relaxed);
             nm_a.fetch_max(nml, Ordering::Relaxed);
         });
+        // E2.4b tick-end handoff: wake sender threads once all enqueues are done.
+        if let Some(sb) = &sbench {
+            sb.wake(&net_stats);
+        }
+        let sender_busy_ms = sbench.as_mut().map(|s| s.busy_delta()).unwrap_or(0.0);
         let (mut wire, mut dgrams, mut enters, mut leaves, mut neigh_sum, mut neigh_n, mut neigh_max_tick) = (
             wire_a.into_inner(), dg_a.into_inner(), e_a.into_inner(), l_a.into_inner(),
             ns_a.into_inner(), nn_a.into_inner(), nm_a.into_inner(),
@@ -410,7 +418,7 @@ fn main() {
             fan_ms.push((t3 - t2).as_secs_f64() * 1000.0);
             scan_worker_ms.push(scan_tick);
             pack_worker_ms.push(pack_tick);
-            send_worker_ms.push(send_tick);
+            send_worker_ms.push(if sender { sender_busy_ms } else { send_tick });
             tot_ms.push((t3 - t0).as_secs_f64() * 1000.0);
             tick_wire.push(wire);
             tick_dgrams.push(dgrams);
@@ -421,8 +429,12 @@ fn main() {
         }
     }
 
-    if sender {
-        drain_local(&net_stats); // final drain so the counters below are complete
+    if let Some(mut sb) = sbench.take() {
+        // Stop, final-drain and join, then attribute residual busy time.
+        let residual = sb.finish();
+        if let Some(last) = send_worker_ms.last_mut() {
+            *last += residual;
+        }
     }
 
     // ------------------------------------------------------------ metrics

@@ -53,7 +53,7 @@ pub fn parse_args() -> Args {
             "--tx-mode" => { a.tx_mode = val(i, &raw); i += 2; }
             "--json" => { a.json = true; i += 1; }
             "--help" | "-h" => {
-                println!("usage: bench_fanout [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge] [--mode cpu|pack|send-null] [--tx-mode inline|sender] (cpu = no-Packer wire estimate; pack = direct Packer path; sender = pack + bounded per-port TxBlock enqueue with local drain, E2.3; scan/pack/send worker-ms timers sampled every 16th viewer, JSON schema v2) [--json]");
+                println!("usage: bench_fanout [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge] [--mode cpu|pack|send-null] [--tx-mode inline|sender] (cpu = no-Packer wire estimate; pack = direct Packer path; sender = pack + bounded per-port TxBlock enqueue drained by real sender threads, E2.4b; send-null attaches loopback sink sockets to the senders; scan/pack/send worker-ms timers sampled every 16th viewer, send_worker_ms = sender-thread busy ms in sender mode, JSON schema v2) [--json]");
                 std::process::exit(0);
             }
             other => { eprintln!("unknown flag {other}"); std::process::exit(2); }
