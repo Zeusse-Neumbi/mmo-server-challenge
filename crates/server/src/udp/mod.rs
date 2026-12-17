@@ -39,7 +39,7 @@ mod txmode;
 pub(crate) use session::CURRENT_TICK;
 pub use pack::{chunk_broadcast, Packer, StateOut};
 pub use session::{start, Session, SessState};
-pub use tx::sender::{drain_or_wake, sender_busy_ns, start_senders, start_senders_on, stop_senders};
+pub use tx::sender::{drain_or_wake, sender_busy_ns, sender_wakeups, start_senders, start_senders_on, stop_senders};
 pub use tx::{flush_workers, send_tick};
 #[cfg(feature = "bench")]
 pub use tx::{bench_send, send_packed_batch, BenchSend};

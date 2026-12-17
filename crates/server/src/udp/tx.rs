@@ -16,6 +16,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::OnceLock;
 use tide::udp::{split_frames, DGRAM_MAX};
 pub(super) mod sender;
+pub(crate) use sender::notify_work_available;
 /// Bench-only staging counters (Bench v2 B4/#83). Production runs the exact
 /// same code; the benchmark reads deltas at tick boundaries (after the
 /// `flush_workers` barrier, so no worker is still updating them).
@@ -55,7 +56,6 @@ pub fn bench_send() -> BenchSend {
         flush_send_max_ns: FLUSH_SEND_MAX_NS.load(Ordering::Relaxed),
     }
 }
-
 thread_local! {
     pub(super) static TX: RefCell<Tx> = RefCell::new(Tx::default());
 }
