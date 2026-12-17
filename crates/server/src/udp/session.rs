@@ -125,7 +125,8 @@ pub struct Session {
 }
 
 /// The server's sockets, one per port. Fan-out workers send on them too.
-static SOCKETS: OnceLock<Vec<UdpSocket>> = OnceLock::new();
+/// `pub(super)` so the bench-only loopback installer can fill it without RX threads.
+pub(super) static SOCKETS: OnceLock<Vec<UdpSocket>> = OnceLock::new();
 
 pub(super) fn sockets() -> &'static [UdpSocket] {
     SOCKETS.get().map(|v| v.as_slice()).unwrap_or(&[])
