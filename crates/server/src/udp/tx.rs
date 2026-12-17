@@ -12,8 +12,50 @@ use std::cell::RefCell;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
+#[cfg(feature = "bench")]
+use std::sync::atomic::AtomicU64;
 use std::sync::OnceLock;
 use tide::udp::{split_frames, DGRAM_MAX};
+
+/// Bench-only staging counters (Bench v2 B4/#83). Production runs the exact
+/// same code; the benchmark reads deltas at tick boundaries (after the
+/// `flush_workers` barrier, so no worker is still updating them).
+#[cfg(feature = "bench")]
+#[derive(Clone, Copy, Default)]
+pub struct BenchSend {
+    pub calls: u64, pub messages: u64, pub segments: u64, pub attempted: u64,
+    pub sent: u64, pub dropped: u64, pub errors: u64, pub send_ns: u64,
+    pub session_ns: u64, pub pack_ns: u64, pub queue_ns: u64,
+}
+
+#[cfg(feature = "bench")]
+struct Counters {
+    calls: AtomicU64, messages: AtomicU64, segments: AtomicU64, attempted: AtomicU64,
+    sent: AtomicU64, dropped: AtomicU64, errors: AtomicU64, send_ns: AtomicU64,
+    session_ns: AtomicU64, pack_ns: AtomicU64, queue_ns: AtomicU64,
+}
+
+#[cfg(feature = "bench")]
+static COUNTERS: Counters = Counters {
+    calls: AtomicU64::new(0), messages: AtomicU64::new(0), segments: AtomicU64::new(0),
+    attempted: AtomicU64::new(0), sent: AtomicU64::new(0), dropped: AtomicU64::new(0),
+    errors: AtomicU64::new(0), send_ns: AtomicU64::new(0), session_ns: AtomicU64::new(0),
+    pack_ns: AtomicU64::new(0), queue_ns: AtomicU64::new(0),
+};
+
+/// Snapshot the bench staging counters (see [`BenchSend`]).
+#[cfg(feature = "bench")]
+pub fn bench_send() -> BenchSend {
+    let c = &COUNTERS;
+    BenchSend {
+        calls: c.calls.load(Ordering::Relaxed), messages: c.messages.load(Ordering::Relaxed),
+        segments: c.segments.load(Ordering::Relaxed), attempted: c.attempted.load(Ordering::Relaxed),
+        sent: c.sent.load(Ordering::Relaxed), dropped: c.dropped.load(Ordering::Relaxed),
+        errors: c.errors.load(Ordering::Relaxed), send_ns: c.send_ns.load(Ordering::Relaxed),
+        session_ns: c.session_ns.load(Ordering::Relaxed),
+        pack_ns: c.pack_ns.load(Ordering::Relaxed), queue_ns: c.queue_ns.load(Ordering::Relaxed),
+    }
+}
 
 thread_local! {
     static TX: RefCell<Tx> = RefCell::new(Tx::default());
@@ -142,12 +184,27 @@ impl Tx {
             self.queues[sock] = q;
             return;
         }
+        #[cfg(feature = "bench")]
+        let (att, segs) = q.iter().fold((0u64, 0u64), |(a, s), o| (a + o.buf.len() as u64, s + o.segs as u64));
+        #[cfg(feature = "bench")]
+        let t0 = std::time::Instant::now();
         #[cfg(target_os = "linux")]
         let (dropped, bytes, _calls) =
             send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)), &mut self.scratch);
         #[cfg(not(target_os = "linux"))]
         let (dropped, bytes, _calls) =
             send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)));
+        #[cfg(feature = "bench")]
+        {
+            let c = &COUNTERS;
+            c.calls.fetch_add(_calls as u64, Ordering::Relaxed);
+            c.messages.fetch_add(q.len() as u64, Ordering::Relaxed);
+            c.segments.fetch_add(segs, Ordering::Relaxed);
+            c.attempted.fetch_add(att, Ordering::Relaxed);
+            c.sent.fetch_add(bytes as u64, Ordering::Relaxed);
+            c.dropped.fetch_add(dropped as u64, Ordering::Relaxed);
+            c.send_ns.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        }
         stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
         if dropped > 0 {
             stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
@@ -236,6 +293,8 @@ where
                 // low-MTU path): drop only this entry and try the next
                 // client instead of discarding the rest of the batch.
                 _ => {
+                    #[cfg(feature = "bench")]
+                    COUNTERS.errors.fetch_add(1, Ordering::Relaxed);
                     skipped += sc.segs[done];
                     done += 1;
                 }
@@ -304,6 +363,8 @@ fn pooled(st: &mut SessState, chunk: &[u8]) -> Vec<u8> {
 /// Phase 2.4: reliable frame copies reuse pooled buffers and STATE
 /// records stream single-copy from grid-order spans into the Packer.
 pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], rel: &[u8], tick: u32, stats: &NetStats, out: &StateOut) -> u64 {
+    #[cfg(feature = "bench")]
+    let bt = std::time::Instant::now();
     let mut pk;
     {
         let mut guard = s.st.lock().unwrap();
@@ -346,6 +407,8 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
     // Lock-free from here: direct STATE streaming, finish, inline send.
     // Wire order inside the datagrams: reliable (packed above), then
     // STATE spans, bobber frames, TICK_END.
+    #[cfg(feature = "bench")]
+    let t_session = bt.elapsed().as_nanos() as u64;
     pk.push_state_spans(out.tick, out.spans, out.rec);
     pk.unrel(out.bob_frames);
     pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
@@ -354,6 +417,8 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
         stats.pack_truncated.fetch_add(truncated as u64, Ordering::Relaxed);
     }
     let (buf, segs) = pk.finish();
+    #[cfg(feature = "bench")]
+    let t_pack = bt.elapsed().as_nanos() as u64;
     let total = buf.len() as u64;
     TX.with(|tx| {
         let tx = &mut *tx.borrow_mut();
@@ -370,6 +435,14 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
             tx.pool.push(buf);
         }
     });
+    #[cfg(feature = "bench")]
+    {
+        let end = bt.elapsed().as_nanos() as u64;
+        let c = &COUNTERS;
+        c.session_ns.fetch_add(t_session, Ordering::Relaxed);
+        c.pack_ns.fetch_add(t_pack - t_session, Ordering::Relaxed);
+        c.queue_ns.fetch_add(end - t_pack, Ordering::Relaxed);
+    }
     total
 }
 

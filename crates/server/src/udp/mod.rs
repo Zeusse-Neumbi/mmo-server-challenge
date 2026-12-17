@@ -20,6 +20,8 @@
 
 #[cfg(test)]
 mod gate41_tests;
+#[cfg(feature = "bench")]
+pub mod bench_support;
 mod pack;
 mod rx;
 mod session;
@@ -33,6 +35,6 @@ pub use pack::{chunk_broadcast, Packer, StateOut};
 pub use session::{start, Session, SessState};
 pub use tx::{flush_workers, send_tick};
 #[cfg(feature = "bench")]
-pub use tx::send_packed_batch;
+pub use tx::{bench_send, send_packed_batch, BenchSend};
 #[cfg(test)]
 pub(crate) use tx::take_queued;

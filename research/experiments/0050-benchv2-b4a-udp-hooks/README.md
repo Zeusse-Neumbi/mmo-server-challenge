@@ -1,0 +1,77 @@
+# 0050 — Bench v2 B4a: production bench-feature loopback/session/TX hooks
+
+**Status:** decided (kept; exact support code, no production behavior change)
+**Source:** own idea — issue #94 (split from #83), `research/plans/07-bench-v2/`
+**Bottleneck:** B4/bench fidelity support (real loopback/session/TX instrumentation)
+
+## Hypothesis
+
+The full-send benchmark's production-side support can live in one bench-only
+leaf: install loopback port sockets into the production `SOCKETS` table without
+RX threads, record the actual `SO_SNDBUF`/`SO_RCVBUF`, construct production
+`Session`s, and expose bench-gated TX staging/phase counters. The default build
+is unchanged (all hooks compile out without `--features bench`) and the
+deterministic session/reliable/ack fixture exercises the real lock, RESEND
+window, ack and loopback send path with no false slow-kick.
+
+## Pre-registered gate (issue #94, before runs)
+
+1. `cargo test --release` and `cargo test --release --features bench` green;
+   oracle 0 violations.
+2. Fixture: reliable frame queued under the lock, suppressed within
+   `RESEND_TICKS`, resent at exactly 5 ticks, acked, not repacked afterwards,
+   no slow-kick/deadlock, `flush_workers` delivers real loopback datagrams,
+   `tx_drops == 0`.
+3. Actual `(SO_SNDBUF, SO_RCVBUF)` recorded by `getsockopt`; any kernel/sysctl
+   clamp disclosed.
+4. `tide-bot --mode check` CONFORMANT both terrains; fair-play audit N/A (no
+   rule/gameplay/submission change; hooks are bench-gated).
+5. Clippy no new warning in touched files; every file ≤500 lines;
+   ≤500 changed code LOC for this leaf.
+
+## Commands
+
+```bash
+cargo test --release --features bench -p tide-server --lib bench_support -- --nocapture
+cargo test --release --features bench
+cargo test --release
+cargo clippy --release --features bench --all-targets
+flock /tmp/opencode/mmo-cpu-bench.lock -c \
+  './research/bench/run.sh --preset check --terrain data/tidepool_terrain.txt'
+flock /tmp/opencode/mmo-cpu-bench.lock -c \
+  './research/bench/run.sh --preset check --terrain submissions/openwater-zeusse-neumbi/terrain.txt'
+```
+
+## Implementation
+
+- `crates/server/src/udp/bench_support.rs` (new, `--features bench`): loopback
+  socket installation without RX threads, `getsockopt` buffer introspection,
+  `new_session`/`ack_all`/`out_len`, and the reliable/ack fixture.
+- `crates/server/src/udp/tx.rs`: bench-only counters (calls, messages,
+  segments, attempted/sent bytes, dropped, hard errors, send ns) and
+  session/pack/queue phase timers.
+- `crates/server/src/udp/session.rs`: `SOCKETS` visibility `pub(super)` only.
+- `crates/server/src/udp/mod.rs`: bench module + counter re-exports.
+
+No default-build behavior change; no bench_v2 mode files in this leaf.
+
+## Results
+
+- Fixture green: `send_tick_lock_resend_ack_branch` (33 lib tests with
+  `--features bench`, 32 without; oracle test included and 0 violations).
+- Socket buffers: requested 32 MiB, actual `(SO_SNDBUF, SO_RCVBUF) =
+  (425,984, 425,984)` B for the port socket and the sink. The local sysctl
+  clamps far below 32 MiB; recorded, not assumed.
+- Conformance, Tidepool: CONFORMANT (`research/runs/0050/20261217-141124-conform-tidepool`).
+- Conformance, Openwater: CONFORMANT, 0 violations
+  (`research/runs/0050/20261217-141400-conform-openwater`).
+- Clippy: no new warning in touched files (pre-existing `session.rs` hints
+  unchanged).
+- `check_file_limits.sh`: OK.
+
+## Verdict
+
+**Kept.** Bench-only support code extracted cleanly; default build and
+production behavior unchanged. Rollback: revert the leaf PR (hooks are
+feature-gated). No `research/cpu_results.csv` row (tooling/support leaf, no
+CPU bench cells).

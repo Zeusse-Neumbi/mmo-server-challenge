@@ -668,3 +668,18 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   and without `--features bench`): the `send_to` fallback and the gated bench
   wrapper compile; runtime non-Linux behavior is not exercised.
 - Verdict: **kept** (exact refactor, no win claimed). Rollback: revert PR.
+
+## 2026-12-17 — Bench v2 B4a: loopback/session/TX hooks (#94, exp 0050)
+- Bench-only `udp/bench_support.rs`: installs loopback port sockets into the
+  production `SOCKETS` table without RX threads, records actual
+  `SO_SNDBUF`/`SO_RCVBUF` via `getsockopt` (clamped to 425,984 B on this host),
+  builds synthetic production `Session`s and exposes ack/queue helpers. Tx
+  gains bench-gated staging counters and session/pack/queue phase timers;
+  `SOCKETS` visibility is `pub(super)` only. All hooks compile out without
+  `--features bench`; default build unchanged.
+- Reliable/ack fixture green: lock/enqueue, suppression inside
+  `RESEND_TICKS`, resend at 5, ack drain, no re-pack, no false slow-kick, real
+  loopback datagrams via `flush_workers`, 0 tx drops.
+- `cargo test --release --features bench` 33 lib tests (oracle 0) and default
+  `cargo test --release` 32 green; clippy no new warnings in touched files;
+  file limits OK; check CONFORMANT both terrains. Rollback: revert PR.
