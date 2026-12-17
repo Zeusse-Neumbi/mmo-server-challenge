@@ -1,0 +1,17 @@
+{"cases": [
+  {"name": "server-calibration-sample", "args": ["--server-log", "{testdata}/server/hold19k-sample.log", "--json", "-"], "exit": 0, "contains": ["population=6", "steady_fanout_ms", "peak_fanout_ms"]},
+  {"name": "server-edge-malformed-missing-online0-large", "args": ["--server-log", "{testdata}/server/edge.log", "--json", "-"], "exit": 0, "contains": ["online0=1", "malformed=1", "999999999999", "missing_fields"]},
+  {"name": "bench-pack-unmatched", "args": ["--bench-json", "{testdata}/bench/pack.json", "--json", "-"], "exit": 0, "contains": ["pack-only", "unmatched"]},
+  {"name": "bench-full-supported-seeds", "args": ["--bench-json", "{testdata}/bench/full.json", "--json", "-"], "exit": 0, "contains": ["comparable", "\"seeds\"", "\"periods\""]},
+  {"name": "bench-missing-fields", "args": ["--bench-json", "{testdata}/bench/missing.json", "--json", "-"], "exit": 0, "contains": ["WARN", "seed"]},
+  {"name": "bench-window-arrays", "args": ["--bench-json", "{testdata}/bench/window-arrays.json", "--json", "-"], "exit": 0, "contains": ["fanout={'n': 1, 'median': 1.2", "bytes={'n': 1, 'median': 1.333333"]},
+  {"name": "bench-dir-multi-file-malformed", "args": ["--bench-json", "{testdata}/bench", "--json", "-"], "exit": 0, "contains": ["runs=6"]},
+  {"name": "bench-log-line-json", "args": ["--bench-json", "{testdata}/bench/log.json", "--json", "-"], "exit": 0, "contains": ["runs=1"]},
+  {"name": "bench-no-runs", "args": ["--bench-json", "{testdata}/bench/bad.json"], "exit": 2, "contains": ["no bench JSON runs parsed"]},
+  {"name": "tolerance-pass", "args": ["--server-log", "{testdata}/server/hold19k-sample.log", "--bench-json", "{testdata}/bench/full.json", "--check-tolerance"], "exit": 0, "contains": ["VERDICT: PASS"]},
+  {"name": "tolerance-warn-pack-unmatched", "args": ["--server-log", "{testdata}/server/hold19k-sample.log", "--bench-json", "{testdata}/bench/pack.json", "--check-tolerance"], "exit": 2, "contains": ["VERDICT: WARN", "unsupported comparison"]},
+  {"name": "tolerance-pass-pack-allowed", "args": ["--server-log", "{testdata}/server/hold19k-sample.log", "--bench-json", "{testdata}/bench/pack.json", "--check-tolerance", "--allow-unmatched"], "exit": 0, "contains": ["VERDICT: PASS", "unmatched allowed"]},
+  {"name": "tolerance-fail", "args": ["--server-log", "{testdata}/server/hold19k-sample.log", "--bench-json", "{testdata}/bench/fail.json", "--check-tolerance"], "exit": 1, "contains": ["VERDICT: FAIL"]},
+  {"name": "usage-error", "args": [], "exit": 64},
+  {"name": "deterministic", "args": ["--server-log", "{testdata}/server/hold19k-sample.log", "--bench-json", "{testdata}/bench/full.json", "--json", "-"], "exit": 0, "twice": true}
+]}
