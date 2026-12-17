@@ -593,3 +593,23 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   VOID (bot-saturated), 5000 validity-edge/VOID, 3000 ABBA n=8/side fanout
   −0.75% / peak −1.12% but CV 8–9% (invalid for a strict perf claim, disclosed;
   no systematic regression). Rollback: revert the PR.
+
+## 2026-12-17 — Bench v2 B2: fast pack mode + schema v3 + smoke/quick (#81, exp 0047)
+- New `crates/server/examples/bench_v2/` (main/cli/sink/metrics, all ≤500 lines)
+  runs pack mode through the B1 production `fanout_with_sink` core (exact
+  ≤64-viewer work units) with a sink over the production `Packer`; no scheduler
+  or packer copy. Workload and percentile/window/RSS helpers are shared with the
+  historical `bench_fanout` modules by path include (no copy), so parity is
+  apples-to-apples. `smoke` (2k×100) and `quick` (20k×120 converge screening)
+  profiles, schema-v3 JSON envelope with host/gate-scope/workload/phase/payload-
+  vs-wire/control fields, concise human output.
+- Exact legacy content parity at 2k×30 seed 42 on steady/transit/mixed/converge:
+  wire bytes, dgrams, neighbors, enters/leaves bit-identical; payload matches
+  `wire − 28·dgrams` within 1e-5 (legacy reports wire only).
+- Runtime: smoke 0.26–0.29 s; quick 4.2–4.9 s (caps 5 s / 45–60 s). Content CV
+  0.00% across reps; timing CV 7–8% on this powersave host (screening only).
+- `cargo test --release --features bench` green (bench_v2 12 tests incl. schema
+  fixture/CLI), clippy no new warnings, file limits OK. Conformance both terrains
+  CONFORMANT (Tidepool 25/25, Openwater 24/24 applicable, 0 violations).
+  No CSV rows (legacy header; B11 owns schema-v3 CSV mapping). Rollback: revert
+  the leaf.
