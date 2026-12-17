@@ -1,0 +1,224 @@
+# 0048 — Bench v2 B9: server-log vs bench calibration comparator
+
+**Status:** kept (tooling; benchmark N/A — this leaf runs no engine benchmark)
+**Source:** own, leaf issue [#88](https://github.com/Zeusse-Neumbi/mmo-server-challenge/issues/88)
+(Bench v2 B9, Epic #79); plan `research/plans/07-bench-v2/README.md` §5,
+`02-workload-and-calibration.md` §4, `03-cli-ux-and-profiles.md` §5.2,
+`04-execution-gates.md` B9.
+**Bottleneck:** bench fidelity/governance — local and official numbers were
+compared by eye across different definitions (pack vs full fanout, payload vs
+wire, offline modeled vs real late). B9 needs one analyzer with explicit
+support flags and pre-registered tolerances before any workload tuning.
+
+## Hypothesis (pre-registered from issue #88 / plan §4.3 before running)
+
+A single stdlib-only analyzer that parses official 5 s server report lines and
+bench schema v3 JSON with the same window definitions will (a) reproduce every
+documented edge case in fixture-driven self-tests (valid/malformed/missing
+fields, online=0, large ints, multiple files, pack-vs-full warning, seeds,
+missing fields, malformed JSON, multi-file directory), (b) emit deterministic
+normalized output with explicit `comparable`/`unmatched`/`official-missing`/
+`modeled-vs-real`/`relative` support flags, and (c) score the pre-registered
+ratio ranges (fanout 1.15–1.50 target 1.30, bytes 1.50–2.10 target 1.80) as
+pass/warn/fail. It must never claim local absolutes equal official numbers.
+
+## Independent variable
+
+New `research/bench/compare_bench_log.py` (single file, 495 lines) plus JSON/log
+fixtures under `research/bench/testdata/`. No production or engine code touched.
+The tool accepts:
+
+- server logs (`*.log` files/dirs/globs) with the production report line
+  `tick N | online N | avg sim …ms grid …ms fanout …ms | worst …ms | late N |
+  out … MB/s (N B/player/s) | conns +N -N slow-kicks N udp-tx-drops N`
+  (`crates/server/src/game/mod.rs:425`). Non-report lines are ignored and
+  counted; missing fields are counted per field; `online=0` windows are kept
+  but excluded from population anchors; Python ints keep u64/large values.
+- bench v3 JSON objects/files/dirs/globs (multiple seeds/periods), with
+  aliases for plan-documented names (`fanout_full_ms_*`, `fanout_pack_ms_*`,
+  `sim_ms_*`, `grid_ms_*`, payload/wire bytes, `window5s_*`, `late_ticks_total`,
+  `seeds`/`seed`, `periods`). The last JSON object line of a log file is
+  accepted. Missing fields become warnings, not crashes.
+
+## Held constant
+
+Official reference definitions: window = one 5 s report line; steady = median
+of population windows; peak = max window; payload bytes = server `buf.len`
+(`B/player/s`), wire bytes kept separate (server log has none); ratios =
+peak/steady of the same statistic. Local bench values are medians across runs
+(per-run ratios first, then median, matching M0 exp 0031). Tolerance ranges are
+the plan §4.3 pre-registered values, with a 10% relative warn band outside each
+range. No governor/CV applies: this leaf makes no timing measurements.
+
+## Commands
+
+```bash
+python3 -m py_compile research/bench/compare_bench_log.py
+python3 research/bench/compare_bench_log.py --self-test          # 15/15
+# Baseline calibration (pack-only M0 fixture vs official-shaped log fixture):
+python3 research/bench/compare_bench_log.py \
+  --server-log research/bench/testdata/server/hold19k-sample.log \
+  --bench-json research/bench/testdata/calibration/m0-pack.json \
+  --check-tolerance --allow-unmatched --json /tmp/opencode/b9-baseline.json
+bash scripts/check_file_limits.sh
+bash scripts/check_pr_size.sh --base origin/main --head HEAD
+```
+
+## Acceptance criteria (from issue #88, written before the runs)
+
+1. Fixture tests: valid/malformed/missing log lines, online=0, large ints,
+   multiple files; bench v3 fixtures for pack/full warnings, seeds/periods,
+   window arrays, missing fields, malformed JSON, directory input; tolerance
+   pass/warn/fail.
+2. Deterministic output and documented exit codes (report 0, tolerance
+   PASS 0 / FAIL 1 / WARN 2, no data 2, usage 64).
+3. Pack-only local fanout explicitly flagged as not comparable to production
+   server `fanout`; `--allow-unmatched` downgrades it to a reported skip.
+4. Baseline calibration report vs official v3 19k with offsets, tolerances and
+   the pack-vs-official caveat; never claims absolute equality.
+5. Stdlib/Python 3 only; `py_compile`, file limits, PR size ≤500 code LOC.
+
+## Results
+
+Self-test (`python3 research/bench/compare_bench_log.py --self-test`, exit 0,
+fixtures in `research/bench/testdata/selftest.json`):
+
+```
+self-test server-calibration-sample: ok
+self-test server-edge-malformed-missing-online0-large: ok
+self-test bench-pack-unmatched: ok
+self-test bench-full-supported-seeds: ok
+self-test bench-missing-fields: ok
+self-test bench-window-arrays: ok
+self-test bench-dir-multi-file-malformed: ok
+self-test bench-log-line-json: ok
+self-test bench-no-runs: ok
+self-test tolerance-pass: ok
+self-test tolerance-warn-pack-unmatched: ok
+self-test tolerance-pass-pack-allowed: ok
+self-test tolerance-fail: ok
+self-test usage-error: ok
+self-test deterministic: ok
+self-test: 15/15 passed
+```
+
+Fixture mechanics (pack-only M0 fixture vs the official-shaped 6-window log
+fixture; the log fixture mirrors exp 0025 values but is **synthetic**, not the
+official raw log):
+
+```
+== official server log == windows=6 population=6 online0=0 ignored=0 malformed=0
+fanout ms steady=36.55 peak=47.3 worst=53.8 | payload B/p/s steady=57947.5 peak=105844 | late total=75 max/window=63
+== bench v3 == runs=1 used=1 modes=['pack'] gate_scope=['local-cpu'] seeds=['42'] periods=[]
+ratios fanout=1.358042 bytes=1.656003 late={'total': 8.0, 'per_window_max': 5.0}
+WARN: pack-only: local fanout_pack_ms excludes send_tick/Tx/flush_workers; official `fanout` includes send/flush
+== comparison (local vs official) ==
+metric                                      local     official     offset   offset%  support
+bytes_ratio                                  1.66         1.83      -0.17     -9.34  comparable
+fanout_peak_ms                              38.84        47.30      -8.46    -17.89  unmatched
+fanout_ratio                                 1.36         1.29       0.06      4.94  unmatched
+fanout_steady_ms                            28.60        36.55      -7.95    -21.75  unmatched
+late_per_window_max                          5.00        63.00     -58.00    -92.06  modeled-vs-real
+late_total                                   8.00        75.00     -67.00    -89.33  modeled-vs-real
+payload_peak_bytes_per_player_s         186037.00    105844.00   80193.00     75.77  comparable
+payload_steady_bytes_per_player_s       112341.00     57947.50   54393.50     93.87  comparable
+== tolerance (plan 02 SS4.3) ==
+fanout_ratio     value=1.358042 target=1.3 range=[1.15, 1.5] SKIP (unmatched allowed (--allow-unmatched))
+bytes_ratio      value=1.656003 target=1.8 range=[1.5, 2.1] PASS
+VERDICT: PASS (exit 0)
+```
+
+Without `--allow-unmatched` the same inputs give `fanout_ratio … WARN
+(unsupported comparison: pack-only …)` and `VERDICT: WARN (exit 2)`. The
+full-send fixture (`bench/full.json`) gives `fanout_ratio 1.342857 PASS`,
+`bytes_ratio 1.766667 PASS`, `VERDICT: PASS (exit 0)`, and `wire_bytes_per_player_s`
+support `official-missing`.
+
+### Baseline calibration: local M0 vs official v3 19k
+
+Plan-documented values (`02-workload-and-calibration.md` §1): local frozen M0
+from exp **0031** (`bench_fanout`, pack, seed 42), official hold log from exp
+**0025** (19k, `HOTSPOT_SEED 684978865`, c6in.2xlarge). Numbering note: the
+task brief mentioned "M0/exp 0041", but on `origin` at branch-off exp 0041 is
+`0041-e4-1-terrain-nav` (a different experiment); M0 is exp 0031 in the plan, so
+those plan-documented values are used. Offsets are `local − official`.
+
+| Anchor | Local M0 | Official v3 19k | Offset | Offset % |
+|---|---:|---:|---:|---:|
+| steady fanout (ms) | 28.6 | 36.0 (range 35–37) | −7.4 | −20.6% |
+| peak 5 s-window mean fanout (ms) | 38.84 | 47.3 | −8.46 | −17.9% |
+| peak/steady fanout ratio | 1.334 | 1.33 (range 1.31–1.35) | +0.004 | +0.3% |
+| peak/steady payload bytes ratio | 1.656 | 1.8 | −0.144 | −8.0% |
+| peak payload (B/player/s) | 186,037 | ~105,800 | +80,237 | +75.8% |
+| steady payload (B/player/s, derived peak/ratio) | 112,341 | ~58,000 | +54,341 | +93.7% |
+| late ticks total | 8 | 213 | −205 | — |
+| late ticks max / 5 s window | 5 | 63 | −58 | — |
+| worst tick fanout (ms) | N/A (no M0 worst anchor; 86.31 single-tick diagnostic only) | 53.8 | not compared | — |
+
+Interpretation: **ratios are close** (fanout within the pre-registered range;
+bytes ratio 8% low but inside 1.5–2.1), while **absolute payload is strongly
+over-concentrated** (~1.75–1.9× official) and **modeled late is far below**
+official. This is exactly the plan's "local is not an official forecast"
+finding: the comparator must be used for ratio/shape calibration, not absolute
+score prediction.
+
+### Tolerance policy (pre-registered, plan §4.3)
+
+| Check | Target | Range | M0 value | State |
+|---|---:|---|---:|---|
+| peak/steady fanout ratio | 1.30 | 1.15–1.50 | 1.334 | PASS (numeric); SKIP/WARN because pack-only vs official fanout |
+| peak/steady payload bytes ratio | 1.80 | 1.50–2.10 | 1.656 | PASS |
+| Absolute fanout / bytes / late offsets | not forced | report only | table above | informational |
+
+Exit policy: report mode always 0 (unless no data → 2 or usage → 64);
+`--check-tolerance` returns 0 PASS, 1 FAIL, 2 WARN/SKIP-only. Inputs are never
+written.
+
+### Unsupported / caveat flags
+
+- **Pack-only fanout:** local `fanout_pack_ms` excludes `send_tick`/Tx/
+  `flush_workers`; the official `fanout` includes them. Absolute fanout and the
+  fanout ratio are `unmatched` (allowed only with `--allow-unmatched`).
+- **Wire bytes:** the official 5 s line has payload `B/player/s` only; wire
+  (IP+UDP headers) is `official-missing` and must come from iptables/derived
+  evidence.
+- **Late ticks:** offline modeled late vs official real late is
+  `modeled-vs-real`; absolute counts are not comparable (plan §5/B10).
+- **Phase offsets:** `sim`/`grid` share names but not tick population/topology;
+  `relative` only.
+- **Workload:** synthetic v2 workload vs real `tide-bot`; `gate_scope` is
+  `local-cpu`, never `official-calibrated`.
+
+## Bottleneck addressed / mechanism
+
+Before B9, calibration lived in prose tables in the plan, with no executable
+definition of steady/peak, no support flags, and no tolerance scoring. The
+comparator now owns those definitions, keeps payload and wire separate,
+refuses to compare pack-only fanout as production fanout, and reports offsets
+instead of forcing equality. Next bottleneck: the workload itself (B7/B8) must
+be tuned with pre-registered experiments against these ratios.
+
+## Benchmarks / CSV
+
+**N/A for this leaf** — no engine benchmark was run, so there are no
+`research/cpu_results.csv` rows (adding synthetic fixture rows would corrupt the
+durable record; same policy as exp 0028). Raw dirs: none. Governor/CV/host:
+not applicable (deterministic parser fixtures only; fixture invocation ran on
+the local i7-1165G7/powersave laptop, but no timing is claimed).
+`cargo test --release`/clippy/oracle/`tide-bot check`: N/A (no Rust, server or
+production behavior touched). Verification is `py_compile`, the 15-case
+self-test, file limits and PR size.
+
+## Verdict
+
+**kept** — all acceptance criteria met. The tool records the M0-vs-official
+baseline honestly: ratios roughly match, absolutes do not, pack-only fanout is
+explicitly unsupported, and tolerance scoring is deterministic.
+
+**Rollback:** revert this PR — removes `compare_bench_log.py`, its fixtures and
+this evidence; bench schema v3 JSON stays valid and no engine/production
+behavior changes.
+
+**Held:** B2 (#81) and B7 (#86) were still unmerged on `origin/main` at
+completion, so the branch is pushed and the PR is held for re-verification
+after they land.
