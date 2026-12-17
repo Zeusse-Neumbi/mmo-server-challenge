@@ -5,11 +5,11 @@
 //!
 //! What it measures that `bench_fanout --mode pack` excludes: kernel
 //! send cost of the *production* path — buffers are packed with the
-//! production `tide_server::udp::Packer` and sent with `sendmmsg` +
-//! UDP_SEGMENT GSO staging in the example-local `send` module, which
-//! replicates production `send_batch` (the staging `flush_one` uses)
-//! exactly without touching engine files (issue #65); no packer
-//! implementation is duplicated here.
+//! production `tide_server::udp::Packer` and sent with the exact
+//! production `sendmmsg` + UDP_SEGMENT GSO staging via
+//! `tide_server::udp::send_packed_batch` (the same `send_batch`
+//! `flush_one`/`flush_workers` use, Bench v2 B3/#82); no packer or
+//! send implementation is duplicated here.
 //!
 //! Traffic: synthetic per-viewer STATE record counts from a fixed
 //! mixture (see `record_count`), scaled by `--profile`
@@ -37,10 +37,7 @@ use std::time::Instant;
 use tide::proto::STATE_RECORD;
 use tide::rng::SplitMix64;
 use tide::udp::DGRAM_MAX;
-use tide_server::udp::Packer;
-
-mod send;
-use send::send_packed_batch;
+use tide_server::udp::{send_packed_batch, Packer};
 
 const REC_POOL: usize = 8192;
 const REL_BODY: [u8; 36] = [7u8; 36];
@@ -307,6 +304,39 @@ mod tests {
         let mean = |scale: u32| (0..5000).map(|v| record_plan(42, v, 0, scale).0 as f64).sum::<f64>() / 5000.0;
         assert!((mean(850) - 262.0).abs() < 15.0, "steady mean {}", mean(850));
         assert!(mean(1200) > mean(850) * 1.3, "peak must exceed steady {}", mean(1200));
+    }
+
+    /// The bench send entry point must deliver exactly the production
+    /// `Packer` buffer — same segment count/sizes and byte content — over a
+    /// real loopback socket via the shared production `sendmmsg`/GSO staging.
+    #[test]
+    fn send_packed_batch_delivers_packer_buffer_byte_identical() {
+        use std::time::Duration;
+        let recv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        recv.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let dest = recv.local_addr().unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender.set_nonblocking(true).unwrap();
+        let recs = vec![[9u8; tide::proto::STATE_RECORD]; 300];
+        let mut pk = Packer::new(Vec::new(), (7, 1, 42, 2));
+        assert!(pk.rel(2, &[1, 0, 0xA0]));
+        pk.push_state_slice(42, &recs);
+        pk.push_tick_end(42, 3, 1.5, -2.5, 1, 0);
+        let (buf, segs) = pk.finish();
+        assert!(segs > 1, "300 records must span multiple GSO segments, segs={segs}");
+        assert!((segs - 1) * DGRAM_MAX < buf.len() && buf.len() <= segs * DGRAM_MAX, "only the final GSO segment may be short");
+        let expect = buf.clone();
+        let batch = vec![(dest, buf, segs)];
+        let (dropped, bytes, calls) = send_packed_batch(&sender, &batch);
+        assert_eq!((dropped, bytes), (0, expect.len()), "calls={calls}");
+        assert!(calls >= 1);
+        let mut got = Vec::new();
+        let mut dgram = vec![0u8; DGRAM_MAX];
+        for _ in 0..segs {
+            let (n, _) = recv.recv_from(&mut dgram).expect("every GSO segment arrives");
+            got.extend_from_slice(&dgram[..n]);
+        }
+        assert_eq!(got, expect, "loopback segments byte-identical to Packer output");
     }
 
     #[test]
