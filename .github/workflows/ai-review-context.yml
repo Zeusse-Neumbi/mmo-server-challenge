@@ -22,4 +22,4 @@ jobs:
     if: >
       github.event.pull_request.draft == false &&
       contains(github.event.pull_request.labels.*.name, 'opencode-review')
-    uses: Zeusse-Neumbi/opencode-review-app/.github/workflows/context.yml@a32f37fd55b27393ddeeeb6a04f9635a7873d984
+    uses: Zeusse-Neumbi/opencode-review-app/.github/workflows/context.yml@2c66ba20eb44776aa4619b2d4ec9c6583bb923db
