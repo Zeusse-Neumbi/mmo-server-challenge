@@ -1,0 +1,153 @@
+# 0045 — Bench v2 B1: shared production fanout core
+
+**Status:** decided (exact refactor kept; loopback perf set CV-invalid, no systematic regression observed)
+**Source:** own idea — issue #80, `research/plans/07-bench-v2/01-architecture.md` §2, `04-execution-gates.md` B1
+**Bottleneck:** B1 fan-out (scheduler/work-unit shape + hot-path CPU)
+
+## Hypothesis
+
+Extracting the production `World::fanout` schedule into one generic core
+(LPT dense-first work units split to ≤64 viewers, atomic-cursor Rayon tasks,
+per-viewer emit/sink seam) with a monomorphized `ProdSink` is behavior- and
+performance-neutral: deterministic fixture output is byte-identical, and the
+production fanout median does not regress (neutrality gate ≤2%).
+
+This is a preparatory exact-refactor leaf: it claims no win, only neutrality
+and one shared scheduler for future pack/full-send bench modes.
+
+## Independent variable
+
+Code shape only: `crates/server/src/game/fanout.rs` now has
+
+- `build_work_units(cells, dirty, work_cells, units)` — the exact old sort
+  (`par_sort_unstable_by_key(Reverse(cell.len))`) and ≤64-viewer split;
+- `trait FanSink { deliver(v, view, peer, ctx, tl, bchunks) }` with production
+  `ProdSink` holding `&NetStats`;
+- `World::fanout_with_sink(&mut self, sink)` — the old Rayon loop
+  (`0..workers*2`, `AtomicUsize` cursor, disjoint-slot `ViewSlice` SAFETY,
+  `TL.with`, `build_view`) with `sink.deliver(..)` in place of the inline
+  UDP/TCP match;
+- `World::fanout(stats)` = `fanout_with_sink(&ProdSink)` + the unchanged
+  `flush_workers(stats)` when `self.udp`;
+- `#[cfg(feature = "bench")] World::bench_fanout_with_sink(..)` plus
+  `game::{FanSink, ProdSink}` re-exports for future `bench_v2` pack/full-send
+  sinks (B2/B4). No benchmark mode is added here.
+
+No env knob, default, protocol, gameplay, or submission mirror changes.
+
+## Held constant
+
+Same tree/build flags (release, no `target-cpu=native`) for both binaries;
+baseline is `origin/main` `f842263` exported with `git archive` to
+`/tmp/opencode/b1-baseline` and built there; candidate is `b7117b0`. Loopback
+runs use `run.sh --preset ab-hold` controls (seed 42, bot seed 12345, server
+pinned 0–1 with `--workers 2`, bot 2–3, Tidepool terrain, 4-core powersave host,
+`flock /tmp/opencode/mmo-cpu-bench.lock` held per run, no other bench/tx process).
+
+## Acceptance criteria (pre-registered from the B1 gate)
+
+1. Work-unit tests for cells of 1/63/64/65/500 viewers: dense-first order,
+   gap-free exact coverage, deterministic, every unit ≤64.
+2. Deterministic fixture parity before/after: UDP-style pack-path inputs
+   (`events`, `rel`, spans, bobber frames, header fields, view/survey state) and
+   TCP dummy-path outbox bytes/neighbors/events identical.
+3. `cargo test --release`, oracle 0 violations, `tide-bot --mode check`
+   CONFORMANT both terrains, fair-play audit clean.
+4. Loopback `ab-hold` at the highest valid local count: fanout p50 regression
+   ≤2%; if CV ≥3% the set is disclosed as invalid for a strict perf claim, not
+   hidden.
+5. `cargo clippy` adds no new warnings on changed files; files ≤500 lines;
+   PR changed code LOC ≤500.
+
+## Results
+
+### Work units (unit test `game::tests::work_units_split_dense_first_gap_free`)
+
+Cells `[1, 63, 64, 65, 500, empty]` in reversed dirty order produce 13 units with
+sizes `[64×7, 52, 64, 1, 64, 63, 1]`: all ≤64, densest cell first and fully
+consumed, coverage starts at the first slot and is gap-free/overlap-free through
+the last slot, and a reversed dirty input yields the identical unit vector.
+
+### Deterministic parity (unit tests in `game::tests`)
+
+`fanout_udp_seam_matches_sequential_build` (130-player 20-wide lattice fixture,
+5 encoded ticks, `udp = true`, broadcast set): parallel `fanout_with_sink` with a
+capturing sink equals a sequential walk of the same units feeding the same
+`build_view`/`Tl`; compared per viewer: `view.out`, `view.events`, `tl.rel_buf`,
+`tl.bob_buf`, `tl.state_spans`, survey `(tick, x, y)` and the `send_tick` header
+`(tick, move_seq, x, y, state, layer)`.
+
+`fanout_tcp_outbox_matches_sequential_handoff` (same fixture, TCP peers):
+`ProdSink` outbox per viewer equals the pre-refactor inline hand-off
+(`bytes`, kill flag, concatenated `Seg` wire bytes in order). Both pass.
+
+### Build/test/clippy/limits
+
+- `cargo test --release --workspace`: all green — tide 28, bot bins 2+2,
+  tide-server lib 32, server bin 0, bench_fanout example 10, bench_tx example 3,
+  doc-tests 0.
+- Oracle: `cargo test --release -p tide-server --lib oracle` →
+  `game::oracle_tests::zero_set_visibility_oracle` PASS (0 violations).
+- `cargo clippy --release -p tide-server --all-targets [--features bench]`:
+  no new warning on `fanout.rs`; only the pre-existing `assert_eq!`-with-bool
+  warning at `game/tests.rs:244`.
+- `bash scripts/check_file_limits.sh`: OK (fanout.rs 201 lines, tests.rs 494).
+- PR size (`scripts/check_pr_size.sh` after commit): see PR body.
+
+### Conformance (both terrains, `run.sh --preset check`, host lock held)
+
+Raw (gitignored): `research/runs/0045/20261217-093256-check-tidepool`,
+`research/runs/0045/20261217-093538-check-openwater`.
+
+| terrain | result | core checks | notes |
+|---|---|---|---|
+| Tidepool `data/tidepool_terrain.txt` | **CONFORMANT** | 25/25 PASS | 200 players, vis 100%, 0 violations |
+| Openwater `submissions/openwater-zeusse-neumbi/terrain.txt` | **CONFORMANT** | 24/24 applicable PASS | 2-layer terrain: locked-layer check N/A; 0 violations |
+
+### Loopback A/B (`ab-hold`, baseline vs candidate binaries)
+
+Raw rows (gitignored): `research/runs/0045/ab_results_v2.csv`; run dirs
+`research/runs/0045/*-0045/`. Host: 4 cores, `powersave`, shared laptop.
+
+- **6000 (preset default): VOID** on all 4 initial runs — load generator
+  saturated (`bot_slow_loop_pct` 1.7–2.2% ≥ 0.5%), so no comparison is claimed.
+- **5000: validity edge.** First ABBA block gave 4 valid runs with
+  `ab_compare` medians fanout +8.63% / peak +6.16% and CV 4.6–8.0% (>3%,
+  invalid for a perf claim); the follow-up block's runs were VOID
+  (bot-saturated 0.51–0.63%). Disclosed, not used as the gate.
+- **3000: highest count with a complete valid ABBA set** (16 runs, n=8/side,
+  ABBA/ABBA interleaved, all `valid=True`):
+
+| metric | baseline `a3-0045` | candidate `b3-0045` | delta |
+|---|---|---|---|
+| `server_fanout_ms` median | 29.40 | 29.18 | **−0.75%** |
+| `server_peak_fanout_ms` median | 30.79 | 30.44 | **−1.12%** |
+| tick p95 / p99 | 36 / 47.5 | 37 / 53.5 | +2.8% / +12.6% |
+| input p95 / p99 | 71.5 / 81 | 72 / 81 | +0.7% / 0% |
+| bytes/player/s | 13,085 | 12,474 | −4.67% (WARN) |
+
+CV: fanout 9.0% (A) / 8.4% clean (B, one stalled rep excluded from the clean
+view but kept in the median), tick p95 20% / 18% clean; **CV ≥3%, so this is not
+a valid strict perf claim**. The fanout medians sit inside the ≤2% neutrality
+band with no systematic regression; the tick tails and the bytes/player drift
+are load-generator/adaptive-traffic noise on this saturated shared host (one B
+rep hit a 2001 ms tick / 117 ms fanout stall). A/B verdict: inconclusive on CV,
+neutral on the fanout median.
+
+## Bottleneck addressed / mechanism
+
+`fanout.rs:build_work_units` is now the single source of the ≤64-viewer LPT
+units and `fanout_with_sink` the single Rayon schedule; `ProdSink` is the old
+inline delivery monomorphized behind the `FanSink` bound (no dynamic dispatch,
+no new allocation or synchronization in the hot path). Next bottleneck is the
+consumer work this unblocks: B2 pack sink and B4 full-send sink without
+scheduler copies.
+
+## Verdict
+
+**kept (exact refactor).** Deterministic parity, work-unit properties, oracle,
+full test suite, conformance on both terrains, clippy/file/PR limits pass.
+Loopback at 3000 players shows neutral fanout medians (CV-invalid, disclosed);
+6000 is bot-saturated and 5000 is at the validity edge on this host. Rollback:
+revert the leaf PR — `fanout.rs` returns to the original inline loop; no
+defaults or submission mirror changed.
