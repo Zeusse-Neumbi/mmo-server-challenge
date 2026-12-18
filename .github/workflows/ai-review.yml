@@ -7,7 +7,6 @@ name: AI Review
 #
 # Repository settings:
 #   - Secret  OPENCODE_API_KEY            OpenCode Console service-account key
-#   - Variable OPENCODE_CONSOLE_BASE_URL  Console provider connection URL
 #   - Optional variable OPENCODE_REVIEW_DRY_RUN=true renders the review in the
 #     job log/summary without posting comments.
 
@@ -32,9 +31,9 @@ jobs:
     if: >
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success'
-    uses: Zeusse-Neumbi/opencode-review-app/.github/workflows/review.yml@0019018ac852c45b93febc29f75c12434b75a24f
+    uses: Zeusse-Neumbi/opencode-review-app/.github/workflows/review.yml@16796bf74fba4cfe2345b13e9c97dcaf6fe759b8
     with:
-      kit_ref: "0019018ac852c45b93febc29f75c12434b75a24f"
+      kit_ref: "16796bf74fba4cfe2345b13e9c97dcaf6fe759b8"
       dry_run: ${{ vars.OPENCODE_REVIEW_DRY_RUN == 'true' }}
       enable_graph: true
     secrets:
