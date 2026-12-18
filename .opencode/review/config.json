@@ -1,0 +1,9 @@
+{
+  "size_policy": {
+    "type": "repo_script",
+    "path": "scripts/check_pr_size.sh"
+  },
+  "instruction_files": [
+    ".opencode/review/instructions.md"
+  ]
+}
