@@ -1,0 +1,30 @@
+{
+  "review": {
+    "estimated_effort_to_review_[1-5]": 3,
+    "relevant_tests": "Yes\n",
+    "key_issues_to_review": [
+      {
+        "relevant_file": "research/bench/cpu_ab.sh\n",
+        "issue_header": "Stale/failed-run data can yield a false verdict\n",
+        "issue_content": "In exec mode, `$OUT` is never removed before a run, and a non-zero command exit only prints a warning. Two failure paths follow. (1) With an explicit `--out-dir` that is reused (the documented `research/runs-cpu/<exp>-ab` pattern), a candidate command that now fails leaves the previous invocation's `$OUT` JSON in place. `cpu_verdict.py` reads that stale file as a valid run, so a broken candidate can be scored PASS from old data. (2) A command that writes partial JSON and then exits non-zero is still scored. The README claims failing commands give INCONCLUSIVE, but that only holds when `$OUT` is empty or missing. Remove stale outputs first and replace the output of a failed run with a marker that lacks the primary metric, which forces INCONCLUSIVE.\n",
+        "start_line": 78,
+        "end_line": 83,
+        "existing_code": "OUT=\"$OUTDIR/block${BLOCK}-${SIDE}${IDX}.json\"\nexport CPU_AB_SIDE=$SIDE CPU_AB_INDEX=$IDX CPU_AB_BLOCK=$BLOCK CPU_AB_OUT=$OUT\necho \"cpu_ab: block $BLOCK/$BLOCKS side $SIDE run $IDX -> $OUT\"\nif ! bash -c \"$CMD\" > \"$OUT.log\" 2>&1; then\n  echo \"cpu_ab: WARNING command failed (side $SIDE run $IDX); verdict will be INCONCLUSIVE unless JSON recovered from log\" >&2\nfi\n",
+        "improved_code": "OUT=\"$OUTDIR/block${BLOCK}-${SIDE}${IDX}.json\"\nexport CPU_AB_SIDE=$SIDE CPU_AB_INDEX=$IDX CPU_AB_BLOCK=$BLOCK CPU_AB_OUT=$OUT\necho \"cpu_ab: block $BLOCK/$BLOCKS side $SIDE run $IDX -> $OUT\"\nrm -f \"$OUT\" \"$OUT.log\"\nif ! bash -c \"$CMD\" > \"$OUT.log\" 2>&1; then\n  echo \"cpu_ab: WARNING command failed (side $SIDE run $IDX); marking run invalid\" >&2\n  printf '{\"cpu_ab_command_failed\":true}\\n' > \"$OUT\"\nfi\n",
+        "confidence": 7
+      }
+    ],
+    "security_concerns": "No\n"
+  },
+  "usage": {
+    "prompt_tokens": 30811,
+    "completion_tokens": 5597,
+    "total_tokens": 36408
+  },
+  "coverage": {
+    "total_chunks": 1,
+    "failed_chunks": 0,
+    "files_not_reviewed": [],
+    "files_partially_reviewed": []
+  }
+}

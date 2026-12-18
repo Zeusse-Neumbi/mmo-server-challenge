@@ -1,0 +1,28 @@
+{
+  "review": {
+    "estimated_effort_to_review_[1-5]": 3,
+    "relevant_tests": "Yes\n",
+    "key_issues_to_review": [
+      {
+        "relevant_file": "research/bench/cpu_ab.sh\n",
+        "issue_header": "Stale/failed runs scored\n",
+        "issue_content": "In exec mode, a non-zero exit from a bench command only prints a warning, and `$OUT` is never removed before the run. Two cases then produce a wrong verdict instead of INCONCLUSIVE. (1) With a reused `--out-dir`, a command that crashes before writing leaves the previous run's JSON in place. `cpu_verdict.py` scores that stale file as fresh data. (2) A bench that prints its JSON line and then exits non-zero is recovered from the log, so the verdict can be PASS. This contradicts the documented behaviour that failing commands yield INCONCLUSIVE, which was only tested with commands that printed no JSON. A false PASS on a CPU gate is a correctness problem for the \u00a74.2 decision. A fix would delete `$OUT` and `$OUT.log` before each run, record the failure, and force exit 2 (or add an error to the verdict) after the loop.\n",
+        "start_line": 78,
+        "end_line": 83,
+        "confidence": 7
+      }
+    ],
+    "security_concerns": "No\n"
+  },
+  "usage": {
+    "prompt_tokens": 23229,
+    "completion_tokens": 4884,
+    "total_tokens": 28113
+  },
+  "coverage": {
+    "total_chunks": 1,
+    "failed_chunks": 0,
+    "files_not_reviewed": [],
+    "files_partially_reviewed": []
+  }
+}
