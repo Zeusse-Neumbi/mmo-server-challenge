@@ -135,7 +135,7 @@ Periods are capped at 8 and period length at 12,000 ticks.
 ## Tests / gates
 
 - `cargo test --release --features bench`: all green. `bench_v2` example
-  **26 tests** (incl. 8 shared legacy metrics and 2 shared scenario tests;
+  **27 tests** (incl. 8 shared legacy metrics and 2 shared scenario tests;
   new: repeated random token, child-field propagation + private temp dir, hold
   boundaries at 1200/2400, negative CLI combinations, parsed JSON fixtures)
   and `bench_fanout` 10 tests.
@@ -144,14 +144,16 @@ Periods are capped at 8 and period length at 12,000 ticks.
   warning (pre-existing crate warnings unchanged).
 - `scripts/check_file_limits.sh`: OK (all files ≤500 lines).
 - `scripts/check_pr_size.sh --base origin/feat/benchv2-b5-topology`:
-  **498 changed code LOC** (≤500) against the B5 merge-base (`2f9ce58`);
+  **500 changed code LOC** (≤500, at the limit) against the B5 merge-base (`2f9ce58`);
   B5 topology/host/efficiency fields and tests are preserved alongside B7
   seed/period fields in the same schema-v3 envelope.
 - **Correction:** earlier revisions of this page, `INDEX.md` and `SESSION.md`
   quoted 428 code LOC (measured against B4c) and 19 tests. Those counts were
   stale and mixed bases; the numbers above are recomputed against
   `origin/feat/benchv2-b5-topology` on this HEAD. A later re-review also caught
-  the shared legacy metrics count: it is **8**, not 7 (the 26 total was right).
+  the shared legacy metrics count: it is **8**, not 7. The test total and code
+  LOC have since moved from 26/498 to **27/500** (hold-schedule regression test);
+  the current numbers above are authoritative.
 - No production/engine behavior change (benchmark examples only): oracle /
   `tide-bot` conformance is N/A; legacy bench scenarios were run and remain
   readable.

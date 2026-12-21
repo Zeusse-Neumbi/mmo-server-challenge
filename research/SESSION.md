@@ -762,10 +762,11 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   hold-smoke 2×100 0.24 s; hold 500 players 2×1200 0.83 s and 2×2400 1.67 s;
   multi-seed smoke 0.29 s. Fixed-seed content bytes/neighbours identical across
   repeats, seed order and direct-vs-wrapper; legacy scenarios still run.
-- 26 bench_v2 tests (+10 bench_fanout) + all release tests green; clippy no
-  bench_v2 warning; file limits OK; **498 changed code LOC vs the B5 base**
-  (≤500). Correction: the earlier 428 LOC / 19 tests numbers were stale and
-  mixed-base (B4c); they are recomputed against
+- 27 bench_v2 tests (+10 bench_fanout) + all release tests green; clippy no
+  bench_v2 warning; file limits OK; **500 changed code LOC vs the B5 base**
+  (≤500, at the limit). Correction: the earlier 428 LOC / 19 tests numbers were
+  stale and mixed-base (B4c), and a later revision said 498/26; both are
+  superseded by 500/27, recomputed against
   `origin/feat/benchv2-b5-topology`. No engine change.
   Evidence: `research/experiments/0054-benchv2-b7-seeds/`. PR held until B1–B4c
   predecessors merge.
