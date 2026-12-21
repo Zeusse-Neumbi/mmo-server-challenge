@@ -593,3 +593,53 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   VOID (bot-saturated), 5000 validity-edge/VOID, 3000 ABBA n=8/side fanout
   −0.75% / peak −1.12% but CV 8–9% (invalid for a strict perf claim, disclosed;
   no systematic regression). Rollback: revert the PR.
+
+## 2026-12-17 — Bench v2 B2: fast pack mode + schema v3 + smoke/quick (#81, exp 0047)
+- New `crates/server/examples/bench_v2/` (main/cli/sink/metrics, all ≤500 lines)
+  runs pack mode through the B1 production `fanout_with_sink` core (exact
+  ≤64-viewer work units) with a sink over the production `Packer`; no scheduler
+  or packer copy. Workload and percentile/window/RSS helpers are shared with the
+  historical `bench_fanout` modules by path include (no copy), so parity is
+  apples-to-apples. `smoke` (2k×100) and `quick` (20k×120 converge screening)
+  profiles, schema-v3 JSON envelope with host/gate-scope/workload/phase/payload-
+  vs-wire/control fields, concise human output.
+- Exact legacy content parity at 2k×30 seed 42 on steady/transit/mixed/converge:
+  wire bytes, dgrams, neighbors, enters/leaves bit-identical; payload matches
+  `wire − 28·dgrams` within 1e-5 (legacy reports wire only).
+- Runtime: smoke 0.26–0.29 s; quick 4.2–4.9 s (caps 5 s / 45–60 s). Content CV
+  0.00% across reps; timing CV 24% quick / 4% smoke on this powersave host (bimodal; screening only).
+- `cargo test --release --features bench` green (bench_v2 12 tests incl. schema
+  fixture/CLI), clippy no new warnings, file limits OK. Conformance both terrains
+  CONFORMANT (Tidepool 25/25, Openwater 24/24 applicable, 0 violations).
+  No CSV rows (legacy header; B11 owns schema-v3 CSV mapping). Rollback: revert
+  the leaf.
+
+## 2026-12-21 — Bench v2 B2 review follow-up (#105, exp 0047)
+- Honesty fixes in `bench_v2`: pack mode emits `fanout_full_ms_*`,
+  `flush_worker_ms_*` and `send_worker_ms_*` as `null` (unmeasured; only
+  full-send/B4 populates them). The downstream B9 comparator (separate stack
+  leaf, not in this PR) must keep accepting null/missing as unmeasured.
+- `valid` is completion/content validity; `timing_cv` (per-tick total) and
+  `timing_valid` (`<=5%`) are separate. `build_flags` is the compile-time
+  `RUSTFLAGS` (`option_env!`), not the runtime env.
+- Production `Packer` truncation is no longer dropped: sink tracks
+  `truncated`/`truncated_rel`, JSON exposes `pack_truncated`/
+  `pack_truncated_rel` (and `drops` = sum), and any non-zero value sets
+  `status:"invalid"`, `valid:false`, `invalid_reason:"pack_truncated:N"`.
+- Scope completion: 1 s stderr progress cadence; `--out` documented as the
+  per-rep raw JSON path (raw dirs gitignored); `--compare LEGACY_JSON` reads old
+  `bench_fanout` JSON and prints PASS/DIFF per shared content field (verified
+  all-PASS on a fresh steady run).
+- `quick` is 20k×120 and explicitly labelled `screening_window:"transit"`:
+  120 ticks after the jump is not settled convergence. A 700-tick convergence
+  window measured 38.2 / 54.6 / 70.8 s (3 reps); the worst rep exceeds the 60 s
+  quick cap, so it was not adopted.
+- Timing correction: README/INDEX previously said smoke 0.13–0.14 s / quick
+  3.28–5.57 s, SESSION said 0.26–0.29 s / 4.2–4.9 s. The raw JSONs are
+  gitignored and no longer present, so the rep coverage cannot be verified;
+  both were samples of the same 120-tick workload on a bimodal host. Fresh
+  host-locked 3-rep runs: smoke 0.26–0.38 s, quick 7.10–8.78 s. Both supersede
+  the old ranges; no old artifact was edited.
+- `cargo test --release` and `--features bench` green (bench_v2 13 tests),
+  clippy no new `bench_v2` warnings, file limits OK, PR 499 code LOC vs the B1
+  base. Content CV 0.00%; timing CV 20–55% (`timing_valid=false`, disclosed).
