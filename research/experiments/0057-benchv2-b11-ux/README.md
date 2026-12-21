@@ -67,9 +67,13 @@ official) a result can support.
   `full_valid`, so the verdict must not trust it alone.
 - AB exec mode routes `--baseline`/`--candidate` as JSON set, executable or
   command (never silently substituting `$BIN`), forwards `--terrain`, `--seed`,
-  `--players`, `--ticks` and `-- <args>`, appends `--out "$CPU_AB_OUT"` to generated
-  commands, and calls the build/staleness check when either side uses this
-  worktree binary.
+  `--players`, `--ticks` and `-- <args>` (each `printf %q`-quoted for `bash -c`),
+  appends `--out "$CPU_AB_OUT"` to generated commands, and calls the
+  build/staleness check when either side uses this worktree binary.
+- Interrupted runs (130) print the partial-artifact path and exit 130 before
+  JSON/CSV/copy work; timeout/SIGKILL 137 maps to 2. `--dry-run-order` shows the
+  resolved workload flags, and `ab --brief` captures `cpu_ab` output and prints
+  only the verdict line.
 
 ## Commands (host lock held for timed runs)
 
@@ -136,6 +140,8 @@ Schema-v3 fixtures through `cpu_verdict.py` (`--self-test`):
 | byte-drift | NO-WIN | 1 |
 | inconclusive (malformed/short set) | INCONCLUSIVE | 2 |
 | full_valid=false (top-level valid true) | INCONCLUSIVE | 2 |
+| pace_valid=false (paced run) | INCONCLUSIVE | 2 |
+| pace_invalid_reason set | INCONCLUSIVE | 2 |
 | drops > 0 | INCONCLUSIVE | 2 |
 | status=error | INCONCLUSIVE | 2 |
 | invalid_reason set | INCONCLUSIVE | 2 |
@@ -160,8 +166,8 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 - `bash -n research/bench/bench_v2.sh`: OK.
 - `shellcheck -S warning research/bench/bench_v2.sh`: clean (rc 0).
 - `python3 -m py_compile research/bench/cpu_verdict.py`: OK.
-- `cpu_verdict.py --self-test`: 17/17 green (adds full-send-invalid, drops,
-  status and invalid-reason cases).
+- `cpu_verdict.py --self-test`: 19/19 green (adds full-send-invalid, drops,
+  status, invalid-reason and paced-validity cases).
 - `bench_v2.sh --self-test`: green (5 schema-v3 fixtures + 13 wrapper checks:
   allow-stale existing/missing, 137 cap mapping, AB classification,
   workload forwarding, `--out "$CPU_AB_OUT"`, CSV mapping, brief gate label).
@@ -171,15 +177,19 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
   pre-existing escaped-newline warning in `metrics.rs`; **no new warnings**
   (this leaf changes no Rust).
 - `bash scripts/check_file_limits.sh`: OK (all tracked source files ≤500 lines).
-- Changed code LOC: `bench_v2.sh` + the `cpu_verdict.py` validity guard, within
-  the 500 limit (see `check_pr_size.sh --base origin/feat/benchv2-b10-paced`).
+- Changed code LOC: **499** vs `origin/feat/benchv2-b10-paced`
+  (`bench_v2.sh` 460 + `cpu_verdict.py` 39; limit 500). Files are 460 and 435
+  lines (both <= 500).
 - `research/cpu_results.csv`: schema-v3 rows are now mapped by
   `append_cpu_csv` in `bench_v2.sh` onto the existing header/migration policy
   (shared cells: `total_tick_ms_p50`, `avg_neighbors`, scan/pack/send worker
   percentiles, `rss_mib`, `rusage_*`, window scalars;
-  `avg_payload_bytes_per_player_s` -> `avg_bytes_per_player_s`, `zeroset=0`).
-  The self-test asserts the mapping against a fixture JSON; no timing row is
-  claimed for this leaf's AB verdict.
+  `avg_payload_bytes_per_player_s` -> `avg_bytes_per_player_s`,
+  `peak_payload_bytes_per_player_s` -> `peak_bytes_per_player_s`, `zeroset=0`).
+  An empty existing CSV gets its header before the first row, wrapper metadata
+  (truncated `git_sha`, timestamp, exp/label) wins over JSON fields, and the
+  self-test asserts avg/peak/shared cells; no timing row is claimed for this
+  leaf's AB verdict.
 
 ## Server-affecting gate
 

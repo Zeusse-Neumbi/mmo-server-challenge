@@ -83,9 +83,10 @@ def invalid_run(r):
     st = r.get("status")
     if st is not None and st != "ok": why.append(f"status={st}")
     if r.get("valid") is False: why.append("valid=false")
-    for k in ("invalid_reason", "full_invalid_reason"):
+    for k in ("invalid_reason", "full_invalid_reason", "pace_invalid_reason"):
         if r.get(k) not in (None, ""): why.append(f"{k}={r[k]}")
     if r.get("full_valid") is False: why.append("full_valid=false")
+    if r.get("pace_valid") is False: why.append("pace_valid=false")
     for k in ("drops", "send_errors", "tx_drops", "pack_truncated"):
         v = num(r.get(k))
         if v is not None and v > 0: why.append(f"{k}={v:g}")
@@ -398,6 +399,8 @@ def self_test():
             v, c = _run_case(td, name, _fixture("total_tick_ms_p50", [100, 102, 101]),
                              with_field(_fixture("total_tick_ms_p50", [90, 91, 92]), key, val), cfg)
             check(name, v["verdict"], "INCONCLUSIVE", c, 2)
+        for name, key, val in (("pace-valid", "pace_valid", False), ("pace-reason", "pace_invalid_reason", "late")):
+            v, c = _run_case(td, name, _fixture("total_tick_ms_p50", [100, 102, 101]), with_field(_fixture("total_tick_ms_p50", [90, 91, 92]), key, val), cfg); check(name, v["verdict"], "INCONCLUSIVE", c, 2)
         # ABBA exec order via cpu_ab.sh with trivial printf commands.
         order = Path(td) / "order.log"; order.write_text("")
         outdir = Path(td) / "runs"

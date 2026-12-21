@@ -34,7 +34,7 @@ Branch `feat/benchv2-b5-topology` rebased onto main after B1–B4c merged.
 Branch `feat/benchv2-b11-ux` off the B10 stack (`96e7509`). New
 `research/bench/bench_v2.sh` wraps the `bench_v2` example with
 `smoke`/`quick`/`ab`/`standard`/`full`/`paced` profiles, hard caps
-(5/60/300/600/900/90 s) enforced by `timeout`, `--allow-long` for long runs
+(5/60/300/600/3600/90 s) enforced by `timeout`, `--allow-long` for long runs
 (`full` refuses without it), host-wide `flock` + preflight refusal, build
 reuse/staleness (`SKIP_BUILD`, `--allow-stale`), stderr progress/ETA,
 gitignored raw artifacts, JSON as the last stdout line and exit codes
