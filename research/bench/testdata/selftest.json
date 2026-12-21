@@ -324,17 +324,27 @@
       ]
     },
     {
-      "name": "server-utf8-invalid-bytes",
+      "name": "server-utf8-and-invalid-bytes",
       "args": [
         "--server-log",
-        "{testdata}/server/utf8-invalid.txt",
+        "{testdata}/server/utf8.txt",
+        "{testdata}/server/.selftest-invalid.tmp",
         "--json",
         "-"
       ],
       "exit": 0,
       "contains": [
-        "windows=1",
-        "population=1"
+        "windows=2",
+        "population=2"
+      ],
+      "setup": [
+        [
+          "{testdata}/server/.selftest-invalid.tmp",
+          "tick 21 | online 100 | avg sim 1.00ms grid 0.50ms fanout 10.00ms | worst 12.00ms | late 0 | out 1.00 MB/s (1000 B/player/s) | conns +1 -0 slow-kicks 0 udp-tx-drops 0 \u00ff\n"
+        ]
+      ],
+      "cleanup": [
+        "{testdata}/server/.selftest-invalid.tmp"
       ]
     },
     {

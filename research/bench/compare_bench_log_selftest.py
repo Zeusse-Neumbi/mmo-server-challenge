@@ -8,6 +8,8 @@ def self_test(main, base):
     checks = []
     for case in spec["cases"]:
         args = [x.replace("{testdata}", str(base)) for x in case["args"]]
+        for path, text in case.get("setup", []):
+            Path(path.replace("{testdata}", str(base))).write_text(text, encoding="latin-1")
         outs = []
         for _ in range(2 if case.get("twice") else 1):
             buf = io.StringIO()
@@ -26,5 +28,4 @@ def self_test(main, base):
     return 0 if all(checks) else 1
 
 if __name__ == "__main__":
-    from compare_bench_log import main
-    sys.exit(self_test(main, Path(__file__).with_name("testdata")))
+    from compare_bench_log import main; sys.exit(self_test(main, Path(__file__).with_name("testdata")))

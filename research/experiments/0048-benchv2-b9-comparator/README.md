@@ -27,8 +27,8 @@ It must never claim local absolutes equal official numbers.
 ## Independent variable
 
 `research/bench/compare_bench_log.py` (comparator, 469 lines) plus
-`research/bench/compare_bench_log_selftest.py` (fixture-driven runner, 30 lines)
-and JSON/server-log fixtures under `research/bench/testdata/`; 499 changed code
+`research/bench/compare_bench_log_selftest.py` (fixture-driven runner, 31 lines)
+and JSON/server-log fixtures under `research/bench/testdata/`; 500 changed code
 LOC total. No production or engine code touched. Server fixtures use `.txt`
 because the repository root `.gitignore` ignores `*.log`; the directory/glob
 fixtures under `testdata/server/logs/` are `.log` and tracked through an explicit
@@ -46,6 +46,10 @@ fixtures under `testdata/server/logs/` are `.log` and tracked through an explici
   `sim_ms_*`, `grid_ms_*`, payload/wire bytes, `window5s_*`, `late_ticks_total`,
   `seeds`/`seed`, `periods`). Every JSON-object line of a log file is accepted
   and aggregated. Missing fields become warnings, not crashes.
+
+The invalid-byte UTF case is generated at self-test runtime from
+`selftest.json` `setup` (committed PR files must be valid UTF-8 for the review
+tooling); `server/utf8.txt` covers valid multi-byte UTF-8.
 
 ## Held constant
 
@@ -115,7 +119,7 @@ self-test server-unreadable-file: ok
 self-test server-multifile: ok
 self-test server-dir-expansion: ok
 self-test server-glob-expansion: ok
-self-test server-utf8-invalid-bytes: ok
+self-test server-utf8-and-invalid-bytes: ok
 self-test tolerance-pass: ok
 self-test tolerance-warn-pack-unmatched: ok
 self-test tolerance-input-error-warn: ok

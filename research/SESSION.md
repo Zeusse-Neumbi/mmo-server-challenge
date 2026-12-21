@@ -706,7 +706,7 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   checks are N/A. Rollback: revert PR.
 ## 2026-12-21 — Bench v2 B9 comparator v2 (#88, exp 0048): KEPT tooling, #88 still open
 - New `research/bench/compare_bench_log.py` (469 lines) + fixture runner
-  `research/bench/compare_bench_log_selftest.py` (30 lines), 499 code LOC
+  `research/bench/compare_bench_log_selftest.py` (31 lines), 500 code LOC
   total: stdlib parser/comparator for official 5 s server lines and bench
   schema v3 JSON (seeds/periods, closed `window5s_*` arrays, multi-file/dir/
   glob, every JSON-object log line), normalized table/JSON with support flags
@@ -728,5 +728,5 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   1.334/1.656 vs 1.294/1.827, peak payload 186k vs 105.8k B/p/s (+75.8%), late
   8 vs 75 (plan 213). Verdict: ratios calibrated, absolutes NOT official.
 - No `research/cpu_results.csv` rows (no CPU benchmark). No Rust touched →
-  cargo/clippy/oracle N/A. `check_file_limits` OK; `check_pr_size` 499 ≤500.
+  cargo/clippy/oracle N/A. `check_file_limits` OK; `check_pr_size` 500 ≤500.
   Details: `research/experiments/0048-benchv2-b9-comparator/README.md`.
