@@ -74,18 +74,18 @@ Host: 11th Gen Intel i7-1165G7, 4 cores/4 logical, **powersave**, kernel
 
 | Run | Wall / cap | fanout_full p50 |
 |---|---:|---:|
-| smoke full 2k×30 | **0.86 s** / 5 s | 4.16 ms (flush 1.61 ms) |
-| smoke pack 2k×30 | 0.09 s | reference (fanout 0.96 ms) |
-| quick full 20k×60 ×3 | **9.24 / 8.95 / 9.00 s** / 60 s | 96.85 / 93.87 / 94.06 ms → **CV 1.76%** |
-| quick pack 20k×60 | 2.57 s | reference (fanout 28.52 ms) |
+| smoke full 2k×30 | **0.85 s** / 5 s | 3.41 ms (flush 1.48 ms) |
+| smoke pack 2k×30 | 0.09 s (prior set) | reference (fanout 0.96 ms) |
+| quick full 20k×60 ×3 | **6.15 / 6.52 / 8.03 s** / 60 s | 61.97 / 63.73 / 97.76 ms → **CV 27.1%** |
+| quick pack 20k×60 | 2.57 s (prior set) | reference (fanout 28.52 ms) |
 
 Runtime caps pass with margin. The 3% target applies to a
 performance-governor run; the plan (03-cli-ux-and-profiles) accepts
 `powersave` only with a disclosed caveat, and exp 0047 uses a 5% screening
-tolerance on this laptop. This latest set is **CV 1.76%** (total-tick 1.95%),
-within both. An earlier post-fix set measured **CV 36.5%**
-(14.21/19.12/9.70 s), so the host is variable and timings remain screening
-only, not a performance verdict. Receiver drain threads compete with the
+tolerance on this laptop. Host-locked sets on this branch have ranged from
+**CV 1.76%** to **27.1%** (this set, 6.15/6.52/8.03 s) and **36.5%**
+(14.21/19.12/9.70 s), so the power-state variance dominates and timings are
+screening only, not a performance verdict. Receiver drain threads compete with the
 fan-out workers on 4 cores and raise the p50 versus the original one-sink run.
 
 **Parity (exact equality pack vs full, same seed/scenario/ticks):**
@@ -123,13 +123,13 @@ and must not be compared directly with `flush_worker_ms`.
 `(SO_SNDBUF, SO_RCVBUF) = (425,984, 425,984)` B (sysctl clamp, recorded via
 `getsockopt`). One drained discard sink is bound per sender port (16), as the
 issue requires. Even so, at quick scale the sinks discard
-1,018,547 / 1,158,744 / 1,060,462 datagrams (20.2 / 23.0 / 21.0%, delivered
-ratio 0.798 / 0.770 / 0.790): a 425 KiB receive buffer cannot absorb a tick's
+991,643 / 983,485 / 1,072,535 datagrams (19.7 / 19.5 / 21.3%, delivered
+ratio 0.803 / 0.805 / 0.787): a 425 KiB receive buffer cannot absorb a tick's
 ~6 MiB per port while four fan-out workers saturate four cores. The sender
 path itself is clean (`bytes_attempted == bytes_sent`, 0 drops/errors).
 `receiver_discard` is part of the run validity above a disclosed 0.1%
 threshold, so the quick full-send runs report `status=invalid`,
-`valid=false`; smoke is valid (34 missing, 0.045%, below the threshold). This
+`valid=false`; smoke is valid (0 missing in this set). This
 is a real local-capacity limitation, not hidden: the gate must not claim 0
 unintended drops. Raising sink count reduces but does not eliminate loss (4
 sinks/port ≈3%, 8 ≈1.1% at large RSS cost), so the honest local verdict is
@@ -166,8 +166,8 @@ not in this repo; it is withdrawn rather than cited.
   It is now `max(0, flush_wall - max worker send)`; the summed CPU stays in
   `send_worker_ms` and the per-worker max in `send_max_worker_ms`.
 - The parity table now shows both modes instead of one value per field; timing
-  is screening-only (latest CV 1.76% within the 3%/5% tolerances, an earlier
-  post-fix set 36.5%), not a performance verdict; the reused 0049 standard rep
+  is screening-only (CV has ranged 1.76-36.5% across host-locked sets), not a
+  performance verdict; the reused 0049 standard rep
   is withdrawn. The automated parity/phase-identity test is in #115 (PR #116).
 - `fanout_pack_ms` is the fanout wall in both modes and `pack_worker_ms` the
   pack phase; `send_worker_ms` includes fanout-phase auto-flush sends. The
@@ -182,8 +182,8 @@ not in this repo; it is withdrawn rather than cited.
 
 **Conditionally kept.** Exact content parity, a real non-zero kernel send
 path, and zero sender-side drops/errors are demonstrated. The local full-path
-gate is **not** clean at quick scale: receiver discard (20–23%) invalidates the
-run; timing is screening-only (latest CV 1.76%, earlier 36.5%) on this 4-core
+gate is **not** clean at quick scale: receiver discard (20–21%) invalidates the
+run; timing is screening-only (CV 1.76-36.5% across sets) on this 4-core
 powersave host. A
 target-like 8-vCPU host (or a send-only gate, explicitly labelled) is needed
 before claiming the full-path gate. Stacked on B4a/B4b; rollback: revert this
