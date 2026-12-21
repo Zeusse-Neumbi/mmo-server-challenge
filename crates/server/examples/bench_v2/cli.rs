@@ -142,7 +142,7 @@ fn explain(profile: &str, a: &Args, topo: &Topology, paced: bool) {
     }
     if paced {
         println!("  paced: production absolute-deadline TickPacer (50 ms, late/rebase), real wall windows vs model;");
-        println!("          no RX epoll threads (discard-sink thread only); wall guard 90 s (--allow-long raises it).");
+        println!("          no RX epoll threads (discard-sink thread only); wall guard 90 s (--allow-long raises it); no load shedding modeled.");
     }
     println!("  topology: cores={} workers={} senders={} rx={} active={} total={} oversubscribed={} topology_limited={}",
         topo.cores, topo.workers, topo.senders, topo.rx_threads, topo.active_threads, topo.total_threads,
@@ -169,8 +169,8 @@ pub fn parse_from(raw: &[String]) -> Config {
         "smoke" => (2_000, if inline { 30 } else { 100 }, 10, "mixed"),
         // 120 ticks after the converge jump is a transit window, not settled convergence (needs ~600+); labelled as such. A 700-tick run exceeds the 60 s quick cap on the 4-core host.
         "quick" => (20_000, if inline { 60 } else { 120 }, 20, "converge"),
-        // Paced: bounded real-wall run; 10k inline ticks run late but under the guard.
-        "paced" => (10_000, 120, 10, "converge"),
+        // Paced quick (plan 03): 20k, 120 ticks, bounded by the 90 s wall guard.
+        "paced" => (20_000, 120, 10, "converge"),
         // Full-path evidence rep (B4 gate): one 700-tick converge rep.
         "standard" => (20_000, 700, 40, "converge"),
         "custom" => (20_000, 200, 20, "mixed"),
@@ -351,6 +351,15 @@ mod tests {
         let c = parse_from(&argv(&["--json", "--out", "/tmp/x.json", "--compare", "/tmp/y.json"]));
         assert!(c.args.json && c.out.as_deref() == Some("/tmp/x.json") && c.compare.as_deref() == Some("/tmp/y.json"));
     }
+    #[test]
+    fn paced_profile_and_flag_defaults() {
+        let c = parse_from(&argv(&["--pace"]));
+        assert!(c.paced && c.args.mode == "inline-send" && c.pace_cap_s == 90, "--pace implies inline-send");
+        let c = parse_from(&argv(&["--profile", "paced"]));
+        assert_eq!((c.args.players, c.args.ticks, c.args.warmup, c.args.scenario.as_str()), (20_000, 120, 10, "converge"));
+        assert!(c.paced && c.args.mode == "inline-send" && parse_from(&argv(&["--profile", "paced", "--allow-long"])).pace_cap_s == 900);
+    }
+
     #[test]
     fn inline_send_profile_defaults_and_caps() {
         let c = parse_from(&argv(&["--profile", "smoke", "--mode", "inline-send"]));

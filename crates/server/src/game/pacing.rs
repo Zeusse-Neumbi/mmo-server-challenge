@@ -22,13 +22,12 @@ pub struct TickPacer {
     next: Instant,
     tick: Duration,
     rebase_after: Duration,
-    late: u64,
     rebases: u64,
 }
 
 impl TickPacer {
     pub fn new(start: Instant, tick: Duration, rebase_ticks: u32) -> Self {
-        Self { next: start, tick, rebase_after: tick * rebase_ticks.max(1), late: 0, rebases: 0 }
+        Self { next: start, tick, rebase_after: tick * rebase_ticks.max(1), rebases: 0 }
     }
 
     /// Production schedule: 20 Hz `TICK` and the `TIDE_REBASE_TICKS` policy.
@@ -42,7 +41,6 @@ impl TickPacer {
         if self.next > now {
             Pace::OnTime { deadline: self.next }
         } else {
-            self.late += 1;
             let rebased = now - self.next > self.rebase_after;
             if rebased {
                 self.next = now;
@@ -52,7 +50,9 @@ impl TickPacer {
         }
     }
 
-    pub fn late(&self) -> u64 { self.late }
+    /// Rebase threshold in ticks (`TIDE_REBASE_TICKS`, default 2).
+    pub fn rebase_ticks(&self) -> u32 { (self.rebase_after.as_nanos() / self.tick.as_nanos().max(1)) as u32 }
+
     pub fn rebases(&self) -> u64 { self.rebases }
 }
 
@@ -60,39 +60,31 @@ impl TickPacer {
 mod tests {
     use super::*;
 
-    /// Replay work durations through the pacer, applying the "sleep advances
-    /// the clock to the deadline" rule the production loop gets from the OS.
-    /// Returns (late, rebases, per-window late ticks).
+    /// Replay work with "sleep advances the clock to the deadline"; returns
+    /// (late, rebases, per-window late ticks).
     fn simulate(work_ms: &[u64]) -> (u64, u64, Vec<u64>) {
         let start = Instant::now();
         let mut p = TickPacer::new(start, Duration::from_millis(50), 2);
-        let (mut now, mut window_start_ms, mut late_in_window) = (start, 0u128, 0u64);
-        let mut windows = Vec::new();
+        let (mut now, mut window_start_ms, mut late_in_window, mut windows) = (start, 0u128, 0u64, Vec::new());
         for &d in work_ms {
             now += Duration::from_millis(d);
             if (now - start).as_millis().saturating_sub(window_start_ms) >= 5000 {
                 windows.push(late_in_window);
                 (late_in_window, window_start_ms) = (0, (now - start).as_millis());
             }
-            match p.advance(now) {
-                Pace::OnTime { deadline } => now = deadline,
-                Pace::Late { .. } => late_in_window += 1,
-            }
+            match p.advance(now) { Pace::OnTime { deadline } => now = deadline, Pace::Late { .. } => late_in_window += 1 }
         }
         if late_in_window > 0 { windows.push(late_in_window); }
-        (p.late(), p.rebases(), windows)
+        (windows.iter().sum(), p.rebases(), windows)
     }
 
     #[test]
     fn production_vectors_unchanged() {
-        assert_eq!(simulate(&[55, 46]).0, 2);
-        assert_eq!(simulate(&[40, 20, 15, 60]).0, 1);
-        assert_eq!(simulate(&[10, 60]).0, 1);
+        for (w, late) in [(&[55, 46][..], 2), (&[40, 20, 15, 60], 1), (&[10, 60], 1)] { assert_eq!(simulate(w).0, late); }
         let mut d = vec![40u64; 99];
         d.push(60);
         assert_eq!(simulate(&d), (1, 0, vec![0, 1]), "[99x40,60] window order");
-        let mut d = vec![40u64; 100];
-        d.extend(vec![40u64; 99]);
+        let mut d = vec![40u64; 199];
         d.extend([60, 40]);
         assert_eq!(simulate(&d), (2, 0, vec![0, 1, 1]), "[100x40,99x40,60,40]");
     }
@@ -100,15 +92,12 @@ mod tests {
     #[test]
     fn rebase_resets_schedule_then_sleeps() {
         let start = Instant::now();
-        let mut p = TickPacer::new(start, Duration::from_millis(50), 2);
-        let now = start + Duration::from_millis(200);
+        let (mut p, now) = (TickPacer::new(start, Duration::from_millis(50), 2), start + Duration::from_millis(200));
         assert_eq!(p.advance(now), Pace::Late { rebased: true });
         assert_eq!(p.rebases(), 1);
-        let after = now + Duration::from_millis(10);
-        assert_eq!(p.advance(after), Pace::OnTime { deadline: now + Duration::from_millis(50) });
+        assert_eq!(p.advance(now + Duration::from_millis(10)), Pace::OnTime { deadline: now + Duration::from_millis(50) });
         // A small overrun is late but does not rebase.
         let mut p = TickPacer::new(start, Duration::from_millis(50), 2);
-        assert_eq!(p.advance(start + Duration::from_millis(55)), Pace::Late { rebased: false });
-        assert_eq!(p.rebases(), 0);
+        assert_eq!((p.advance(start + Duration::from_millis(55)), p.rebases()), (Pace::Late { rebased: false }, 0));
     }
 }

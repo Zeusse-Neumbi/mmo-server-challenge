@@ -58,6 +58,7 @@ pub(crate) fn receiver_ok(sent: u64, recv: u64, max_loss: f64) -> bool { recv <=
 
 fn main() {
     let cfg = parse_args();
+    let load1_start = if cfg.paced { metrics::load1() } else { 0.0 };
     if cfg.seeds.len() > 1 {
         seeds::run_multi(&cfg);
         return;
@@ -108,8 +109,7 @@ fn main() {
     let (mut t_tx_drops, mut t_slow, mut t_trunc, mut t_acked, mut t_errors) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut t_neigh, mut t_viewers, mut t_enters, mut t_leaves, mut warm_sink): (u64, u64, u64, u64, Option<(u64, u64)>) = (0, 0, 0, 0, None); // measured-tick sink scope
 
-    // Real-wall pacing (B10): production absolute-deadline schedule starts at
-    // the first measured tick; warmup stays an unpaced setup phase.
+    // Real-wall pacing (B10): start at the first measured tick; warmup is unpaced.
     let pace_start = Instant::now();
     #[cfg(target_os = "linux")]
     let mut pace_mono0: Option<libc::timespec> = None;
@@ -124,8 +124,8 @@ fn main() {
         let warm = iter < a.warmup;
         if full && iter == a.warmup {
             warm_sink = Some(sinks.iter().map(|s| s.quiesce()).fold((0, 0), |x, y| (x.0 + y.0, x.1 + y.1)));
-        // Start pacing at the first measured tick, sampling the monotonic base
-        // at the same instant so absolute deadlines never inherit warmup drift.
+        }
+        // Sample the monotonic base with the origin so deadlines skip warmup drift.
         if cfg.paced && !warm && pacer.is_none() {
             paced_origin = Some(iter_start);
             pacer = Some(TickPacer::production(iter_start));
@@ -265,13 +265,14 @@ fn main() {
                 end_ms: ms(work_end - origin), tick_ms: ms(Instant::now() - iter_start),
                 work_ms: ms(work_end - iter_start), fan_ms: cur_fan, wire: cur_wire, late, rebased,
             });
-            if pace_start.elapsed() > pace_cap {
+            if pace_start.elapsed() > pace_cap && iter + 1 < a.warmup + a.ticks {
                 pace_stopped = Some("cap");
                 break;
             }
         }
     }
 
+    let pace_end = Instant::now();
     let full_data = if full {
         let (mut sink_dgrams, mut sink_bytes) = (0u64, 0u64);
         for s in &mut sinks { let (d, b) = s.finish(); sink_dgrams += d; sink_bytes += b; }
@@ -303,10 +304,10 @@ fn main() {
         })
     } else { None };
 
-    let paced_run = pacer.is_some().then(|| paced::PacedRun {
+    let paced_run = pacer.as_ref().map(|p| paced::PacedRun {
         ticks: &paced_ticks,
-        elapsed_ms: paced_origin.map(|o| ms(o.elapsed())).unwrap_or(0.0),
-        stopped: pace_stopped,
+        elapsed_ms: paced_origin.map(|o| ms(pace_end - o)).unwrap_or(0.0),
+        stopped: pace_stopped, planned: a.ticks, rebase_ticks: p.rebase_ticks(), load1_start,
     });
     let data = Data {
         sim: &sim_ms, grid: &grid_ms, fan: &fan_ms, tot: &tot_ms, scan: &scan_worker_ms, pack: &pack_worker_ms,

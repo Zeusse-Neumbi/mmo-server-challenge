@@ -113,8 +113,9 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
     let tick_ms = if hz > 0.0 { 1000.0 / hz } else { 50.0 };
     let modeled = model_late_windows(d.tot, d.fan, &wire, tick_ms);
-    let paced_summary = d.paced.map(|p| paced::summarize(p.ticks, a.players, hz, p.elapsed_ms, p.stopped, h.load1, h.cores));
+    let paced_summary = d.paced.map(|p| paced::summarize(p, a.players, hz, h.cores));
     let pace_extra = paced_summary.as_ref().map(paced::json_fields).unwrap_or_default();
+    let ticks_reported = d.paced.map(|p| p.ticks.len()).unwrap_or(a.ticks);
     let w = &modeled.windows;
     let worked: Vec<&Window5s> = w.iter().filter(|x| x.ticks > 0).collect();
     let (sim, grid, tot, scan) = (stats_ms(d.sim), stats_ms(d.grid), stats_ms(d.tot), stats_ms(d.scan));
@@ -140,14 +141,14 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let drops = trunc + dropped;
     let extra = d.full.map(full_extra).unwrap_or_default();
     format!(
-        "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"invalid_reason\":{},\"gate_scope\":\"{}\",\"screening\":{},\"screening_window\":\"{}\",\"workload_version\":\"{}\",\"workload_preset\":\"{}\",\"calibration\":\"{}\",\"host\":{},\"workers\":{},\"senders\":{},\"rx_threads\":{},\"active_threads\":{},\"total_threads\":{},\"core_budget\":\"{}\",\"oversubscribed\":{},\"topology_limited\":{},\"next_step\":{},\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":{},\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
+        "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"paced\":{},\"profile\":\"{}\",\"status\":\"ok\",\"valid\":true,\"invalid_reason\":null,\"gate_scope\":\"{}\",\"screening\":{},\"workload_version\":\"{}\",\"workload_preset\":\"{}\",\"calibration\":\"screening\",\"host\":{},\"workers\":{},\"senders\":{},\"rx_threads\":{},\"active_threads\":{},\"total_threads\":{},\"core_budget\":\"{}\",\"oversubscribed\":{},\"topology_limited\":{},\"next_step\":{},\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":{},\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
 \"scan_worker_ms_p50\":{},\"scan_worker_ms_p95\":{},\"scan_worker_ms_p99\":{},\"scan_worker_ms_max\":{},\"pack_worker_ms_p50\":{},\"pack_worker_ms_p95\":{},\"pack_worker_ms_p99\":{},\"pack_worker_ms_max\":{},\"send_worker_ms_p50\":{},\"send_worker_ms_p95\":{},\"send_worker_ms_p99\":{},\"send_worker_ms_max\":{},\"phase_sample_every\":{},\
 \"avg_payload_bytes_per_player_s\":{},\"peak_payload_bytes_per_player_s\":{},\"avg_wire_bytes_per_player_s\":{},\"peak_wire_bytes_per_player_s\":{},\"avg_dgrams_per_player_s\":{},\"peak_dgrams_per_player_s\":{},\"avg_neighbors\":{},\"max_neighbors\":{},\"enters_per_tick\":{},\"leaves_per_tick\":{},\
 \"segments\":{},\"payload_bytes\":{},\"wire_bytes\":{},\"bytes_sent\":{},\"messages\":{},\"send_calls\":{},\"drops\":{},\"pack_truncated\":{},\"pack_truncated_rel\":{},\"send_errors\":{},\"queue_high_water\":{},\"backpressure\":{},\"slow_kicks\":{},\"spins\":{},\
 \"late_ticks_total\":{},\"window5s_count\":{},\"window5s_late_ticks_max\":{},\"window5s_peak_fanout_ms_max\":{},\"window5s_peak_fanout_ms_median\":{},\"window5s_mean_fanout_ms_median\":{},\"window5s_peak_bytes_per_player_s_max\":{},\"window5s_mean_bytes_per_player_s_median\":{},\"window5s_late_ticks\":[{}],\"window5s_peak_fanout_ms\":[{}],\"window5s_mean_fanout_ms\":[{}],\"window5s_peak_bytes_per_player_s\":[{}],\"window5s_mean_bytes_per_player_s\":[{}],\
 \"work_worker_ms\":{},\"fanout_wall_ms\":{},\"normalized_wall_ms\":{},\"parallel_efficiency\":{},\"efficiency_formula\":\"sum_phase_worker_ms/(fanout_wall_ms*active_threads)\",\"rss_mib\":{},\"allocs_per_tick\":null,\"rusage_user_ms\":{},\"rusage_sys_ms\":{},\"rusage_minor_faults\":{},\"rusage_vol_ctx_sw\":{},\"rusage_invol_ctx_sw\":{}{}{}{}{}}}",
         mode, paced_summary.is_some(), esc(&cfg.profile), status, valid, reason, gate, cfg.screening, esc(screening_window), esc(cfg.workload_version()), esc(cfg.workload_preset()), esc(calibration(cfg)), host, topo.workers, topo.senders, topo.rx_threads, topo.active_threads, topo.total_threads,
-        esc(&topo.core_budget), topo.oversubscribed, topo.topology_limited, next_step, a.players, a.ticks, a.warmup, esc(&a.scenario), a.seed, seed_list, cfg.periods, esc(&a.terrain), esc(&git_sha()), esc(&build_flags()),
+        esc(&topo.core_budget), topo.oversubscribed, topo.topology_limited, next_step, a.players, ticks_reported, a.warmup, esc(&a.scenario), a.seed, seed_list, cfg.periods, esc(&a.terrain), esc(&git_sha()), esc(&build_flags()),
         fnum(sim.0), fnum(sim.1), fnum(sim.2), fnum(sim.3), fnum(grid.0), fnum(grid.1), fnum(grid.2), fnum(grid.3),
         fnum(fanout_pack.0), fnum(fanout_pack.1), fnum(fanout_pack.2), fnum(fanout_pack.3), ff0, ff1, ff2, ff3, fnum(tcv), tcv <= 0.05,
         fl0, fl1, fl2, fl3,
@@ -156,7 +157,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
         sd0, sd1, sd2, sd3,
         crate::sink::SAMPLE_EVERY,
         fnum(avg(&payload)), fnum(peak(&payload)), fnum(avg(&wire)), fnum(peak(&wire)), fnum(avg(&dgrams)), fnum(peak(&dgrams)),
-        fnum(avg(d.neigh_avg)), d.neigh_max, fnum(d.enters as f64 / a.ticks.max(1) as f64), fnum(d.leaves as f64 / a.ticks.max(1) as f64),
+        fnum(avg(d.neigh_avg)), d.neigh_max, fnum(d.enters as f64 / ticks_reported.max(1) as f64), fnum(d.leaves as f64 / ticks_reported.max(1) as f64),
         d.dgrams.iter().sum::<u64>(), d.payload.iter().sum::<u64>(), d.wire.iter().sum::<u64>(),
         sent, messages, calls, drops, d.truncated, d.truncated_rel, errors, queue_counter, queue_counter, slow, queue_counter,
         modeled.late_total, w.len(), w.iter().map(|x| x.late_ticks).max().unwrap_or(0),
@@ -246,7 +247,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
     let modeled = model_late_windows(d.tot, d.fan, &wire, 50.0);
-    let paced_summary = d.paced.map(|p| paced::summarize(p.ticks, a.players, hz, p.elapsed_ms, p.stopped, h.load1, h.cores));
+    let paced_summary = d.paced.map(|p| paced::summarize(p, a.players, hz, h.cores));
     for (_, line) in hold_rows(cfg, d, &modeled.windows, &payload) { println!("{line}"); }
     println!("payload B/player/s avg {:.1} peak {:.1}   wire avg {:.1} peak {:.1}", avg(&payload), peak(&payload), avg(&wire), peak(&wire));
     println!("dgrams/player/s avg {:.2} peak {:.2}   neighbors avg {:.2} max {}   enters/tick {:.2} leaves/tick {:.2}",
@@ -265,17 +266,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     println!("workload {} preset={} ingress actions {} accepted {} rejected {} (move {} use {} cast {} fish {} chat {} interact {}) input p50 {:.3} ms fingerprint {:016x}",
         cfg.workload_version(), cfg.workload_preset(), wl.actions, wl.actions.saturating_sub(wl.rejected), wl.rejected, wl.moves, wl.uses, wl.casts, wl.fishing,
         wl.chats, wl.interacts, stats_ms(d.input).0, wl.fingerprint);
-    if let Some(p) = &paced_summary {
-        let st = stats_ms(&p.tick_ms);
-        let late: Vec<String> = p.windows.iter().map(|w| w.late_ticks.to_string()).collect();
-        let peak: Vec<String> = p.windows.iter().map(|w| format!("{:.2}", w.peak_fanout_ms)).collect();
-        println!("pace real tick_ms p50 {:.2} p95 {:.2} p99 {:.2} max {:.2}   elapsed {:.0} ms (scheduled {:.0}, model offset {:+.1})",
-            st.0, st.1, st.2, st.3, p.elapsed_ms, p.scheduled_ms, p.elapsed_offset_ms);
-        println!("pace late {} ({:.0}%) rebase {}   model late {}   delta {:+}   peak fanout |delta|max {:.3}",
-            p.late, p.late_ratio * 100.0, p.rebases, p.modeled.late_total, p.late_delta, p.peak_fanout_delta_max);
-        println!("pace real window5s late [{}] peak fanout [{}]   valid {} {}",
-            late.join(", "), peak.join(", "), p.valid, p.invalid_reason.as_deref().unwrap_or(""));
-    }
+    if let Some(p) = &paced_summary { paced::human(p); }
     let work_worker_ms: f64 = d.scan.iter().chain(d.pack.iter()).sum::<f64>()
         + d.full.map(|f| f.send.iter().sum::<f64>()).unwrap_or(0.0);
     let fanout_wall_ms: f64 = d.fan.iter().sum();
@@ -522,7 +513,7 @@ mod tests {
             end_ms: (i + 1) as f64 * 50.0, tick_ms: 50.0, work_ms: 40.0,
             fan_ms: 1.0, wire: 100, late: i == 2, rebased: false,
         }).collect();
-        let pr = PacedRun { ticks: &ticks, elapsed_ms: 150.0, stopped: None };
+        let pr = PacedRun { ticks: &ticks, elapsed_ms: 150.0, planned: 3, rebase_ticks: 2, ..PacedRun::default() };
         let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b,
             dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, full: None, paced: Some(&pr),
             periods: 1, period_ticks: 3, converge_window: 2, input: &v, workload: &crate::workload::Stats::default() };
@@ -531,5 +522,6 @@ mod tests {
             "\"pace_modeled_late_ticks\":", "\"pace_window5s_late_ticks\":[", "\"pace_valid\":", "\"pace_tick_ms_p50\":"] {
             assert!(j.contains(k), "missing {k}");
         }
+        assert!(j.contains("\"pace_valid\":false"), "late_delta must invalidate the fixture: {j}");
     }
 }
