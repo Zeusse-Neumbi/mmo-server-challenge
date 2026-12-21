@@ -51,16 +51,16 @@ fn parse_cpu_list(list: &str) -> Option<HashSet<usize>> {
 }
 
 /// Unique (physical id, core id) pairs among the allowed processors; `None`
-/// when the platform does not expose them (then logical cores are the estimate).
+/// when affinity or the ids are unavailable (then logical cores are the estimate).
 fn physical_cores() -> Option<usize> {
     let text = std::fs::read_to_string("/proc/cpuinfo").ok()?;
-    physical_cores_from(&text, allowed_cpus().as_ref())
+    physical_cores_from(&text, &allowed_cpus()?)
 }
 
-/// Pure parser: `allowed` restricts the count to the process CPU mask (all
-/// processors when `None`), so SMT siblings outside a pinned/cgroup set are not
-/// counted and physical can never exceed the logical budget for that mask.
-fn physical_cores_from(text: &str, allowed: Option<&HashSet<usize>>) -> Option<usize> {
+/// Pure parser: count only processors in the process CPU mask, so SMT siblings
+/// outside a pinned/cgroup set are not counted and physical cannot exceed the
+/// logical budget for that mask.
+fn physical_cores_from(text: &str, allowed: &HashSet<usize>) -> Option<usize> {
     let mut ids = HashSet::new();
     let mut processor = None;
     let mut phys = String::new();
@@ -69,8 +69,7 @@ fn physical_cores_from(text: &str, allowed: Option<&HashSet<usize>>) -> Option<u
         match k.trim() {
             "processor" => { processor = v.trim().parse::<usize>().ok(); phys.clear(); }
             "physical id" => phys = v.trim().to_string(),
-            "core id" if !phys.is_empty()
-                && processor.is_some_and(|p| allowed.is_none_or(|a| a.contains(&p))) => {
+            "core id" if !phys.is_empty() && processor.is_some_and(|p| allowed.contains(&p)) => {
                 ids.insert((phys.clone(), v.trim().to_string()));
             }
             _ => {}
@@ -402,11 +401,12 @@ mod tests {
     #[test]
     fn physical_cores_respect_the_process_cpu_mask() {
         let smt = "processor : 0\nphysical id : 0\ncore id : 0\n\nprocessor : 1\nphysical id : 0\ncore id : 1\n\nprocessor : 2\nphysical id : 0\ncore id : 2\n\nprocessor : 3\nphysical id : 0\ncore id : 3\n\nprocessor : 4\nphysical id : 0\ncore id : 0\n\nprocessor : 5\nphysical id : 0\ncore id : 1\n\nprocessor : 6\nphysical id : 0\ncore id : 2\n\nprocessor : 7\nphysical id : 0\ncore id : 3\n";
-        assert_eq!(physical_cores_from(smt, None), Some(4), "8 logical / 4 physical SMT");
-        assert_eq!(physical_cores_from(smt, Some(&HashSet::from([0, 1]))), Some(2), "pinned to 2 logical CPUs");
-        assert_eq!(physical_cores_from(smt, Some(&HashSet::from([0, 4]))), Some(1), "SMT siblings share one core");
-        assert_eq!(physical_cores_from(smt, Some(&HashSet::new())), None, "empty mask falls back to logical");
-        assert_eq!(physical_cores_from("processor : 0\nmodel name : x\n", None), None, "no core ids");
+        let all: HashSet<usize> = (0..8).collect();
+        assert_eq!(physical_cores_from(smt, &all), Some(4), "8 logical / 4 physical SMT");
+        assert_eq!(physical_cores_from(smt, &HashSet::from([0, 1])), Some(2), "pinned to 2 logical CPUs");
+        assert_eq!(physical_cores_from(smt, &HashSet::from([0, 4])), Some(1), "SMT siblings share one core");
+        assert_eq!(physical_cores_from(smt, &HashSet::new()), None, "empty mask falls back to logical");
+        assert_eq!(physical_cores_from("processor : 0\nmodel name : x\n", &all), None, "no core ids");
     }
 
     #[test]
