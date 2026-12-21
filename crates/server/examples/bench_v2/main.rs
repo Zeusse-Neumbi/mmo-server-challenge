@@ -84,8 +84,7 @@ fn main() {
     let (mut tick_payload, mut tick_wire, mut tick_dgrams, mut tick_neigh_avg) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut max_neigh, mut enters, mut leaves, mut truncated, mut truncated_rel) = (0u32, 0u64, 0u64, 0u64, 0u64);
     // Full-send series and totals.
-    let (mut f_full, mut f_fanout, mut f_flush, mut f_barrier) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut f_send_max, mut f_session, mut f_pack, mut f_queue, mut f_send) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut f_full, mut f_fanout, mut f_flush, mut f_barrier, mut f_send_max, mut f_session, mut f_pack, mut f_queue, mut f_send) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut t_calls, mut t_messages, mut t_segments, mut t_attempted, mut t_sent, mut t_dropped, mut t_neigh_max) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u32);
     let (mut t_tx_drops, mut t_slow, mut t_trunc, mut t_acked, mut t_errors) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut t_neigh, mut t_viewers, mut t_enters, mut t_leaves, mut warm_sink): (u64, u64, u64, u64, Option<(u64, u64)>) = (0, 0, 0, 0, None); // measured-tick sink scope
@@ -187,7 +186,7 @@ fn main() {
                 f_full.push(f.full); f_fanout.push(f.fanout); f_flush.push(f.flush); f_barrier.push(f.barrier); f_send_max.push(f.send_max);
                 f_session.push(f.session); f_pack.push(f.pack); f_queue.push(f.queue); f_send.push(f.send);
                 t_calls += f.calls; t_messages += f.messages; t_segments += f.segments; t_attempted += f.attempted; t_sent += f.sent;
-                t_dropped += f.dropped; t_errors += f.errors; t_tx_drops += f.tx_drops; t_slow += f.slow_kicks; t_trunc += f.truncated;
+                t_dropped += f.dropped; t_errors += f.errors; t_tx_drops += f.tx_drops; t_slow += f.slow_kicks; t_trunc += f.truncated; truncated += f.truncated;
                 t_neigh += f.neigh; t_viewers += f.viewers; t_enters += f.enters; t_leaves += f.leaves; t_neigh_max = t_neigh_max.max(f.neigh_max);
                 // Shared series uses fanout wall (not +flush), as pack mode does.
                 fan_ms.push(f.fanout); scan_worker_ms.push(f.scan); pack_worker_ms.push(f.pack); tick_payload.push(f.queued);

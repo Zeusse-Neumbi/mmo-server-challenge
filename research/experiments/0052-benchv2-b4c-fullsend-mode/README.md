@@ -135,8 +135,8 @@ unintended drops. Raising sink count reduces but does not eliminate loss (4
 sinks/port ≈3%, 8 ≈1.1% at large RSS cost), so the honest local verdict is
 receiver-limited. Sink counters are quiesced at the warmup boundary (30 ms
 after the last warmup send) and the delivered ratio is **not clamped**: any
-surplus is reported as `sink_surplus_est` (0 in this set; smoke 75,294
-received vs 75,328 sent).
+surplus is reported as `sink_surplus_est` (0 in this set; smoke received
+all 75,328 datagrams).
 
 **Standard 700-tick rep:** not rerun. The earlier claim reused an artifact from
 the unmerged 0049 branch (`research/runs-cpu/bench-v2/0049-fullsend/`) that is
@@ -145,16 +145,17 @@ not in this repo; it is withdrawn rather than cited.
 ## Tests / limits
 
 - `cargo test --release --features bench`: all green (lib 33 incl. B4a fixture
-  and oracle 0; bench_v2 18 incl. B4b schema fixtures and B4c CLI cap tests).
+  and oracle 0; bench_v2 20 incl. B4b schema fixtures, B4c CLI cap tests and the receiver-surplus unit test).
   The pack-vs-full parity/determinism/phase-identity test is added on the
   stacked follow-up branch `feat/benchv2-b4c-parity-tests` (split to keep this
   leaf under the 500 changed-code-LOC cap).
 - `cargo test --release`: all green (default build; hooks compile out).
 - Clippy `--features bench --all-targets`: no warning in touched files; file
   limits OK.
-- Conformance/fair-play: production code is identical to B4a, which is
+- Conformance/fair-play: default-build behavior is identical to B4a, which is
   CONFORMANT both terrains (exp 0050); no game/rule/submission change here.
-  B4c additions are benchmark-example only.
+  B4c adds benchmark-example code plus bench-gated instrumentation in
+  `udp/tx.rs` (compiled out of the default build).
 
 ## Correction notes (appended; raw artifacts unchanged)
 
