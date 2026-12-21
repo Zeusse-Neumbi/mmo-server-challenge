@@ -73,7 +73,10 @@ official) a result can support.
 - Interrupted runs (130) print the partial-artifact path and exit 130 before
   JSON/CSV/copy work; timeout/SIGKILL 137 maps to 2. `--dry-run-order` shows the
   resolved workload flags, and `ab --brief` captures `cpu_ab` output and prints
-  only the verdict line.
+  only the verdict line (or tails `ab.log` when no verdict exists, never naming
+  a missing verdict path). Generated binary paths are `%q`-quoted for
+  `bash -c`, and the self-test resets output flags so it stays hermetic under
+  `--json`/`--allow-long`.
 
 ## Commands (host lock held for timed runs)
 
@@ -168,9 +171,10 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 - `python3 -m py_compile research/bench/cpu_verdict.py`: OK.
 - `cpu_verdict.py --self-test`: 19/19 green (adds full-send-invalid, drops,
   status, invalid-reason and paced-validity cases).
-- `bench_v2.sh --self-test`: green (5 schema-v3 fixtures + 13 wrapper checks:
-  allow-stale existing/missing, 137 cap mapping, AB classification,
-  workload forwarding, `--out "$CPU_AB_OUT"`, CSV mapping, brief gate label).
+- `bench_v2.sh --self-test` (also with `--json` and `--allow-long`): green
+  (5 schema-v3 fixtures + 14 wrapper checks: allow-stale existing/missing,
+  137 cap mapping, AB classification, workload forwarding, binary-path
+  quoting, `--out "$CPU_AB_OUT"`, CSV mapping, brief gate label).
 - `cargo test --release`: all green (lib + bench_fanout 10 + bench_tx 3 + docs).
 - `cargo test --release --features bench`: all green (bench_v2 30, lib, others).
 - Clippy (`-p tide-server --example bench_v2 --features bench`): only the

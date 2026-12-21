@@ -110,10 +110,11 @@ self_test() {
   chk classify-run "$(classify_arg "$fx/base")" run
   chk classify-glob "$(classify_arg "$fx/base/*.json")" run
   chk classify-cmd "$(classify_arg 'echo hi')" cmd
-  MODE=pack; TERRAIN=t; SEED=7; PLAYERS=9; TICKS=3; EXTRA=(--foo bar)
+  JSON=0; ALLOW_LONG=0; PROFILE=""; MODE=pack; TERRAIN=t; SEED=7; PLAYERS=9; TICKS=3; EXTRA=(--foo bar)
   chk forward-flags "$(exec_wargs)" "--profile quick --mode pack --terrain t --seed 7 --players 9 --ticks 3 --foo bar"
-  chk side-exe "$(side_cmd "$fake" "" "" "")" "\"$fake\" --profile quick --mode pack --terrain t --seed 7 --players 9 --ticks 3 --foo bar --out \"\$CPU_AB_OUT\""
+  chk side-exe "$(side_cmd "$fake" "" "" "")" "$fake --profile quick --mode pack --terrain t --seed 7 --players 9 --ticks 3 --foo bar --out \"\$CPU_AB_OUT\""
   chk side-cmd "$(side_cmd 'echo hi' "" "" "")" "echo hi"
+  case "$(bench_cmd '/tmp/a$X')" in *'/tmp/a\$X '*) chk bench-quote yes yes ;; *) chk bench-quote no yes ;; esac
   local csv="$td/cpu.csv" j="$td/run.json"
   : > "$csv"
   printf '%s\n' '{"players":20000,"total_tick_ms_p50":10.5,"avg_payload_bytes_per_player_s":70000,"peak_payload_bytes_per_player_s":80000,"avg_neighbors":500,"rss_mib":99,"rusage_user_ms":3,"scan_worker_ms_p50":1}' > "$j"
@@ -284,7 +285,7 @@ exec_wargs() { # quick workload + forwarded wrapper flags
   local s; s=$(printf '%q ' "${a[@]}")
   printf '%s' "${s% }"
 }
-bench_cmd() { printf '"%s" %s --out "$CPU_AB_OUT"' "$1" "$(exec_wargs)"; }
+bench_cmd() { printf '%q %s --out "$CPU_AB_OUT"' "$1" "$(exec_wargs)"; }
 side_cmd() { # value explicit-cmd explicit-bin default -> command
   if [ -n "$2" ]; then echo "$2"
   elif [ -n "$3" ]; then bench_cmd "$3"
@@ -441,8 +442,7 @@ cmd_ab() {
     else
       tail -n 20 "$RAW/ab.log" >&2
     fi
-  elif [ "$BRIEF" = 1 ] && [ -f "$RAW/verdict.json" ]; then
-    python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));c=d.get("cv") or {};print("ab verdict=%s exit=%s primary=%s improvement=%s%% cv_pass=%s json=%s"%(d.get("verdict"),d.get("exit_code"),d.get("primary_metric"),d.get("improvement_pct"),c.get("pass"),sys.argv[1]))' "$RAW/verdict.json"
+  elif [ "$BRIEF" = 1 ]; then if [ -f "$RAW/verdict.json" ]; then python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));c=d.get("cv") or {};print("ab verdict=%s exit=%s primary=%s improvement=%s%% cv_pass=%s json=%s"%(d.get("verdict"),d.get("exit_code"),d.get("primary_metric"),d.get("improvement_pct"),c.get("pass"),sys.argv[1]))' "$RAW/verdict.json"; else tail -n 20 "$RAW/ab.log" >&2; fi
   else
     log "ab: verdict=$RAW/verdict.json raw=$RAW"
   fi
