@@ -85,7 +85,7 @@ not official. Raw JSON/logs are gitignored under
 through the production `TickPacer` and asserts equal late totals, equal window
 late arrays and equal window counts against `model_late_windows`.
 
-## Model vs real (final code, paced profile 10k × 120)
+## Model vs real (earlier 10k run; superseded by the B8-stacked 20k rerun below)
 
 | Rep | Real late | Rebase | Model late | Δ late | Window late real / model | Peak fanout Δ max | Elapsed / scheduled | Offset |
 |---|---:|---:|---:|---:|---|---:|---:|---:|
@@ -104,8 +104,10 @@ one rebase occurred because the 4-core laptop briefly could not hold the
 deadline (never a silent pass). The model did not diverge even on the rebased
 run (Δ late 0, Δ windows 0).
 
-Runtime: paced reps **6.1 s** measured window (well under the 90 s paced cap);
-`--pace` smoke 1.5 s. No default command sleeps for minutes.
+Runtime: these earlier 10k paced reps were **6.1 s** measured window; the final
+default is 20k and the later rerun is **24.2 s** (still under the 90 s cap), with
+`--pace` smoke at 1.5 s. The 10k rows above are kept as history, not as the
+final profile. No default command sleeps for minutes.
 
 ## Checks
 
@@ -135,7 +137,7 @@ Rebased B10 onto B8. Conflicts were additive only in
 series and workload fixture rows are kept alongside B10's `paced`/`pace_cap_s`,
 `--pace`, `paced` profile, `pace_*` fields and paced fixture. `workload.rs` and
 the B8 production hooks are untouched by B10; `game/pacing.rs` is B10's only
-production change. All B8 and B10 tests pass (bench_v2 30, lib 34/35).
+production change. All B8 and B10 tests pass (bench_v2 33, lib 34/35).
 
 | Run (realistic `b8-realistic-v1`, post-review) | Wall | Real late | Rebase | Model late | Δ late | Window late real/model | Peak fanout Δ | Offset |
 |---|---:|---:|---:|---:|---:|---|---:|---:|
@@ -160,7 +162,7 @@ Raw: `research/runs-cpu/bench-v2/0056-b10/b8-base/`.
 **Kept** for the pacer extraction, paced mode, schema fields and model-vs-real
 validation. The offline late/window model matches real pacing exactly on both
 reps (Δ late 0, Δ window late 0, peak fanout Δ 0), production conformance is
-unchanged, and the paced profile finishes in ~6 s. `pace_valid=false` is the
+unchanged, and the final 20k paced profile finishes in ~24 s on this laptop. `pace_valid=false` is the
 intended host-quality flag for the observed rebase, not a model failure.
 
 ## Rollback
