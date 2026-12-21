@@ -1,0 +1,25 @@
+name: AI Review Context
+
+# Pilot: OpenCode Review runs only for PRs labeled `opencode-review`
+# (and on later pushes while the label remains). This unprivileged
+# workflow has no secrets and read-only permissions; completing it
+# triggers the trusted workflow_run workflow "AI Review" from the
+# default branch.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+concurrency:
+  group: ai-review-context-${{ github.repository }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  context:
+    if: >
+      github.event.pull_request.draft == false &&
+      contains(github.event.pull_request.labels.*.name, 'opencode-review')
+    uses: Zeusse-Neumbi/opencode-review-app/.github/workflows/context.yml@2c66ba20eb44776aa4619b2d4ec9c6583bb923db
