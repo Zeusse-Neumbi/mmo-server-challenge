@@ -105,7 +105,7 @@ mod tests {
     fn send_tick_lock_resend_ack_branch() {
         let port_bufs = install_ports(1).unwrap(); // only SOCKETS user in this test binary
         let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
-        set_buffers(&sink, SOCK_BUF).unwrap();
+        set_bufs(&sink, SOCK_BUF).unwrap();
         let sink_bufs = sock_bufs(&sink).unwrap();
         sink.set_nonblocking(true).unwrap();
         eprintln!("port socket (SNDBUF, RCVBUF) {port_bufs:?}; sink {sink_bufs:?}");
