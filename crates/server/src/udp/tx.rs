@@ -23,24 +23,21 @@ use tide::udp::{split_frames, DGRAM_MAX};
 #[cfg(feature = "bench")]
 #[derive(Clone, Copy, Default)]
 pub struct BenchSend {
-    pub calls: u64, pub messages: u64, pub segments: u64, pub attempted: u64,
-    pub sent: u64, pub dropped: u64, pub errors: u64, pub send_ns: u64,
+    pub calls: u64, pub messages: u64, pub segments: u64, pub attempted: u64, pub sent: u64, pub dropped: u64, pub errors: u64, pub send_ns: u64,
     pub session_ns: u64, pub pack_ns: u64, pub queue_ns: u64,
 }
 
 #[cfg(feature = "bench")]
 struct Counters {
-    calls: AtomicU64, messages: AtomicU64, segments: AtomicU64, attempted: AtomicU64,
-    sent: AtomicU64, dropped: AtomicU64, errors: AtomicU64, send_ns: AtomicU64,
+    calls: AtomicU64, messages: AtomicU64, segments: AtomicU64, attempted: AtomicU64, sent: AtomicU64, dropped: AtomicU64, errors: AtomicU64, send_ns: AtomicU64,
     session_ns: AtomicU64, pack_ns: AtomicU64, queue_ns: AtomicU64,
 }
 
 #[cfg(feature = "bench")]
 static COUNTERS: Counters = Counters {
-    calls: AtomicU64::new(0), messages: AtomicU64::new(0), segments: AtomicU64::new(0),
-    attempted: AtomicU64::new(0), sent: AtomicU64::new(0), dropped: AtomicU64::new(0),
-    errors: AtomicU64::new(0), send_ns: AtomicU64::new(0), session_ns: AtomicU64::new(0),
-    pack_ns: AtomicU64::new(0), queue_ns: AtomicU64::new(0),
+    calls: AtomicU64::new(0), messages: AtomicU64::new(0), segments: AtomicU64::new(0), attempted: AtomicU64::new(0),
+    sent: AtomicU64::new(0), dropped: AtomicU64::new(0), errors: AtomicU64::new(0), send_ns: AtomicU64::new(0),
+    session_ns: AtomicU64::new(0), pack_ns: AtomicU64::new(0), queue_ns: AtomicU64::new(0),
 };
 
 /// Snapshot the bench staging counters (see [`BenchSend`]).
@@ -52,8 +49,7 @@ pub fn bench_send() -> BenchSend {
         segments: c.segments.load(Ordering::Relaxed), attempted: c.attempted.load(Ordering::Relaxed),
         sent: c.sent.load(Ordering::Relaxed), dropped: c.dropped.load(Ordering::Relaxed),
         errors: c.errors.load(Ordering::Relaxed), send_ns: c.send_ns.load(Ordering::Relaxed),
-        session_ns: c.session_ns.load(Ordering::Relaxed),
-        pack_ns: c.pack_ns.load(Ordering::Relaxed), queue_ns: c.queue_ns.load(Ordering::Relaxed),
+        session_ns: c.session_ns.load(Ordering::Relaxed), pack_ns: c.pack_ns.load(Ordering::Relaxed), queue_ns: c.queue_ns.load(Ordering::Relaxed),
     }
 }
 
@@ -162,11 +158,13 @@ impl Tx {
         b.clear();
         b
     }
-    fn push(&mut self, sock: usize, out: Out, stats: &NetStats) {
+    fn push(&mut self, sock: usize, out: Out) {
         if self.queues.len() <= sock {
             self.queues.resize_with(sock + 1, Vec::new);
         }
         self.queues[sock].push(out);
+    }
+    fn flush_if_full(&mut self, sock: usize, stats: &NetStats) {
         if self.queues[sock].len() >= flush_batch() {
             self.flush_one(sock, stats);
         }
@@ -196,14 +194,13 @@ impl Tx {
             send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)));
         #[cfg(feature = "bench")]
         {
-            let c = &COUNTERS;
+            let c = &COUNTERS; c.send_ns.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
             c.calls.fetch_add(_calls as u64, Ordering::Relaxed);
             c.messages.fetch_add(q.len() as u64, Ordering::Relaxed);
             c.segments.fetch_add(segs, Ordering::Relaxed);
             c.attempted.fetch_add(att, Ordering::Relaxed);
             c.sent.fetch_add(bytes as u64, Ordering::Relaxed);
             c.dropped.fetch_add(dropped as u64, Ordering::Relaxed);
-            c.send_ns.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
         }
         stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
         if dropped > 0 {
@@ -365,6 +362,8 @@ fn pooled(st: &mut SessState, chunk: &[u8]) -> Vec<u8> {
 pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], rel: &[u8], tick: u32, stats: &NetStats, out: &StateOut) -> u64 {
     #[cfg(feature = "bench")]
     let bt = std::time::Instant::now();
+    #[cfg(feature = "bench")]
+    let t_enqueue;
     let mut pk;
     {
         let mut guard = s.st.lock().unwrap();
@@ -386,6 +385,8 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
             s.kill.store(true, Ordering::Relaxed);
             return 0;
         }
+        #[cfg(feature = "bench")]
+        { t_enqueue = bt.elapsed().as_nanos() as u64; }
         let hdr = (s.id, st.recv_next, tick, st.next_seq);
         pk = TX.with(|tx| {
             let tx = &mut *tx.borrow_mut();
@@ -407,8 +408,6 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
     // Lock-free from here: direct STATE streaming, finish, inline send.
     // Wire order inside the datagrams: reliable (packed above), then
     // STATE spans, bobber frames, TICK_END.
-    #[cfg(feature = "bench")]
-    let t_session = bt.elapsed().as_nanos() as u64;
     pk.push_state_spans(out.tick, out.spans, out.rec);
     pk.unrel(out.bob_frames);
     pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
@@ -423,25 +422,27 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
     TX.with(|tx| {
         let tx = &mut *tx.borrow_mut();
         if segs <= MAX_SEGS {
-            tx.push(s.sock, Out { addr: s.addr, buf, segs }, stats);
+            tx.push(s.sock, Out { addr: s.addr, buf, segs });
         } else {
             // too many segments for one message: send in slices
             for chunk in buf.chunks(MAX_SEGS * DGRAM_MAX) {
                 let segs = chunk.len().div_ceil(DGRAM_MAX);
                 let mut b = tx.buf();
                 b.extend_from_slice(chunk);
-                tx.push(s.sock, Out { addr: s.addr, buf: b, segs }, stats);
+                tx.push(s.sock, Out { addr: s.addr, buf: b, segs });
             }
             tx.pool.push(buf);
         }
     });
     #[cfg(feature = "bench")]
+    let t_queue = bt.elapsed().as_nanos() as u64;
+    TX.with(|tx| tx.borrow_mut().flush_if_full(s.sock, stats));
+    #[cfg(feature = "bench")]
     {
-        let end = bt.elapsed().as_nanos() as u64;
         let c = &COUNTERS;
-        c.session_ns.fetch_add(t_session, Ordering::Relaxed);
-        c.pack_ns.fetch_add(t_pack - t_session, Ordering::Relaxed);
-        c.queue_ns.fetch_add(end - t_pack, Ordering::Relaxed);
+        c.session_ns.fetch_add(t_enqueue, Ordering::Relaxed);
+        c.pack_ns.fetch_add(t_pack - t_enqueue, Ordering::Relaxed);
+        c.queue_ns.fetch_add(t_queue - t_pack, Ordering::Relaxed);
     }
     total
 }

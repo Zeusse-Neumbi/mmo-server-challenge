@@ -6,10 +6,18 @@
 //! Compiled only with `--features bench`; production never calls this and the
 //! default build is unaffected.
 
-use super::session::{set_buffers, Session, SessState, SOCKETS, SOCK_BUF};
+use super::session::{set_buffers, Session, SessState, SOCKETS};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+
+/// Production socket-buffer request (`session::SOCK_BUF`), exposed for bench
+/// callers; one definition, so it cannot drift.
+pub const SOCK_BUF: usize = super::session::SOCK_BUF;
+
+/// Production reliable resend window, exposed for bench fixtures (kept in
+/// sync by construction).
+pub const RESEND_TICKS: u32 = super::session::RESEND_TICKS;
 
 /// Apply the production socket options (buffers + Linux don't-fragment) at
 /// `bytes`: the same helper `udp::start` uses, so bench and production cannot
@@ -93,57 +101,6 @@ pub fn spare_rel(s: &Session) -> usize {
 mod tests {
     use super::*;
     use crate::net::NetStats;
-    use crate::udp::session::RESEND_TICKS;
-    use crate::udp::{bench_send, flush_workers, send_tick, StateOut};
-    use std::sync::atomic::Ordering;
-    use tide::proto::STATE_RECORD;
-
-    /// Deterministic session/reliable/ack fixture: real `send_tick` lock,
-    /// RESEND window and ack path, no false slow-kick, then a real loopback
-    /// `flush_workers` send. Sockets are installed once per test process.
-    #[test]
-    fn send_tick_lock_resend_ack_branch() {
-        let port_bufs = install_ports(1).unwrap(); // only SOCKETS user in this test binary
-        let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
-        set_bufs(&sink, SOCK_BUF).unwrap();
-        let sink_bufs = sock_bufs(&sink).unwrap();
-        sink.set_nonblocking(true).unwrap();
-        eprintln!("port socket (SNDBUF, RCVBUF) {port_bufs:?}; sink {sink_bufs:?}");
-        let s = new_session(7, sink.local_addr().unwrap(), 0);
-        let net = NetStats::default();
-        let rec = vec![[0u8; STATE_RECORD]; 8];
-        let spans = [(0u32, 4u32)];
-        let out = StateOut { spans: &spans, rec: &rec, bob_frames: &[], tick: 10, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };
-        let rel = [1u8, 0, 0xA0]; // one reliable Ext frame
-        let segs0 = bench_send().segments;
-        let t0 = 10;
-        let n1 = send_tick(&s, &[], &[], &rel, t0, &net, &out);
-        assert_eq!(out_len(&s).0, 1, "reliable frame queued under the session lock");
-        let n_suppress = send_tick(&s, &[], &[], &[], t0 + RESEND_TICKS - 1, &net, &out);
-        assert!(n_suppress < n1, "within RESEND_TICKS the frame is not repacked: {n_suppress} < {n1}");
-        let n_resend = send_tick(&s, &[], &[], &[], t0 + RESEND_TICKS, &net, &out);
-        assert_eq!(n_resend, n1, "at RESEND_TICKS the unacked frame is resent");
-        assert_eq!(ack_all(&s), 1, "ideal ack prunes seq < next_seq");
-        assert_eq!(out_len(&s), (0, 0));
-        assert_eq!(spare_rel(&s), 1, "acked owned buffer recycled");
-        let n_acked = send_tick(&s, &[], &[], &[], t0 + RESEND_TICKS + 1, &net, &out);
-        assert_eq!(n_acked, n_suppress, "acked frame is not packed again");
-        let n_reuse = send_tick(&s, &[], &[], &rel, t0 + RESEND_TICKS + 2, &net, &out);
-        assert_eq!(n_reuse, n1, "new reliable frame packs from the pooled buffer");
-        assert_eq!(spare_rel(&s), 0, "pooled buffer reused");
-        assert!(!s.kill.load(Ordering::Relaxed), "no false slow-kick/deadlock");
-        flush_workers(&net);
-        let mut got = 0u64;
-        let mut buf = [0u8; 2048];
-        while sink.recv_from(&mut buf).is_ok() {
-            got += 1;
-        }
-        let ticks = [n1, n_suppress, n_resend, n_acked, n_reuse];
-        let expected = ticks.iter().filter(|&&n| n > 0).count() as u64;
-        assert_eq!(bench_send().segments - segs0, expected, "one staged segment per tick");
-        assert_eq!(got, expected, "exact loopback datagram count");
-        assert_eq!(net.tx_drops.load(Ordering::Relaxed), 0);
-    }
 
     /// The production ack path in `IoThread::on_datagram`: `seq < ack` is
     /// pruned, owned bodies are recycled (cap 8), in-order reliable input

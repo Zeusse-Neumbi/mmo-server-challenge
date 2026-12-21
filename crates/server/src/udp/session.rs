@@ -188,15 +188,14 @@ pub(super) fn set_buffers(s: &UdpSocket, bytes: usize) -> std::io::Result<()> {
     {
         use std::os::fd::AsRawFd;
         let (fd, v, sz) = (s.as_raw_fd(), bytes as libc::c_int, std::mem::size_of::<libc::c_int>() as libc::socklen_t);
-        let opt = |level, name, val: &libc::c_int| match unsafe { libc::setsockopt(fd, level, name, val as *const _ as *const _, sz) } {
-            0 => Ok(()),
-            _ => Err(std::io::Error::last_os_error()),
+        let mut err = Ok(()); let mut opt = |level, name, val: &libc::c_int| {
+            if unsafe { libc::setsockopt(fd, level, name, val as *const _ as *const _, sz) } != 0 && err.is_ok() { err = Err(std::io::Error::last_os_error()); }
         };
-        opt(libc::SOL_SOCKET, libc::SO_SNDBUF, &v)?;
-        opt(libc::SOL_SOCKET, libc::SO_RCVBUF, &v)?;
+        opt(libc::SOL_SOCKET, libc::SO_SNDBUF, &v); opt(libc::SOL_SOCKET, libc::SO_RCVBUF, &v);
         // Don't-fragment: small datagrams; the kernel then skips hashed IP-id generation
         #[cfg(target_os = "linux")]
-        opt(libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, &libc::IP_PMTUDISC_DO)?;
+        opt(libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, &libc::IP_PMTUDISC_DO);
+        err?;
     }
     #[cfg(not(unix))] let _ = (s, bytes);
     Ok(())
