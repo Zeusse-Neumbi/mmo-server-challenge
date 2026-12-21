@@ -43,8 +43,7 @@ fn main() {
     let (mut bots, mut churn_slots, mut spots, mut conn) = seed_population(a, &mut world, &bench_map, &legal_cells, &mut rng, &path);
     let mut seqs: Vec<AtomicU32> = (0..world.alive.len()).map(|_| AtomicU32::new(1)).collect();
     let mut churn_cursor = 0usize;
-    let run_start = Instant::now();
-    let mut progress_at = run_start;
+    let run_start = Instant::now(); let mut progress_at = run_start;
 
     let (mut sim_ms, mut grid_ms, mut fan_ms, mut tot_ms) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut scan_worker_ms, mut pack_worker_ms) = (Vec::new(), Vec::new());

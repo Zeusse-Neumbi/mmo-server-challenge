@@ -64,7 +64,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     args.players = players;
     args.ticks = ticks;
     args.warmup = warmup;
-    if args.players == 0 || args.ticks == 0 || args.workers == 0 { bad("--players/--ticks/--workers must be > 0"); }
+    if args.players == 0 || args.ticks == 0 || args.workers == 0 || args.warmup.checked_add(args.ticks).is_none() { bad("--players/--ticks/--workers must be > 0 and warmup+ticks must not overflow"); }
     if args.warmup >= 1200 { bad("--warmup must be < 1200 (hotspot period boundary)"); }
     if !matches!(args.scenario.as_str(), "steady" | "transit" | "mixed" | "converge") { bad("--scenario must be steady|transit|mixed|converge"); }
     if args.mode != "pack" { bad("B2 supports --mode pack only (inline-send is B4)"); }

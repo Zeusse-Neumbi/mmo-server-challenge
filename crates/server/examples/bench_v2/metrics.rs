@@ -57,16 +57,14 @@ fn build_flags() -> String { option_env!("RUSTFLAGS").unwrap_or("unset").to_stri
 
 pub fn emit(cfg: &Config, d: &Data<'_>, h: &Host) {
     let json = render(cfg, d, h);
-    if let Some(p) = &cfg.out {
-        std::fs::write(p, &json).unwrap_or_else(|e| { eprintln!("write {p}: {e}"); std::process::exit(1); });
-    }
+    if let Some(p) = &cfg.out { if cfg.compare.as_deref() == Some(p.as_str()) { eprintln!("--out and --compare must differ"); std::process::exit(64); } std::fs::write(p, &json).unwrap_or_else(|e| { eprintln!("write {p}: {e}"); std::process::exit(1); }); }
     if cfg.args.json {
         println!("{json}");
     } else {
         human(cfg, d, h);
         println!("json={}", cfg.out.as_deref().unwrap_or("stdout(--json)"));
     }
-    if let Some(p) = &cfg.compare { compare_legacy(p, cfg, d); }
+    let bad = if d.truncated + d.truncated_rel > 0 { 0 } else if let Some(p) = &cfg.compare { compare_legacy(p, cfg, d) } else { 0 }; let code = exit_code(d.truncated + d.truncated_rel, bad); if code != 0 { std::process::exit(code); }
 }
 
 pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
@@ -87,14 +85,14 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
         h.temp_c.map(fnum).unwrap_or_else(|| "null".into()), esc(&h.kernel));
     let (ru, rss) = (rusage(), rss_mib());
     format!(
-        "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"pack\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"invalid_reason\":{},\"gate_scope\":\"pack-local\",\"screening\":true,\"screening_window\":\"{}\",\"workload_version\":\"b2-legacy-workload-v1\",\"calibration\":\"screening\",\"host\":{},\"workers\":{},\"senders\":0,\"active_threads\":{},\"core_budget\":\"all\",\"topology_limited\":false,\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":1,\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
-\"sim_ms_p50\":{},\"sim_ms_p95\":{},\"sim_ms_p99\":{},\"sim_ms_max\":{},\"grid_ms_p50\":{},\"grid_ms_p95\":{},\"grid_ms_p99\":{},\"grid_ms_max\":{},\"fanout_pack_ms_p50\":{},\"fanout_pack_ms_p95\":{},\"fanout_pack_ms_p99\":{},\"fanout_pack_ms_max\":{},\"fanout_full_ms_p50\":{},\"fanout_full_ms_p95\":{},\"fanout_full_ms_p99\":{},\"fanout_full_ms_max\":{},\"timing_cv\":{},\"timing_valid\":{},\"flush_worker_ms_p50\":0.000000,\"flush_worker_ms_p95\":0.000000,\"flush_worker_ms_p99\":0.000000,\"flush_worker_ms_max\":0.000000,\"total_tick_ms_p50\":{},\"total_tick_ms_p95\":{},\"total_tick_ms_p99\":{},\"total_tick_ms_max\":{},\
-\"scan_worker_ms_p50\":{},\"scan_worker_ms_p95\":{},\"scan_worker_ms_p99\":{},\"scan_worker_ms_max\":{},\"pack_worker_ms_p50\":{},\"pack_worker_ms_p95\":{},\"pack_worker_ms_p99\":{},\"pack_worker_ms_max\":{},\"send_worker_ms_p50\":0.000000,\"send_worker_ms_p95\":0.000000,\"send_worker_ms_p99\":0.000000,\"send_worker_ms_max\":0.000000,\"phase_sample_every\":{},\
+        "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"pack\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"invalid_reason\":{},\"gate_scope\":\"pack-local\",\"screening\":true,\"screening_window\":\"{}\",\"workload_version\":\"b2-legacy-workload-v1\",\"calibration\":\"screening\",\"host\":{},\"workers\":{},\"senders\":0,\"active_threads\":{},\"core_budget\":\"all\",\"topology_limited\":false,\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":{},\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
+\"sim_ms_p50\":{},\"sim_ms_p95\":{},\"sim_ms_p99\":{},\"sim_ms_max\":{},\"grid_ms_p50\":{},\"grid_ms_p95\":{},\"grid_ms_p99\":{},\"grid_ms_max\":{},\"fanout_pack_ms_p50\":{},\"fanout_pack_ms_p95\":{},\"fanout_pack_ms_p99\":{},\"fanout_pack_ms_max\":{},\"fanout_full_ms_p50\":{},\"fanout_full_ms_p95\":{},\"fanout_full_ms_p99\":{},\"fanout_full_ms_max\":{},\"timing_cv\":{},\"timing_valid\":{},\"flush_worker_ms_p50\":null,\"flush_worker_ms_p95\":null,\"flush_worker_ms_p99\":null,\"flush_worker_ms_max\":null,\"total_tick_ms_p50\":{},\"total_tick_ms_p95\":{},\"total_tick_ms_p99\":{},\"total_tick_ms_max\":{},\
+\"scan_worker_ms_p50\":{},\"scan_worker_ms_p95\":{},\"scan_worker_ms_p99\":{},\"scan_worker_ms_max\":{},\"pack_worker_ms_p50\":{},\"pack_worker_ms_p95\":{},\"pack_worker_ms_p99\":{},\"pack_worker_ms_max\":{},\"send_worker_ms_p50\":null,\"send_worker_ms_p95\":null,\"send_worker_ms_p99\":null,\"send_worker_ms_max\":null,\"phase_sample_every\":{},\
 \"avg_payload_bytes_per_player_s\":{},\"peak_payload_bytes_per_player_s\":{},\"avg_wire_bytes_per_player_s\":{},\"peak_wire_bytes_per_player_s\":{},\"avg_dgrams_per_player_s\":{},\"peak_dgrams_per_player_s\":{},\"avg_neighbors\":{},\"max_neighbors\":{},\"enters_per_tick\":{},\"leaves_per_tick\":{},\
 \"segments\":{},\"payload_bytes\":{},\"wire_bytes\":{},\"bytes_sent\":0,\"messages\":0,\"send_calls\":0,\"drops\":{},\"pack_truncated\":{},\"pack_truncated_rel\":{},\"send_errors\":0,\"queue_high_water\":0,\"backpressure\":0,\"slow_kicks\":0,\"spins\":0,\
 \"late_ticks_total\":{},\"window5s_count\":{},\"window5s_late_ticks_max\":{},\"window5s_peak_fanout_ms_max\":{},\"window5s_peak_fanout_ms_median\":{},\"window5s_mean_fanout_ms_median\":{},\"window5s_peak_bytes_per_player_s_max\":{},\"window5s_mean_bytes_per_player_s_median\":{},\"window5s_late_ticks\":[{}],\"window5s_peak_fanout_ms\":[{}],\"window5s_mean_fanout_ms\":[{}],\"window5s_peak_bytes_per_player_s\":[{}],\"window5s_mean_bytes_per_player_s\":[{}],\
 \"rss_mib\":{},\"allocs_per_tick\":null,\"rusage_user_ms\":{},\"rusage_sys_ms\":{},\"rusage_minor_faults\":{},\"rusage_vol_ctx_sw\":{},\"rusage_invol_ctx_sw\":{}}}",
-        esc(&cfg.profile), status, valid, reason, if a.scenario == "converge" && a.ticks < 600 { "transit" } else { a.scenario.as_str() }, host, a.workers, a.workers, a.players, a.ticks, a.warmup, esc(&a.scenario), a.seed, a.seed,
+        esc(&cfg.profile), status, valid, reason, if a.scenario == "converge" && a.ticks < 600 { "transit" } else { a.scenario.as_str() }, host, a.workers, a.workers, a.players, a.ticks, a.warmup, esc(&a.scenario), a.seed, a.seed, (a.warmup + a.ticks).div_ceil(1200).max(1),
         esc(&a.terrain), esc(&git_sha()), esc(&build_flags()),
         fnum(sim.0), fnum(sim.1), fnum(sim.2), fnum(sim.3), fnum(grid.0), fnum(grid.1), fnum(grid.2), fnum(grid.3),
         fnum(fan.0), fnum(fan.1), fnum(fan.2), fnum(fan.3), "null", "null", "null", "null", fnum(tcv), tcv <= 0.05,
@@ -127,15 +125,14 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     }
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
-    let modeled = model_late_windows(d.tot, d.fan, &wire, 50.0);
     println!("payload B/player/s avg {:.1} peak {:.1}   wire avg {:.1} peak {:.1}", avg(&payload), peak(&payload), avg(&wire), peak(&wire));
     println!("dgrams/player/s avg {:.2} peak {:.2}   neighbors avg {:.2} max {}   enters/tick {:.2} leaves/tick {:.2}",
         avg(&dgrams), peak(&dgrams), avg(d.neigh_avg), d.neigh_max,
         d.enters as f64 / a.ticks.max(1) as f64, d.leaves as f64 / a.ticks.max(1) as f64);
-    println!("segments {}   late_ticks_total {}   windows {}", d.dgrams.iter().sum::<u64>(), modeled.late_total, modeled.windows.len());
+    println!("segments {}   (late/window stats in JSON)", d.dgrams.iter().sum::<u64>());
     let ru = rusage();
     println!("rss_mib {:.1}   rusage user/sys ms {:.1}/{:.1}", rss_mib(), ru.0, ru.1);
-    println!("mode=pack gate_scope=pack-local screening=true screening_window={} calibration=screening fanout_full=unmeasured drops={} pack_truncated_rel={} timing_cv={:.1}% timing_valid={} send_errors=0", if a.scenario == "converge" && a.ticks < 600 { "transit" } else { a.scenario.as_str() }, d.truncated, d.truncated_rel, cv(d.tot) * 100.0, cv(d.tot) <= 0.05);
+    println!("mode=pack gate_scope=pack-local screening=true screening_window={} calibration=screening fanout_full=unmeasured drops={} pack_truncated_rel={} timing_cv={:.1}% timing_valid={} send_errors=0", if a.scenario == "converge" && a.ticks < 600 { "transit" } else { a.scenario.as_str() }, d.truncated + d.truncated_rel, d.truncated_rel, cv(d.tot) * 100.0, cv(d.tot) <= 0.05);
 }
 
 /// Read one numeric field from a legacy `bench_fanout` JSON line.
@@ -143,15 +140,18 @@ fn legacy_num(s: &str, k: &str) -> Option<f64> { let t = s.split_once(&format!("
 
 /// Compare this run's content fields against a legacy `bench_fanout` JSON (schema v1/v2):
 /// exact for wire/dgrams/neighbors/enters/leaves, derived payload within 1e-5.
-pub fn compare_legacy(path: &str, cfg: &Config, d: &Data<'_>) {
+fn exit_code(trunc: u64, bad: usize) -> i32 { if trunc > 0 { 2 } else if bad > 0 { 1 } else { 0 } }
+pub fn compare_legacy(path: &str, cfg: &Config, d: &Data<'_>) -> usize {
     let s = std::fs::read_to_string(path).unwrap_or_else(|e| { eprintln!("compare {path}: {e}"); std::process::exit(1) });
     let (n, hz) = (cfg.args.players.max(1) as f64, core().world.tick_hz as f64);
     let (wire, dg, pay) = (per(d.wire, n, hz), per(d.dgrams, n, hz), per(d.payload, n, hz));
     let rows = [("avg_bytes_per_player_s", avg(&wire)), ("peak_bytes_per_player_s", peak(&wire)), ("avg_dgrams_per_player_s", avg(&dg)), ("peak_dgrams_per_player_s", peak(&dg)), ("avg_neighbors", avg(d.neigh_avg)), ("max_neighbors", d.neigh_max as f64), ("enters_per_tick", d.enters as f64 / cfg.args.ticks.max(1) as f64), ("leaves_per_tick", d.leaves as f64 / cfg.args.ticks.max(1) as f64)];
-    for (k, v) in rows { let msg = match legacy_num(&s, k) { Some(l) if (l - v).abs() <= 1e-5 => format!("PASS {l:.6}"), Some(l) => format!("DIFF legacy {l:.6} vs v2 {v:.6}"), None => "MISSING legacy".into() }; eprintln!("compare {k}: {msg}"); }
+    let mut bad = 0usize;
+    for (k, v) in rows { let msg = match legacy_num(&s, k) { Some(l) if (l - v).abs() <= 1e-5 => format!("PASS {l:.6}"), Some(l) => format!("DIFF legacy {l:.6} vs v2 {v:.6}"), None => "MISSING legacy".into() }; eprintln!("compare {k}: {msg}"); bad += usize::from(!msg.starts_with("PASS")); }
     if let (Some(lw), Some(ld)) = (legacy_num(&s, "avg_bytes_per_player_s"), legacy_num(&s, "avg_dgrams_per_player_s")) {
-        let (lp, vp) = (lw - 28.0 * ld, avg(&pay)); eprintln!("compare payload(derived): {} legacy {lp:.6} vs v2 {vp:.6}", if (lp - vp).abs() <= 1e-5 { "PASS" } else { "DIFF" });
+        let (lp, vp) = (lw - 28.0 * ld, avg(&pay)); eprintln!("compare payload(derived): {} legacy {lp:.6} vs v2 {vp:.6}", if (lp - vp).abs() <= 1e-5 { "PASS" } else { "DIFF" }); bad += usize::from((lp - vp).abs() > 1e-5);
     }
+    bad
 }
 
 #[cfg(test)]
@@ -165,11 +165,12 @@ mod tests {
         let (v, b) = (vec![1.0, 2.0, 3.0], vec![100u64, 200, 300]);
         let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0 };
         let j = render(&cfg, &d, &host());
-        for k in ["\"schema\":3", "\"bench\":\"bench_v2\"", "\"mode\":\"pack\"", "\"gate_scope\":\"pack-local\"", "\"host\":{", "\"payload_bytes\"", "\"window5s_late_ticks\":[", "\"rusage_user_ms\"", "\"fanout_full_ms_p50\":null", "\"timing_cv\":", "\"timing_valid\":false"] {
+        for k in ["\"schema\":3", "\"bench\":\"bench_v2\"", "\"mode\":\"pack\"", "\"gate_scope\":\"pack-local\"", "\"host\":{", "\"payload_bytes\"", "\"window5s_late_ticks\":[", "\"rusage_user_ms\"", "\"fanout_full_ms_p50\":null", "\"flush_worker_ms_p50\":null", "\"send_worker_ms_p50\":null", "\"timing_cv\":", "\"timing_valid\":false"] {
             assert!(j.contains(k), "missing {k}");
         }
         assert_eq!(j.matches('{').count(), j.matches('}').count());
         assert!(j.contains("\"avg_neighbors\":2.000000"));
+        assert_eq!(legacy_num("{\"a\":1.5}", "a"), Some(1.5));
     }
 
     #[test]
@@ -179,6 +180,6 @@ mod tests {
         let (v, b) = (vec![1.0, 2.0], vec![10u64, 20]);
         let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 1, enters: 1, leaves: 1, truncated: 2, truncated_rel: 3 };
         let j = render(&cfg, &d, &host());
-        assert!(j.contains("\"status\":\"invalid\"") && j.contains("\"valid\":false") && j.contains("\"pack_truncated\":2") && j.contains("\"pack_truncated_rel\":3"));
+        assert!(j.contains("\"status\":\"invalid\"") && j.contains("\"valid\":false") && j.contains("\"pack_truncated\":2") && j.contains("\"pack_truncated_rel\":3") && j.contains("\"drops\":5")); assert_eq!((exit_code(0, 0), exit_code(0, 1), exit_code(1, 0)), (0, 1, 2));
     }
 }

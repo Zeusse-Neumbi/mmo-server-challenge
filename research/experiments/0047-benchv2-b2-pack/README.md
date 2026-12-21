@@ -54,21 +54,22 @@ pack numbers.
   `fanout_full_ms_*` as `null` (unmeasured, not pack), separates `timing_cv` /
   `timing_valid` from completion `valid`, and can compare a run against a
   legacy `bench_fanout` JSON (`--compare`).
-- `crates/server/src/game/fanout.rs` — 8-line `#[cfg(feature = "bench")]`
-  scan-timing hook on `FanSink` (default no-op). Normal builds compile it out;
-  no production behavior change.
+- `crates/server/src/game/fanout.rs` — `#[cfg(feature = "bench")]` scan-timing
+  hook on `FanSink` (default no-op; 19 added lines in this PR's diff). Normal
+  builds compile it out; no production behavior change.
 
 No scheduler, work-unit or packer logic is copied. `Packer` is the production
 packer; the work units come from `build_work_units`.
 
 ## Legacy content parity
 
-Commands (host lock held, `taskset -c 0-3`; raw JSON under
-`research/runs-cpu/bench-v2/0047-b2-pack/parity/`):
+Commands (host `flock` held, `taskset -c 0-3`; each rep written under the
+gitignored `research/runs-cpu/bench-v2/0047-b2-pack/parity/`):
 
 ```bash
-./target/release/examples/bench_fanout --players 2000 --workers 4 --seed 42 --ticks 30 --warmup 5 --scenario <sc> --mode pack --json
-./target/release/examples/bench_v2 --profile custom --players 2000 --workers 4 --seed 42 --ticks 30 --warmup 5 --scenario <sc> --mode pack --json
+flock /tmp/opencode/mmo-cpu-bench.lock bash -c '
+taskset -c 0-3 ./target/release/examples/bench_fanout --players 2000 --workers 4 --seed 42 --ticks 30 --warmup 5 --scenario <sc> --mode pack --json > research/runs-cpu/bench-v2/0047-b2-pack/parity/legacy-<sc>.json
+taskset -c 0-3 ./target/release/examples/bench_v2 --profile custom --players 2000 --workers 4 --seed 42 --ticks 30 --warmup 5 --scenario <sc> --mode pack --json --out research/runs-cpu/bench-v2/0047-b2-pack/parity/v2-<sc>.json --compare research/runs-cpu/bench-v2/0047-b2-pack/parity/legacy-<sc>.json'
 ```
 
 | scenario | result | avg wire B/p/s | peak wire B/p/s | avg dgrams/p/s | peak dgrams/p/s | neighbors avg / max | enters / leaves per tick |
@@ -133,12 +134,12 @@ Fixture test: `metrics::tests::schema_v3_fixture_has_required_keys`.
 
 Honesty fields:
 
-- **`fanout_full_ms_*` is `null` in pack mode** (also `flush_worker_ms_*` and
-  `send_worker_ms_*` are 0 placeholders): pack mode has no `send_tick`, Tx queue
-  or `flush_workers`, so there is no full-send number. Only full-send/B4
-  populates it. The B9 comparator already treats pack `fanout_full` as
-  unmeasured (`full = None`); it must keep accepting `null`/missing and never
-  coerce them to 0. Downstream parsers should treat `null` as unmeasured.
+- **`fanout_full_ms_*`, `flush_worker_ms_*` and `send_worker_ms_*` are `null`
+  in pack mode**: pack mode has no `send_tick`, Tx queue or `flush_workers`, so
+  there is no full-send number. Only full-send/B4 populates them. The
+  downstream B9 comparator (a separate stack leaf, not part of this PR) must
+  treat `null`/missing as unmeasured and never coerce them to 0; its pack path
+  does so in its own branch. Downstream parsers should do the same.
 - **`valid` means the run completed with well-formed content** (`status:"ok"`,
   `invalid_reason:null`), not that timings are stable. `timing_cv` is the
   within-run coefficient of variation of per-tick total time and `timing_valid`
@@ -146,10 +147,17 @@ Honesty fields:
   silently claim a valid timing gate.
 - **Packer truncation is counted, not hidden.** `pack_truncated` (unreliable
   content refused past the 255-segment cap) and `pack_truncated_rel` (reliable
-  messages deferred, to be retried) come from the production `Packer`;
-  `drops` is their sum in pack mode. Any non-zero value sets
-  `valid:false`, `status:"invalid"` and `invalid_reason:"pack_truncated:N"`.
-  Fixture test: `metrics::tests::truncation_marks_run_invalid`.
+  frames refused) come from the production `Packer`; `drops` is their sum in
+  pack mode. The bench does not resend refused reliable frames (production
+  would defer them), so they are counted as lost. Any non-zero value sets
+  `valid:false`, `status:"invalid"` and `invalid_reason:"pack_truncated:N"`,
+  and the process exits 2. Fixture test:
+  `metrics::tests::truncation_marks_run_invalid`.
+- `periods` is derived from `(warmup+ticks)` over the 1200-tick hotspot period;
+  multi-period workload generation is B8.
+- `--compare` exits 1 on any DIFF/MISSING field; `--out` and `--compare` must be
+  different paths (exit 64 otherwise), so a run can never overwrite its own
+  legacy baseline.
 - `build_flags` is the **compile-time** `RUSTFLAGS` (`option_env!`), or `unset`;
   it is not read from the runtime environment.
 
@@ -180,8 +188,9 @@ Honesty fields:
   tide/tide-server warnings).
 - `bash scripts/check_file_limits.sh`: OK.
 - Shell/Python syntax: N/A (none touched).
-- PR size: 499 changed code LOC vs `origin/feat/benchv2-b1-fanout-core`
-  (`scripts/check_pr_size.sh`, docs excluded), under the 500 limit.
+- PR size: 499 changed code LOC vs `origin/main` after the B1 squash-merge
+  (`scripts/check_pr_size.sh origin/main HEAD`, docs excluded), under the 500
+  limit.
 - Server-affecting: the only production-file change is the `cfg(feature =
   "bench")` timing hook; the normal server build is unchanged. This follow-up
   changed only the `bench_v2` example (no production code), so the retained

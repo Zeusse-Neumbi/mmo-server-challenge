@@ -615,10 +615,10 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   the leaf.
 
 ## 2026-12-21 — Bench v2 B2 review follow-up (#105, exp 0047)
-- Honesty fixes in `bench_v2`: pack mode now emits `fanout_full_ms_*` as
-  `null` (unmeasured; only full-send/B4 populates it), and `flush/send_worker_ms`
-  stay documented 0 placeholders. The B9 comparator already treats pack
-  `fanout_full` as unmeasured and must keep accepting null/missing.
+- Honesty fixes in `bench_v2`: pack mode emits `fanout_full_ms_*`,
+  `flush_worker_ms_*` and `send_worker_ms_*` as `null` (unmeasured; only
+  full-send/B4 populates them). The downstream B9 comparator (separate stack
+  leaf, not in this PR) must keep accepting null/missing as unmeasured.
 - `valid` is completion/content validity; `timing_cv` (per-tick total) and
   `timing_valid` (`<=5%`) are separate. `build_flags` is the compile-time
   `RUSTFLAGS` (`option_env!`), not the runtime env.
