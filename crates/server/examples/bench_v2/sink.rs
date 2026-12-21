@@ -40,10 +40,15 @@ impl FanSink for PackSink<'_> {
         let mut seq = self.seqs[v].load(Ordering::Relaxed);
         let mut buf = BUF.with(|b| b.take());
         buf.clear();
-        let mut pk = Packer::new(buf, (ctx.ids[v], 1, ctx.tick, seq));
+        // send_tick stamps the header with next_seq AFTER queuing; count first.
+        let mut next = seq + bchunks.len() as u32;
+        split_frames(&view.events, |_| next += 1);
+        split_frames(&tl.rel_buf, |_| next += 1);
+        let mut pk = Packer::new(buf, (ctx.ids[v], 1, ctx.tick, next));
         split_frames(&view.events, |c| { pk.rel(seq, c); seq += 1; });
         for chunk in bchunks { pk.rel(seq, chunk); seq += 1; }
         split_frames(&tl.rel_buf, |c| { pk.rel(seq, c); seq += 1; });
+        debug_assert_eq!(seq, next, "DATA header rel_next must match queued sequence");
         self.seqs[v].store(seq, Ordering::Relaxed);
         let out = StateOut {
             spans: &tl.state_spans, rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,

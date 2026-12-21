@@ -74,20 +74,19 @@ Host: 11th Gen Intel i7-1165G7, 4 cores/4 logical, **powersave**, kernel
 
 | Run | Wall / cap | fanout_full p50 |
 |---|---:|---:|
-| smoke full 2k×30 | **0.75 s** / 5 s | 11.33 ms (flush 4.37 ms) |
-| smoke pack 2k×30 | 0.15 s | reference (fanout 2.37 ms) |
-| quick full 20k×60 ×3 | **14.21 / 19.12 / 9.70 s** / 60 s | 143.99 / 213.82 / 102.83 ms → **CV 36.5%** |
-| quick pack 20k×60 | 2.91 s | reference (fanout 29.72 ms) |
+| smoke full 2k×30 | **0.86 s** / 5 s | 4.16 ms (flush 1.61 ms) |
+| smoke pack 2k×30 | 0.09 s | reference (fanout 0.96 ms) |
+| quick full 20k×60 ×3 | **9.24 / 8.95 / 9.00 s** / 60 s | 96.85 / 93.87 / 94.06 ms → **CV 1.76%** |
+| quick pack 20k×60 | 2.57 s | reference (fanout 28.52 ms) |
 
-Runtime caps pass with margin. **Timing CV is 36.5% (total-tick CV 37.1%)**, far
-above even the relaxed powersave tolerance: the plan (03-cli-ux-and-profiles)
-accepts `powersave` only with a disclosed caveat and treats a CV breach as
-**INCONCLUSIVE**, not a pass. The 3% target applies to a performance-governor
-run; on this shared powersave laptop the screening tolerance used by exp 0047
-is 5%, and these reps exceed it. The fanout timings are therefore inconclusive,
-not a performance verdict. (The receiver drain threads added by the B4c fixes
-also compete with the fan-out workers on 4 cores, which raises the p50 versus
-the original one-sink run.)
+Runtime caps pass with margin. The 3% target applies to a
+performance-governor run; the plan (03-cli-ux-and-profiles) accepts
+`powersave` only with a disclosed caveat, and exp 0047 uses a 5% screening
+tolerance on this laptop. This latest set is **CV 1.76%** (total-tick 1.95%),
+within both. An earlier post-fix set measured **CV 36.5%**
+(14.21/19.12/9.70 s), so the host is variable and timings remain screening
+only, not a performance verdict. Receiver drain threads compete with the
+fan-out workers on 4 cores and raise the p50 versus the original one-sink run.
 
 **Parity (exact equality pack vs full, same seed/scenario/ticks):**
 
@@ -100,21 +99,23 @@ the original one-sink run.)
 | `enters_per_tick` | 927.8 | 927.8 | 79,164.25 | 79,164.25 |
 | `leaves_per_tick` | 841.133333 | 841.133333 | 37,636.233333 | 37,636.233333 |
 
-Content parity is exact in both profiles and is also covered by an automated
-test (`pack_and_full_send_parity_determinism_and_phase_identity`).
+Content parity is exact in both profiles as measured here. The automated
+parity/determinism/phase-identity test is in the follow-up split **#115
+(PR #116)**, not in this branch.
 
-**Real send path (quick rep 1):** 39,282 `sendmmsg` calls, 1,200,252 messages,
+**Real send path (quick rep 1):** 39,294 `sendmmsg` calls, 1,200,252 messages,
 5,038,809 segments, 5,981,119,200 B attempted == sent, 0 sender drops/errors/
 slow-kicks/truncation, `reliable_acked` 344,364. Wire = payload + 28 B IPv4+UDP
 header per datagram (documented; `bytes_sent` is UDP payload).
 
 **Barrier:** `fanout_full_ms` is `t2 - t0` (fanout then `flush_workers`), so
-`fanout_full == fanout + flush` by construction (asserted in the test).
+`fanout_full == fanout + flush` by construction; the automated identity
+assertion is in follow-up **#115 (PR #116)**.
 `flush_worker_ms` is the flush wall; `send_max_worker_ms` is the max
 `sendmmsg` time on any one worker in that flush; `barrier_ms =
 max(0, flush_wall - max_worker_send)` is the join/wake wait. Quick rep 1:
-flush 4.001 ms, max worker send 3.506 ms, join wait 0.186 ms. `send_worker_ms`
-(320.98 ms) is **summed send CPU across all workers and includes auto-flush
+flush 2.566 ms, max worker send 2.464 ms, join wait 0.066 ms. `send_worker_ms`
+(213.76 ms) is **summed send CPU across all workers and includes auto-flush
 sends that happen inside the fanout phase**; it is a CPU total, not a wall,
 and must not be compared directly with `flush_worker_ms`.
 
@@ -122,19 +123,20 @@ and must not be compared directly with `flush_worker_ms`.
 `(SO_SNDBUF, SO_RCVBUF) = (425,984, 425,984)` B (sysctl clamp, recorded via
 `getsockopt`). One drained discard sink is bound per sender port (16), as the
 issue requires. Even so, at quick scale the sinks discard
-1,229,786 / 1,109,174 / 1,137,256 datagrams (24.4 / 22.0 / 22.6%, delivered
-ratio 0.756 / 0.780 / 0.774): a 425 KiB receive buffer cannot absorb a tick's
+1,018,547 / 1,158,744 / 1,060,462 datagrams (20.2 / 23.0 / 21.0%, delivered
+ratio 0.798 / 0.770 / 0.790): a 425 KiB receive buffer cannot absorb a tick's
 ~6 MiB per port while four fan-out workers saturate four cores. The sender
 path itself is clean (`bytes_attempted == bytes_sent`, 0 drops/errors).
-`receiver_discard` is now part of the run validity above a disclosed 0.1%
+`receiver_discard` is part of the run validity above a disclosed 0.1%
 threshold, so the quick full-send runs report `status=invalid`,
-`valid=false`; smoke (0 missing) is valid. This is a real local-capacity
-limitation, not hidden: the gate must not claim 0 unintended drops. Raising
-sink count reduces but does not eliminate loss (4 sinks/port ≈3%, 8 ≈1.1% at
-large RSS cost), so the honest local verdict is receiver-limited. Sink
-counters are sampled at the warmup boundary while the drain threads are
-asynchronous, so `sink_delivered_ratio` is an estimate clamped to [0, 1]
-(smoke reported 75,350 received vs 75,328 sent, i.e. late warmup datagrams).
+`valid=false`; smoke is valid (34 missing, 0.045%, below the threshold). This
+is a real local-capacity limitation, not hidden: the gate must not claim 0
+unintended drops. Raising sink count reduces but does not eliminate loss (4
+sinks/port ≈3%, 8 ≈1.1% at large RSS cost), so the honest local verdict is
+receiver-limited. Sink counters are quiesced at the warmup boundary (30 ms
+after the last warmup send) and the delivered ratio is **not clamped**: any
+surplus is reported as `sink_surplus_est` (0 in this set; smoke 75,294
+received vs 75,328 sent).
 
 **Standard 700-tick rep:** not rerun. The earlier claim reused an artifact from
 the unmerged 0049 branch (`research/runs-cpu/bench-v2/0049-fullsend/`) that is
@@ -167,7 +169,13 @@ not in this repo; it is withdrawn rather than cited.
   timing CV is stated as failing the powersave tolerance (inconclusive), not
   passed; the reused 0049 standard rep is withdrawn.
 - `fanout_pack_ms` is the fanout wall in both modes and `pack_worker_ms` the
-  pack phase; `send_worker_ms` includes fanout-phase auto-flush sends.
+  pack phase; `send_worker_ms` includes fanout-phase auto-flush sends. The
+  shared `fan` series (window5s fanout) now uses full mode's fanout wall, not
+  fanout+flush.
+- `sink_delivered_ratio` is no longer clamped; sink counters are quiesced at
+  the warmup boundary and surplus is reported separately.
+- `PackSink` DATA header now carries the post-queue `rel_next`, matching
+  production `send_tick`; a byte-level header test remains follow-up budget.
 
 ## Verdict
 

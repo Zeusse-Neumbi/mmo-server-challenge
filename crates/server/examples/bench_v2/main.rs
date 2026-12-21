@@ -94,7 +94,7 @@ fn main() {
     for iter in 0..a.warmup + a.ticks {
         let warm = iter < a.warmup;
         if full && iter == a.warmup {
-            warm_sink = Some(sinks.iter().map(|s| s.counts()).fold((0, 0), |x, y| (x.0 + y.0, x.1 + y.1)));
+            warm_sink = Some(sinks.iter().map(|s| s.quiesce()).fold((0, 0), |x, y| (x.0 + y.0, x.1 + y.1)));
         }
         let m_idx = if warm { None } else { Some(iter - a.warmup) };
         let tick_no = world.tick;
@@ -190,8 +190,8 @@ fn main() {
                 t_calls += f.calls; t_messages += f.messages; t_segments += f.segments; t_attempted += f.attempted; t_sent += f.sent;
                 t_dropped += f.dropped; t_errors += f.errors; t_tx_drops += f.tx_drops; t_slow += f.slow_kicks; t_trunc += f.truncated;
                 t_neigh += f.neigh; t_viewers += f.viewers; t_enters += f.enters; t_leaves += f.leaves; t_neigh_max = t_neigh_max.max(f.neigh_max);
-                // Content series shared with pack mode for parity comparison.
-                fan_ms.push(f.full); scan_worker_ms.push(f.scan); pack_worker_ms.push(f.pack); tick_payload.push(f.queued);
+                // Shared series uses fanout wall (not +flush), as pack mode does.
+                fan_ms.push(f.fanout); scan_worker_ms.push(f.scan); pack_worker_ms.push(f.pack); tick_payload.push(f.queued);
                 tick_wire.push(f.queued + 28 * f.segments); tick_dgrams.push(f.segments); tick_neigh_avg.push(f.neigh as f64 / viewers(f.viewers));
                 max_neigh = max_neigh.max(f.neigh_max); enters += f.enters; leaves += f.leaves;
             }
@@ -212,7 +212,7 @@ fn main() {
         let p = ports.as_ref().unwrap();
         let sink_rcvbuf = sinks.iter().map(|s| s.recv_buf()).fold((usize::MAX, 0), |a, b| (a.0.min(b.0), a.1.max(b.1)));
         let sink_missing = t_segments.saturating_sub(sink_dgrams);
-        let delivered = if t_segments == 0 { 1.0 } else { (sink_dgrams as f64 / t_segments as f64).min(1.0) };
+        let delivered = if t_segments == 0 { 1.0 } else { sink_dgrams as f64 / t_segments as f64 };
         let mut invalid = Vec::new();
         if t_dropped > 0 { invalid.push(format!("sender dropped {} segments", t_dropped)); }
         if t_tx_drops > 0 { invalid.push(format!("tx_drops {}", t_tx_drops)); }

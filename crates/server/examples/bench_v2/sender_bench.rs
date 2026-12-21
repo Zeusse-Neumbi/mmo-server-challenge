@@ -72,6 +72,10 @@ impl DiscardSink {
         (self.dgrams.load(Ordering::Relaxed), self.bytes.load(Ordering::Relaxed))
     }
 
+    /// Let the drain thread empty the kernel queue after the last send,
+    /// so a warmup-boundary snapshot does not count warmup leftovers.
+    pub fn quiesce(&self) -> (u64, u64) { std::thread::sleep(std::time::Duration::from_millis(30)); self.counts() }
+
     /// Stop and join the drain thread, returning `(datagrams, payload bytes)`.
     pub fn finish(&mut self) -> (u64, u64) {
         self.stop.store(true, Ordering::Relaxed);

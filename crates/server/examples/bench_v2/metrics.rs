@@ -192,8 +192,7 @@ fn full_extra(f: &Full<'_>) -> String {
     push("sink_rcvbuf_max", f.sink_rcvbuf.1.to_string());
     push("sink_recv_dgrams", f.sink_dgrams.to_string());
     push("sink_recv_bytes", f.sink_bytes.to_string());
-    push("sink_missing_est", f.sink_missing.to_string());
-    push("sink_delivered_ratio", fnum(f.delivered));
+    push("sink_missing_est", f.sink_missing.to_string()); push("sink_surplus_est", f.sink_dgrams.saturating_sub(f.segments).to_string()); push("sink_delivered_ratio", fnum(f.delivered));
     push("sessions", f.sessions.to_string());
     push("reliable_acked", f.acked.to_string());
     e
@@ -228,8 +227,9 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     if let Some(f) = d.full {
         println!("send_calls {} messages {} segments_sent {} attempted/sent B {}/{} drops {} errors {} slow_kicks {}",
             f.calls, f.messages, f.segments, f.attempted, f.sent, f.dropped, f.errors, f.slow_kicks);
-        println!("loopback ports {} sndbuf {:?} rcvbuf {:?} sink_rcvbuf {:?} sink recv dgrams {} B {} missing_est {} delivered {:.5}",
-            f.ports, f.sndbuf, f.rcvbuf, f.sink_rcvbuf, f.sink_dgrams, f.sink_bytes, f.sink_missing, f.delivered);
+        println!("loopback ports {} sndbuf {:?} rcvbuf {:?} sink_rcvbuf {:?} sink recv dgrams {} B {} missing_est {} surplus_est {} delivered {:.5}",
+            f.ports, f.sndbuf, f.rcvbuf, f.sink_rcvbuf, f.sink_dgrams, f.sink_bytes, f.sink_missing,
+            f.sink_dgrams.saturating_sub(f.segments), f.delivered);
         println!("sessions {} reliable_acked {} valid {} {}", f.sessions, f.acked, f.valid, f.invalid_reason.as_deref().unwrap_or(""));
     }
     let ru = rusage();

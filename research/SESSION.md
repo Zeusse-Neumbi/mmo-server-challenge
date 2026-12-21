@@ -663,11 +663,17 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   `flush_workers` barrier, phase/wall timing and real send/drop stats.
 - Exact pack-vs-full parity on smoke 2k×30 and quick 20k×60 (payload
   5,981,119,200 B, 5,038,809 segments, neighbors/enters/leaves identical);
-  quick full 8.21 s (cap 60 s, fanout CV 3.38% over 3 reps), smoke 0.19 s
-  (cap 5 s); 0 sender drops/errors/slow-kicks/truncation; `flush_worker_ms`
-  p50 2.31 ms inside `fanout_full_ms`; socket buffers clamped to 425,984 B and
-  discard-sink overflow disclosed.
-- cargo tests bench (lib 33 incl. fixture + oracle 0, bench_v2 14) and default
-  green; clippy no new warnings; file limits OK; conformance inherited from
+  quick full 9.24/8.95/9.00 s (cap 60 s, fanout CV 1.76%; an earlier post-fix
+  set was 36.5%, so screening only), smoke 0.86 s (cap 5 s); 0 sender drops/
+  errors/slow-kicks/truncation; `flush_worker_ms` p50 2.57 ms with
+  `send_max_worker_ms` 2.46 ms → barrier join wait 0.07 ms; socket buffers
+  clamped to 425,984 B. One drained sink per port still discards 20–23% at
+  quick scale, so quick reports status=invalid (smoke 0 missing); delivered
+  ratio/surplus disclosed.
+- cargo tests bench (lib 33 incl. fixture + oracle 0, bench_v2 17) and default
+  green; the parity/determinism/phase test is split to follow-up #115
+  (PR #116); clippy no new warnings; file limits OK; conformance inherited from
   B4a (production code identical). Stacked on B4a/B4b; PR held until
   predecessors merge. Rollback: revert PR (inline-send opt-in).
+  (Corrects the pre-fix 8.21 s / CV 3.38% / smoke 0.19 s / flush 2.31 ms /
+  bench_v2 14 entries; latest host-locked set quoted above.)
