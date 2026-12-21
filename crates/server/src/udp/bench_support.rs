@@ -207,13 +207,14 @@ mod tests {
         assert_eq!(out_len(&s).0, 1, "one reliable chunk holds both small frames");
         assert_eq!(reliable_stats(&s, 17), (1, 6, 0), "within the window nothing is due");
         assert_eq!(reliable_stats(&s, 21).2, 1, "at 5 ticks the chunk is due for resend");
-        let mut ring = std::collections::VecDeque::new();
-        let mut drained = false;
+        let (mut ring, mut drained, mut peak) = (std::collections::VecDeque::new(), false, 0);
         for t in 17..=28 {
             send_tick(&s, &[], &[], &[], t, &net, &out); // resends at 21 and 26
+            peak = peak.max(reliable_stats(&s, t).0); // sampled before ack, as the workload does
             ring.push_back(next_seq(&s));
             if ring.len() > 8 { drained |= ack_upto(&s, ring.pop_front().unwrap()) > 0; }
         }
+        assert_eq!(peak, 1, "post-send backlog peak is seen before the ack");
         assert!(drained, "age-8 cumulative ack pops after >5 ticks");
         assert_eq!(out_len(&s), (0, 0), "queue drained despite resends");
         assert!(!s.kill.load(Ordering::Relaxed), "no false slow-kick/deadlock");

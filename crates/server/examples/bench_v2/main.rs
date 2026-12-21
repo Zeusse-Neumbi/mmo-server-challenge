@@ -143,11 +143,11 @@ fn main() {
         let t0 = Instant::now();
         world.simulate();
         let t1 = Instant::now();
+        world.encode_and_grid();
+        let t2 = Instant::now();
         if !legacy {
             wl.observe(&world, tick_no);
         }
-        world.encode_and_grid();
-        let t2 = Instant::now();
         if full && !legacy {
             wl.ack(&sessions, world.alive.len(), tick_no);
         }

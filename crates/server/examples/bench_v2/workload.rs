@@ -4,8 +4,7 @@
 //! CHAT/town messages through the real handler in the timed tick + a delayed
 //! cumulative ack policy. Fishing phases follow the server's own events.
 //! Rates come from `tide-bot` where it has a rule; the rest are documented
-//! approximations (table/sources in evidence 0055). No production rule change
-//! and no bot special-casing (bench-gated hook).
+//! approximations (table/sources in evidence 0055). No rule change, no bot special-casing (bench-gated hook).
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
@@ -56,22 +55,20 @@ impl Rates {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum WRole { Swarmer, Wanderer, User, Other }
+enum WRole { Swarmer, Wanderer, User, Tester, Other }
 
 /// Cast state: 0 idle, 1 cast active/waiting bite, 2 bite -> hook, 3 hook sent,
 /// 4 fighting, 5 fight ended -> waiting outcome. Advanced from server events.
 struct Plan {
-    role: WRole, rng: SplitMix64, move_seq: u32, use_seq: u32, target: Option<(f32, f32)>,
-    move_ticks: u32, pause: u32, next_use: u32, next_cast: u32, cast_phase: u8,
-    cast_at: u32, next_chat: u32, next_interact: u32,
+    role: WRole, rng: SplitMix64, move_seq: u32, use_seq: u32, target: Option<(f32, f32)>, move_ticks: u32, pause: u32,
+    next_use: u32, next_cast: u32, cast_phase: u8, cast_at: u32, next_chat: u32, next_interact: u32,
 }
 
 /// Deterministic workload bookkeeping reported in schema v3.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Stats {
     pub actions: u64, pub moves: u64, pub uses: u64, pub casts: u64, pub fishing: u64,
-    pub chats: u64, pub interacts: u64, pub rejected: u64, pub acked: u64, pub resends: u64,
-    pub depth_max: u64,
+    pub chats: u64, pub interacts: u64, pub rejected: u64, pub acked: u64, pub resends: u64, pub depth_max: u64,
     /// Peak queued reliable bytes (`out_bytes`) per viewer, vs MAX_BACKLOG.
     pub queued_max: u64,
     /// FNV-1a over the debug form of every generated message, in emission order.
@@ -111,16 +108,14 @@ pub struct Workload {
 impl Workload {
     pub fn new(seed: u64, rates: Rates, bots: &[Option<BotSim>], map: TerrainMap) -> Self {
         let plans = bots.iter().enumerate().map(|(slot, b)| b.as_ref().map(|b| {
-            let role = match b.role { Role::Swarmer => WRole::Swarmer, Role::Roamer => WRole::Wanderer, Role::Camper => WRole::User, _ => WRole::Other };
+            let role = match b.role { Role::Swarmer => WRole::Swarmer, Role::Roamer => WRole::Wanderer, Role::Camper => WRole::User, Role::Tester => WRole::Tester, _ => WRole::Other };
             let mut p = Plan {
                 role, rng: SplitMix64(seed ^ (slot as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
                 move_seq: 0, use_seq: 0, target: None, move_ticks: 0, pause: 0,
                 next_use: 0, next_cast: 0, cast_phase: 0, cast_at: 0, next_chat: 0, next_interact: 0,
             };
-            p.next_use = 5 + p.rng.below(30);
-            p.next_cast = 20 + p.rng.below(60);
-            p.next_chat = 40 + p.rng.below(200);
-            p.next_interact = 100 + p.rng.below(400);
+            p.next_use = 5 + p.rng.below(30); p.next_cast = 20 + p.rng.below(60);
+            p.next_chat = 40 + p.rng.below(200); p.next_interact = 100 + p.rng.below(400);
             p
         })).collect();
         Workload { rates, stats: Stats { fingerprint: FNV_OFFSET, ..Default::default() }, plans, map, hot: None, lag: Vec::new() }
@@ -135,8 +130,7 @@ impl Workload {
         if self.hot.as_ref().is_none_or(|(hk, _)| *hk != k) {
             let r = core().hotspot.radius as f32;
             self.hot = Some((k, Field::build(&self.map, Field::circle_seeds(&self.map, spot.0, spot.1, r))));
-        }
-    }
+        }    }
 
     /// One timed workload step; returns messages fed.
     pub fn tick(&mut self, world: &mut World, bots: &[Option<BotSim>], tick: u32, spot: (f32, f32), k: u64) -> u64 {
@@ -147,7 +141,11 @@ impl Workload {
             if !world.alive.get(slot).copied().unwrap_or(false) { continue; }
             let Some(conn) = world.bench_conn(slot) else { continue };
             let Some(p) = self.plans[slot].as_mut() else { continue };
-            if p.role == WRole::User { user_step(world, p, slot, conn, tick, &rates, &mut msgs); }
+            match p.role {
+                WRole::User => user_step(world, p, slot, conn, tick, &rates, &mut msgs),
+                WRole::Tester => tester_step(p, conn, tick, &mut msgs),
+                _ => {}
+            }
         }
         for (_, m) in &msgs { record(&mut self.stats, m); }
         let n = msgs.len() as u64;
@@ -162,7 +160,7 @@ impl Workload {
         for slot in 0..self.plans.len().min(world.views.len()) {
             if !world.alive.get(slot).copied().unwrap_or(false) { continue; }
             let Some(p) = self.plans[slot].as_mut() else { continue };
-            if p.role != WRole::User { continue; }
+            if !matches!(p.role, WRole::User | WRole::Tester) { continue; }
             let mut rejected = 0u64;
             let _ = for_each_frame(&world.views[slot].events, |op, pl| {
                 match op {
@@ -188,15 +186,16 @@ impl Workload {
     /// `age` ticks ago (the RX `data.ack` contract), so late acks still drain the
     /// resend queue. Records peak depth, queued bytes and due resends.
     pub fn ack(&mut self, sessions: &[Session], viewers: usize, tick: u32) {
-        let (lo, hi) = self.rates.ack_age;
-        let span = hi.saturating_sub(lo) + 1;
+        let (lo, hi) = self.rates.ack_age; let span = hi.saturating_sub(lo) + 1;
         self.lag.resize_with(viewers, VecDeque::new);
         for (v, s) in sessions.iter().enumerate().take(viewers) {
             let age = (lo + v as u32 % span) as usize;
+            // Sample the post-send peak before acking this tick: ack first would
+            // hide the backlog that fanout just queued.
+            let (depth, bytes, due) = bench_support::reliable_stats(s, tick);
             let ring = &mut self.lag[v];
             ring.push_back(bench_support::next_seq(s));
             if ring.len() > age { self.stats.acked += bench_support::ack_upto(s, ring.pop_front().unwrap()) as u64; }
-            let (depth, bytes, due) = bench_support::reliable_stats(s, tick);
             self.stats.depth_max = self.stats.depth_max.max(depth as u64);
             self.stats.queued_max = self.stats.queued_max.max(bytes as u64);
             self.stats.resends += due as u64;
@@ -210,8 +209,7 @@ impl Workload {
             if !world.alive[slot] { continue; }
             let Some(b) = bots[slot].as_ref() else { continue };
             if b.role != Role::Swarmer || b.converge_phase != 0 { continue; }
-            let layer = world.layers[slot];
-            if let Some(d) = follow(field, &self.map, world.xs[slot], world.ys[slot], layer) { world.dirs[slot] = d; }
+            if let Some(d) = follow(field, &self.map, world.xs[slot], world.ys[slot], world.layers[slot]) { world.dirs[slot] = d; }
         }
     }
 }
@@ -226,8 +224,7 @@ fn follow(f: &Field, map: &TerrainMap, x: f32, y: f32, layer: u8) -> Option<(f32
         let nd = f.get(nb, layer);
         if nd < best.0 { best = (nd, Some(nb)); }
     }
-    let nb = best.1?;
-    let (cx, cy) = map.centre(nb);
+    let (cx, cy) = map.centre(best.1?);
     Some(unit_dir(cx - x, cy - y))
 }
 
@@ -247,8 +244,7 @@ fn user_step(world: &World, p: &mut Plan, slot: usize, conn: u32, tick: u32, r: 
         out.push((conn, CMsg::Move { seq: p.move_seq, dx, dy }));
         p.move_ticks += 1;
         if dx * dx + dy * dy < 25.0 || p.move_ticks > 200 {
-            p.target = None;
-            p.pause = p.rng.below(r.pause_max + 1);
+            p.target = None; p.pause = p.rng.below(r.pause_max + 1);
             out.push((conn, CMsg::Move { seq: p.move_seq, dx: 0.0, dy: 0.0 }));
         }
     }
@@ -258,18 +254,15 @@ fn user_step(world: &World, p: &mut Plan, slot: usize, conn: u32, tick: u32, r: 
         p.next_use = tick + Rates::span(&mut p.rng, r.use_ticks);
     }
     if p.cast_phase == 0 && tick >= p.next_cast {
-        p.target = None;
-        p.move_seq += 1;
+        p.target = None; p.move_seq += 1;
         out.push((conn, CMsg::Move { seq: p.move_seq, dx: 0.0, dy: 0.0 }));
         out.push((conn, CMsg::Cast { x: x + 40.0, y }));
         p.next_cast = tick + Rates::span(&mut p.rng, r.cast_ticks);
     } else if p.cast_phase == 2 {
-        out.push((conn, CMsg::Hook));
-        p.cast_phase = 3;
+        out.push((conn, CMsg::Hook)); p.cast_phase = 3;
     } else if p.cast_phase == 4 && tick >= p.cast_at {
         // Plausible reel toggles: two pulls inside the server's fight window.
-        out.push((conn, CMsg::FightEnd { toggles: vec![1, 3] }));
-        p.cast_phase = 5;
+        out.push((conn, CMsg::FightEnd { toggles: vec![1, 3] })); p.cast_phase = 5;
     }
     if tick >= p.next_chat {
         out.push((conn, CMsg::Chat { text: format!("gl {}", p.use_seq) }));
@@ -277,8 +270,16 @@ fn user_step(world: &World, p: &mut Plan, slot: usize, conn: u32, tick: u32, r: 
     }
     if tick >= p.next_interact {
         let m = match p.use_seq % 4 { 0 => CMsg::Sell, 1 => CMsg::BuyBoat { level: 1 }, 2 => CMsg::OpenBox { tier: 0 }, _ => CMsg::Pick { index: 0 } };
-        out.push((conn, m));
-        p.next_interact = tick + Rates::span(&mut p.rng, r.interact_ticks);
+        out.push((conn, m)); p.next_interact = tick + Rates::span(&mut p.rng, r.interact_ticks);
+    }
+}
+
+/// Tester probes (USE + LAYER toggles) through the same production handler as
+/// Users; `next_chat` doubles as the layer timer (Testers do not chat).
+fn tester_step(p: &mut Plan, conn: u32, tick: u32, out: &mut Vec<(u32, CMsg)>) {
+    if tick >= p.next_use { p.use_seq += 1; out.push((conn, CMsg::Use { seq: p.use_seq })); p.next_use = tick + 80 + p.rng.below(80); }
+    if tick >= p.next_chat {
+        out.push((conn, CMsg::Layer { seq: p.use_seq, layer: (p.use_seq & 1) as u8 })); p.next_chat = tick + 120 + p.rng.below(240);
     }
 }
 
@@ -293,8 +294,7 @@ mod tests {
         let (mut bots, mut conn, mut rng) = (Vec::new(), 1_000_000, SplitMix64(7));
         // Shore water (Tidepool zone 0) so casts are accepted and the
         // event-driven bite/fight phases actually run.
-        let pos = (tide::terrain::coast_x(5000.0) as f32 + 100.0, 5000.0);
-        for _ in 0..n { add_bot(&mut w, &mut bots, &mut conn, Role::Camper, pos, pos, (0.0, 0.0), 0, &mut rng, 0); }
+        let pos = (tide::terrain::coast_x(5000.0) as f32 + 100.0, 5000.0); for _ in 0..n { add_bot(&mut w, &mut bots, &mut conn, Role::Camper, pos, pos, (0.0, 0.0), 0, &mut rng, 0); }
         (w, bots)
     }
 
@@ -314,8 +314,7 @@ mod tests {
             for t in 0..200 { wl.tick(&mut w, &bots, t, (5000.0, 5000.0), 0); w.simulate(); wl.observe(&w, t); for v in &mut w.views { v.events.clear(); } w.end_tick(); }
             wl.stats
         };
-        let (a, b) = (run(), run());
-        assert_eq!(a, b, "same seed -> identical messages and fingerprint");
+        let (a, b) = (run(), run()); assert_eq!(a, b, "same seed -> identical messages and fingerprint");
         assert!(a.actions > 0 && a.moves > 0 && a.uses > 0 && a.fishing > 0, "workload actually emitted: {a:?}");
     }
 }
