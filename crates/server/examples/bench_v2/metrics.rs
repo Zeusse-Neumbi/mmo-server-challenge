@@ -78,14 +78,23 @@ fn physical_cores_from(text: &str, allowed: &HashSet<usize>) -> Option<usize> {
     (!ids.is_empty()).then_some(ids.len())
 }
 
+/// Effective `(physical, smt)` from the quota-capped logical budget and the
+/// affinity-masked physical count. `available_parallelism` honors cgroup
+/// `cpu.max` while the CPU mask does not, so clamp: `physical <= logical`
+/// always and `smt` describes the effective budget, not raw topology.
+fn effective_topology(logical: usize, physical: Option<usize>) -> (usize, bool) {
+    let physical = physical.unwrap_or(logical).min(logical);
+    (physical, logical > physical)
+}
+
 pub fn host() -> Host {
     let cpu = std::fs::read_to_string("/proc/cpuinfo").ok()
         .and_then(|t| t.lines().find(|l| l.starts_with("model name")).map(|l| l.split(':').nth(1).unwrap_or("").trim().to_string()))
         .unwrap_or_default();
     let par = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
-    let physical = physical_cores().unwrap_or(par);
+    let (physical, smt) = effective_topology(par, physical_cores());
     Host {
-        cpu, cores: par, logical: par, physical, smt: par > physical,
+        cpu, cores: par, logical: par, physical, smt,
         governor: read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").unwrap_or_default(),
         freq_mhz: khz_mhz("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"),
         freq_max_mhz: khz_mhz("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"),
@@ -407,6 +416,16 @@ mod tests {
         assert_eq!(physical_cores_from(smt, &HashSet::from([0, 4])), Some(1), "SMT siblings share one core");
         assert_eq!(physical_cores_from(smt, &HashSet::new()), None, "empty mask falls back to logical");
         assert_eq!(physical_cores_from("processor : 0\nmodel name : x\n", &all), None, "no core ids");
+    }
+
+    #[test]
+    fn effective_topology_never_reports_more_physical_than_logical() {
+        assert_eq!(effective_topology(8, Some(4)), (4, true), "8 vCPU SMT host");
+        assert_eq!(effective_topology(4, Some(4)), (4, false), "4c/4t host");
+        assert_eq!(effective_topology(2, Some(8)), (2, false), "quota caps logical below physical");
+        assert_eq!(effective_topology(3, Some(1)), (1, true), "pinned subset with SMT");
+        assert_eq!(effective_topology(2, None), (2, false), "unknown physical falls back to logical");
+        assert_eq!(effective_topology(0, Some(4)), (0, false), "no logical budget");
     }
 
     #[test]
