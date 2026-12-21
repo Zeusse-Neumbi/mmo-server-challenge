@@ -54,3 +54,73 @@ cargo clippy --release --features bench --all-targets
 **Kept.** Reporting-only leaf; B4c consumes these fields. Rollback: revert the
 leaf PR. No `research/cpu_results.csv` row (no CPU bench cells; fixture and
 pack parity only).
+
+## Schema v3 fields and units (full-send reporting)
+
+One flat JSON object per run (`schema: 3`, `bench: "bench_v2"`). Percentile
+suites are `_p50`, `_p95`, `_p99`, `_max` over measured ticks.
+
+| Field | Unit | Source / meaning |
+| --- | --- | --- |
+| `mode` | string | Validated CLI mode (`pack` / `inline-send`), not inferred from the payload |
+| `status`, `valid`, `invalid_reason` | string, bool, string/null | Run validity; full-send validity is propagated here (invalid send path ⇒ `status:"invalid"`, escaped reason) |
+| `gate_scope` | string | `pack-local` or `full-send-local` |
+| `workers`, `active_threads` | threads | CLI worker budget; effective threads = `min(workers, cores)` |
+| `senders` | threads | Sender threads (0 for inline-send; sender mode wires this) |
+| `core_budget` | string | `all` until the B5 core-budget model lands |
+| `topology_limited` | bool | Full-send only: true when effective threads < 8, host cores < 8, or workers oversubscribe |
+| `fanout_pack_ms_*` | ms | Fanout diagnostic: pack mode = fanout+pack wall; full mode = fanout phase before flush |
+| `fanout_full_ms_*` | ms | Full tick wall including flush/barrier (pack mode mirrors `fanout_pack_ms_*`) |
+| `flush_worker_ms_*`, `send_worker_ms_*` | ms | Flush and send phases (0 in pack mode) |
+| `pack_worker_ms_*` | ms | Packer phase: pack mode = production packer; full mode = `send_tick` pack phase |
+| `phase_sample_every` | ticks | Phase sampling interval |
+| `segments` | datagrams | Datagrams emitted over the run (sum over ticks) |
+| `payload_bytes`, `wire_bytes` | bytes | Packed payload vs wire bytes including headers |
+| `bytes_sent` | bytes | Bytes accepted by the kernel send path |
+| `messages`, `send_calls` | count | `send_tick` messages and `sendmmsg` calls |
+| `drops`, `send_errors`, `slow_kicks` | count | Send-path failures / slow-session kicks |
+| `queue_high_water`, `backpressure`, `spins` | null | Not collected yet; reserved for sender-mode queue instrumentation |
+| `barrier_ms_*` | ms | Flush wall minus the kernel send time |
+| `session_worker_ms_*`, `queue_worker_ms_*` | ms | Session and TX queue phases |
+| `avg_neighbors_full`, `max_neighbors_full` | viewers | Full-path neighbor counts |
+| `enters_full`, `leaves_full` | count | Full-path interest events |
+| `bytes_attempted` | bytes | Payload+header bytes handed to the send path |
+| `segments_sent` | segments | Segments handed to the kernel; distinct from `segments` (datagrams) |
+| `tx_drops`, `pack_truncated` | count | TX queue drops / truncated packs |
+| `ports` | sockets | Loopback ports |
+| `sock_sndbuf_min/max`, `sock_rcvbuf_min/max`, `sink_rcvbuf_min/max` | bytes | Actual kernel buffer bounds |
+| `sink_recv_dgrams`, `sink_recv_bytes`, `sink_missing_est` | count/bytes | Discard-sink received vs estimated missing |
+| `sessions`, `reliable_acked` | count | Session slots and acknowledged reliable events |
+| `rss_mib` | MiB | Peak RSS |
+| `rusage_*` | ms / counts | User/sys CPU, faults, context switches |
+| `allocs_per_tick` | null | Only with the `count-allocs` feature |
+
+### Downstream parser notes
+
+- Parse the flat object; treat `queue_high_water`, `backpressure`, `spins` and
+  `allocs_per_tick` as nullable (currently `null`, not `0`).
+- Do not conflate `segments` (datagrams) with `segments_sent` (segments handed
+  to the send path), nor `fanout_pack_ms_*` (fanout diagnostic) with
+  `pack_worker_ms_*` (pack phase).
+- Use top-level `valid`/`invalid_reason`; there is no separate `full_valid`
+  duplicate. `fanout_full_ms_*` includes flush/barrier; `total_tick_ms_*`
+  includes sim + grid + fanout.
+- Zero send fields in pack mode mean "not applicable", not a measured zero.
+
+## Review-round corrections
+
+- `fanout_pack_ms_*` in pack mode had been fed the pack-worker series; it is
+  restored to the fanout series (`d.fan`), with `pack_worker_ms_*` from
+  `d.pack`. Human and JSON now read the same source.
+- Top-level `status`/`valid`/`invalid_reason` now propagate the full-send
+  validity; the duplicate `full_valid`/`full_invalid_reason` tail keys were
+  removed.
+- `topology_limited` now also classifies effective active threads and
+  oversubscription, not just host cores.
+- Full-send fixtures use a distinct single-sample series per phase and parse
+  the JSON, so a swapped field fails on a different value; pack fixtures pin
+  zero send fields and unchanged `fanout_pack_ms_*`. Test count is now 16.
+- `segments_sent`, both `sink_rcvbuf` bounds and the four session/queue
+  percentiles are emitted; `queue_high_water`/`backpressure`/`spins` are
+  documented nullable placeholders instead of fake zeros.
+- Raw artifacts above are unchanged; this section records later corrections.
