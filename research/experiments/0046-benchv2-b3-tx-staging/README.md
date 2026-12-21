@@ -29,9 +29,11 @@ One variable: where send staging lives.
   is the single implementation (generic over `(SocketAddr, &[u8], segs)`
   items, same `SendScratch`, `stage_addr`, `sendmmsg`/UDP_SEGMENT cmsg,
   WouldBlock/drop accounting, now also counting sends). It is exposed to the
-  bench as `tide_server::udp::send_packed_batch` (re-exported from
-  `udp/mod.rs`); `examples/bench_tx/send.rs` is **deleted** and the moved
-  loopback byte-identity test lives in `bench_tx/main.rs` tests.
+  bench as `tide_server::udp::send_packed_batch`, gated behind the existing
+  `bench` feature and re-exported from `udp/mod.rs` only with that feature
+  (`bench_tx` declares `required-features = ["bench"]`);
+  `examples/bench_tx/send.rs` is **deleted** and the moved loopback
+  byte-identity test lives in `bench_tx/main.rs` tests.
 
 Production `Tx::flush_one`/`flush_workers` call the same function; no
 production default, queueing, batching (`TIDE_FLUSH_BATCH`) or segment
@@ -54,13 +56,15 @@ its previous thread-local `SendScratch` inside `Tx`.
 ## Commands
 
 ```bash
-RUSTFLAGS="-C target-cpu=native" cargo build --release -p tide-server --example bench_tx
+RUSTFLAGS="-C target-cpu=native" cargo build --release -p tide-server --features bench --example bench_tx
 # baseline binary saved from f842263 before editing; candidate after
 flock /tmp/opencode/mmo-cpu-bench.lock -c 'bash /tmp/opencode/b3-tx/run_pairs.sh'
 #   taskset -c 0 <bench_tx> --players 20000 --ticks 100 --warmup 10 \
 #     --batch 32 --seed 42 --profile steady --json
-cargo test --release
-cargo clippy --release -p tide-server --all-targets
+cargo test --release                   # default targets; bench_tx example skipped
+cargo test --release --features bench  # includes bench_tx + moved byte test
+cargo clippy --release -p tide-server --all-targets --features bench
+cargo check --target x86_64-pc-windows-gnu -p tide-server --lib [--features bench]  # non-Linux branch
 bash scripts/check_file_limits.sh
 flock /tmp/opencode/mmo-cpu-bench.lock -c 'bash /tmp/opencode/b3-tx/run_check.sh'  # tide-bot both terrains
 bash scripts/check_pr_size.sh origin/main HEAD
@@ -104,10 +108,16 @@ candidate `9aac04e1…dec07`.
 | pack_ms_p50 | 13.606 | 13.429 | −1.30% | 0.65% | 0.82% | −, −, − |
 | send_batch_ms_p50 | 0.1465 | 0.1460 | −0.33% | 0.36% | 1.04% | −, −, + |
 
-Neutrality: medians move <1% (pack −1.3%), all CVs <1.2% ≪ 5% powersave gate,
-no metric regresses >2%; the 2-of-3 sign pattern is noise-consistent for a
-refactor with no hot-path instruction change. RSS 378.3–378.5 MiB both sides
-(no allocation regression).
+Neutrality: `tick`, `send_tick` and `send_batch` medians move −0.54%, −0.48%
+and −0.33% with CVs ≤1.16%, i.e. inside host noise; `pack` moves −1.30% with
+CVs 0.65%/0.82% and all three pairs negative, a small consistent shift rather
+than proven noise, but far below the >2% regression gate. No metric regresses
+>2%; the mixed tick/send sign pattern (2-of-3 negative) is noise-consistent.
+This is a *measured* neutrality claim, not an instruction-identity claim: the
+diff does reshape the hot path (generic iterator adapter, `sendmmsg` call
+counter), so the evidence is identical counters plus deltas within the gate,
+and no performance win is claimed. RSS 378.3–378.5 MiB both sides (no
+allocation regression).
 
 **Counter identity (every run, both sides):** `syscalls=62500`,
 `messages=2000000`, `segments=6162891`, `bytes_attempted=7307954308`,
@@ -124,9 +134,13 @@ only the same-session A/B ratio is meaningful. All raw runs are retained.
 The loopback test now calls the shared production staging
 (`send_packed_batch` → `send_batch`). It packs 300 STATE records + one
 reliable frame + TICK_END with production `Packer`, asserts `segs > 1` and
-only the final GSO segment may be short, sends over real loopback UDP
-sockets, reassembles the GSO segments, and asserts the received bytes
-are **byte-identical** to the Packer buffer:
+only the final segment may be short, sends over real loopback UDP sockets,
+reads until the expected byte count arrives, and asserts the received bytes
+are **byte-identical** to the Packer buffer. On Linux the staging is
+`sendmmsg` + UDP_SEGMENT GSO and the test additionally asserts one
+`sendmmsg` call for the batch; on other targets the shared `send_to` fallback
+sends one datagram per `DGRAM_MAX` chunk, so no GSO/`sendmmsg` claim is made
+there:
 
 ```
 test tests::send_packed_batch_delivers_packer_buffer_byte_identical ... ok
@@ -138,11 +152,14 @@ destination staging (`sockaddr_in`/`sockaddr_in6`, family, port, address,
 
 ### Tests / conformance / audit
 
-- `cargo test --release`: all suites pass (lib 29, bench_tx 3, bench_fanout
-  10, common 28, bot 2, bridge 2; 0 failed).
-- Clippy `-p tide-server --all-targets`: no warning/error in `udp/tx.rs` or
-  `examples/bench_tx`; pre-existing warnings elsewhere (bench_fanout, lib
-  tests) unchanged.
+- `cargo test --release`: all default suites pass (server lib 29, bench_fanout
+  10, common 28, bot 2, bridge 2; 0 failed). The `bench_tx` example is skipped
+  because it now declares `required-features = ["bench"]`.
+- `cargo test --release --features bench`: the same suites plus `bench_tx` 3
+  (including the moved byte-identity test); 0 failed.
+- Clippy `-p tide-server --all-targets --features bench`: no warning/error in
+  `udp/tx.rs`, `udp/mod.rs` or `examples/bench_tx`; pre-existing warnings
+  elsewhere (bench_fanout, lib tests) unchanged.
 - `tide-bot --mode check` (200 bots, seed 42, 16 ports):
   **CONFORMANT** on Tidepool and Archipelago (25/25 checks each; `valid
   frames and datagrams 0 violations`, visibility 100%). Logs in
@@ -153,21 +170,42 @@ destination staging (`sockaddr_in`/`sockaddr_in6`, family, port, address,
 - Oracle: covered by the production test suite (`cargo test --release`,
   oracle tests included) with 0 violations.
 - `bash scripts/check_file_limits.sh`: OK (all source files ≤500 lines;
-  `udp/tx.rs` 388, `bench_tx/main.rs` 357).
-- Non-Linux compile path: **not verifiable in this environment** — only
-  `x86_64-unknown-linux-gnu` std is installed and `rustup target add
-  x86_64-pc-windows-gnu` failed (network reset). The non-Linux branch is the
-  previous std-only `send_to` fallback, moved verbatim plus a per-chunk call
-  counter; it uses no libc. Disclosed rather than claimed green.
+  `udp/tx.rs` 390, `bench_tx/main.rs` 368).
+- Non-Linux compile path: **verified by cross-checking** `x86_64-pc-windows-gnu`
+  (`cargo check --target x86_64-pc-windows-gnu -p tide-server --lib`, with and
+  without `--features bench`): both the default std-only `send_to` fallback
+  and the feature-gated bench wrapper compile. The target std was installable
+  in this session (an earlier attempt failed on a network reset).
+  `udp/tx.rs` is warning-free on that target; only pre-existing warnings in
+  `rx.rs`/`session.rs` remain. Runtime non-Linux behavior is not exercised
+  here: the Linux-only `sendmmsg` call-count assertion is `cfg`-gated and the
+  portable part of the loopback test checks byte delivery only.
+
+### Corrections (review round 1)
+
+- **Neutrality wording:** the first version said "medians move <1% (pack
+  −1.3%)" and "no hot-path instruction change". Both were inaccurate: `pack`
+  moved −1.30% and the hot path is reshaped (generic iterator adapter +
+  `sendmmsg` call counter). The measured table and counters are unchanged;
+  the paragraph above now reports the actual deltas and claims only measured
+  neutrality within the >2% gate, not instruction identity.
+- **`research/cpu_results.csv` rep labels:** the six 0046 rows were appended
+  with the post rows in reverse run order (post rep 1 = run b-6, rep 2 = b-3,
+  rep 3 = b-2) while the pre rows were in run order (1 = a-1, 2 = a-4,
+  3 = a-5). The post rows are relabeled/reordered to rep 1 = b-2, 2 = b-3,
+  3 = b-6 so they match the interleaved A B B A A B order in the table
+  above. Measured values are unchanged and the raw JSON artifacts are
+  untouched.
 
 ## Staging source location
 
-`crates/server/src/udp/tx.rs`: `SendScratch` (~41–75), `stage_addr`
-(~79–105), `send_batch` (Linux `sendmmsg` staging ~175–243; non-Linux
-`send_to` fallback ~245–258), and public bench entry `send_packed_batch`
-(~264–273); re-exported by
-`crates/server/src/udp/mod.rs`. `crates/server/examples/bench_tx/send.rs` is
-deleted; no other staging copy exists (`grep -rn "sendmmsg" crates/server`).
+`crates/server/src/udp/tx.rs`: `SendScratch` (~42–75), `stage_addr`
+(~80–106), `send_batch` (Linux `sendmmsg` staging ~176–244; non-Linux
+`send_to` fallback ~246–261), and the `bench`-feature-gated bench entry
+`send_packed_batch` (~263–275, both cfg branches); re-exported by
+`crates/server/src/udp/mod.rs` only with that feature.
+`crates/server/examples/bench_tx/send.rs` is deleted; no other staging copy
+exists (`grep -rn "sendmmsg" crates/server`).
 
 ## Verdict
 
@@ -179,5 +217,6 @@ No performance win is claimed.
 ## Rollback
 
 Revert this PR: restores `udp/tx.rs` and the example-local
-`examples/bench_tx/send.rs`, removes the public `send_packed_batch` wrapper.
+`examples/bench_tx/send.rs`, removes the feature-gated `send_packed_batch`
+wrapper, and drops `required-features` from the `bench_tx` example.
 Production defaults were never changed, so the revert is clean.
