@@ -39,10 +39,22 @@ ordering, and the pacer extraction must leave production behavior bit-exact.
   offset). Records real per-tick wall, pre-sleep end, work, fanout and wire,
   real late/rebase, and real-elapsed 5 s windows. `paced.rs` compares them with
   `model_late_windows` on the recorded work durations.
-- Defaults: `paced` profile = 10k players, 120 ticks, 10 warmup, converge.
-  Caps: 120 ticks / 90 s wall guard unless `--allow-long` (then 15 min guard).
+- Defaults: `paced` profile = 20k players, 120 ticks, 10 warmup, converge
+  (plan 03's paced-quick shape). Caps: 120 ticks / 90 s wall guard unless
+  `--allow-long` (then 15 min guard). `--pace --profile smoke` is the low-load
+  paced check that exercises the on-time sleep path.
 - No RX epoll threads are added (the loopback discard-sink thread is the only
   auxiliary thread); this is documented in `--explain`.
+- Paced mode does **not** mirror production load shedding
+  (`shed_now = shed_next && shed_on()`): it enforces the wall deadline but never
+  sheds a tick, so late/rebase rates are a host-stress upper bound, not a
+  forecast of production shedding. `--explain` discloses this.
+- Validity uses load1 sampled **before** the run (our own 4 workers + main +
+  sink inflate the post-run value); both are recorded (`pace_load1_start` and
+  the host block's `load1`).
+- `pace_elapsed_offset_ms` stops its clock immediately after the paced loop,
+  before sink teardown and final stats; earlier offsets in this note included
+  teardown and are superseded.
 
 ## Commands (host lock held)
 
@@ -82,7 +94,11 @@ late arrays and equal window counts against `model_late_windows`.
 | `--pace` smoke | 0 | 0 | 0 | 0 | `[0]` / `[0]` | 0.000 ms | 1518 / 1500 ms | +18.2 ms |
 
 Real tick p50 is 50.00 ms in every rep (deadline-held); late ticks are the
-occasional fanout spikes. Late CV across the two paced reps is ~20% (6 vs 8,
+occasional fanout spikes. **Offset correction (review):** these offsets were
+measured after sink teardown/stats. The clock now stops immediately after the
+paced loop; corrected offsets are +0.10 ms (smoke) and +0.24 ms (20k paced),
+so the +8.1/+11.9/+18.2/+20.4/+20.6 ms values above are teardown-inclusive and
+superseded. Late CV across the two paced reps is ~20% (6 vs 8,
 small-n screening noise). The `pace_valid=false` flag is expected and honest:
 one rebase occurred because the 4-core laptop briefly could not hold the
 deadline (never a silent pass). The model did not diverge even on the rebased
@@ -93,9 +109,9 @@ Runtime: paced reps **6.1 s** measured window (well under the 90 s paced cap);
 
 ## Checks
 
-- `cargo test --release`: all green (lib 34 incl. oracle tests, bench_v2 28,
+- `cargo test --release`: all green (lib 34 incl. oracle tests, bench_v2 32,
   bench_fanout 10, bench_tx 3, others 2/2).
-- `cargo test --release --features bench`: all green (lib 35, bench_v2 28).
+- `cargo test --release --features bench`: all green (lib 35, bench_v2 32).
 - Oracle: covered by the server oracle tests in the runs above, 0 violations.
 - Conformance (`tide-bot --mode check --count 200 --secs 120`, `HOTSPOT_SEED=42`):
   Tidepool **CONFORMANT 25/25**; Openwater
@@ -104,7 +120,7 @@ Runtime: paced reps **6.1 s** measured window (well under the 90 s paced cap);
   Logs in the raw dir.
 - Clippy: no new warnings in touched files (pre-existing warnings elsewhere in
   `tide`/`tide-server` unchanged).
-- File limits OK; changed code LOC **498** vs `af18b8d` (≤500).
+- File limits OK; changed code LOC **497** vs `origin/feat/benchv2-b8-workload` (≤500).
 - Fair-play audit: no gameplay, bot-special-casing or fair-play code touched;
   the diff is the pacing schedule extraction plus the benchmark example only.
 - `research/cpu_results.csv`: **N/A** — this is a paced validation run, not a
@@ -121,19 +137,21 @@ series and workload fixture rows are kept alongside B10's `paced`/`pace_cap_s`,
 the B8 production hooks are untouched by B10; `game/pacing.rs` is B10's only
 production change. All B8 and B10 tests pass (bench_v2 30, lib 34/35).
 
-| Run (realistic `b8-realistic-v1`) | Wall | Real late | Rebase | Model late | Δ late | Window late real/model | Peak fanout Δ | Offset |
+| Run (realistic `b8-realistic-v1`, post-review) | Wall | Real late | Rebase | Model late | Δ late | Window late real/model | Peak fanout Δ | Offset |
 |---|---:|---:|---:|---:|---:|---|---:|---:|
-| paced 10k×120 | 9.1 s | 117 | 26 | 117 | 0 | `[67,50]` / `[67,50]` | 0.000 ms | +20.6 ms |
-| `--pace` smoke 2k | 1.5 s | 0 | 0 | 0 | 0 | `[0]` / `[0]` | 0.000 ms | +20.4 ms |
+| paced 20k×120 | 24.2 s | 120 | 108 | 120 | 0 | `[18,28,27,27,20]` / `[18,28,27,27,20]` | 0.000 ms | +0.24 ms |
+| `--pace` smoke 2k | 1.5 s | 0 | 0 | 0 | 0 | `[0]` / `[0]` | 0.000 ms | +0.10 ms |
 
-The realistic workload is heavier, so the paced profile is late on every tick
-and rebases; `pace_valid=false` is the intended host-stress flag, and the model
-still matches exactly (Δ late 0, Δ windows 0, peak fanout Δ 0). The smoke run
-is late-free but flagged only for host noise (`load1 6.19 > 4` cores). A quick
-pack run keeps B8's content fingerprint `6b298316c25395d9` and emits no pace
-fields (`paced:false`), confirming B8 behavior is preserved. Conformance was
-rerun on the stacked tree: Tidepool 25/25 and Openwater 24/24 applicable,
-CONFORMANT. Changed code LOC vs the B8 parent is **499** (≤500).
+The 20k realistic workload is saturated on this 4-core laptop, so the paced
+profile is late on every tick and rebases; `pace_valid=false` is the intended
+host-stress flag, and the model still matches exactly (Δ late 0, Δ windows 0,
+peak fanout Δ 0). The smoke run is the low-load on-time path (tick p50
+49.997 ms, p99 50.13 ms, 0 late/rebase) and is flagged only for host noise:
+validity uses pre-run `load1 8.95 > 4` cores (post-run host load1 was 8.23).
+A quick pack run keeps B8's content fingerprint `6b298316c25395d9` and emits
+no pace fields (`paced:false`), confirming B8 behavior is preserved.
+Conformance was rerun on the stacked tree: Tidepool 25/25 and Openwater 24/24
+applicable, CONFORMANT. Changed code LOC vs the B8 parent is **497** (≤500).
 
 Raw: `research/runs-cpu/bench-v2/0056-b10/b8-base/`.
 

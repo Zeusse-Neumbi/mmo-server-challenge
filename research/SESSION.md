@@ -875,14 +875,15 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
 - Vectors unchanged (`[55,46]→2`, `[40,20,15,60]→1`, `[10,60]→1`,
   `[99×40,60]→[0,1]`, `[100×40,99×40,60,40]→[0,1,1]`), asserted both on the
   production pacer and against the bench model.
-- Paced reps (10k×120, host locked, powersave, load1≈2.9): 6.1 s each; real
-  late 8/6 exactly equals model 8/6 (Δ 0), window late Δ `[0,0]`, peak fanout
-  Δ 0.000 ms, elapsed offset +8/+12 ms; one rebase flagged `pace_valid=false`.
-  `--pace` smoke 1.5 s valid. Conformance Tidepool 25/25 + Openwater 24/24.
-- All release tests green (`--features bench` too); file limits OK; **499
-  changed code LOC** vs the B8 parent after rebase (≤500). On the B8 realistic
-  workload the paced profile is 9.1 s with real late 117 = model 117 (Δ 0,
-  window Δ `[0,0]`, peak fanout Δ 0), one-rebase-per-many flagged
-  `pace_valid=false`; paced smoke 1.5 s late-free. Evidence:
+- Paced rep (20k×120, host locked, powersave): 24.2 s; real late 120 exactly
+  equals model 120 (Δ 0), window late Δ `[0,0,0,0,0]`, peak fanout Δ 0.000 ms,
+  elapsed offset +0.24 ms; 108 rebases flagged `pace_valid=false`. `--pace`
+  smoke 1.5 s is the on-time path (0 late/rebase, tick p50 49.997 ms), flagged
+  only for host noise (pre-run load1 8.95 > 4 cores). Conformance Tidepool
+  25/25 + Openwater 24/24.
+- All release tests green (`--features bench` too); file limits OK; **497
+  changed code LOC** vs the B8 parent after rebase (≤500). Earlier 10k rows
+  and their +8/+12/+20 ms offsets were teardown-inclusive and are superseded
+  by the pre-teardown clock above. Evidence:
   `research/experiments/0056-benchv2-b10-paced/`. PR held until predecessors
   merge.
