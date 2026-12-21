@@ -99,9 +99,8 @@ fan-out workers on 4 cores and raise the p50 versus the original one-sink run.
 | `enters_per_tick` | 927.8 | 927.8 | 79,164.25 | 79,164.25 |
 | `leaves_per_tick` | 841.133333 | 841.133333 | 37,636.233333 | 37,636.233333 |
 
-Content parity is exact in both profiles as measured here. The automated
-parity/determinism/phase-identity test is in the follow-up split **#115
-(PR #116)**, not in this branch.
+Content parity is exact in both profiles and is covered by the automated
+parity/determinism/phase-identity test on this stacked branch (#115/PR116).
 
 **Real send path (quick rep 1):** 39,294 `sendmmsg` calls, 1,200,252 messages,
 5,038,809 segments, 5,981,119,200 B attempted == sent, 0 sender drops/errors/
@@ -149,6 +148,12 @@ not in this repo; it is withdrawn rather than cited.
   The pack-vs-full parity/determinism/phase-identity test is added on the
   stacked follow-up branch `feat/benchv2-b4c-parity-tests` (split to keep this
   leaf under the 500 changed-code-LOC cap).
+- `feat/benchv2-b4c-parity-tests` (stacked, #115/PR116): adds the pack-vs-full
+  parity/determinism/phase-identity test (bench_v2 21 when stacked). It advances
+  8 ticks (survey every 4), removes one player at tick 1 so LEAVE is covered,
+  asserts non-vacuous enters/leaves/neighbors/segments, and passes in debug and
+  release. It compares content counters only, not packed headers; the
+  `PackSink` `rel_next` header divergence is fixed on core main.
 - `cargo test --release`: all green (default build; hooks compile out).
 - Clippy `--features bench --all-targets`: no warning in touched files; file
   limits OK.
