@@ -682,6 +682,6 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   `RESEND_TICKS`, resend at `RESEND_TICKS`, shared ack prune/recycle
   (`spare_rel` cap 8) plus `recv_next` advance, no re-pack, no false
   slow-kick, exact loopback datagram count via `flush_workers`, 0 tx drops.
-- `cargo test --release --features bench` 34 lib tests (oracle 0) and default
-  `cargo test --release` 32 green; clippy no new warnings in touched files;
+- `cargo test --release --features bench` 35 lib tests (oracle 0) and default
+  `cargo test --release` 33 green; clippy no new warnings in touched files;
   file limits OK; check CONFORMANT both terrains. Rollback: revert PR.

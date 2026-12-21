@@ -59,8 +59,8 @@ No bench_v2 mode files in this leaf.
 
 ## Results
 
-- Fixture green: `send_tick_lock_resend_ack_branch` (34 lib tests with
-  `--features bench`, 32 without; oracle test included and 0 violations).
+- Fixture green: `send_tick_lock_resend_ack_branch` (35 lib tests with
+  `--features bench`, 33 without; oracle test included and 0 violations).
 - Socket buffers: requested 32 MiB, actual `(SO_SNDBUF, SO_RCVBUF) =
   (425,984, 425,984)` B for the port socket and the sink. The local sysctl
   clamps far below 32 MiB; recorded, not assumed.
@@ -101,8 +101,8 @@ gone. Recorded buffers are unchanged by the local sysctl clamp:
 `(SO_SNDBUF, SO_RCVBUF) = (425,984, 425,984)` B for the port socket and the
 sink.
 
-Re-verified locally (host CPU-bench lock held): `cargo test --release` (32
-server lib tests), `cargo test --release --features bench` (34 server lib
+Re-verified locally (host CPU-bench lock held): `cargo test --release` (33
+server lib tests), `cargo test --release --features bench` (35 server lib
 tests), `cargo clippy --release --features bench --all-targets` (no new warning
 in touched files), `check_file_limits.sh` OK, `check_pr_size.sh` within budget.
 Note: `--features bench` tests are local-only unless CI adds a feature step;
