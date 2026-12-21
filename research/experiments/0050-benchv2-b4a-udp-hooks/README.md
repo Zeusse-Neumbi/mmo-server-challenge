@@ -75,3 +75,31 @@ No default-build behavior change; no bench_v2 mode files in this leaf.
 production behavior unchanged. Rollback: revert the leaf PR (hooks are
 feature-gated). No `research/cpu_results.csv` row (tooling/support leaf, no
 CPU bench cells).
+
+## Review corrections (round 1)
+
+The original fixture popped the reliable queue directly. The ack pruning and
+buffer recycling now live in `SessState::prune_acked`, shared by
+`IoThread::on_datagram` and the synthetic `ack_all` (ideal client ACK: no wire
+ACK is parsed). A second test drives the real `on_datagram` path: `seq < ack`
+is pruned, a `Body::Own` buffer is recycled into `spare_rel` (cap 8), and an
+in-order reliable frame advances `recv_next`. The loopback fixture additionally
+asserts pooled-buffer reuse (`spare_rel` 1 then 0), the exact loopback datagram
+count against staged segments (not just `got > 0`), and the `RESEND_TICKS`
+boundary via the constant (`RESEND_TICKS - 1` suppressed, `RESEND_TICKS` resent)
+instead of a hardcoded 5.
+
+The bench socket helpers now reuse the production
+`session::set_buffers`/`SOCK_BUF` instead of duplicating them, so the Linux
+`IP_MTU_DISCOVER` don't-fragment option is applied identically and the two
+paths cannot drift. `getsockopt`/`setsockopt` failures are returned as
+`std::io::Result`; the dead non-unix `set_opt` shim is gone. Recorded buffers
+are unchanged by the local sysctl clamp: `(SO_SNDBUF, SO_RCVBUF) =
+(425,984, 425,984)` B for the port socket and the sink.
+
+Re-verified locally (host CPU-bench lock held): `cargo test --release` (32
+server lib tests), `cargo test --release --features bench` (34 server lib
+tests), `cargo clippy --release --features bench --all-targets` (no new warning
+in touched files), `check_file_limits.sh` OK, `check_pr_size.sh` within budget.
+Note: `--features bench` tests are local-only unless CI adds a feature step;
+`fork-ci.yml` runs `cargo test --release` only.
