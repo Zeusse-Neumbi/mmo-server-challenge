@@ -260,10 +260,9 @@ mod tests {
 
     /// Run pack and inline-send in lockstep on two identical worlds, one row
     /// per tick, plus `(fanout, flush, full, max worker send)` per full tick.
-    /// Counter-level parity only: the packed DATA header is not compared.
-    /// `PackSink` stamps `rel_next` before queuing reliable frames while
-    /// `send_tick` stamps `next_seq` after, so equal-length headers can hide a
-    /// value difference; the header fix lands on the core B4c branch.
+    /// Counter-level parity only: packed DATA headers are not compared.
+    /// `PackSink` now stamps the post-queue `rel_next` like `send_tick` (fixed
+    /// on core); a byte-level header assertion remains follow-up.
     #[allow(clippy::type_complexity)]
     fn rows(n: usize) -> (Vec<Row>, Vec<Row>, Vec<(f64, f64, f64, f64)>) {
         let (mut a, mut b) = (world(n), world(n));
