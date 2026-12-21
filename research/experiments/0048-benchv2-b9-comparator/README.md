@@ -317,7 +317,7 @@ the local i7-1165G7/powersave laptop, but no timing is claimed). The one
 `bench_v2 --profile smoke` artifact is a schema-shape check, not a performance
 measurement. `cargo test --release`/clippy/oracle/`tide-bot check`: N/A (no
 Rust, server or production behavior changed by this PR). Verification is
-`py_compile`, the 33-case self-test, file limits and PR size.
+`py_compile`, the 37-case self-test, file limits and PR size.
 
 ## Verdict
 
