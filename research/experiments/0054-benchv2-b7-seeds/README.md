@@ -34,8 +34,11 @@ and neighbours across repeats and across seed order.
 flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/examples/bench_v2 --profile smoke --json'
 flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/examples/bench_v2 --profile quick --json'
 flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/examples/bench_v2 --profile smoke --scenario hold --periods 2 --period-ticks 100 --converge-window 10 --allow-long --json'
+flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/examples/bench_v2 --profile smoke --players 500 --scenario hold --periods 2 --period-ticks 1200 --allow-long --json'
+flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/examples/bench_v2 --profile smoke --players 500 --scenario hold --periods 2 --period-ticks 2400 --allow-long --json'
 flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/examples/bench_v2 --profile smoke --seeds 42,43 --json'
 flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/examples/bench_v2 --profile smoke --seeds 43,42 --json'
+flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/examples/bench_v2 --profile smoke --players 200 --seeds 42,43'
 cargo test --release && cargo test --release --features bench
 bash scripts/check_file_limits.sh && bash scripts/check_pr_size.sh --base origin/feat/benchv2-b5-topology
 ```
@@ -68,7 +71,18 @@ after the fact; A/B runs must reuse the same list.
 | smoke pack 2k×100 | **0.15 s** | 5 s | default quick-path sanity |
 | quick pack 20k×120 | **3.44–5.59 s** | 20 s aim / 45 s hard | seed 42, `screening=true`; fanout p50 19.47 ms, peak B/p/s 151,900, avg neighbours 415 |
 | hold smoke 2k, 2×100 ticks | **0.24 s** | opt-in (`--allow-long`) | 2 periods, converge window 10 |
+| hold smoke 500 players, 2×1200 | **0.83 s** | opt-in | production period; period rows `[0,1200)`, `[1200,2400)` |
+| hold smoke 500 players, 2×2400 | **1.67 s** | opt-in | longer than production period; rows `[0,2400)`, `[2400,4800)` |
 | multi-seed smoke 2 seeds | **0.29 s** | 5 s | one child process per seed |
+
+`hold` owns the hotspot schedule: `main.rs` skips the bench-mirror sync and pins
+`world.big_k` to the production tick count before `simulate`, so the production
+1200-tick schedule cannot add a jump at or inside a period boundary. The 1200
+and 2400 runtime smokes above are the boundary check (previously only 100 was
+exercised, which hid the double jump). Explaining the trade-off: pinning
+`big_k` suppresses the world's own frenzy feed during `hold`; the period jump
+moves the hotspot and converges the bots directly, which is the scenario's
+intent.
 
 Multi-period smoke (`--periods 2 --period-ticks 100 --converge-window 10`),
 per-period envelope from JSON:
@@ -100,31 +114,43 @@ Periods are capped at 8 and period length at 12,000 ticks.
 ## Implementation
 
 - `bench_v2/seeds.rs` (new): spec resolution (`official-v3`, `regression`,
-  `random`, numeric), recorded manifest, child-per-seed multi-run wrapper;
+  `random`, numeric) over one SplitMix64 stream per spec (repeated `random`
+  tokens continue the stream instead of restarting it), recorded manifest, and
+  a child-per-seed wrapper that embeds child envelopes verbatim, propagates
+  validity/drops/errors, always emits the envelope when no `--out` was given,
+  and uses a private 0700 random temp dir;
 - `bench_v2/cli.rs`: `--seeds`/`--seed-set`, `--seed-count`, `--random-root`,
-  `--periods`, `--period-ticks`, `--converge-window`, `hold`/`multi` scenario,
-  profile caps, help, validation;
-- `bench_v2/main.rs`: hold jumps every period with converge kinematics,
-  per-period metadata, multi-seed dispatch;
+  `--periods`, `--period-ticks`, `--converge-window` (default 300 clamped to the
+  period; 0 = none), `hold`/`multi` scenario, profile caps, help, validation;
+- `bench_v2/main.rs`: hold jumps every period with converge kinematics while
+  owning the hotspot schedule (production auto-advance suppressed), per-period
+  metadata, multi-seed dispatch;
 - `bench_v2/metrics.rs`: `seed_manifest`, `seeds`, `periods`, `period_ticks`,
-  `converge_window_ticks`, `period_breakdown[]` (steady/converge windows,
-  fanout/payload means and peaks, phases, late);
+  `converge_window_ticks`, `period_breakdown[]` (hold only; steady/converge
+  windows, fanout/payload means and peaks, phases, late), and one
+  `calibration` label shared by JSON and human output;
 - shared `bench_fanout/scenario.rs`: `hold` uses the official 40/40/20 mix
   (legacy scenarios unchanged).
 
 ## Tests / gates
 
-- `cargo test --release --features bench`: all green (bench_v2 19 tests, incl.
-  seed determinism/order, period boundary/window, schema fixtures); legacy
-  scenario tests green.
+- `cargo test --release --features bench`: all green. `bench_v2` example
+  **26 tests** (incl. 7 shared legacy metrics and 2 shared scenario tests;
+  new: repeated random token, child-field propagation + private temp dir, hold
+  boundaries at 1200/2400, negative CLI combinations, parsed JSON fixtures)
+  and `bench_fanout` 10 tests.
 - `cargo test --release`: all green.
 - `cargo clippy --release --features bench --example bench_v2`: no bench_v2
   warning (pre-existing crate warnings unchanged).
-- `scripts/check_file_limits.sh`: OK (largest new file 164 lines).
+- `scripts/check_file_limits.sh`: OK (all files ≤500 lines).
 - `scripts/check_pr_size.sh --base origin/feat/benchv2-b5-topology`:
-  **437 changed code LOC** (≤500), stacked on B5 topology (`2f9ce58`);
+  **498 changed code LOC** (≤500) against the B5 merge-base (`2f9ce58`);
   B5 topology/host/efficiency fields and tests are preserved alongside B7
   seed/period fields in the same schema-v3 envelope.
+- **Correction:** earlier revisions of this page, `INDEX.md` and `SESSION.md`
+  quoted 428 code LOC (measured against B4c) and 19 tests. Those counts were
+  stale and mixed bases; the numbers above are recomputed against
+  `origin/feat/benchv2-b5-topology` on this HEAD.
 - No production/engine behavior change (benchmark examples only): oracle /
   `tide-bot` conformance is N/A; legacy bench scenarios were run and remain
   readable.
@@ -133,9 +159,11 @@ Periods are capped at 8 and period length at 12,000 ticks.
 
 ## Verdict
 
-Kept. Seed sets are explicit and recorded, multi-period runs expose per-period
-steady/converge windows, fixed seeds are byte/neighbour deterministic and
-order-independent, and quick/smoke stay fast. Rollback: revert this leaf
+Kept after the review fixes (hold schedule ownership, single random stream,
+converge-window clamp, hold-only breakdown, propagated multi-seed validity and
+private temp dir). Seed sets are explicit and recorded, multi-period runs expose
+per-period steady/converge windows, fixed seeds are byte/neighbour deterministic
+and order-independent, and quick/smoke stay fast. Rollback: revert this leaf
 (remove the new seed/period flags and modules); the default quick seed 42 and
 legacy `bench_fanout`/`bench_v2` scenarios are unchanged. Next: B9 comparator
 consumes the seed/period envelope.

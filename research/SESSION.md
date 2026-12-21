@@ -753,14 +753,19 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   schema-v3 envelopes (same seed list for A/B pairing).
 - New `hold`/`multi` scenario: `--periods P` (2..8) × `--period-ticks`
   (default 1200 = 60 s at 20 Hz) with a converge jump at each period start,
-  `--converge-window` steady/converge split and a per-period JSON breakdown
-  (windows, fanout/payload means+peaks, phases, late). quick/smoke and >2
-  periods or >1 seed require `--allow-long` (prints the work envelope).
+  `--converge-window` steady/converge split (default 300 clamped; 0 = none) and
+  a per-period JSON breakdown (hold only; windows, fanout/payload means+peaks,
+  phases, late). quick/smoke and >2 periods or >1 seed require `--allow-long`.
+  `hold` owns the hotspot schedule (mirror sync skipped, `big_k` pinned), so
+  the production 1200-tick schedule cannot add jumps inside a period.
 - Runs (host locked, powersave): smoke 0.15 s; quick 20k×120 3.44 s (cap 45 s);
-  hold-smoke 2×100 ticks 0.24 s; multi-seed smoke 0.29 s. Fixed-seed content
-  bytes/neighbours identical across repeats, seed order and direct-vs-wrapper;
-  legacy steady/transit/mixed/converge still run.
-- 19 bench_v2 tests + all release tests green; clippy no bench_v2 warning; file
-  limits OK; **428 changed code LOC** vs the B4c base (≤500). No engine change.
+  hold-smoke 2×100 0.24 s; hold 500 players 2×1200 0.83 s and 2×2400 1.67 s;
+  multi-seed smoke 0.29 s. Fixed-seed content bytes/neighbours identical across
+  repeats, seed order and direct-vs-wrapper; legacy scenarios still run.
+- 26 bench_v2 tests (+10 bench_fanout) + all release tests green; clippy no
+  bench_v2 warning; file limits OK; **498 changed code LOC vs the B5 base**
+  (≤500). Correction: the earlier 428 LOC / 19 tests numbers were stale and
+  mixed-base (B4c); they are recomputed against
+  `origin/feat/benchv2-b5-topology`. No engine change.
   Evidence: `research/experiments/0054-benchv2-b7-seeds/`. PR held until B1–B4c
   predecessors merge.
