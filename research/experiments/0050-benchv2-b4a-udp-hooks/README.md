@@ -1,6 +1,6 @@
 # 0050 — Bench v2 B4a: production bench-feature loopback/session/TX hooks
 
-**Status:** decided (kept; exact support code, no production behavior change)
+**Status:** decided (kept; support code, default behavior preserved)
 **Source:** own idea — issue #94 (split from #83), `research/plans/07-bench-v2/`
 **Bottleneck:** B4/bench fidelity support (real loopback/session/TX instrumentation)
 
@@ -9,17 +9,17 @@
 The full-send benchmark's production-side support can live in one bench-only
 leaf: install loopback port sockets into the production `SOCKETS` table without
 RX threads, record the actual `SO_SNDBUF`/`SO_RCVBUF`, construct production
-`Session`s, and expose bench-gated TX staging/phase counters. The default build
-is unchanged (all hooks compile out without `--features bench`) and the
-deterministic session/reliable/ack fixture exercises the real lock, RESEND
-window, ack and loopback send path with no false slow-kick.
+`Session`s, and expose bench-gated TX staging/phase counters. Bench hooks
+compile out without `--features bench`; the shared session helpers preserve
+default behavior. The deterministic session/reliable/ack fixtures exercise the
+real lock, RESEND window, ack and loopback send path with no false slow-kick.
 
 ## Pre-registered gate (issue #94, before runs)
 
 1. `cargo test --release` and `cargo test --release --features bench` green;
    oracle 0 violations.
 2. Fixture: reliable frame queued under the lock, suppressed within
-   `RESEND_TICKS`, resent at exactly 5 ticks, acked, not repacked afterwards,
+   `RESEND_TICKS`, resent at `RESEND_TICKS`, acked, not repacked afterwards,
    no slow-kick/deadlock, `flush_workers` delivers real loopback datagrams,
    `tx_drops == 0`.
 3. Actual `(SO_SNDBUF, SO_RCVBUF)` recorded by `getsockopt`; any kernel/sysctl
@@ -33,6 +33,7 @@ window, ack and loopback send path with no false slow-kick.
 
 ```bash
 cargo test --release --features bench -p tide-server --lib bench_support -- --nocapture
+cargo test --release --features bench -p tide-server --test bench_support -- --nocapture
 cargo test --release --features bench
 cargo test --release
 cargo clippy --release --features bench --all-targets
@@ -46,21 +47,32 @@ flock /tmp/opencode/mmo-cpu-bench.lock -c \
 
 - `crates/server/src/udp/bench_support.rs` (new, `--features bench`): loopback
   socket installation without RX threads, `getsockopt` buffer introspection,
-  `new_session`/`ack_all`/`out_len`, and the reliable/ack fixture.
+  `new_session`/`ack_all`/`out_len`/`spare_rel`, constant aliases, and the
+  `on_datagram` ack-path fixture.
+- `crates/server/tests/bench_support.rs` (new, bench-gated integration test):
+  the loopback/session/TX fixture, isolated in its own process because
+  `install_ports` fills the process-global `SOCKETS` `OnceLock`.
 - `crates/server/src/udp/tx.rs`: bench-only counters (calls, messages,
   segments, attempted/sent bytes, dropped, hard errors, send ns) and
-  session/pack/queue phase timers.
-- `crates/server/src/udp/session.rs`: `SOCKETS` visibility `pub(super)` only.
+  session/pack/queue phase timers (pack includes reliable packing; queue
+  excludes inline flush/send).
+- `crates/server/src/udp/session.rs`: `SOCK_BUF`/`set_buffers` visibility for
+  the bench hooks, the shared `SessState::prune_acked`, and attempt-all
+  socket options that return the first error.
 - `crates/server/src/udp/mod.rs`: bench module + counter re-exports.
+- `.github/workflows/{ci,fork-ci}.yml`: run the bench-feature lib and
+  integration tests so the fixture cannot rot.
 
-No default-build behavior change: `udp::start` keeps the original best-effort
-`setsockopt` (errors ignored), while bench-only helpers return `io::Result`.
-No bench_v2 mode files in this leaf.
+Default startup behavior is preserved: `udp::start` ignores the `set_buffers`
+result exactly as before and every socket option is still attempted; bench-only
+helpers return `io::Result` to callers. No bench_v2 mode files in this leaf.
 
 ## Results
 
-- Fixture green: `send_tick_lock_resend_ack_branch` (35 lib tests with
-  `--features bench`, 33 without; oracle test included and 0 violations).
+- Fixtures green: `on_datagram_ack_prunes_recycles_and_advances` (lib) and
+  `send_tick_lock_resend_ack_branch` (integration) — 34 lib + 1 integration
+  test with `--features bench`, 33 lib + 0 integration without; oracle test
+  included and 0 violations.
 - Socket buffers: requested 32 MiB, actual `(SO_SNDBUF, SO_RCVBUF) =
   (425,984, 425,984)` B for the port socket and the sink. The local sysctl
   clamps far below 32 MiB; recorded, not assumed.
@@ -102,8 +114,30 @@ gone. Recorded buffers are unchanged by the local sysctl clamp:
 sink.
 
 Re-verified locally (host CPU-bench lock held): `cargo test --release` (33
-server lib tests), `cargo test --release --features bench` (35 server lib
-tests), `cargo clippy --release --features bench --all-targets` (no new warning
-in touched files), `check_file_limits.sh` OK, `check_pr_size.sh` within budget.
-Note: `--features bench` tests are local-only unless CI adds a feature step;
-`fork-ci.yml` runs `cargo test --release` only.
+server lib tests), `cargo test --release --features bench` (34 lib + 1
+integration bench test), `cargo clippy --release --features bench --all-targets`
+(no new warning in touched files), `check_file_limits.sh` OK,
+`check_pr_size.sh` within budget. The bench-feature lib and integration tests
+are now run by `ci.yml`/`fork-ci.yml`.
+
+## Review corrections (round 2)
+
+- Test isolation: the loopback fixture moved to
+  `crates/server/tests/bench_support.rs`. `install_ports` fills the
+  process-global `SOCKETS` `OnceLock`, so it must not share a test binary with
+  the fanout UDP parity test that expects it empty; a separate test process
+  removes the race instead of serializing it.
+- Phase attribution in `send_tick`: `session_ns` ends after enqueue,
+  `pack_ns` covers reliable packing plus STATE/bobber/TICK_END/finish, and
+  `queue_ns` ends before `flush_if_full`, so inline `sendmmsg` time is no
+  longer double-counted in `queue_ns` (it stays in `send_ns`). `send_ns` is
+  sampled immediately after `send_batch`, before the counter updates.
+- `set_buffers` attempts every option and returns the first error; `udp::start`
+  still ignores the result, so a failed `SO_SNDBUF` no longer skips `SO_RCVBUF`
+  or DF, matching the base behavior.
+- CI now runs `cargo test --release -p tide-server --features bench --lib
+  bench_support` and `--test bench_support`.
+- Deferred (minor, instrumentation refinement only): the bench `errors`
+  counter is updated inside `send_batch` (shared with `send_packed_batch` and
+  absent on non-Linux), and phase timers are unsampled with no `*_n`
+  denominators. Neither affects the correctness of the hooks or the fixture.

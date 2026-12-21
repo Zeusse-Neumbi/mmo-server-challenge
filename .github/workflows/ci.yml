@@ -28,6 +28,9 @@ jobs:
       - name: Run bench example tests
         run: cargo test --release -p tide-server --features bench --example bench_tx
 
+      - name: Run bench feature tests
+        run: cargo test --release -p tide-server --features bench --lib bench_support && cargo test --release -p tide-server --features bench --test bench_support
+
       - name: Build Tidepool and tide-bot
         run: |
           bash entry/build.sh
