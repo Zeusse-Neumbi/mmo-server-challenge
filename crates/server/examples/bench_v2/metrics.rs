@@ -32,7 +32,7 @@ pub struct Full<'a> {
     pub neigh: u64, pub neigh_max: u32, pub viewers: u64, pub enters: u64, pub leaves: u64,
     pub ports: usize, pub sndbuf: (usize, usize), pub rcvbuf: (usize, usize), pub sink_rcvbuf: (usize, usize), pub sink_dgrams: u64, pub sink_bytes: u64,
     pub sink_missing: u64, pub delivered: f64, pub sessions: usize, pub acked: u64,
-    pub reliable_depth: u64, pub reliable_resends: u64,
+    pub reliable_depth: u64, pub reliable_resends: u64, pub reliable_queued: u64,
     pub valid: bool, pub invalid_reason: Option<String>,
 }
 
@@ -124,7 +124,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let seed_list = cfg.seeds.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
     let period_extra = format!(",\"seed_manifest\":{},\"period_ticks\":{},\"converge_window_ticks\":{},\"period_breakdown\":[{}]", crate::seeds::manifest_json(cfg), cfg.period_ticks, cfg.converge_window, hold_rows(cfg, d, w, &payload).into_iter().map(|r| r.0).collect::<Vec<_>>().join(","));
     let wl = d.workload;
-    let wl_extra = format!(",\"ingress_actions\":{},\"ingress_moves\":{},\"ingress_uses\":{},\"ingress_casts\":{},\"ingress_fishing\":{},\"ingress_chats\":{},\"ingress_interacts\":{},\"ingress_input_ms_p50\":{},\"workload_fingerprint\":\"{:016x}\"", wl.actions, wl.moves, wl.uses, wl.casts, wl.fishing, wl.chats, wl.interacts, stats_ms(d.input).0, wl.fingerprint);
+    let wl_extra = format!(",\"ingress_actions\":{},\"ingress_accepted\":{},\"ingress_rejected\":{},\"ingress_moves\":{},\"ingress_uses\":{},\"ingress_casts\":{},\"ingress_fishing\":{},\"ingress_chats\":{},\"ingress_interacts\":{},\"ingress_input_ms_p50\":{},\"workload_fingerprint\":\"{:016x}\"", wl.actions, wl.actions.saturating_sub(wl.rejected), wl.rejected, wl.moves, wl.uses, wl.casts, wl.fishing, wl.chats, wl.interacts, fnum(stats_ms(d.input).0), wl.fingerprint);
     let host = topology::host_json(h);
     let (ru, rss) = (rusage(), rss_mib());
     let (sent, messages, calls, dropped, errors, slow) = match d.full {
@@ -205,6 +205,7 @@ fn full_extra(f: &Full<'_>) -> String {
     push("reliable_acked", f.acked.to_string());
     push("reliable_depth", f.reliable_depth.to_string());
     push("reliable_resends", f.reliable_resends.to_string());
+    push("reliable_queued_bytes", f.reliable_queued.to_string());
     e
 }
 
@@ -249,13 +250,17 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     if let Some(f) = d.full {
         println!("send_calls {} messages {} segments_sent {} attempted/sent B {}/{} drops {} errors {} slow_kicks {}",
             f.calls, f.messages, f.segments, f.attempted, f.sent, f.dropped, f.errors, f.slow_kicks);
-        println!("loopback ports {} sndbuf {:?} rcvbuf {:?} sink_rcvbuf {:?} sink recv dgrams {} B {} missing_est {} surplus_est {} delivered {:.5}\nsessions {} reliable_acked {} depth {} resends {} valid {} {}",
+        println!("loopback ports {} sndbuf {:?} rcvbuf {:?} sink_rcvbuf {:?} sink recv dgrams {} B {} missing_est {} surplus_est {} delivered {:.5}\nsessions {} reliable_acked {} depth {} resends {} queued_bytes {} valid {} {}",
             f.ports, f.sndbuf, f.rcvbuf, f.sink_rcvbuf, f.sink_dgrams, f.sink_bytes, f.sink_missing,
-            f.sink_dgrams.saturating_sub(f.segments), f.delivered, f.sessions, f.acked, f.reliable_depth, f.reliable_resends, f.valid, f.invalid_reason.as_deref().unwrap_or(""));
+            f.sink_dgrams.saturating_sub(f.segments), f.delivered, f.sessions, f.acked, f.reliable_depth, f.reliable_resends, f.reliable_queued, f.valid, f.invalid_reason.as_deref().unwrap_or(""));
     }
     let wl = d.workload;
-    println!("workload {} preset={} ingress actions {} (move {} use {} cast {} fish {} chat {} interact {}) input p50 {:.3} ms fingerprint {:016x}",
-        cfg.workload_version(), cfg.workload_preset(), wl.actions, wl.moves, wl.uses, wl.casts, wl.fishing,
+    println!("workload {} preset={} ingress actions {} accepted {} rejected {} (move {} use {} cast {} fish {} chat {} interact {}) input p50 {:.3} ms fingerprint {:016x}",
+        cfg.workload_version(), cfg.workload_preset(), wl.actions, wl.actions.saturating_sub(wl.rejected), wl.rejected, wl.moves, wl.uses, wl.casts, wl.fishing,
+        wl.chats, wl.interacts, stats_ms(d.input).0, wl.fingerprint);
+    let work_worker_ms: f64 = d.scan.iter().chain(d.pack.iter()).sum::<f64>()
+        + d.full.map(|f| f.send.iter().sum::<f64>()).unwrap_or(0.0);
+    let fanout_wall_ms: f64 = d.fan.iter().sum();
     let (work_worker_ms, fanout_wall_ms, norm_wall_ms, efficiency) = efficiency(d, topo.active_threads);
     println!("work_worker_ms {:.3} fanout_wall_ms {:.3} normalized_wall_ms {:.3} parallel_efficiency {:.3} (active threads {})",
         work_worker_ms, fanout_wall_ms, norm_wall_ms, efficiency, topo.active_threads);
@@ -358,7 +363,8 @@ mod tests {
         let raw = ["bench_v2", "--profile", "smoke", "--ticks", "2", "--players", "10"].map(String::from);
         let cfg = crate::cli::parse_from(&raw);
         let (v, b) = (vec![1.0, 2.0, 3.0], vec![100u64, 200, 300]);
-        let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, periods: 1, period_ticks: 2, converge_window: 2, input: &v, workload: &crate::workload::Stats::default() };
+        let inp = vec![10.0, 20.0, 30.0];
+        let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, periods: 1, period_ticks: 2, converge_window: 2, input: &inp, workload: &crate::workload::Stats::default() };
         let j = render(&cfg, &d, &host());
         for k in [
             "\"schema\":3", "\"bench\":\"bench_v2\"", "\"mode\":\"pack\"", "\"gate_scope\":\"pack-local\"",
@@ -376,6 +382,7 @@ mod tests {
         }
         let v: serde_json::Value = serde_json::from_str(&j).expect("schema fixture is valid JSON"); assert_eq!((v["schema"].as_u64(), v["mode"].as_str(), v["calibration"].as_str()), (Some(3), Some("pack"), Some("screening"))); assert!(v["period_breakdown"].as_array().unwrap().is_empty(), "no period rows outside hold"); assert!(hold_rows(&cfg, &d, &[], &[]).is_empty(), "human loop uses the same hold gate"); assert_eq!(v["avg_neighbors"].as_f64(), Some(2.0));
         assert_eq!(legacy_num("{\"a\":1.5}", "a"), Some(1.5));
+        assert!(j.contains("\"sim_ms_p50\":2.000000") && j.contains("\"ingress_input_ms_p50\":20.000000"), "input time is reported separately from sim_ms");
     }
     #[test]
     fn truncation_marks_run_invalid() {
