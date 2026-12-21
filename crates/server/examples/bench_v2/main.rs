@@ -132,14 +132,20 @@ fn main() {
 
         // Timed server tick: input/actions + simulate + grid/encode + production fanout core.
         if hold { world.big_k = production_k(world.tick); }
-        let t0 = Instant::now();
+        if !legacy {
+            wl.prepare(cur_spot, path.k);
+        }
         let i0 = Instant::now();
         if !legacy {
             wl.tick(&mut world, &bots, tick_no, cur_spot, path.k);
         }
         let input_ms = ms(i0.elapsed());
+        let t0 = Instant::now();
         world.simulate();
         let t1 = Instant::now();
+        if !legacy {
+            wl.observe(&world, tick_no);
+        }
         world.encode_and_grid();
         let t2 = Instant::now();
         if full && !legacy {
@@ -257,7 +263,7 @@ fn main() {
             enters: t_enters, leaves: t_leaves, ports: cfg.ports,
             sndbuf: p.sndbuf(), rcvbuf: p.rcvbuf(), sink_rcvbuf, sink_dgrams, sink_bytes,
             sink_missing, delivered, sessions: sessions.len(), acked: if legacy { t_acked } else { wl.stats.acked },
-            reliable_depth: wl.stats.depth_max, reliable_resends: wl.stats.resends,
+            reliable_depth: wl.stats.depth_max, reliable_resends: wl.stats.resends, reliable_queued: wl.stats.queued_max,
             valid, invalid_reason: if valid { None } else { Some(invalid.join("; ")) },
         })
     } else { None };

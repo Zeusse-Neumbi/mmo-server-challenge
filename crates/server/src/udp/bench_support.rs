@@ -86,28 +86,24 @@ pub fn ack_all(s: &Session) -> usize {
     before - st.out.len()
 }
 
-/// Client ACK bookkeeping (B8): pop the front reliable messages that were
-/// sent at least `age` ticks ago, exactly like the RX `data.ack` path
-/// (`seq < ack`) plus its spare-buffer recycling. Returns messages popped.
-pub fn ack_older(s: &Session, tick: u32, age: u32) -> usize {
+/// Cumulative client ACK (B8): pop `seq < ack`, exactly like the RX
+/// `data.ack` path, recycling spare buffers. Returns messages popped.
+pub fn ack_upto(s: &Session, ack: u32) -> usize {
     let mut st = s.st.lock().unwrap();
     let mut n = 0;
-    while let Some(m) = st.out.front() {
-        if m.sent_tick == super::session::NEVER || tick.wrapping_sub(m.sent_tick) < age {
-            break;
-        }
+    while st.out.front().is_some_and(|m| m.seq < ack) {
         let m = st.out.pop_front().unwrap();
         st.out_bytes -= m.body.bytes().len();
         if let super::session::Body::Own(mut v) = m.body {
-            if st.spare_rel.len() < 8 {
-                v.clear();
-                st.spare_rel.push(v);
-            }
+            if st.spare_rel.len() < 8 { v.clear(); st.spare_rel.push(v); }
         }
         n += 1;
     }
     n
 }
+
+/// Current next outgoing sequence: the source of a delayed cumulative ACK.
+pub fn next_seq(s: &Session) -> u32 { s.st.lock().unwrap().next_seq }
 
 /// `(depth, queued bytes, messages due for a RESEND at `tick`)`.
 pub fn reliable_stats(s: &Session, tick: u32) -> (usize, usize, usize) {
@@ -203,16 +199,23 @@ mod tests {
         assert_eq!(out_len(&s), (0, 0));
         let n4 = send_tick(&s, &[], &[], &[], 16, &net, &out);
         assert_eq!(n4, n2, "acked frame is not packed again");
-        // B8 ack-age policy: two more frames are suppressed, become due at the
-        // 5-tick RESEND window, then ack bookkeeping prunes them.
+        // Late ACK (age 8 > RESEND_TICKS): resends refresh sent_tick, so a
+        // sent_tick-based ack would never fire; a delayed cumulative seq ack
+        // still drains the queue and never false-kicks.
         let rel2 = [1u8, 0, 0xA0, 1, 0, 0xA0];
         send_tick(&s, &[], &[], &rel2, 16, &net, &out);
         assert_eq!(out_len(&s).0, 1, "one reliable chunk holds both small frames");
         assert_eq!(reliable_stats(&s, 17), (1, 6, 0), "within the window nothing is due");
         assert_eq!(reliable_stats(&s, 21).2, 1, "at 5 ticks the chunk is due for resend");
-        assert_eq!(ack_older(&s, 20, 5), 0, "ack age below the window pops nothing");
-        assert_eq!(ack_older(&s, 21, 5), 1, "ack age at the window prunes it");
-        assert_eq!(out_len(&s), (0, 0));
+        let mut ring = std::collections::VecDeque::new();
+        let mut drained = false;
+        for t in 17..=28 {
+            send_tick(&s, &[], &[], &[], t, &net, &out); // resends at 21 and 26
+            ring.push_back(next_seq(&s));
+            if ring.len() > 8 { drained |= ack_upto(&s, ring.pop_front().unwrap()) > 0; }
+        }
+        assert!(drained, "age-8 cumulative ack pops after >5 ticks");
+        assert_eq!(out_len(&s), (0, 0), "queue drained despite resends");
         assert!(!s.kill.load(Ordering::Relaxed), "no false slow-kick/deadlock");
         flush_workers(&net);
         let mut got = 0u64;

@@ -423,16 +423,11 @@ impl super::World {
         });
     }
 
-    /// Bench-only ingress (B8): dispatch synthetic client messages through the
-    /// exact production `handle` arm that `drain` uses, then run the production
-    /// pending sweep. No gameplay rule is bypassed or special-cased.
+    /// Bench-only ingress (B8): dispatch through the exact production `handle`
+    /// arm `drain` uses, then run the production pending sweep. No rule bypass.
     #[cfg(feature = "bench")]
     pub fn bench_drain_msgs(&mut self, msgs: Vec<(u32, CMsg)>) {
-        for (conn, msg) in msgs {
-            if let Some(&slot) = self.conn_slot.get(&conn) {
-                self.handle(slot, msg);
-            }
-        }
+        for (conn, msg) in msgs { if let Some(&slot) = self.conn_slot.get(&conn) { self.handle(slot, msg); } }
         self.sweep_pending();
     }
 
