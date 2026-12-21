@@ -66,8 +66,8 @@ official) a result can support.
   top-level `valid` stays true in full-send mode where real validity lives in
   `full_valid`, so the verdict must not trust it alone.
 - AB exec mode routes `--baseline`/`--candidate` as JSON set, executable or
-  command (never silently substituting `$BIN`), forwards `--terrain/--seed/
-  --players/--ticks/-- <args>`, appends `--out "$CPU_AB_OUT"` to generated
+  command (never silently substituting `$BIN`), forwards `--terrain`, `--seed`,
+  `--players`, `--ticks` and `-- <args>`, appends `--out "$CPU_AB_OUT"` to generated
   commands, and calls the build/staleness check when either side uses this
   worktree binary.
 
