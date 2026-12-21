@@ -1,0 +1,5 @@
+tick 1 | online 0 | avg sim 1.00ms grid 0.50ms fanout 10.00ms | worst 12.00ms | late 0 | out 1.00 MB/s (1000 B/player/s) | conns +1 -0 slow-kicks 0 udp-tx-drops 0
+tick 2 | online 19000 | avg sim 2.00ms grid 1.00ms fanout 20.00ms | worst 25.00ms | late 2 | out 2.00 MB/s (999999999999 B/player/s) | conns +2 -1 slow-kicks 3 udp-tx-drops 4
+tick 3 | online 10 | late 5
+tick 4 | online 10 | avg sim 1.50ms fanout 15.00ms
+diagnostic line that is not a report

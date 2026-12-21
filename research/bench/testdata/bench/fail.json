@@ -1,0 +1,1 @@
+{"schema": 3, "mode": "inline-send", "gate_scope": "full-send-local", "players": 20000, "seed": 42, "fanout_full_ms_p50": 30.0, "fanout_full_ms_max": 60.0, "avg_bytes_per_player_s": 100000, "peak_bytes_per_player_s": 280000}

@@ -704,3 +704,29 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   smoke 2k×30 content identical to the B2
   reference. Production untouched (example-only), so server conformance/oracle
   checks are N/A. Rollback: revert PR.
+## 2026-12-21 — Bench v2 B9 comparator v2 (#88, exp 0048): KEPT tooling, #88 still open
+- New `research/bench/compare_bench_log.py` (468 lines) + fixture runner
+  `research/bench/compare_bench_log_selftest.py` (30 lines), 498 code LOC
+  total: stdlib parser/comparator for official 5 s server lines and bench
+  schema v3 JSON (seeds/periods, closed `window5s_*` arrays, multi-file/dir/
+  glob, every JSON-object log line), normalized table/JSON with support flags
+  (pack-only fanout unmatched, wire official-missing, modeled late, relative
+  sim/grid/phases), and plan §4.3 tolerance checks.
+- Round-3 fixes: a SKIP no longer yields overall PASS (`--allow-unmatched`
+  pack-only is WARN/exit 2); `worst_fanout_ms` is comparable only from
+  `total_tick_ms_max` (otherwise relative, since official worst is whole-tick);
+  `closed_count=0` is authoritative; zero-sum phase shares are guarded;
+  sim/grid is relative only when present; JSON is written before the verdict is
+  printed so process exit and report agree; self-test moved to the sibling
+  runner.
+- Real B2 artifact: merged main `4c83733` `bench_v2` smoke (2000 players, 100
+  ticks, pack, 4 cores) committed as
+  `research/bench/testdata/bench/b2-real-smoke.json`; B7 (#86) still unmerged,
+  so full-send/real-bot fields remain unverified and the PR is `Refs #88`.
+- Self-test 33/33 (see README for the full list); baseline M0 29.1/38.84 ms
+  window fanout vs official fixture 36.55/47.3 (−7.45/−8.46), ratios
+  1.334/1.656 vs 1.294/1.827, peak payload 186k vs 105.8k B/p/s (+75.8%), late
+  8 vs 75 (plan 213). Verdict: ratios calibrated, absolutes NOT official.
+- No `research/cpu_results.csv` rows (no CPU benchmark). No Rust touched →
+  cargo/clippy/oracle N/A. `check_file_limits` OK; `check_pr_size` 498 ≤500.
+  Details: `research/experiments/0048-benchv2-b9-comparator/README.md`.

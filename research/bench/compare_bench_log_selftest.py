@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Fixture-driven self-test runner for compare_bench_log."""
+import contextlib, io, json, sys
+from pathlib import Path
+
+def self_test(main, base):
+    spec = json.loads((base / "selftest.json").read_text())
+    checks = []
+    for case in spec["cases"]:
+        args = [x.replace("{testdata}", str(base)) for x in case["args"]]
+        outs = []
+        for _ in range(2 if case.get("twice") else 1):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                try: code = main(args)
+                except SystemExit as e: code = e.code
+            outs.append(buf.getvalue())
+        for f in case.get("cleanup", []):
+            Path(f.replace("{testdata}", str(base))).unlink(missing_ok=True)
+        text = outs[0]
+        ok = (code == case["exit"] and all(x in text for x in case.get("contains", []))
+              and (not case.get("twice") or outs[0] == outs[1]))
+        checks.append(ok)
+        print(f"self-test {case['name']}: {'ok' if ok else 'FAIL rc=' + str(code) + ' out=' + text[-300:]}")
+    print(f"self-test: {sum(checks)}/{len(checks)} passed")
+    return 0 if all(checks) else 1
+
+if __name__ == "__main__":
+    from compare_bench_log import main
+    sys.exit(self_test(main, Path(__file__).with_name("testdata")))
