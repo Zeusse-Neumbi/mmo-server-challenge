@@ -177,7 +177,7 @@ destination staging (`sockaddr_in`/`sockaddr_in6`, family, port, address,
 - Oracle: covered by the production test suite (`cargo test --release`,
   oracle tests included) with 0 violations.
 - `bash scripts/check_file_limits.sh`: OK (all source files ≤500 lines;
-  `udp/tx.rs` 390, `bench_tx/main.rs` 368).
+  `udp/tx.rs` 390, `bench_tx/main.rs` 370).
 - Non-Linux compile path: **verified by cross-checking** `x86_64-pc-windows-gnu`
   (`cargo check --target x86_64-pc-windows-gnu -p tide-server --lib`, with and
   without `--features bench`): both the default std-only `send_to` fallback
