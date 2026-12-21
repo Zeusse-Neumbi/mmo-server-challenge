@@ -135,6 +135,10 @@ Schema-v3 fixtures through `cpu_verdict.py` (`--self-test`):
 | cv | INCONCLUSIVE | 2 |
 | byte-drift | NO-WIN | 1 |
 | inconclusive (malformed/short set) | INCONCLUSIVE | 2 |
+| full_valid=false (top-level valid true) | INCONCLUSIVE | 2 |
+| drops > 0 | INCONCLUSIVE | 2 |
+| status=error | INCONCLUSIVE | 2 |
+| invalid_reason set | INCONCLUSIVE | 2 |
 
 Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 
@@ -158,9 +162,9 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 - `python3 -m py_compile research/bench/cpu_verdict.py`: OK.
 - `cpu_verdict.py --self-test`: 17/17 green (adds full-send-invalid, drops,
   status and invalid-reason cases).
-- `bench_v2.sh --self-test`: green (5 schema-v3 fixtures + 12 wrapper checks:
+- `bench_v2.sh --self-test`: green (5 schema-v3 fixtures + 13 wrapper checks:
   allow-stale existing/missing, 137 cap mapping, AB classification,
-  workload forwarding, `--out "$CPU_AB_OUT"`, CSV mapping).
+  workload forwarding, `--out "$CPU_AB_OUT"`, CSV mapping, brief gate label).
 - `cargo test --release`: all green (lib + bench_fanout 10 + bench_tx 3 + docs).
 - `cargo test --release --features bench`: all green (bench_v2 30, lib, others).
 - Clippy (`-p tide-server --example bench_v2 --features bench`): only the
