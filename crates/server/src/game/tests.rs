@@ -3,16 +3,15 @@
 //! The full O(N^2) visibility oracle lives in `oracle_tests.rs`.
 
 use super::aoi::build_view;
-use super::fanout::{build_work_units, FanSink, ProdSink};
 use super::types::*;
-use crate::net::{ConnShared, NetStats, Outbox, Peer};
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::net::{ConnShared, Outbox, Peer};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tide::archipelago::archipelago_map;
 use tide::map::TerrainMap;
 use tide::proto::{for_each_frame, S_CHAT, S_FEED, S_HOTSPOT, S_INFO, S_RESULT, S_WALLET, S_WORLD};
 
-fn peer() -> Peer {
+pub(super) fn peer() -> Peer {
     Peer::Tcp(Arc::new(ConnShared { out: Mutex::new(Outbox::default()), kill: AtomicBool::new(false) }))
 }
 
@@ -27,7 +26,7 @@ fn world_with(n: usize) -> (World, Vec<usize>) {
     (w, slots)
 }
 
-fn ctx_of<'a>(w: &'a World, bcast: &'a Arc<Vec<u8>>) -> FanCtx<'a> {
+pub(super) fn ctx_of<'a>(w: &'a World, bcast: &'a Arc<Vec<u8>>) -> FanCtx<'a> {
     FanCtx {
         tick: w.tick, alive: &w.alive, ids: &w.ids, xs: &w.xs, ys: &w.ys, states: &w.states,
         layers: &w.layers, move_seq: &w.move_seq, names: &w.names, chat_idx: &w.chat_idx,
@@ -265,230 +264,4 @@ fn gen_wrap_restarts_at_one_and_counts_both_cells() {
     let mut want = vec![w.ids[s[0]], w.ids[s[1]]];
     want.sort_unstable();
     assert_eq!(ids, want, "both players present exactly once in grid order");
-}
-
-// ------------------------------------------------- Bench v2 B1 (#80)
-
-fn meta(len: u32, off: u32) -> CellMeta {
-    CellMeta { len, off, ..CellMeta::default() }
-}
-
-#[test]
-fn work_units_split_dense_first_gap_free() {
-    // Cells of 1/63/64/65/500 viewers plus an empty cell, shuffled dirty order.
-    let lens = [1u32, 63, 64, 65, 500, 0];
-    let mut cells = Vec::new();
-    let mut off = 100u32;
-    let mut offs = Vec::new();
-    for &l in &lens {
-        cells.push(meta(l, off));
-        offs.push(off);
-        off += l;
-    }
-    let total: u32 = lens.iter().sum();
-    let mut dirty: Vec<u32> = (0..lens.len() as u32).collect();
-    dirty.reverse();
-    let (mut wc, mut units) = (Vec::new(), Vec::new());
-    build_work_units(&cells, &dirty, &mut wc, &mut units);
-
-    // Dense-first: 500 -> 8 units (7x64 + 52), 65 -> 64+1, 64, 63, 1; empty none.
-    let sizes: Vec<u32> = units.iter().map(|&(a, b)| b - a).collect();
-    assert_eq!(sizes, vec![64, 64, 64, 64, 64, 64, 64, 52, 64, 1, 64, 63, 1]);
-    assert!(units.iter().all(|&(a, b)| a < b && b - a <= 64), "every unit is bounded");
-    assert_eq!(units[0].0, offs[4], "densest cell starts first");
-    assert_eq!(units[7].1, offs[4] + 500, "dense cell consumed exactly");
-
-    // Gap-free exact coverage of every viewer slot once.
-    let mut sorted = units.clone();
-    sorted.sort_unstable_by_key(|&(a, _)| a);
-    assert_eq!(sorted[0].0, offs[0], "coverage starts at the first slot");
-    for pair in sorted.windows(2) {
-        assert_eq!(pair[0].1, pair[1].0, "no gap or overlap");
-    }
-    assert_eq!(sorted.last().unwrap().1, offs[0] + total, "coverage ends at the last slot");
-
-    // Deterministic for the same grid, independent of dirty input order.
-    let (mut wc2, mut units2) = (Vec::new(), Vec::new());
-    dirty.reverse();
-    build_work_units(&cells, &dirty, &mut wc2, &mut units2);
-    assert_eq!(units, units2);
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct UdpCap {
-    v: usize,
-    out: Vec<u8>,
-    events: Vec<u8>,
-    rel: Vec<u8>,
-    bob: Vec<u8>,
-    spans: Vec<(u32, u32)>,
-    survey: (u32, f32, f32),
-    hdr: (u32, u32, f32, f32, u8, u8),
-}
-
-fn udp_cap(v: usize, view: &View, tl: &Tl, ctx: &FanCtx<'_>) -> UdpCap {
-    UdpCap {
-        v,
-        out: view.out.clone(),
-        events: view.events.clone(),
-        rel: tl.rel_buf.clone(),
-        bob: tl.bob_buf.clone(),
-        spans: tl.state_spans.clone(),
-        survey: (view.last_survey_tick, view.last_survey_x, view.last_survey_y),
-        hdr: (ctx.tick, ctx.move_seq[v], ctx.xs[v], ctx.ys[v], ctx.states[v], ctx.layers[v]),
-    }
-}
-
-struct CapSink(Mutex<Vec<UdpCap>>);
-
-impl FanSink for CapSink {
-    fn deliver(&self, v: usize, _view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, _b: &[Arc<Vec<u8>>]) -> u64 {
-        self.0.lock().unwrap().push(udp_cap(v, _view, tl, ctx));
-        0
-    }
-}
-
-/// Deterministic fixture: 130 players on a 20-wide lattice, five encoded
-/// ticks so history/prev4 rows are populated, then fan-out state is warm.
-fn fanout_fixture(n: usize) -> World {
-    let mut w = World::new_seeded(42, TerrainMap::open());
-    for i in 0..n {
-        let slot = w.alive.len();
-        w.add_player(1000 + i as u32, peer(), &format!("p{i}"));
-        w.xs[slot] = 5000.0 + (i % 20) as f32 * 30.0;
-        w.ys[slot] = 5000.0 + (i / 20) as f32 * 30.0;
-    }
-    for _ in 0..5 {
-        w.encode_and_grid();
-        w.end_tick();
-    }
-    w
-}
-
-#[test]
-fn fanout_udp_seam_matches_sequential_build() {
-    let (mut par, mut seq) = (fanout_fixture(130), fanout_fixture(130));
-    let bcast = b"broadcast-tick".to_vec();
-    for w in [&mut par, &mut seq] {
-        w.udp = true;
-        w.bcast = bcast.clone();
-    }
-
-    let sink = CapSink(Mutex::new(Vec::new()));
-    par.fanout_with_sink(&sink);
-    let mut got = sink.0.into_inner().unwrap();
-    got.sort_by_key(|c| c.v);
-
-    // Sequential walk of the same work units, same build_view/Tl, capturing
-    // exactly what production hands to send_tick.
-    build_work_units(&seq.grid.cells, &seq.grid.dirty, &mut seq.grid.work_cells, &mut seq.grid.work_units);
-    let units = seq.grid.work_units.clone();
-    let items = seq.grid.items.clone();
-    let bcast = Arc::new(std::mem::take(&mut seq.bcast));
-    let mut views: Vec<View> = std::mem::take(&mut seq.views);
-    let mut tl = Tl::default();
-    let mut want = Vec::new();
-    {
-        let mut ctx = ctx_of(&seq, &bcast);
-        ctx.udp = true;
-        for (a, b) in units {
-            for k in a..b {
-                let v = items[k as usize] as usize;
-                if !ctx.alive[v] {
-                    continue;
-                }
-                build_view(v, &mut views[v], &ctx, &mut tl);
-                want.push(udp_cap(v, &views[v], &tl, &ctx));
-            }
-        }
-    }
-    seq.views = views;
-    want.sort_by_key(|c| c.v);
-    assert_eq!(got, want, "parallel seam output equals sequential build_view");
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct TcpCap {
-    v: usize,
-    bytes: usize,
-    kill: bool,
-    wire: Vec<u8>,
-}
-
-fn tcp_cap(v: usize, sh: &ConnShared) -> TcpCap {
-    let o = sh.out.lock().unwrap();
-    let mut wire = Vec::new();
-    for s in &o.segs {
-        match s {
-            crate::net::Seg::Own(b) => wire.extend_from_slice(b),
-            crate::net::Seg::Shared(a) => wire.extend_from_slice(a),
-        }
-    }
-    TcpCap { v, bytes: o.bytes, kill: sh.kill.load(Ordering::Relaxed), wire }
-}
-
-fn tcp_caps(w: &World) -> Vec<TcpCap> {
-    let mut caps: Vec<TcpCap> = w
-        .players
-        .iter()
-        .enumerate()
-        .filter_map(|(v, p)| match &p.as_ref()?.shared {
-            Peer::Tcp(sh) => Some(tcp_cap(v, sh)),
-            Peer::Udp(_) => None,
-        })
-        .collect();
-    caps.sort_by_key(|c| c.v);
-    caps
-}
-
-#[test]
-fn fanout_tcp_outbox_matches_sequential_handoff() {
-    let (mut par, mut seq) = (fanout_fixture(130), fanout_fixture(130));
-    let bcast = b"broadcast-tick".to_vec();
-    for w in [&mut par, &mut seq] {
-        w.bcast = bcast.clone();
-    }
-
-    let stats = NetStats::default();
-    par.fanout_with_sink(&ProdSink { stats: &stats });
-    let got = tcp_caps(&par);
-
-    // Sequential reference: the pre-refactor TCP hand-off, verbatim.
-    build_work_units(&seq.grid.cells, &seq.grid.dirty, &mut seq.grid.work_cells, &mut seq.grid.work_units);
-    let units = seq.grid.work_units.clone();
-    let items = seq.grid.items.clone();
-    let bcast = Arc::new(std::mem::take(&mut seq.bcast));
-    let mut views: Vec<View> = std::mem::take(&mut seq.views);
-    let mut tl = Tl::default();
-    {
-        let ctx = ctx_of(&seq, &bcast);
-        for (a, b) in units {
-            for k in a..b {
-                let v = items[k as usize] as usize;
-                if !ctx.alive[v] {
-                    continue;
-                }
-                let view = &mut views[v];
-                build_view(v, view, &ctx, &mut tl);
-                let p = seq.players[v].as_ref().unwrap();
-                if let Peer::Tcp(sh) = &p.shared {
-                    let mut o = sh.out.lock().unwrap();
-                    if o.bytes > crate::net::MAX_BACKLOG {
-                        sh.kill.store(true, Ordering::Relaxed);
-                    }
-                    if !view.events.is_empty() {
-                        let fresh = o.take_spare();
-                        o.push_own(std::mem::replace(&mut view.events, fresh));
-                    }
-                    if !ctx.bcast.is_empty() {
-                        o.push_shared(ctx.bcast);
-                    }
-                    let fresh = o.take_spare();
-                    o.push_own(std::mem::replace(&mut view.out, fresh));
-                }
-            }
-        }
-    }
-    seq.views = views;
-    assert_eq!(got, tcp_caps(&seq), "ProdSink TCP outbox equals the old hand-off");
 }

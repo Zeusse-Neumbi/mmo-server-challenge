@@ -337,6 +337,33 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
     total
 }
 
+/// Test-only `Session` accessors for fan-out parity tests (no socket behind
+/// the session): queued reliable output as (seq, body bytes, sent tick) + bytes.
+#[cfg(test)]
+impl Session {
+    pub(crate) fn for_test(id: u32, sock: usize) -> Self {
+        Session { id, addr: SocketAddr::from(([127, 0, 0, 1], 7000)), sock, kill: Default::default(), st: Default::default() }
+    }
+    pub(crate) fn test_state(&self) -> (Vec<(u32, Vec<u8>, u32)>, usize) {
+        let st = self.st.lock().unwrap();
+        (st.out.iter().map(|m| (m.seq, m.body.bytes().to_vec(), m.sent_tick)).collect(), st.out_bytes)
+    }
+}
+
+/// Test-only: drain every fan-out thread's queued datagrams as
+/// (socket index, destination, packed buffer, segment count).
+#[cfg(test)]
+pub(crate) fn take_queued() -> Vec<(usize, SocketAddr, Vec<u8>, usize)> {
+    fn drain(tx: &mut Tx, out: &mut Vec<(usize, SocketAddr, Vec<u8>, usize)>) {
+        for (sock, q) in tx.queues.iter_mut().enumerate() { out.extend(q.drain(..).map(|o| (sock, o.addr, o.buf, o.segs))); }
+    }
+    let mut out = Vec::new();
+    TX.with(|tx| drain(&mut tx.borrow_mut(), &mut out));
+    let all = std::sync::Mutex::new(out);
+    rayon::broadcast(|_| TX.with(|tx| drain(&mut tx.borrow_mut(), &mut all.lock().unwrap())));
+    all.into_inner().unwrap()
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;

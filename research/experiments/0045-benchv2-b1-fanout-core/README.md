@@ -95,7 +95,6 @@ capturing sink equals a sequential walk of the same units feeding the same
 - PR size (`scripts/check_pr_size.sh` after commit): see PR body.
 
 ### Conformance (both terrains, `run.sh --preset check`, host lock held)
-
 Raw (gitignored): `research/runs/0045/20261217-093256-check-tidepool`,
 `research/runs/0045/20261217-093538-check-openwater`.
 
@@ -103,6 +102,18 @@ Raw (gitignored): `research/runs/0045/20261217-093256-check-tidepool`,
 |---|---|---|---|
 | Tidepool `data/tidepool_terrain.txt` | **CONFORMANT** | 25/25 PASS | 200 players, vis 100%, 0 violations |
 | Openwater `submissions/openwater-zeusse-neumbi/terrain.txt` | **CONFORMANT** | 24/24 applicable PASS | 2-layer terrain: locked-layer check N/A; 0 violations |
+
+### Fair-play audit (gate criterion 3)
+
+No separate audit tool exists, so the audit is the branch-diff inspection
+against `docs/CORE.md`'s fair-play rules plus the conformance run above.
+Command: `git diff origin/main...HEAD -- crates/` (grep for bot/player
+special-casing, protocol tokens and submission-mirror paths). The diff touches
+only `game/fanout.rs` (delivery seam), `game/mod.rs` and tests; the `Peer`
+match is UDP/TCP transport, not bot identity, there is no bot-only message
+path, no protocol/default/gameplay constant changed, and `submissions/` is
+untouched. Bots and humans share the same production `World::fanout`, and
+`tide-bot --mode check` is CONFORMANT on both terrains. Result: **clean**.
 
 ### Loopback A/B (`ab-hold`, baseline vs candidate binaries)
 
@@ -151,3 +162,28 @@ Loopback at 3000 players shows neutral fanout medians (CV-invalid, disclosed);
 6000 is bot-saturated and 5000 is at the validity edge on this host. Rollback:
 revert the leaf PR — `fanout.rs` returns to the original inline loop; no
 defaults or submission mirror changed.
+
+## Round 1 review corrections (append-only)
+
+- B1 tests moved from `game/tests.rs` to `game/fanout_tests.rs` (declared in
+  `game/mod.rs`), restoring headroom: tests.rs is now 268 lines and
+  fanout_tests.rs 278 (file limit 500).
+- `fanout_udp_seam_matches_sequential_build` was replaced by
+  `fanout_udp_prod_sink_matches_sequential_send_tick`: real `Peer::Udp`
+  sessions go through `ProdSink`, comparing packed datagrams (buffer and
+  segment count), queued reliable frames/bytes, stats, the returned byte
+  total, and that `view.events` is cleared, against a frozen sequential
+  copy of the old UDP hand-off calling `send_tick`.
+- `fanout_tcp_outbox_matches_sequential_handoff` now compares ordered
+  segment kind (Own/Shared) and bytes instead of a flattened stream, binds
+  and compares the `fanout_with_sink` return total, and compares residual
+  view buffers. One outbox is pre-seeded just over `MAX_BACKLOG` and one
+  exactly at it, asserting `kill == true` / `kill == false`.
+- `work_units_equal_cells_cover_exactly_once` covers equal-size cells. The
+  sort key has no tie-breaker, so tie order is unspecified: the test asserts
+  determinism for a fixed input, exact per-cell coverage, gap-free spans and
+  the size multiset across dirty permutations (the earlier dirty-order claim
+  only held for distinct cell sizes).
+- The fixture now chats and sets bobbers, and the UDP reference asserts that
+  state spans, bobber frames and chat were exercised, so parity is not
+  empty==empty.
