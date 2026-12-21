@@ -3,7 +3,6 @@
 //! `send_batch` reuses a thread-local `SendScratch` (zero heap
 //! allocations per call in steady state), and `send_tick` releases the
 //! per-session `s.st` lock before packing unreliable frames / sending.
-
 use super::pack::{Packer, StateOut};
 use super::session::{Body, RelOut, Session, SessState, NEVER, RESEND_TICKS};
 use crate::net::{NetStats, MAX_BACKLOG};
@@ -16,7 +15,6 @@ use std::sync::atomic::Ordering;
 use std::sync::atomic::AtomicU64;
 use std::sync::OnceLock;
 use tide::udp::{split_frames, DGRAM_MAX};
-
 /// Bench-only staging counters (Bench v2 B4/#83). Production runs the exact
 /// same code; the benchmark reads deltas at tick boundaries (after the
 /// `flush_workers` barrier, so no worker is still updating them).
@@ -25,6 +23,8 @@ use tide::udp::{split_frames, DGRAM_MAX};
 pub struct BenchSend {
     pub calls: u64, pub messages: u64, pub segments: u64, pub attempted: u64, pub sent: u64, pub dropped: u64, pub errors: u64, pub send_ns: u64,
     pub session_ns: u64, pub pack_ns: u64, pub queue_ns: u64,
+    /// Max send time on one worker during the last `flush_workers`.
+    pub flush_send_max_ns: u64,
 }
 
 #[cfg(feature = "bench")]
@@ -32,14 +32,14 @@ struct Counters {
     calls: AtomicU64, messages: AtomicU64, segments: AtomicU64, attempted: AtomicU64, sent: AtomicU64, dropped: AtomicU64, errors: AtomicU64, send_ns: AtomicU64,
     session_ns: AtomicU64, pack_ns: AtomicU64, queue_ns: AtomicU64,
 }
-
 #[cfg(feature = "bench")]
 static COUNTERS: Counters = Counters {
     calls: AtomicU64::new(0), messages: AtomicU64::new(0), segments: AtomicU64::new(0), attempted: AtomicU64::new(0),
     sent: AtomicU64::new(0), dropped: AtomicU64::new(0), errors: AtomicU64::new(0), send_ns: AtomicU64::new(0),
     session_ns: AtomicU64::new(0), pack_ns: AtomicU64::new(0), queue_ns: AtomicU64::new(0),
 };
-
+#[cfg(feature = "bench")]
+static FLUSH_SEND_MAX_NS: AtomicU64 = AtomicU64::new(0);
 /// Snapshot the bench staging counters (see [`BenchSend`]).
 #[cfg(feature = "bench")]
 pub fn bench_send() -> BenchSend {
@@ -49,14 +49,15 @@ pub fn bench_send() -> BenchSend {
         segments: c.segments.load(Ordering::Relaxed), attempted: c.attempted.load(Ordering::Relaxed),
         sent: c.sent.load(Ordering::Relaxed), dropped: c.dropped.load(Ordering::Relaxed),
         errors: c.errors.load(Ordering::Relaxed), send_ns: c.send_ns.load(Ordering::Relaxed),
-        session_ns: c.session_ns.load(Ordering::Relaxed), pack_ns: c.pack_ns.load(Ordering::Relaxed), queue_ns: c.queue_ns.load(Ordering::Relaxed),
+        session_ns: c.session_ns.load(Ordering::Relaxed),
+        pack_ns: c.pack_ns.load(Ordering::Relaxed), queue_ns: c.queue_ns.load(Ordering::Relaxed),
+        flush_send_max_ns: FLUSH_SEND_MAX_NS.load(Ordering::Relaxed),
     }
 }
 
 thread_local! {
     static TX: RefCell<Tx> = RefCell::new(Tx::default());
 }
-
 /// One client's tick: `segs` datagrams of DGRAM_MAX bytes (the last may be shorter).
 struct Out {
     addr: SocketAddr,
@@ -64,15 +65,14 @@ struct Out {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     segs: usize,
 }
-
 #[derive(Default)]
 struct Tx {
     queues: Vec<Vec<Out>>,
     pool: Vec<Vec<u8>>,
+    #[cfg(feature = "bench")] send_ns: u64,
     #[cfg(target_os = "linux")]
     scratch: SendScratch,
 }
-
 /// Reusable `sendmmsg` staging buffers, preallocated to batch capacity
 /// and cleared per call: `send_batch` performs zero heap allocations.
 #[cfg(target_os = "linux")]
@@ -111,7 +111,6 @@ impl SendScratch {
         }
     }
 }
-
 /// Stage a v4/v6 destination into `sockaddr_storage`; returns the
 /// `msg_namelen` for it. Zeroes the storage first so no stale bytes leak.
 #[cfg(target_os = "linux")]
@@ -151,7 +150,6 @@ fn flush_batch() -> usize {
 }
 /// UDP GSO allows at most 64 segments (and 64 KB) per message.
 const MAX_SEGS: usize = 40;
-
 impl Tx {
     fn buf(&mut self) -> Vec<u8> {
         let mut b = self.pool.pop().unwrap_or_else(|| Vec::with_capacity(4 * DGRAM_MAX));
@@ -194,13 +192,15 @@ impl Tx {
             send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)));
         #[cfg(feature = "bench")]
         {
-            let c = &COUNTERS; c.send_ns.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            let (ns, c) = (t0.elapsed().as_nanos() as u64, &COUNTERS);
             c.calls.fetch_add(_calls as u64, Ordering::Relaxed);
             c.messages.fetch_add(q.len() as u64, Ordering::Relaxed);
             c.segments.fetch_add(segs, Ordering::Relaxed);
             c.attempted.fetch_add(att, Ordering::Relaxed);
             c.sent.fetch_add(bytes as u64, Ordering::Relaxed);
             c.dropped.fetch_add(dropped as u64, Ordering::Relaxed);
+            c.send_ns.fetch_add(ns, Ordering::Relaxed);
+            self.send_ns += ns;
         }
         stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
         if dropped > 0 {
@@ -214,9 +214,13 @@ impl Tx {
         self.queues[sock] = q;
     }
     fn flush_all(&mut self, stats: &NetStats) {
+        #[cfg(feature = "bench")]
+        { self.send_ns = 0; }
         for s in 0..self.queues.len() {
             self.flush_one(s, stats);
         }
+        #[cfg(feature = "bench")]
+        FLUSH_SEND_MAX_NS.fetch_max(self.send_ns, Ordering::Relaxed);
     }
 }
 
@@ -224,10 +228,11 @@ impl Tx {
 /// The calling thread too: a small fan-out (a few players) runs on it, not on
 /// the pool, and its batch would otherwise wait until BATCH clients piled up.
 pub fn flush_workers(stats: &NetStats) {
+    #[cfg(feature = "bench")]
+    FLUSH_SEND_MAX_NS.store(0, Ordering::Relaxed);
     TX.with(|tx| tx.borrow_mut().flush_all(stats));
     rayon::broadcast(|_| TX.with(|tx| tx.borrow_mut().flush_all(stats)));
 }
-
 /// The one production send-staging implementation: also used by `bench_tx`
 /// via the bench-only `send_packed_batch` wrapper. Returns (datagrams dropped, bytes sent,
 /// `sendmmsg` calls). Datagrams the kernel won't take right now are dropped:
@@ -323,7 +328,6 @@ where
     }
     (dropped, bytes, calls)
 }
-
 /// Benchmark-only entry point (`bench_tx`, behind the `bench` feature): send
 /// already-packed buffers through the production staging, returning (dropped
 /// segments, bytes, `sendmmsg` calls). Production `flush_one` discards the
@@ -337,7 +341,6 @@ pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)
 pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)]) -> (usize, usize, usize) {
     send_batch(sock, batch.iter().map(|(a, b, s)| (*a, &b[..], *s)))
 }
-
 /// Take a recycled staging buffer from the session pool (Phase 2.4):
 /// acked reliable chunks return their allocations here, so steady
 /// state copies frame bytes into pooled buffers with zero heap allocs.
@@ -446,7 +449,6 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
     }
     total
 }
-
 /// Test-only `Session` accessors for fan-out parity tests (no socket behind
 /// the session): queued reliable output as (seq, body bytes, sent tick) + bytes.
 #[cfg(test)]
@@ -474,7 +476,6 @@ pub(crate) fn take_queued() -> Vec<(usize, SocketAddr, Vec<u8>, usize)> {
     rayon::broadcast(|_| TX.with(|tx| drain(&mut tx.borrow_mut(), &mut all.lock().unwrap())));
     all.into_inner().unwrap()
 }
-
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -489,7 +490,6 @@ mod tests {
         let s4 = unsafe { &*(&ss as *const libc::sockaddr_storage as *const libc::sockaddr_in) };
         assert_eq!(u16::from_be(s4.sin_port), 7100);
         assert_eq!(Ipv4Addr::from(u32::from_be(s4.sin_addr.s_addr)), Ipv4Addr::new(127, 0, 0, 1));
-
         let n6 = stage_addr(&SocketAddr::from((Ipv6Addr::LOCALHOST, 7101)), &mut ss);
         assert_eq!(n6 as usize, std::mem::size_of::<libc::sockaddr_in6>());
         assert_eq!(ss.ss_family, libc::AF_INET6 as u16);

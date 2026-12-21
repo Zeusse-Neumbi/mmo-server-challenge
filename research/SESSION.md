@@ -704,3 +704,26 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   smoke 2k×30 content identical to the B2
   reference. Production untouched (example-only), so server conformance/oracle
   checks are N/A. Rollback: revert PR.
+
+## 2026-12-17 — Bench v2 B4c: inline-send loopback mode (#96, exp 0052)
+- `bench_v2 --mode inline-send` on top of B4a hooks and B4b fields: CLI
+  mode/ports/profile caps (no silent pack fallback), 16 production loopback
+  port sockets, drained discard sink, per-slot production `Session`s,
+  `FullSendSink` through production `send_tick`/Tx inline queue, tick-end
+  `flush_workers` barrier, phase/wall timing and real send/drop stats.
+- Exact pack-vs-full parity on smoke 2k×30 and quick 20k×60 (payload
+  5,981,119,200 B, 5,038,809 segments, neighbors/enters/leaves identical);
+  quick full 6.15/6.52/8.03 s (cap 60 s, fanout CV 27.1%; host-locked sets
+  range 1.76-36.5%, screening only), smoke 0.85 s (cap 5 s); 0 sender drops/
+  errors/slow-kicks/truncation; `flush_worker_ms` p50 1.59 ms with
+  `send_max_worker_ms` 1.50 ms → barrier join wait 0.06 ms; socket buffers
+  clamped to 425,984 B. One drained sink per port still discards 20–21% at
+  quick scale, so quick reports status=invalid (smoke 0 missing, valid);
+  delivered ratio/surplus disclosed.
+- cargo tests bench (lib 33 incl. fixture + oracle 0, bench_v2 20) and default
+  green; the parity/determinism/phase test is split to follow-up #115
+  (PR #116); clippy no new warnings; file limits OK; conformance inherited from
+  B4a (production code identical). Stacked on B4a/B4b; PR held until
+  predecessors merge. Rollback: revert PR (inline-send opt-in).
+  (Corrects the pre-fix 8.21 s / CV 3.38% / smoke 0.19 s / flush 2.31 ms /
+  bench_v2 14 entries; latest host-locked set quoted above.)

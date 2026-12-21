@@ -51,14 +51,13 @@ pub struct Data<'a> {
 
 /// Full-send mode fields (B4): real kernel send path plus phase split.
 pub struct Full<'a> {
-    pub full: &'a [f64], pub fanout: &'a [f64], pub flush: &'a [f64], pub barrier: &'a [f64],
+    pub full: &'a [f64], pub fanout: &'a [f64], pub flush: &'a [f64], pub barrier: &'a [f64], pub send_max: &'a [f64],
     pub session: &'a [f64], pub pack: &'a [f64], pub queue: &'a [f64], pub send: &'a [f64],
     pub calls: u64, pub messages: u64, pub segments: u64, pub attempted: u64, pub sent: u64,
     pub dropped: u64, pub errors: u64, pub tx_drops: u64, pub slow_kicks: u64, pub truncated: u64,
     pub neigh: u64, pub neigh_max: u32, pub viewers: u64, pub enters: u64, pub leaves: u64,
-    pub ports: usize, pub sndbuf: (usize, usize), pub rcvbuf: (usize, usize),
-    pub sink_rcvbuf: (usize, usize), pub sink_dgrams: u64, pub sink_bytes: u64,
-    pub sink_missing: u64, pub sessions: usize, pub acked: u64,
+    pub ports: usize, pub sndbuf: (usize, usize), pub rcvbuf: (usize, usize), pub sink_rcvbuf: (usize, usize), pub sink_dgrams: u64, pub sink_bytes: u64,
+    pub sink_missing: u64, pub delivered: f64, pub sessions: usize, pub acked: u64,
     pub valid: bool, pub invalid_reason: Option<String>,
 }
 
@@ -200,7 +199,7 @@ fn full_extra(f: &Full<'_>) -> String {
     let mut e = String::new();
     let mut push = |k: &str, v: String| e.push_str(&format!(",\"{k}\":{v}"));
     for (name, s) in [
-        ("barrier_ms", stats_ms(f.barrier)),
+        ("barrier_ms", stats_ms(f.barrier)), ("send_max_worker_ms", stats_ms(f.send_max)),
         ("session_worker_ms", stats_ms(f.session)),
         ("queue_worker_ms", stats_ms(f.queue)),
     ] {
@@ -226,7 +225,7 @@ fn full_extra(f: &Full<'_>) -> String {
     push("sink_rcvbuf_max", f.sink_rcvbuf.1.to_string());
     push("sink_recv_dgrams", f.sink_dgrams.to_string());
     push("sink_recv_bytes", f.sink_bytes.to_string());
-    push("sink_missing_est", f.sink_missing.to_string());
+    push("sink_missing_est", f.sink_missing.to_string()); push("sink_surplus_est", f.sink_dgrams.saturating_sub(f.segments).to_string()); push("sink_delivered_ratio", fnum(f.delivered));
     push("sessions", f.sessions.to_string());
     push("reliable_acked", f.acked.to_string());
     e
@@ -246,7 +245,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
         rows.push(("fanout_full_ms", stats_ms(f.full)));
         rows.push(("flush_worker_ms", stats_ms(f.flush)));
         rows.push(("send_worker_ms", stats_ms(f.send)));
-        rows.push(("barrier_ms", stats_ms(f.barrier)));
+        rows.push(("barrier_ms", stats_ms(f.barrier))); rows.push(("send_max_worker_ms", stats_ms(f.send_max)));
     }
     for (name, s) in rows {
         println!("{:<22} {:>10.3} {:>10.3} {:>10.3} {:>10.3}", name, s.0, s.1, s.2, s.3);
@@ -260,11 +259,11 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     println!("segments {}   segments_sent {}   (late/window stats in JSON)",
         d.dgrams.iter().sum::<u64>(), d.full.map(|f| f.segments.to_string()).unwrap_or_else(|| "n/a".into()));
     if let Some(f) = d.full {
-        println!("send_calls {} messages {} attempted/sent B {}/{} drops {} errors {} slow_kicks {}",
-            f.calls, f.messages, f.attempted, f.sent, f.dropped, f.errors, f.slow_kicks);
-        println!("loopback ports {} sndbuf {:?} rcvbuf {:?} sink_rcvbuf {:?} sink recv dgrams {} B {} missing_est {}",
-            f.ports, f.sndbuf, f.rcvbuf, f.sink_rcvbuf, f.sink_dgrams, f.sink_bytes, f.sink_missing);
-        println!("sessions {} reliable_acked {} valid {} {}", f.sessions, f.acked, f.valid, f.invalid_reason.as_deref().unwrap_or(""));
+        println!("send_calls {} messages {} segments_sent {} attempted/sent B {}/{} drops {} errors {} slow_kicks {}",
+            f.calls, f.messages, f.segments, f.attempted, f.sent, f.dropped, f.errors, f.slow_kicks);
+        println!("loopback ports {} sndbuf {:?} rcvbuf {:?} sink_rcvbuf {:?} sink recv dgrams {} B {} missing_est {} surplus_est {} delivered {:.5}\nsessions {} reliable_acked {} valid {} {}",
+            f.ports, f.sndbuf, f.rcvbuf, f.sink_rcvbuf, f.sink_dgrams, f.sink_bytes, f.sink_missing,
+            f.sink_dgrams.saturating_sub(f.segments), f.delivered, f.sessions, f.acked, f.valid, f.invalid_reason.as_deref().unwrap_or(""));
     }
     let ru = rusage();
     println!("rss_mib {:.1}   rusage user/sys ms {:.1}/{:.1}", rss_mib(), ru.0, ru.1);
@@ -337,18 +336,18 @@ mod tests {
     /// different asserted value instead of hiding behind one shared vector.
     fn full_json(cfg: &Config, h: &Host, valid: bool, reason: Option<&str>) -> serde_json::Value {
         let (full, fanout, flush, barrier) = (vec![100.0], vec![200.0], vec![300.0], vec![400.0]);
-        let (session, pack, queue, send) = (vec![500.0], vec![600.0], vec![700.0], vec![800.0]);
+        let (session, pack, queue, send, send_max) = (vec![500.0], vec![600.0], vec![700.0], vec![800.0], vec![900.0]);
         // Distinct top-level series too, so Data/Full field swaps are visible.
         let (sim, grid, tot, scan) = (vec![10.0], vec![20.0], vec![30.0], vec![40.0]);
         let (fan, pack_data, neigh) = (vec![50.0], vec![60.0], vec![70.0]);
         let b = vec![100u64, 200, 300];
         let f = Full {
-            full: &full, fanout: &fanout, flush: &flush, barrier: &barrier,
+            full: &full, fanout: &fanout, flush: &flush, barrier: &barrier, send_max: &send_max,
             session: &session, pack: &pack, queue: &queue, send: &send,
             calls: 3, messages: 4, segments: 5, attempted: 6, sent: 7, dropped: 0, errors: 0,
             tx_drops: 0, slow_kicks: 0, truncated: 0, neigh: 8, neigh_max: 2, viewers: 2,
             enters: 1, leaves: 1, ports: 16, sndbuf: (1, 2), rcvbuf: (3, 4), sink_rcvbuf: (5, 6),
-            sink_dgrams: 7, sink_bytes: 8, sink_missing: 0, sessions: 9, acked: 10,
+            sink_dgrams: 7, sink_bytes: 8, sink_missing: 0, delivered: 0.5, sessions: 9, acked: 10,
             valid, invalid_reason: reason.map(str::to_string),
         };
         let d = Data {
@@ -430,7 +429,8 @@ mod tests {
         assert_eq!(j["spins"], serde_json::Value::Null);
         for (name, want) in [
             ("fanout_pack_ms", 200.0), ("pack_worker_ms", 600.0), ("fanout_full_ms", 100.0),
-            ("flush_worker_ms", 300.0), ("send_worker_ms", 800.0),
+            ("flush_worker_ms", 300.0), ("send_worker_ms", 800.0), ("barrier_ms", 400.0), ("send_max_worker_ms", 900.0),
+            ("session_worker_ms", 500.0), ("queue_worker_ms", 700.0),
         ] {
             for q in ["p50", "p95", "p99", "max"] {
                 assert_eq!(num(&j, &format!("{name}_{q}")), want, "{name}_{q}");
@@ -486,6 +486,9 @@ mod tests {
         c.args.workers = 4;
         assert_eq!(pack_json(&c, &test_host(4))["topology_limited"].as_bool(), Some(false));
     }
+
+    #[test]
+    fn receiver_window_rejects_surplus_and_loss() { assert!(crate::receiver_ok(100, 100, crate::SINK_LOSS_MAX) && crate::receiver_ok(10_000, 9_999, crate::SINK_LOSS_MAX) && !crate::receiver_ok(100, 98, crate::SINK_LOSS_MAX) && !crate::receiver_ok(100, 101, crate::SINK_LOSS_MAX)); }
 
     #[test]
     fn mode_comes_from_args_not_full_presence() {
