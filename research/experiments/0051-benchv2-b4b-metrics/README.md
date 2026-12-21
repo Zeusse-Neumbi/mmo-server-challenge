@@ -43,10 +43,12 @@ cargo clippy --release --features bench --all-targets
   full field-mapping fixture (distinct series per phase, parsed JSON), the
   invalid/escaped-reason fixture, the topology fixture, the mode-source
   fixture and the existing pack schema fixture.
-- Pack smoke 2k×30 vs the B2/0049 reference: `payload_bytes` 41,815,739,
-  `segments` 75,328, `max_neighbors` 399, `avg_neighbors` 42.387783,
+- Pack smoke 2k×30 vs the B2 pack reference (exp 0047): `payload_bytes`
+  41,815,739, `segments` 75,328, `max_neighbors` 399, `avg_neighbors` 42.387783,
   enters/leaves identical; `mode=pack`, `gate_scope=pack-local`; send fields
-  zero. Raw: `research/runs-cpu/bench-v2/0051-b4b/pack-smoke.json`.
+  zero. The raw JSON was kept at
+  `research/runs-cpu/bench-v2/0051-b4b/pack-smoke.json` (gitignored); the
+  documented command writes stdout unless `--out <path>` is added.
 - Clippy: no new warning in `metrics.rs`; file limits OK.
 
 ## Verdict
@@ -58,14 +60,20 @@ pack parity only).
 ## Schema v3 fields and units (full-send reporting)
 
 One flat JSON object per run (`schema: 3`, `bench: "bench_v2"`). Percentile
-suites are `_p50`, `_p95`, `_p99`, `_max` over measured ticks.
+suites are `_p50`, `_p95`, `_p99`, `_max` over measured ticks. Full-only tail
+fields (`segments_sent`, `barrier_ms_*`, `session_worker_ms_*`,
+`queue_worker_ms_*`, `avg/max_neighbors_full`, `enters/leaves_full`,
+`bytes_attempted`, `tx_drops`, `pack_truncated_full`, `ports`, socket/sink
+bounds, `sessions`, `reliable_acked`) are absent from pack-mode JSON;
+pack-mode `fanout_full_ms_*`, `flush_worker_ms_*` and `send_worker_ms_*` are
+`null`.
 
 | Field | Unit | Source / meaning |
 | --- | --- | --- |
 | `mode` | string | Validated CLI mode (`pack` / `inline-send`), not inferred from the payload |
 | `status`, `valid`, `invalid_reason` | string, bool, string/null | Run validity; full-send validity is propagated here (invalid send path ⇒ `status:"invalid"`, escaped reason) |
 | `gate_scope` | string | `pack-local` or `full-send-local` |
-| `workers`, `active_threads` | threads | CLI worker budget; effective threads = `min(workers, cores)` |
+| `workers`, `active_threads` | threads | CLI worker budget; topology classification uses effective threads = `min(workers, cores)` |
 | `senders` | threads | Sender threads (0 for inline-send; sender mode wires this) |
 | `core_budget` | string | `all` until the B5 core-budget model lands |
 | `topology_limited` | bool | Full-send only: true when effective threads < 8, host cores < 8, or workers oversubscribe |
@@ -80,27 +88,28 @@ suites are `_p50`, `_p95`, `_p99`, `_max` over measured ticks.
 | `payload_bytes`, `wire_bytes` | bytes | Packed payload vs wire bytes including headers |
 | `bytes_sent` | bytes | Bytes accepted by the kernel send path |
 | `messages`, `send_calls` | count | `send_tick` messages and `sendmmsg` calls |
-| `drops`, `send_errors`, `slow_kicks` | count | Send-path failures / slow-session kicks |
-| `queue_high_water`, `backpressure`, `spins` | null | Not collected yet; reserved for sender-mode queue instrumentation |
+| `drops`, `send_errors`, `slow_kicks` | count | `drops` = pack truncations + send drops; `send_errors`/`slow_kicks` are send-path failures |
+| `queue_high_water`, `backpressure`, `spins` | null / count | `null` in full-send (not instrumented yet); `0` in pack mode (no send queue) |
 | `barrier_ms_*` | ms | Flush wall minus the kernel send time |
 | `session_worker_ms_*`, `queue_worker_ms_*` | ms | Session and TX queue phases |
 | `avg_neighbors_full`, `max_neighbors_full` | viewers | Full-path neighbor counts |
 | `enters_full`, `leaves_full` | count | Full-path interest events |
 | `bytes_attempted` | bytes | Payload+header bytes handed to the send path |
 | `segments_sent` | segments | Segments handed to the kernel; distinct from `segments` (datagrams) |
-| `tx_drops`, `pack_truncated`, `pack_truncated_rel`, `pack_truncated_full` | count | TX queue drops / truncated packs (absolute, relative, full-send path) |
+| `tx_drops`, `pack_truncated`, `pack_truncated_rel`, `pack_truncated_full` | count | TX queue drops / truncated packs (top-level pack path, relative, full-send path) |
 | `ports` | sockets | Loopback ports |
 | `sock_sndbuf_min/max`, `sock_rcvbuf_min/max`, `sink_rcvbuf_min/max` | bytes | Actual kernel buffer bounds |
 | `sink_recv_dgrams`, `sink_recv_bytes`, `sink_missing_est` | count/bytes | Discard-sink received vs estimated missing |
 | `sessions`, `reliable_acked` | count | Session slots and acknowledged reliable events |
 | `rss_mib` | MiB | Peak RSS |
 | `rusage_*` | ms / counts | User/sys CPU, faults, context switches |
-| `allocs_per_tick` | null | Only with the `count-allocs` feature |
+| `allocs_per_tick` | null | Always `null` in bench_v2; no alloc counter is wired (the `count-allocs` feature is not used here) |
 
 ### Downstream parser notes
 
-- Parse the flat object; treat `queue_high_water`, `backpressure`, `spins` and
-  `allocs_per_tick` as nullable (currently `null`, not `0`).
+- Parse the flat object; treat `queue_high_water`, `backpressure` and `spins`
+  as nullable (`null` in full-send, `0` in pack mode where no send queue
+  exists) and `allocs_per_tick` as always null in bench_v2.
 - Do not conflate `segments` (datagrams) with `segments_sent` (segments handed
   to the send path), nor `fanout_pack_ms_*` (fanout diagnostic) with
   `pack_worker_ms_*` (pack phase).
@@ -121,10 +130,16 @@ suites are `_p50`, `_p95`, `_p99`, `_max` over measured ticks.
   oversubscription, not just host cores.
 - Full-send fixtures use a distinct single-sample series per phase and parse
   the JSON, so a swapped field fails on a different value; pack fixtures pin
-  zero send fields and unchanged `fanout_pack_ms_*`. Test count is now 16.
+  zero send fields and unchanged `fanout_pack_ms_*`. Test count is now 18.
 - `segments_sent`, both `sink_rcvbuf` bounds and the four session/queue
   percentiles are emitted; `queue_high_water`/`backpressure`/`spins` are
   documented nullable placeholders instead of fake zeros.
+- Round 1 follow-up: `emit()` maps an invalid full-send run to exit 2;
+  `active_threads` stays the literal worker budget while topology classification
+  uses the effective threads; pack keeps `0` for the unmeasured queue counters
+  (full-send emits `null`); mode/screening strings are escaped; phase/gate
+  derivation is shared between JSON and human; fixtures use distinct series for
+  every `Data`/`Full` field.
 - Raw artifacts above are unchanged; this section records later corrections.
 - Results/INDEX/SESSION test counts corrected to the current 18 (main's pack
   tests plus the B4b fixtures) and stale fixture/key references dropped.
