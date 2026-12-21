@@ -262,7 +262,7 @@ mod tests {
     /// per tick, plus `(fanout, flush, full, max worker send)` per full tick.
     /// Counter-level parity only: packed DATA headers are not compared.
     /// `PackSink` now stamps the post-queue `rel_next` like `send_tick` (fixed
-    /// on core); a byte-level header assertion remains follow-up.
+    /// on core main); a byte-level header assertion remains follow-up.
     #[allow(clippy::type_complexity)]
     fn rows(n: usize) -> (Vec<Row>, Vec<Row>, Vec<(f64, f64, f64, f64)>) {
         let (mut a, mut b) = (world(n), world(n));
