@@ -175,7 +175,7 @@ pub fn flush_workers(stats: &NetStats) {
 }
 
 /// The one production send-staging implementation: also used by `bench_tx`
-/// via [`send_packed_batch`]. Returns (datagrams dropped, bytes sent,
+/// via the bench-only `send_packed_batch` wrapper. Returns (datagrams dropped, bytes sent,
 /// `sendmmsg` calls). Datagrams the kernel won't take right now are dropped:
 /// they're this tick's data, and the reliable ones will be resent. All
 /// staging vectors live in the caller's thread-local `SendScratch` — zero

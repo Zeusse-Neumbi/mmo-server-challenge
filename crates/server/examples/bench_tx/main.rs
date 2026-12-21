@@ -343,8 +343,10 @@ mod tests {
         assert_eq!(calls, 1, "one sendmmsg call for one staged GSO message");
         let mut got = Vec::new();
         let mut dgram = vec![0u8; DGRAM_MAX];
-        while got.len() < expect.len() {
+        for i in 0..segs {
+            let want = if i + 1 == segs { expect.len() - (segs - 1) * DGRAM_MAX } else { DGRAM_MAX };
             let (n, _) = recv.recv_from(&mut dgram).expect("every sent segment arrives");
+            assert_eq!(n, want, "segment {i}/{segs} size (only the final one may be short)");
             got.extend_from_slice(&dgram[..n]);
         }
         assert_eq!(got, expect, "loopback segments byte-identical to Packer output");
