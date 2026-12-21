@@ -122,6 +122,8 @@ self_test() {
   printf '%s\n' '{"players":20000,"total_tick_ms_p50":10.5,"avg_payload_bytes_per_player_s":70000,"avg_neighbors":500,"rss_mib":99,"rusage_user_ms":3,"scan_worker_ms_p50":1}' > "$j"
   append_cpu_csv "$j" "$csv" selftest smoke >/dev/null 2>&1
   python3 -c 'import csv,sys;r=next(csv.DictReader(open(sys.argv[1])));assert r["players"]=="20000" and r["total_tick_ms_p50"]=="10.5" and r["avg_bytes_per_player_s"]=="70000" and r["avg_neighbors"]=="500" and r["scan_worker_ms_p50"]=="1"' "$csv"; chk csv-mapping $? 0
+  printf '#!/bin/sh\nwhile [ $# -gt 1 ]; do [ "$1" = --out ] && { shift; echo "{\\"bench\\":\\"bench_v2\\",\\"gate_scope\\":\\"pack-local\\"}" > "$1"; }; shift; done\n' > "$fake"; chmod +x "$fake"
+  ( ROOT="$td" BIN="$fake" EXP=brief NO_LOCK=1 BRIEF=1 QUIET=1 CMD=quick PROFILE=quick MODE=pack CAP=5 SKIP_BUILD=1 ALLOW_STALE=1 cmd_run ) 2>/dev/null | grep -q 'gate=pack-local'; chk brief-gate $? 0
   rm -rf "$td"
   [ "$fail" = 0 ] && { echo "self-test: all schema-v3 fixtures passed"; return 0; }
   echo "self-test: FAILED"; return 1
