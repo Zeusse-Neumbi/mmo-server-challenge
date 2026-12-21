@@ -43,22 +43,13 @@ pub fn parse_args() -> Config {
     parse_from(&raw)
 }
 
-/// Resolve `--workers`/`--senders`/`--core-budget` into a `Topology`.
-///
-/// Documented policy (`03-cli-ux-and-profiles.md` §6):
-/// - `all` (default): keep the local default `workers = min(cores, 4)` and the
-///   given sender count (0 without a sender backend).
-/// - `matched`: reconcile the compute budget to the host:
-///   inline/pack `workers = cores`; sender mode `workers = cores - senders`
-///   so `workers + senders = cores`. A sender count `>= cores` is rejected
-///   (not clamped), and `--workers` is rejected because it is derived.
-/// - `explicit`: use the flags as given (default `workers = min(cores, 4)`) and
-///   label the run oversubscribed when `workers + senders > cores`.
-///
-/// Sender threads exist only for a sender backend; inline-send flushes from the
-/// worker threads, so `senders` is recorded as 0 there even if `--senders` was
-/// passed (the caller prints a note). `rx_threads` is 0: bench modes have no RX
-/// epoll threads yet (a paced mode, B10, would report its real RX threads).
+/// Resolve `--workers`/`--senders`/`--core-budget` into a `Topology`
+/// (`03-cli-ux-and-profiles.md` §6): `all` keeps the local default
+/// `workers = min(cores, 4)`; `matched` derives `workers = cores` (or
+/// `cores - senders`, rejecting `senders >= cores`) and rejects `--workers`;
+/// `explicit` keeps the flags and labels `workers + senders > cores` as
+/// oversubscribed. Senders exist only with a sender backend (inline records 0);
+/// `rx_threads` is 0 until a paced mode (B10) reports real RX threads.
 pub fn resolve_topology(cores: usize, mode: &str, budget: &str, workers: Option<usize>, senders: Option<usize>) -> Result<Topology, String> {
     if cores == 0 { return Err("no available cores reported by the host".into()); }
     if !matches!(budget, "all" | "matched" | "explicit") {
@@ -176,10 +167,8 @@ pub fn parse_from(raw: &[String]) -> Config {
                 println!("usage: bench_v2 [--profile smoke|quick|standard|custom] [--players N] [--workers W] [--senders N] [--core-budget all|matched|explicit] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge] [--mode pack|inline-send] [--ports P] [--allow-long] [--explain] [--out PATH] [--compare LEGACY_JSON] [--json]");
                 println!("pack mode calls the production fanout core + production Packer (no sockets); inline-send adds send_tick/Tx + flush_workers barrier over real loopback UDP/GSO (--ports, default 16) with a discard sink. Profiles are screening defaults, not official evidence. quick = 20k x 120 converge-mix transit window (jump at tick 0, not settled convergence); use --profile custom --ticks 700 for a convergence window; inline-send quick/smoke cap at 120/100 ticks unless --allow-long.");
                 println!("topology    --core-budget all keeps defaults; matched sets inline/pack workers=cores and");
-                println!("            sender workers=cores-senders (requires senders<cores); explicit keeps flags");
-                println!("            and labels oversubscription.");
-                println!("            --senders is recorded for a future sender backend (0/inline today).");
-                println!("            --explain prints what the mode includes/excludes and its gate scope.");
+                println!("            sender workers=cores-senders (requires senders<cores); explicit keeps flags and labels oversubscription.");
+                println!("            --senders is recorded for a future sender backend (0/inline today); --explain shows include/exclude + gate scope.");
                 std::process::exit(0);
             }
             other => bad(&format!("unknown flag {other}")),
@@ -238,17 +227,13 @@ mod tests {
     #[test]
     fn matched_budget_formulas() {
         let c = resolve_topology(4, "inline-send", "matched", None, None).unwrap();
-        assert_eq!((c.workers, c.senders, c.active_threads), (4, 0, 4));
-        assert!(!c.oversubscribed && c.topology_limited, "4-core inline is topology-limited, not oversubscribed");
+        assert_eq!((c.workers, c.senders, c.active_threads, c.oversubscribed, c.topology_limited), (4, 0, 4, false, true), "4-core inline is topology-limited, not oversubscribed");
         let c = resolve_topology(8, "inline-send", "matched", None, None).unwrap();
-        assert_eq!((c.workers, c.senders, c.active_threads), (8, 0, 8));
-        assert!(!c.oversubscribed && !c.topology_limited, "8-vCPU inline matched is a target-like topology");
+        assert_eq!((c.workers, c.senders, c.active_threads, c.oversubscribed, c.topology_limited), (8, 0, 8, false, false), "8-vCPU inline matched is a target-like topology");
         let c = resolve_topology(8, "sender-send", "matched", None, Some(2)).unwrap();
-        assert_eq!((c.workers, c.senders, c.active_threads), (6, 2, 8));
-        assert!(!c.oversubscribed && !c.topology_limited, "8-vCPU matched sender fits the budget");
+        assert_eq!((c.workers, c.senders, c.active_threads, c.oversubscribed, c.topology_limited), (6, 2, 8, false, false), "8-vCPU matched sender fits the budget");
         let c = resolve_topology(4, "sender-send", "matched", None, Some(2)).unwrap();
-        assert_eq!((c.workers, c.senders, c.active_threads), (2, 2, 4));
-        assert!(c.topology_limited, "4-core sender mode is topology-limited");
+        assert_eq!((c.workers, c.senders, c.active_threads, c.topology_limited), (2, 2, 4, true), "4-core sender mode is topology-limited");
         assert!(resolve_topology(4, "sender-send", "matched", None, Some(9)).is_err(),
             "matched cannot reconcile more senders than cores; use explicit for oversubscription");
     }

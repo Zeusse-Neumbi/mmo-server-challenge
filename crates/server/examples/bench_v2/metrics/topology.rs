@@ -1,7 +1,6 @@
 //! Host fingerprint and topology/efficiency helpers for `bench_v2`.
 
 use std::collections::HashSet;
-
 use super::{esc, fnum};
 
 pub struct Host {
@@ -9,7 +8,6 @@ pub struct Host {
     pub governor: String, pub freq_mhz: f64, pub freq_max_mhz: f64, pub load1: f64,
     pub temp_c: Option<f64>, pub kernel: String, pub arch: String,
 }
-
 fn read(path: &str) -> Option<String> { std::fs::read_to_string(path).ok().map(|s| s.trim().to_string()) }
 
 fn khz_mhz(path: &str) -> f64 { read(path).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0 }

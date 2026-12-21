@@ -1,6 +1,6 @@
 # 0053 — Bench v2 B5: topology/core-budget model, host fingerprint, efficiency metrics
 
-**Status:** decided (kept; functional gates pass; PR held until stacked predecessors merge)
+**Status:** decided (kept; functional gates pass; rebased onto main for PR #109)
 **Source:** own idea — issue #84, `research/plans/07-bench-v2/` (`01-architecture.md`
 §4/§5, `03-cli-ux-and-profiles.md` §2/§6, `04-execution-gates.md` B5)
 **Bottleneck:** B4 topology honesty (4-core local vs 8-vCPU target) + missing
@@ -165,18 +165,18 @@ are screening only (powersave, shared host).
 
 ## Tests / limits
 
-- `cargo test --release`: all green (server lib 32, bench_fanout 10, bench_tx 3;
+- `cargo test --release`: all green (server lib 33, bench_fanout 10, bench_tx 3;
   bench_v2 is bench-feature-gated).
 - `cargo test --release --features bench -p tide-server --example bench_v2`:
-  24 tests in the example binary = 14 bench_v2-owned `#[test]` functions
-  (6 `cli` + 8 `metrics`; B4c had 4) + 10 from the path-included shared modules
+  30 tests in the example binary = 20 bench_v2-owned `#[test]` functions
+  (6 `cli` + 9 `metrics` + 4 `topology` + 1 `main`) + 10 from the path-included shared modules
   (8 legacy metrics + 2 scenario). `cargo test --release --features bench` is
-  all green with server lib 33.
+  all green with server lib 34.
 - `cargo clippy --release -p tide-server --features bench --all-targets`: no
   warning from `bench_v2/{cli,metrics}.rs` (pre-existing warnings elsewhere).
 - `bash scripts/check_file_limits.sh`: OK.
 - `bash scripts/check_pr_size.sh --base origin/feat/benchv2-b4c-fullsend-mode`:
-  **413 changed code LOC** (limit 500).
+  **499 changed code LOC** (limit 500).
 - Server-affecting: **N/A** — only `examples/bench_v2/{cli,metrics}.rs` change;
   production engine/server code is untouched. Conformance from B4a/B4c remains
   valid for production code.
@@ -188,8 +188,8 @@ are screening only (powersave, shared host).
 
 An earlier revision of this README said "bench_v2 20 tests" without explaining
 the split and wrote the matched sender formula as `max(1, cores - senders)`.
-Verified at this head: the example binary really runs 24 tests, but only 14 are
-bench_v2-owned (6 `cli` + 8 `metrics`); the other 10 come from the shared modules
+Verified at this head: the example binary really runs 30 tests, but only 20 are
+bench_v2-owned (6 `cli` + 9 `metrics` + 4 `topology` + 1 `main`); the other 10 come from the shared modules
 it includes (8 legacy metrics + 2 scenario). The code rejects `senders >= cores`
 instead of clamping, so the formula is `workers = cores - senders`. Raw run
 artifacts are unchanged.
@@ -200,7 +200,7 @@ artifacts are unchanged.
 fingerprint and efficiency fields are in schema v3 with fixtures, 4-core runs
 label themselves topology-limited with a concrete next step, 8-vCPU matched
 budgets are modeled correctly, existing modes/defaults/caps/content are
-preserved, and the change is benchmark-example-only at 413 code LOC. Stacked on
-B4c; PR held until predecessors merge, then rebase and open with `Closes #84`.
+preserved, and the change is benchmark-example-only at 499 code LOC. Rebased
+onto main after B1–B4c merged; PR #109 targets `main` with `Closes #84`.
 Rollback: revert this leaf PR (delete the CLI/metrics additions and this
 evidence); benchmark default modes and production code are unchanged.
