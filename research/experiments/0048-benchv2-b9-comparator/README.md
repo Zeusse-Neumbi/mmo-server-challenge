@@ -15,33 +15,37 @@ support flags and pre-registered tolerances before any workload tuning.
 A single stdlib-only analyzer that parses official 5 s server report lines and
 bench schema v3 JSON with the same window definitions will (a) reproduce every
 documented edge case in fixture-driven self-tests (valid/malformed/missing
-fields, online=0, large ints, multiple files, pack-vs-full warning, seeds,
-missing fields, malformed JSON, multi-file directory), (b) emit deterministic
-normalized output with explicit `comparable`/`unmatched`/`official-missing`/
-`modeled-vs-real`/`relative` support flags, and (c) score the pre-registered
-ratio ranges (fanout 1.15–1.50 target 1.30, bytes 1.50–2.10 target 1.80) as
-pass/warn/fail. It must never claim local absolutes equal official numbers.
+fields, online=0, large ints, multiple files, directory/glob expansion,
+UTF/invalid bytes, pack-vs-full warning, seeds/periods, missing fields,
+malformed JSON, isolated directory input, closed-window count), (b) emit
+deterministic normalized output with explicit `comparable`/`unmatched`/
+`official-missing`/`modeled-vs-real`/`relative` support flags, and (c) score the
+pre-registered ratio ranges (fanout 1.15–1.50 target 1.30, bytes 1.50–2.10
+target 1.80) as pass/warn/fail, never letting a SKIP count as an overall PASS.
+It must never claim local absolutes equal official numbers.
 
 ## Independent variable
 
-New `research/bench/compare_bench_log.py` (469 lines) and its fixture runner
-`research/bench/compare_bench_log_selftest.py` (30 lines), plus JSON and
-server-log fixtures under `research/bench/testdata/` (499 code LOC total). No
-production or engine code touched. Server fixtures use `.txt` because the
-repository root `.gitignore` ignores `*.log`; the tool accepts any explicit file
-path, and only directory expansion filters on `*.log`. The tool accepts:
+`research/bench/compare_bench_log.py` (comparator, 469 lines) plus
+`research/bench/compare_bench_log_selftest.py` (fixture-driven runner, 30 lines)
+and JSON/server-log fixtures under `research/bench/testdata/`; 499 changed code
+LOC total. No production or engine code touched. Server fixtures use `.txt`
+because the repository root `.gitignore` ignores `*.log`; the directory/glob
+fixtures under `testdata/server/logs/` are `.log` and tracked through an explicit
+`.gitignore` negation. The tool accepts:
 
 - server logs (`*.log` files/dirs/globs) with the production report line
   `tick N | online N | avg sim …ms grid …ms fanout …ms | worst …ms | late N |
   out … MB/s (N B/player/s) | conns +N -N slow-kicks N udp-tx-drops N`
   (`crates/server/src/game/mod.rs:425`). Non-report lines are ignored and
   counted; missing fields are counted per field; `online=0` windows are kept
-  but excluded from population anchors; Python ints keep u64/large values.
+  but excluded from population anchors; Python ints keep u64/large values;
+  invalid UTF-8 bytes are replaced, never fatal.
 - bench v3 JSON objects/files/dirs/globs (multiple seeds/periods), with
   aliases for plan-documented names (`fanout_full_ms_*`, `fanout_pack_ms_*`,
   `sim_ms_*`, `grid_ms_*`, payload/wire bytes, `window5s_*`, `late_ticks_total`,
   `seeds`/`seed`, `periods`). Every JSON-object line of a log file is accepted
-  (non-object lines are ignored). Missing fields become warnings, not crashes.
+  and aggregated. Missing fields become warnings, not crashes.
 
 ## Held constant
 
@@ -57,7 +61,7 @@ range. No governor/CV applies: this leaf makes no timing measurements.
 
 ```bash
 python3 -m py_compile research/bench/compare_bench_log.py research/bench/compare_bench_log_selftest.py
-python3 research/bench/compare_bench_log.py --self-test          # 33/33 (runner in compare_bench_log_selftest.py)
+python3 research/bench/compare_bench_log.py --self-test          # 33/33
 # Baseline calibration (pack-only M0 fixture vs official-shaped log fixture):
 python3 research/bench/compare_bench_log.py \
   --server-log research/bench/testdata/server/hold19k-sample.txt \
@@ -70,13 +74,15 @@ bash scripts/check_pr_size.sh --base origin/main --head HEAD
 ## Acceptance criteria (from issue #88, written before the runs)
 
 1. Fixture tests: valid/malformed/missing log lines, online=0, large ints,
-   multiple files; bench v3 fixtures for pack/full warnings, seeds/periods,
-   window arrays, missing fields, malformed JSON, directory input; tolerance
-   pass/warn/fail.
+   multiple files, directory and glob inputs, invalid bytes; bench v3 fixtures
+   for pack/full warnings, seeds/periods, window arrays (including closed-count
+   zero and wrong-typed entries), missing fields, malformed JSON, isolated
+   directory input; tolerance pass/warn/fail/warn-band.
 2. Deterministic output and documented exit codes (report 0, tolerance
    PASS 0 / FAIL 1 / WARN 2, no data 2, usage 64).
 3. Pack-only local fanout explicitly flagged as not comparable to production
-   server `fanout`; `--allow-unmatched` downgrades it to a reported skip.
+   server `fanout`; `--allow-unmatched` downgrades it to a reported skip, which
+   still cannot produce an overall PASS.
 4. Baseline calibration report vs official v3 19k with offsets, tolerances and
    the pack-vs-official caveat; never claims absolute equality.
 5. Stdlib/Python 3 only; `py_compile`, file limits, PR size ≤500 code LOC.
@@ -146,7 +152,7 @@ payload_peak_bytes_per_player_s         186037.00    105844.00   80193.00     75
 payload_steady_bytes_per_player_s       112341.00     57947.50   54393.50     93.87  comparable
 sim_ms                                          -         1.32          -         -  missing
 wire_bytes_per_player_s                         -            -          -         -  missing
-worst_fanout_ms                                 -        53.80          -         -  relative
+worst_fanout_ms                                 -        53.80          -         -  missing
 == tolerance (plan 02 SS4.3) ==
 fanout_ratio     value=1.334708 target=1.3 range=[1.15, 1.5] SKIP (unmatched allowed (--allow-unmatched))
 bytes_ratio      value=1.656003 target=1.8 range=[1.5, 2.1] PASS
@@ -154,56 +160,57 @@ VERDICT: WARN (exit 2)
 ```
 
 Without `--allow-unmatched` the same inputs give `fanout_ratio … WARN
-(unsupported comparison: pack-only …)`. With `--allow-unmatched` the check is
-SKIPped but a SKIP still blocks overall PASS, so both give
-`VERDICT: WARN (exit 2)`. The full-send fixture (`bench/full.json`) gives
-`fanout_ratio 1.285714 PASS`, `bytes_ratio 1.766667 PASS`, `VERDICT: PASS
-(exit 0)`, `wire_bytes_per_player_s` support `official-missing`, and a
-`worst_fanout_ms` row marked `relative` (fanout-phase max vs official whole-tick
-worst; real B2 artifacts carry `total_tick_ms_max` and are comparable).
+(unsupported comparison: pack-only …)` and `VERDICT: WARN (exit 2)`. With
+`--allow-unmatched` the check is `SKIP` but the overall verdict is still `WARN`
+(exit 2): a skipped check never yields an overall PASS. The full-send fixture
+(`bench/full.json`) gives `fanout_ratio 1.285714 PASS`, `bytes_ratio 1.766667
+PASS`, `VERDICT: PASS (exit 0)`, `wire_bytes_per_player_s` support
+`official-missing`, and the worst row `relative` (local worst is a fanout-phase
+max, not the official whole-tick max).
 
-### B2 schema v3 compatibility (merged, `origin/main` @ 4c83733)
+### B2 schema v3 compatibility (B2 merged: `origin/main` @ 4c83733)
 
-The merged B2 emitter (`crates/server/examples/bench_v2/metrics.rs`) was built
-and run for this branch:
-`cargo run --release --features bench --example bench_v2 -- --profile smoke --json --out ...`
-(2000 players, 100 ticks, pack mode, 4 cores). Its real output is committed as
-`research/bench/testdata/bench/b2-real-smoke.json` and covered by the
-`bench-real-b2-smoke` self-test. The emitted envelope is `schema`, `bench`, `mode`,
-`profile`, `status`, `valid`, `invalid_reason`, `gate_scope`, `screening`,
-`workload_version`, `calibration`, `host{cpu,cores,logical,governor,freq_mhz,
-load1,temp_c,kernel}`, workers/senders/active_threads/core_budget/
-topology_limited, workload (players/ticks/warmup/scenario/seed/seeds/periods/
-terrain/git_sha/build_flags), phase percentiles (`sim/grid/fanout_pack/
-fanout_full/flush/total` + `scan/pack/send_worker_ms`),
-`avg/peak_payload_bytes_per_player_s`, `avg/peak_wire_bytes_per_player_s`,
-dgrams/neighbors/enters/leaves, segments/payload/wire totals,
-send/drop/backpressure fields, late/window scalars + arrays, RSS, allocs (null
-in B2) and rusage.
+Verified against the merged B2 code, not a side branch. `bench_v2` was built
+from this tree (`cargo build --release -p tide-server --example bench_v2
+--features bench`) and run once as
+`bench_v2 --profile smoke --json --out …` (2000 players × 100 ticks + 10 warmup,
+pack mode, mixed scenario, powersave governor on the i7-1165G7 host). Its real
+emitted artifact is committed as `testdata/bench/b2-real-smoke.json` and covered
+by the `bench-b2-real-schema-pack` self-test. This is screening-shape evidence
+only, not official calibration data.
+
+The emitted envelope is `schema`, `bench`, `mode`, `profile`, `status`, `valid`,
+`invalid_reason`, `gate_scope`, `screening`, `workload_version`, `calibration`,
+`host{cpu,cores,logical,governor,freq_mhz,load1,temp_c,kernel}`,
+workers/senders/active_threads/core_budget/topology_limited, workload
+(players/ticks/warmup/scenario/seed/seeds/periods/terrain/git_sha/build_flags),
+phase percentiles (`sim/grid/fanout_pack/fanout_full/flush/total` +
+`scan/pack/send_worker_ms`), `avg/peak_payload_bytes_per_player_s`,
+`avg/peak_wire_bytes_per_player_s`, dgrams/neighbors/enters/leaves,
+segments/payload/wire totals, send/drop/backpressure fields, late/window scalars
++ arrays, RSS, allocs (null in B2) and rusage.
 
 Differences from the plan assumptions handled by the comparator:
 
-- **Pack mode emits `fanout_full_ms_*` as null and `fanout_pack_ms_*` for the
-  pack phases.** Support classification keys off `mode`/`gate_scope`
-  (`pack-local`), so a pack run is `unmatched`; a pack metric or window array is
-  never treated as full-send.
+- **`fanout_full_ms_*` is emitted in pack mode with the same values as
+  `fanout_pack_ms_*`.** Support classification keys off `mode`/`gate_scope`
+  (`pack-local`) first, so a pack run is `unmatched` even though a `fanout_full`
+  key exists; the worst row is likewise `unmatched` when it comes from
+  `total_tick_ms_max` (pack total tick excludes production send/Tx/flush).
+  Without this B2 pack would have been misread as full-send.
 - Actual payload names are `avg_payload_bytes_per_player_s` /
   `peak_payload_bytes_per_player_s` (aliased); wire is reported steady-only
   (`avg_wire_bytes_per_player_s`) because the official log has no wire metric.
-- `window5s_*` arrays may lack `window5s_closed_count`/`window5s_partial_last`;
-  `closed_count` (including 0) is authoritative, otherwise when
-  `window5s_count` matches the array length the trailing flush window is
-  excluded per the exp 0031 convention. Steady/peak use only closed windows; the
-  emitter `window5s_mean_*_median` scalars are ignored because they can include
-  the trailing partial window.
-- `host.governor` and `workers` are summarized; `core_budget` and host `cores`
-  are parsed into each run record but are not part of the aggregate summary.
-  `periods` may be a scalar (B2 emits `1`).
-
-Fixtures: `b2-pack.json` is a synthetic shape mirror (`bench-b2-schema-pack`),
-and `b2-real-smoke.json` is the real merged-emitter artifact
-(`bench-real-b2-smoke`). B7 (#86) is still unmerged, so full-send fields and the
-real-bot workload cannot yet be verified end-to-end.
+- `window5s_*` arrays have no `window5s_closed_count`/`window5s_partial_last`;
+  when `window5s_count` matches the array length the trailing flush window is
+  excluded per the exp 0031 convention. A single window is kept because B2 does
+  not emit whether it is partial. When `window5s_closed_count` *is* present it is
+  authoritative, including `0` (no closed windows). Steady/peak use only the
+  closed window array; the emitter `window5s_mean_*_median` scalars are ignored
+  because they can include the trailing partial window.
+- The summary line reports host `governor` and `workers`; per-run host
+  `cpu`/`cores` and `core_budget` are parsed into the run records but are not
+  part of the aggregated summary. `periods` may be a scalar (B2 emits `1`).
 
 ### Baseline calibration: local M0 vs official v3 19k
 
@@ -220,13 +227,13 @@ mentioned "M0/exp 0041", but on `origin` at branch-off exp 0041 is
 |---|---:|---:|---:|---:|
 | steady fanout (ms, window median) | 29.1 | 36.55 (plan 35–37) | −7.45 | −20.4% |
 | peak 5 s-window mean fanout (ms) | 38.84 | 47.3 | −8.46 | −17.9% |
-| peak/steady fanout ratio | 1.334 | 1.294 (plan 1.33) | +0.040 | +3.1% |
+| peak/steady fanout ratio | 1.334 | 1.294 (plan ~1.31–1.35) | +0.040 | +3.1% |
 | peak/steady payload bytes ratio | 1.656 | 1.827 (plan 1.8) | −0.171 | −9.3% |
 | peak payload (B/player/s) | 186,037 | 105,844 | +80,193 | +75.8% |
 | steady payload (B/player/s) | 112,341 | 57,947.5 | +54,393.5 | +93.9% |
 | late ticks total | 8 | 75 (plan 213) | −67 | — |
 | late ticks max / 5 s window | 5 | 63 | −58 | — |
-| worst tick fanout (ms) | N/A (no M0 worst anchor; 86.31 single-tick diagnostic only) | 53.8 | not compared | — |
+| worst tick (ms) | N/A (no total_tick/worst anchor in the M0 fixture) | 53.8 | not compared (support `missing`) | — |
 
 Interpretation: **ratios are close** (fanout within the pre-registered range;
 bytes ratio 8% low but inside 1.5–2.1), while **absolute payload is strongly
@@ -239,42 +246,51 @@ score prediction.
 
 | Check | Target | Range | M0 value | State |
 |---|---:|---|---:|---|
-| peak/steady fanout ratio | 1.30 | 1.15–1.50 | 1.334 | PASS (numeric); SKIP/WARN because pack-only vs official fanout |
+| peak/steady fanout ratio | 1.30 | 1.15–1.50 | 1.334 | SKIP (numeric in range, but pack-only vs official fanout; overall verdict WARN) |
 | peak/steady payload bytes ratio | 1.80 | 1.50–2.10 | 1.656 | PASS |
 | Absolute fanout / bytes / late offsets | not forced | report only | table above | informational |
 
 Exit policy: report mode 0 unless there is no data or an explicit input is
 unreadable/malformed → 2, usage → 64. `--check-tolerance` returns 0 only when
-every check PASSes with both local and official values, 1 FAIL, and 2 for
-WARN/SKIP/INCONCLUSIVE or an input error; the printed/JSON verdict always matches
-the exit code. Inputs are never modified (`--json OUT` is the only write).
+every check PASSes with both local and official values: 1 FAIL, and 2 for
+WARN/SKIP/INCONCLUSIVE or an input error. Any SKIP blocks an overall PASS.
+JSON is written before the verdict is printed, so the printed/JSON verdict
+always matches the exit code. Inputs are never modified (`--json OUT` is the
+only write).
 
 ### Unsupported / caveat flags
 
 - **Pack-only fanout:** local `fanout_pack_ms` excludes `send_tick`/Tx/
   `flush_workers`; the official `fanout` includes them. Absolute fanout and the
-  fanout ratio are `unmatched` (allowed only with `--allow-unmatched`).
+  fanout ratio are `unmatched` (allowed only with `--allow-unmatched`, which is
+  reported as a SKIP and still yields overall WARN).
+- **Worst tick:** official `worst` is the whole-tick max (sim+grid+fanout).
+  Local worst is `comparable` only when sourced from `total_tick_ms_max` on a
+  full-send run; fanout-phase maxima are `relative` with a reason, and pack-only
+  total tick is `unmatched`.
 - **Wire bytes:** the official 5 s line has payload `B/player/s` only; wire
   (IP+UDP headers) is `official-missing` and must come from iptables/derived
   evidence.
 - **Late ticks:** offline modeled late vs official real late is
   `modeled-vs-real`; absolute counts are not comparable (plan §5/B10).
 - **Phase offsets:** `sim`/`grid` share names but not tick population/topology;
-  `relative` only.
+  `relative` only, and `missing` when neither metric is present.
 - **Phase shares:** `scan/pack/send/flush/sim/grid *_worker_ms` p50 values are
-  normalized to shares of their sum and emitted as `phase_shares`; they are
-  local-only (`relative`) because the official 5 s line has no phase breakdown.
+  normalized to shares of their sum and emitted as `phase_shares`; a zero phase
+  sum yields no shares. They are local-only (`relative`) because the official
+  5 s line has no phase breakdown.
 - **Workload:** synthetic v2 workload vs real `tide-bot`; `gate_scope` is
-  `local-cpu`, never `official-calibrated`.
+  `local-cpu`/`pack-local`, never `official-calibrated`.
 
 ## Bottleneck addressed / mechanism
 
 Before B9, calibration lived in prose tables in the plan, with no executable
 definition of steady/peak, no support flags, and no tolerance scoring. The
 comparator now owns those definitions, keeps payload and wire separate,
-refuses to compare pack-only fanout as production fanout, and reports offsets
-instead of forcing equality. Next bottleneck: the workload itself (B7/B8) must
-be tuned with pre-registered experiments against these ratios.
+refuses to compare pack-only fanout as production fanout, never lets a skipped
+check become an overall PASS, and reports offsets instead of forcing equality.
+Next bottleneck: the workload itself (B7/B8) must be tuned with pre-registered
+experiments against these ratios.
 
 ## Benchmarks / CSV
 
@@ -282,23 +298,23 @@ be tuned with pre-registered experiments against these ratios.
 `research/cpu_results.csv` rows (adding synthetic fixture rows would corrupt the
 durable record; same policy as exp 0028). Raw dirs: none. Governor/CV/host:
 not applicable (deterministic parser fixtures only; fixture invocation ran on
-the local i7-1165G7/powersave laptop, but no timing is claimed).
-`cargo test --release`/clippy/oracle/`tide-bot check`: N/A (no Rust, server or
-production behavior touched). Verification is `py_compile`, the 33-case
-self-test, file limits and PR size.
+the local i7-1165G7/powersave laptop, but no timing is claimed). The one
+`bench_v2 --profile smoke` artifact is a schema-shape check, not a performance
+measurement. `cargo test --release`/clippy/oracle/`tide-bot check`: N/A (no
+Rust, server or production behavior changed by this PR). Verification is
+`py_compile`, the 33-case self-test, file limits and PR size.
 
 ## Verdict
 
-**kept as tooling evidence, #88 not closed** — the tool records the M0-vs-official
-baseline honestly: ratios roughly match, absolutes do not, pack-only fanout is
-explicitly unsupported, and tolerance scoring is deterministic. It is not yet
-the B9 gate: B7 (#86) is still unmerged, so full-send fields and the real-bot
-workload are unverified end-to-end, and the official log fixture is synthetic
-rather than the real 19k artifact. B2 (#81) is merged on main and was
-re-verified against a real `bench_v2` smoke artifact (`b2-real-smoke.json`).
-Keep #88 open until B7 lands and the official artifact is compared; do not cite
-tolerance PASS downstream before then.
+**kept as tooling evidence, #88 not closed** (`Refs #88`) — the tool records the
+M0-vs-official baseline honestly: ratios roughly match, absolutes do not,
+pack-only fanout is explicitly unsupported, and tolerance scoring is
+deterministic and skip-safe. B2 (#81) is now merged, and the comparator has been
+re-verified against a real schema-v3 artifact emitted by `bench_v2` built from
+`origin/main` @ 4c83733. It is not yet the B9 gate: B7 (#86) is still unmerged
+and the official log fixture is synthetic rather than the real 19k artifact, so
+do not cite tolerance PASS downstream as an official forecast.
 
-**Rollback:** revert this PR — removes `compare_bench_log.py`, its fixtures and
-this evidence; bench schema v3 JSON stays valid and no engine/production
-behavior changes.
+**Rollback:** revert this PR — removes `compare_bench_log.py`, its self-test
+runner, fixtures and this evidence; bench schema v3 JSON stays valid and no
+engine/production behavior changes.
