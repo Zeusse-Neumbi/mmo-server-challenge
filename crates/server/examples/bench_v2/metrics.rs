@@ -393,6 +393,9 @@ mod tests {
     }
 
     #[test]
+    fn receiver_window_rejects_surplus_and_loss() { assert!(crate::receiver_ok(100, 100, crate::SINK_LOSS_MAX) && crate::receiver_ok(10_000, 9_999, crate::SINK_LOSS_MAX) && !crate::receiver_ok(100, 98, crate::SINK_LOSS_MAX) && !crate::receiver_ok(100, 101, crate::SINK_LOSS_MAX)); }
+
+    #[test]
     fn mode_comes_from_args_not_full_presence() {
         let mut c = full_cfg();
         c.args.mode = "pack".into(); // deliberately inconsistent with the full data

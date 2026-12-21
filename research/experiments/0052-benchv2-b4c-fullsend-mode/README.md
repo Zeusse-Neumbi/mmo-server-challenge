@@ -1,6 +1,6 @@
 # 0052 — Bench v2 B4c: bench_v2 inline-send loopback mode and parity/runtime gate
 
-**Status:** decided (mode kept; all functional gates pass; PR held until stacked predecessors merge)
+**Status:** decided (mode kept; sender path clean, local full-path gate receiver-limited with quick runs invalid; PR held until stacked predecessors merge)
 **Source:** own idea — issue #96 (split from #83), `research/plans/07-bench-v2/`
 **Bottleneck:** B4/bench fidelity (full-send local path) + B1 fan-out
 
@@ -145,7 +145,7 @@ not in this repo; it is withdrawn rather than cited.
 ## Tests / limits
 
 - `cargo test --release --features bench`: all green (lib 33 incl. B4a fixture
-  and oracle 0; bench_v2 17 incl. B4b schema fixtures and B4c CLI cap tests).
+  and oracle 0; bench_v2 18 incl. B4b schema fixtures and B4c CLI cap tests).
   The pack-vs-full parity/determinism/phase-identity test is added on the
   stacked follow-up branch `feat/benchv2-b4c-parity-tests` (split to keep this
   leaf under the 500 changed-code-LOC cap).
@@ -159,15 +159,16 @@ not in this repo; it is withdrawn rather than cited.
 ## Correction notes (appended; raw artifacts unchanged)
 
 - Receiver-side discard was previously computed but not part of validity:
-  quick now correctly reports invalid (22–24% discarded) instead of
+  quick now correctly reports invalid (20–23% discarded) instead of
   `full_valid=true`. `sink_missing_est` and `sink_delivered_ratio` are
   measured-tick scope, comparable with `segments_sent`.
 - `barrier_ms` was `flush_wall - Σ send_ns`, which grows with worker count.
   It is now `max(0, flush_wall - max worker send)`; the summed CPU stays in
   `send_worker_ms` and the per-worker max in `send_max_worker_ms`.
-- The parity table now shows both modes instead of one value per field; the
-  timing CV is stated as failing the powersave tolerance (inconclusive), not
-  passed; the reused 0049 standard rep is withdrawn.
+- The parity table now shows both modes instead of one value per field; timing
+  is screening-only (latest CV 1.76% within the 3%/5% tolerances, an earlier
+  post-fix set 36.5%), not a performance verdict; the reused 0049 standard rep
+  is withdrawn. The automated parity/phase-identity test is in #115 (PR #116).
 - `fanout_pack_ms` is the fanout wall in both modes and `pack_worker_ms` the
   pack phase; `send_worker_ms` includes fanout-phase auto-flush sends. The
   shared `fan` series (window5s fanout) now uses full mode's fanout wall, not
@@ -181,8 +182,9 @@ not in this repo; it is withdrawn rather than cited.
 
 **Conditionally kept.** Exact content parity, a real non-zero kernel send
 path, and zero sender-side drops/errors are demonstrated. The local full-path
-gate is **not** clean at quick scale: receiver discard (22–24%) invalidates the
-run and timing CV (36.5%) is inconclusive on this 4-core powersave host. A
+gate is **not** clean at quick scale: receiver discard (20–23%) invalidates the
+run; timing is screening-only (latest CV 1.76%, earlier 36.5%) on this 4-core
+powersave host. A
 target-like 8-vCPU host (or a send-only gate, explicitly labelled) is needed
 before claiming the full-path gate. Stacked on B4a/B4b; rollback: revert this
 leaf PR; `inline-send` is opt-in and the production server path is unchanged.

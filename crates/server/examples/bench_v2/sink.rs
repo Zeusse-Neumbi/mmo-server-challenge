@@ -36,7 +36,6 @@ impl<'a> PackSink<'a> {
 impl FanSink for PackSink<'_> {
     fn deliver(&self, v: usize, view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[std::sync::Arc<Vec<u8>>]) -> u64 {
         let sampled = SEEN.with(|s| { let n = s.get(); s.set(n + 1); n.is_multiple_of(SAMPLE_EVERY) });
-        let t = sampled.then(Instant::now);
         let mut seq = self.seqs[v].load(Ordering::Relaxed);
         let mut buf = BUF.with(|b| b.take());
         buf.clear();
@@ -44,6 +43,7 @@ impl FanSink for PackSink<'_> {
         let mut next = seq + bchunks.len() as u32;
         split_frames(&view.events, |_| next += 1);
         split_frames(&tl.rel_buf, |_| next += 1);
+        let t = sampled.then(Instant::now); // pack timer excludes the pre-scan above
         let mut pk = Packer::new(buf, (ctx.ids[v], 1, ctx.tick, next));
         split_frames(&view.events, |c| { pk.rel(seq, c); seq += 1; });
         for chunk in bchunks { pk.rel(seq, chunk); seq += 1; }

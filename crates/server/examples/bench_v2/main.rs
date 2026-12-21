@@ -43,6 +43,9 @@ struct FullTick {
 /// while the receiver discarded datagrams.
 const SINK_LOSS_MAX: f64 = 0.001;
 
+/// Receiver window is trusted only without surplus and within `max_loss`.
+pub(crate) fn receiver_ok(sent: u64, recv: u64, max_loss: f64) -> bool { recv <= sent && 1.0 - recv as f64 / sent.max(1) as f64 <= max_loss }
+
 fn main() {
     let cfg = parse_args();
     let a = &cfg.args;
@@ -88,8 +91,7 @@ fn main() {
     let (mut t_tx_drops, mut t_slow, mut t_trunc, mut t_acked, mut t_errors) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut t_neigh, mut t_viewers, mut t_enters, mut t_leaves) = (0u64, 0u64, 0u64, 0u64);
     let mut t_neigh_max = 0u32;
-    // Sink counters at the warmup boundary: measured-tick scope, like `t_segments`.
-    let mut warm_sink: Option<(u64, u64)> = None;
+    let mut warm_sink: Option<(u64, u64)> = None; // measured-tick sink scope, like t_segments
 
     for iter in 0..a.warmup + a.ticks {
         let warm = iter < a.warmup;
@@ -200,28 +202,20 @@ fn main() {
 
     let full_data = if full {
         let (mut sink_dgrams, mut sink_bytes) = (0u64, 0u64);
-        for s in &mut sinks {
-            let (d, b) = s.finish();
-            sink_dgrams += d;
-            sink_bytes += b;
-        }
+        for s in &mut sinks { let (d, b) = s.finish(); sink_dgrams += d; sink_bytes += b; }
         if let Some((wd, wb)) = warm_sink {
             sink_dgrams -= wd;
             sink_bytes -= wb;
         }
-        let p = ports.as_ref().unwrap();
-        let sink_rcvbuf = sinks.iter().map(|s| s.recv_buf()).fold((usize::MAX, 0), |a, b| (a.0.min(b.0), a.1.max(b.1)));
-        let sink_missing = t_segments.saturating_sub(sink_dgrams);
-        let delivered = if t_segments == 0 { 1.0 } else { sink_dgrams as f64 / t_segments as f64 };
+        let (p, sink_rcvbuf) = (ports.as_ref().unwrap(), sinks.iter().map(|s| s.recv_buf()).fold((usize::MAX, 0), |a, b| (a.0.min(b.0), a.1.max(b.1))));
+        let (sink_missing, delivered) = (t_segments.saturating_sub(sink_dgrams), if t_segments == 0 { 1.0 } else { sink_dgrams as f64 / t_segments as f64 });
         let mut invalid = Vec::new();
         if t_dropped > 0 { invalid.push(format!("sender dropped {} segments", t_dropped)); }
         if t_tx_drops > 0 { invalid.push(format!("tx_drops {}", t_tx_drops)); }
         if t_slow > 0 { invalid.push(format!("slow_kicks {}", t_slow)); }
         if t_trunc > 0 { invalid.push(format!("pack_truncated {}", t_trunc)); }
         if t_errors > 0 { invalid.push(format!("send errors {}", t_errors)); }
-        if 1.0 - delivered > SINK_LOSS_MAX {
-            invalid.push(format!("receiver discarded {sink_missing} datagrams ({:.3}% > {:.3}%)", (1.0 - delivered) * 100.0, SINK_LOSS_MAX * 100.0));
-        }
+        if !receiver_ok(t_segments, sink_dgrams, SINK_LOSS_MAX) { invalid.push(format!("receiver untrusted: sent {t_segments} recv {sink_dgrams}")); }
         let valid = invalid.is_empty();
         Some(Full {
             full: &f_full, fanout: &f_fanout, flush: &f_flush, barrier: &f_barrier, send_max: &f_send_max,
