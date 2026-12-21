@@ -12,7 +12,6 @@ NOT production `fanout` (send/Tx/flush): unmatched unless --allow-unmatched.
 """
 import argparse, glob, json, math, re, statistics, sys
 from pathlib import Path
-from compare_bench_log_selftest import self_test
 # ------------------------------------------------------------------ server log
 REPORT_START = re.compile(r"^\s*tick\s+(\d+)\b")
 SEG = {
@@ -29,12 +28,9 @@ SEG = {
 INT_KEYS = {"online", "late", "bytes_pps", "conns_in", "conns_out", "slow_kicks", "tx_drops"}
 
 def num(v):
-    if v is None or isinstance(v, bool):
-        return None
-    try:
-        x = float(v)
-    except (TypeError, ValueError):
-        return None
+    if v is None or isinstance(v, bool): return None
+    try: x = float(v)
+    except (TypeError, ValueError): return None
     return x if math.isfinite(x) else None
 
 def as_text(v): return v if isinstance(v, str) else ("" if v is None or isinstance(v, (dict, list, tuple, set)) else str(v))
@@ -44,12 +40,9 @@ def rnd(v):
     return [rnd(x) for x in v] if isinstance(v, list) else v
 
 def med(xs):
-    xs = [x for x in xs if x is not None]
-    return statistics.median(xs) if xs else None
-
+    xs = [x for x in xs if x is not None]; return statistics.median(xs) if xs else None
 def ratio(a, b):
-    a, b = num(a), num(b)
-    return round(a / b, 6) if a is not None and b not in (None, 0) else None
+    a, b = num(a), num(b); return round(a / b, 6) if a is not None and b not in (None, 0) else None
 def stat(xs):
     xs = [x for x in xs if x is not None]
     return None if not xs else {"n": len(xs), "median": med(xs), "min": min(xs), "max": max(xs)}
@@ -59,7 +52,8 @@ def parse_server_line(line):
     m = REPORT_START.match(line)
     if not m:
         return None
-    w = {"tick": int(m.group(1)), "missing": []}
+    try: w = {"tick": int(m.group(1)), "missing": []}
+    except ValueError: return {"tick": None, "missing": [], "malformed": True}
     for k, rx in SEG.items():
         g = rx.search(line)
         try:
@@ -76,12 +70,13 @@ def expand(paths, pattern):
     out = []
     for p in paths or []:
         if Path(p).is_dir():
-            out.extend(sorted(str(x) for x in Path(p).glob(pattern)))
+            hits = sorted(str(x) for x in Path(p).glob(pattern))
         elif any(c in p for c in "*?["):
-            out.extend(sorted(glob.glob(p)))
+            hits = sorted(glob.glob(p))
         else:
-            out.append(p)
-    return out
+            out.append(p); continue
+        out.extend(hits or [p])  # zero-match dir/glob stays an input error, not silence
+    return list(dict.fromkeys(out))
 
 def parse_server_logs(paths):
     windows, files = [], {}
@@ -128,19 +123,15 @@ def summarise_server(windows):
                    "bytes": ratio(s["peak_bytes_per_player_s"], s["steady_bytes_per_player_s"])}
     return s
 # ------------------------------------------------------------------ bench JSON
-FULL = ("fanout_full_ms",)
-PACK = ("fanout_pack_ms",)
-SIM = ("sim_ms",)
-GRID = ("grid_ms",)
+FULL, PACK, SIM, GRID = "fanout_full_ms", "fanout_pack_ms", "sim_ms", "grid_ms"
 PAY_AVG = ("avg_bytes_per_player_s", "avg_payload_bytes_per_player_s")
 PAY_PEAK = ("peak_bytes_per_player_s", "peak_payload_bytes_per_player_s")
-WIRE = ("avg_wire_bytes_per_player_s",)
+WIRE = "avg_wire_bytes_per_player_s"
 WORST = ("total_tick_ms_max", "fanout_full_ms_max", "fanout_pack_ms_max", "worst_fanout_ms")
-PHASES = (("scan", "scan_worker_ms"), ("pack", "pack_worker_ms"), ("send", "send_worker_ms"),
-          ("flush", "flush_worker_ms"), ("sim", "sim_ms"), ("grid", "grid_ms"))
+PHASES = (("scan", "scan_worker_ms"), ("pack", "pack_worker_ms"), ("send", "send_worker_ms"), ("flush", "flush_worker_ms"), ("sim", "sim_ms"), ("grid", "grid_ms"))
 
 def pick(doc, names, suffixes=("",)):
-    for n in names:
+    for n in ((names,) if isinstance(names, str) else names):
         for s in suffixes:
             v = num(doc.get(n + s))
             if v is not None:
@@ -153,10 +144,12 @@ def win_vals(doc, key):
         return None
     vals = [num(v) for v in arr]  # keep positions: closed-count slices the raw windows
     n = doc.get("window5s_closed_count")
-    if isinstance(n, int) and not isinstance(n, bool):
+    if n is not None:
+        if not isinstance(n, int) or isinstance(n, bool): return None  # fail closed on bad metadata
         vals = vals[:max(n, 0)]  # authoritative: 0 means no closed windows
     else:
         partial = doc.get("window5s_partial_last")
+        if partial is not None and not isinstance(partial, bool): return None
         if partial is True or (partial is None and len(vals) > 1 and doc.get("window5s_count") == len(vals)):
             vals = vals[:-1]  # exp 0031: last element is the trailing flush window
     vals = [v for v in vals if v is not None]
@@ -186,7 +179,7 @@ def load_bench_runs(paths):
                         pass
         runs.extend({"source": p, "doc": d} for d in docs if isinstance(d, dict))
         n = sum(1 for d in docs if isinstance(d, dict))
-        files[p] = {"runs": n, **({"error": "invalid JSON or no runs"} if raw.strip() and not n else {})}
+        files[p] = {"runs": n, **({"error": "invalid JSON or no runs"} if not n else {})}
     return runs, files
 
 def S(state, reason=""): return {"state": state, "reason": reason}
@@ -208,8 +201,7 @@ def bench_record(run):
         rec.update(valid=None, warnings=rec["warnings"] + ["valid is not a boolean; ignored"])
     wf, wb, wl = (win_vals(d, k) for k in ("window5s_mean_fanout_ms", "window5s_mean_bytes_per_player_s",
                                          "window5s_late_ticks"))
-    full, _ = pick(d, FULL, ("_p50", ""))
-    pack, _ = pick(d, PACK, ("_p50", ""))
+    full, pack = pick(d, FULL, ("_p50", ""))[0], pick(d, PACK, ("_p50", ""))[0]
     is_pack = "pack" in as_text(d.get("mode")).lower() or d.get("gate_scope") == "pack-local"
     if is_pack:
         full = None  # B2 pack still prints fanout_full_ms_* (== pack); not a send measurement
@@ -226,8 +218,7 @@ def bench_record(run):
     shares = {k: round(v / tot, 6) for k, v in ph.items() if v and tot}
     lt = num(d.get("late_ticks_total"))
     lt = num(d.get("spins")) if lt is None else lt
-    lm = num(d.get("window5s_late_ticks_max"))
-    lm = max(wl) if lm is None and wl else lm
+    lm = max(wl) if wl else num(d.get("window5s_late_ticks_max"))
     sup = {}
     pack_only = is_pack or (full is None and pack is not None)
     if pack_only and (steady is not None or pack is not None):
@@ -242,14 +233,12 @@ def bench_record(run):
     else:
         sup["fanout"] = S("missing", "no fanout metric found")
     sup["payload_bytes"] = S("comparable") if pay is not None else S("missing", "no payload bytes/player/s field")
-    sup["wire_bytes"] = (S("official-missing", "official 5 s log reports payload `B/player/s`, not wire bytes; "
-                           "wire needs iptables/derived evidence (plan 02 SS4.1)") if wire is not None else S("missing", "no wire bytes field"))
+    sup["wire_bytes"] = (S("official-missing", "official 5 s log reports payload `B/player/s`, not wire bytes; wire needs iptables/derived evidence (plan 02 SS4.1)") if wire is not None else S("missing", "no wire bytes field"))
     paced = "paced" in str(d.get("mode", "")).lower() or d.get("paced") is True
     sup["late"] = (S("paced-relative", "real paced late vs official real late; host/topology differ") if paced else
                    S("modeled-vs-real", "offline modeled late vs official real late; relative proxy only (plan 02 SS5)")) \
         if lt is not None else S("missing", "no late ticks field")
-    sup["sim_grid"] = (S("relative", "same phase names, different tick population/production path; offset is diagnostic")
-                       if sim is not None or grid is not None else S("missing", "no sim/grid metrics"))
+    sup["sim_grid"] = S("relative", "same phase names, different tick population/production path; offset is diagnostic") if sim is not None or grid is not None else S("missing", "no sim/grid metrics")
     sup["phases"] = (S("relative", "local phase shares of measured phases; official 5 s log has no phase breakdown") if shares else S("missing", "no phase worker metrics"))
     sup["worst"] = (S("missing", "no worst/total tick metric") if worst is None else
                     S("unmatched", "pack-only: total tick excludes production send/Tx/flush") if worst_src == "total_tick_ms_max" and pack_only else
@@ -283,7 +272,7 @@ def summarise_bench(records):
         reasons = sorted({r["support"][k].get("reason", "") for r in used if k in r["support"] and r["support"][k].get("reason")})
         sup[k] = {"state": next((s for s in SUPPORT_ORDER if s in states), "missing"), "reason": "; ".join(reasons)}
     if not used:
-        sup.update({k: S("non-comparable", "no valid bench runs (all valid=false)") for k in ("fanout", "payload_bytes", "wire_bytes", "late", "sim_grid", "phases") if k not in sup})
+        sup.update({k: S("non-comparable", "no valid bench runs (all valid=false)") for k in ("fanout", "payload_bytes", "wire_bytes", "late", "sim_grid", "phases", "worst") if k not in sup})
     return {"runs": len(records), "runs_used": len(used),
             "invalid_runs": [r["source"] for r in records if r.get("valid") is False],
             "modes": sorted({r["mode"] for r in used if r["mode"]}), "gate_scopes": sorted({r["gate_scope"] for r in used if r["gate_scope"]}),
@@ -418,6 +407,7 @@ def main(argv):
         p.add_argument(flag, **kw)
     a = p.parse_args(argv)
     if a.self_test:
+        from compare_bench_log_selftest import self_test
         return self_test(main, Path(__file__).with_name("testdata"))
     if not a.server_log and not a.bench_json:
         p.error("need --server-log and/or --bench-json (or --self-test)")

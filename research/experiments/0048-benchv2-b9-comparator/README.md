@@ -26,9 +26,9 @@ It must never claim local absolutes equal official numbers.
 
 ## Independent variable
 
-`research/bench/compare_bench_log.py` (comparator, 469 lines) plus
-`research/bench/compare_bench_log_selftest.py` (fixture-driven runner, 31 lines)
-and JSON/server-log fixtures under `research/bench/testdata/`; 500 changed code
+`research/bench/compare_bench_log.py` (comparator, 459 lines) plus
+`research/bench/compare_bench_log_selftest.py` (fixture-driven runner, 35 lines)
+and JSON/server-log fixtures under `research/bench/testdata/`; 494 changed code
 LOC total. No production or engine code touched. Server fixtures use `.txt`
 because the repository root `.gitignore` ignores `*.log`; the directory/glob
 fixtures under `testdata/server/logs/` are `.log` and tracked through an explicit
@@ -51,6 +51,13 @@ The invalid-byte UTF case is generated at self-test runtime from
 `selftest.json` `setup` (committed PR files must be valid UTF-8 for the review
 tooling); `server/utf8.txt` covers valid multi-byte UTF-8.
 
+The self-test case matrix lives in `selftest.json` as data (one case per line)
+interpreted by the small runner. `scripts/check_pr_size.sh` is the
+authoritative size gate and counts code extensions only, so JSON fixtures are
+data by repo policy; porting the matrix to Python would consume the entire
+500-line budget. The curated round-3 prompt explicitly requested the case
+additions in `selftest.json` and the runner extraction.
+
 ## Held constant
 
 Official reference definitions: window = one 5 s report line; steady = median
@@ -65,7 +72,7 @@ range. No governor/CV applies: this leaf makes no timing measurements.
 
 ```bash
 python3 -m py_compile research/bench/compare_bench_log.py research/bench/compare_bench_log_selftest.py
-python3 research/bench/compare_bench_log.py --self-test          # 33/33
+python3 research/bench/compare_bench_log.py --self-test          # 37/37
 # Baseline calibration (pack-only M0 fixture vs official-shaped log fixture):
 python3 research/bench/compare_bench_log.py \
   --server-log research/bench/testdata/server/hold19k-sample.txt \
@@ -130,7 +137,11 @@ self-test tolerance-fail: ok
 self-test usage-error: ok
 self-test json-file-output: ok
 self-test deterministic: ok
-self-test: 33/33 passed
+self-test server-duplicate-input-deduped: ok
+self-test server-zero-match-glob: ok
+self-test bench-zero-match-glob: ok
+self-test bench-empty-file: ok
+self-test: 37/37 passed
 ```
 
 Fixture mechanics (pack-only M0 fixture vs the official-shaped 6-window log
@@ -196,12 +207,12 @@ segments/payload/wire totals, send/drop/backpressure fields, late/window scalars
 
 Differences from the plan assumptions handled by the comparator:
 
-- **`fanout_full_ms_*` is emitted in pack mode with the same values as
-  `fanout_pack_ms_*`.** Support classification keys off `mode`/`gate_scope`
-  (`pack-local`) first, so a pack run is `unmatched` even though a `fanout_full`
-  key exists; the worst row is likewise `unmatched` when it comes from
-  `total_tick_ms_max` (pack total tick excludes production send/Tx/flush).
-  Without this B2 pack would have been misread as full-send.
+- **`fanout_full_ms_*` is null/unmeasured in pack mode** (B2 emits the pack
+  values under `fanout_pack_ms_*`). Support classification keys off
+  `mode`/`gate_scope` (`pack-local`) first, so a pack run is `unmatched`; the
+  worst row is likewise `unmatched` when it comes from `total_tick_ms_max`
+  (pack total tick excludes production send/Tx/flush). Without this B2 pack
+  would have been misread as full-send.
 - Actual payload names are `avg_payload_bytes_per_player_s` /
   `peak_payload_bytes_per_player_s` (aliased); wire is reported steady-only
   (`avg_wire_bytes_per_player_s`) because the official log has no wire metric.

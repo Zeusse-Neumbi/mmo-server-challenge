@@ -10,17 +10,21 @@ def self_test(main, base):
         args = [x.replace("{testdata}", str(base)) for x in case["args"]]
         for path, text in case.get("setup", []):
             Path(path.replace("{testdata}", str(base))).write_text(text, encoding="latin-1")
-        outs = []
-        for _ in range(2 if case.get("twice") else 1):
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                try: code = main(args)
-                except SystemExit as e: code = e.code
-            outs.append(buf.getvalue())
-        for f in case.get("cleanup", []):
-            Path(f.replace("{testdata}", str(base))).unlink(missing_ok=True)
-        text = outs[0]
+        try:
+            outs = []
+            for _ in range(2 if case.get("twice") else 1):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    try: code = main(args)
+                    except SystemExit as e: code = e.code
+                outs.append(buf.getvalue())
+            text = outs[0]
+            file_text = "".join(Path(f.replace("{testdata}", str(base))).read_text() for f in case.get("cleanup", [])) if case.get("file_contains") else ""
+        finally:
+            for f in case.get("cleanup", []):
+                Path(f.replace("{testdata}", str(base))).unlink(missing_ok=True)
         ok = (code == case["exit"] and all(x in text for x in case.get("contains", []))
+              and all(x in file_text for x in case.get("file_contains", []))
               and (not case.get("twice") or outs[0] == outs[1]))
         checks.append(ok)
         print(f"self-test {case['name']}: {'ok' if ok else 'FAIL rc=' + str(code) + ' out=' + text[-300:]}")
