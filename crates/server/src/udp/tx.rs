@@ -133,6 +133,14 @@ impl Tx {
             return;
         }
         let mut q = std::mem::take(&mut self.queues[sock]);
+        #[cfg(test)]
+        if super::session::sockets().is_empty() {
+            // Unit tests bind no UDP socket: account the batch instead of sending.
+            stats.bytes_out.fetch_add(q.iter().map(|o| o.buf.len() as u64).sum(), Ordering::Relaxed);
+            for o in q.drain(..) { if self.pool.len() < 256 { self.pool.push(o.buf); } }
+            self.queues[sock] = q;
+            return;
+        }
         #[cfg(target_os = "linux")]
         let (dropped, bytes) = send_batch(&super::session::sockets()[sock], &q, &mut self.scratch);
         #[cfg(not(target_os = "linux"))]
@@ -348,6 +356,7 @@ impl Session {
         let st = self.st.lock().unwrap();
         (st.out.iter().map(|m| (m.seq, m.body.bytes().to_vec(), m.sent_tick)).collect(), st.out_bytes)
     }
+    pub(crate) fn test_set_out_bytes(&self, n: usize) { self.st.lock().unwrap().out_bytes = n; }
 }
 
 /// Test-only: drain every fan-out thread's queued datagrams as

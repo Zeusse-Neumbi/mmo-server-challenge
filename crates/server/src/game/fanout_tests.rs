@@ -153,11 +153,12 @@ fn fanout_udp_prod_sink_matches_sequential_send_tick() {
         // A pre-existing self event must be handed off and its buffer replaced.
         w.views[2].events = chat_frame(w.ids[2], "self-event");
     }
+    // One viewer over its reliable backlog must trip the UDP slow kick.
+    for w in [&par, &seq] { if let Peer::Udp(s) = &w.players[5].as_ref().unwrap().shared { s.test_set_out_bytes(MAX_BACKLOG + 1); } }
     let par_stats = NetStats::default();
     let par_total = par.fanout_with_sink(&ProdSink { stats: &par_stats });
     let par_wire = udp_wire(7000);
     let par_state = udp_state(&par);
-
     let bcast = Arc::new(std::mem::take(&mut seq.bcast));
     let bchunks = chunk_broadcast(&bcast);
     let seq_stats = NetStats::default();
@@ -174,27 +175,23 @@ fn fanout_udp_prod_sink_matches_sequential_send_tick() {
         total += send_tick(s, &view.events, &bchunks, &tl.rel_buf, ctx.tick, &seq_stats, &out);
         view.events.clear();
     });
-
     assert!(spans && bobs && chat, "fixture exercises spans, bobbers and chat");
-    assert_eq!(par_wire.len(), 130);
+    assert_eq!(par_wire.len(), 129, "one viewer was kicked");
     assert_eq!(par_wire, udp_wire(7500), "packed datagrams match the old UDP hand-off");
     assert_eq!(par_state, udp_state(&seq), "queued reliable frames match");
     assert_eq!(par_total, total, "returned packed bytes match");
     let st = |s: &NetStats| (s.slow_kicks.load(Ordering::Relaxed), s.pack_truncated.load(Ordering::Relaxed), s.tx_drops.load(Ordering::Relaxed));
     assert_eq!(st(&par_stats), st(&seq_stats), "stats match");
+    assert_eq!(par_stats.slow_kicks.load(Ordering::Relaxed), 1, "stats non-zero");
     assert!(par.views.iter().all(|v| v.events.is_empty()), "events buffers replaced");
     let has = |needle: &[u8]| par_state.iter().any(|(out, _)| out.iter().any(|(_, b, _)| b.windows(needle.len()).any(|x| x == needle)));
     assert!(has(b"broadcast") && has(b"self-event"), "broadcast and self event enqueued");
+    // The production wrapper flushes UDP workers (the test stub accounts sends).
+    assert!(par.fanout(&par_stats) > 0);
+    assert!(take_queued().is_empty() && par_stats.bytes_out.load(Ordering::Relaxed) > 0, "World::fanout flushed");
 }
-
 #[derive(Clone, Debug, PartialEq)]
-struct TcpCap {
-    v: usize,
-    bytes: usize,
-    kill: bool,
-    segs: Vec<(bool, Vec<u8>)>,
-}
-
+struct TcpCap { v: usize, bytes: usize, kill: bool, segs: Vec<(bool, Vec<u8>)> }
 fn tcp_cap(v: usize, sh: &ConnShared) -> TcpCap {
     let o = sh.out.lock().unwrap();
     let segs = o.segs.iter().map(|s| match s {
@@ -203,14 +200,12 @@ fn tcp_cap(v: usize, sh: &ConnShared) -> TcpCap {
     }).collect();
     TcpCap { v, bytes: o.bytes, kill: sh.kill.load(Ordering::Relaxed), segs }
 }
-
 fn tcp_shared(w: &World, v: usize) -> &ConnShared {
     match &w.players[v].as_ref().unwrap().shared {
         Peer::Tcp(sh) => sh,
         Peer::Udp(_) => panic!("fixture peers are TCP"),
     }
 }
-
 fn tcp_caps(w: &World) -> Vec<TcpCap> {
     let mut caps: Vec<TcpCap> = (0..w.players.len()).filter_map(|v| match &w.players[v].as_ref()?.shared {
         Peer::Tcp(sh) => Some(tcp_cap(v, sh)),
@@ -219,12 +214,10 @@ fn tcp_caps(w: &World) -> Vec<TcpCap> {
     caps.sort_by_key(|c| c.v);
     caps
 }
-
 type Residual = (usize, Vec<u8>, Vec<u8>, u32, f32, f32);
 fn residual(w: &World) -> Vec<Residual> {
     w.views.iter().enumerate().map(|(v, x)| (v, x.out.clone(), x.events.clone(), x.last_survey_tick, x.last_survey_x, x.last_survey_y)).collect()
 }
-
 #[test]
 fn fanout_tcp_outbox_matches_sequential_handoff() {
     const OVER: usize = 0;
@@ -239,11 +232,9 @@ fn fanout_tcp_outbox_matches_sequential_handoff() {
         tcp_shared(w, OVER).out.lock().unwrap().push_own(vec![0u8; MAX_BACKLOG + 1]);
         tcp_shared(w, EDGE).out.lock().unwrap().push_own(vec![0u8; MAX_BACKLOG]);
     }
-
     let stats = NetStats::default();
     let par_total = par.fanout_with_sink(&ProdSink { stats: &stats });
     let got = tcp_caps(&par);
-
     let bcast = Arc::new(std::mem::take(&mut seq.bcast));
     let mut total = 0u64;
     walk(&mut seq, &bcast, |_, view, ctx, _, shared| {
@@ -264,7 +255,6 @@ fn fanout_tcp_outbox_matches_sequential_handoff() {
         o.push_own(std::mem::replace(&mut view.out, fresh));
         total += n;
     });
-
     assert_eq!(got, tcp_caps(&seq), "ProdSink TCP outbox equals the old hand-off");
     assert_eq!(par_total, total, "returned bytes match");
     assert_eq!(residual(&par), residual(&seq), "residual views match");

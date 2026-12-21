@@ -39,7 +39,9 @@ No env knob, default, protocol, gameplay, or submission mirror changes.
 
 Same tree/build flags (release, no `target-cpu=native`) for both binaries;
 baseline is `origin/main` `f842263` exported with `git archive` to
-`/tmp/opencode/b1-baseline` and built there; candidate is `b7117b0`. Loopback
+`/tmp/opencode/b1-baseline` and built there; candidate is `b7117b0` (the A/B
+ran at that commit; `fanout.rs` is unchanged since, so the timing evidence
+applies to head `50bc90f`). Loopback
 runs use `run.sh --preset ab-hold` controls (seed 42, bot seed 12345, server
 pinned 0–1 with `--workers 2`, bot 2–3, Tidepool terrain, 4-core powersave host,
 `flock /tmp/opencode/mmo-cpu-bench.lock` held per run, no other bench/tx process).
@@ -61,38 +63,48 @@ pinned 0–1 with `--workers 2`, bot 2–3, Tidepool terrain, 4-core powersave h
 
 ## Results
 
-### Work units (unit test `game::tests::work_units_split_dense_first_gap_free`)
+### Work units (unit tests in `game::fanout_tests`)
 
-Cells `[1, 63, 64, 65, 500, empty]` in reversed dirty order produce 13 units with
-sizes `[64×7, 52, 64, 1, 64, 63, 1]`: all ≤64, densest cell first and fully
-consumed, coverage starts at the first slot and is gap-free/overlap-free through
-the last slot, and a reversed dirty input yields the identical unit vector.
+`work_units_split_dense_first_gap_free`: cells `[1, 63, 64, 65, 500, empty]` in
+reversed dirty order produce 13 units with sizes `[64×7, 52, 64, 1, 64, 63, 1]`:
+all ≤64, densest cell first and fully consumed, coverage starts at the first
+slot and is gap-free/overlap-free through the last slot, and a reversed dirty
+input yields the identical unit vector.
 
-### Deterministic parity (unit tests in `game::tests`)
+`work_units_equal_cells_cover_exactly_once`: equal-size cells (three 1s, two
+64s) across dirty permutations. The sort key has no tie-breaker, so tie order is
+unspecified; the test asserts per-input determinism, exact per-cell coverage,
+gap-free spans and the size multiset.
 
-`fanout_udp_seam_matches_sequential_build` (130-player 20-wide lattice fixture,
-5 encoded ticks, `udp = true`, broadcast set): parallel `fanout_with_sink` with a
-capturing sink equals a sequential walk of the same units feeding the same
-`build_view`/`Tl`; compared per viewer: `view.out`, `view.events`, `tl.rel_buf`,
-`tl.bob_buf`, `tl.state_spans`, survey `(tick, x, y)` and the `send_tick` header
-`(tick, move_seq, x, y, state, layer)`.
+### Deterministic parity (unit tests in `game::fanout_tests`)
+
+`fanout_udp_prod_sink_matches_sequential_send_tick` (130-player 20-wide lattice
+fixture, 5 encoded ticks + chat/bobber encode, `udp = true`, broadcast set,
+one viewer over its reliable backlog): real `Peer::Udp` sessions through
+`ProdSink` equal a frozen sequential copy of the old inline UDP hand-off calling
+`send_tick`; compared packed datagram buffers/segment counts, queued reliable
+frames and bytes, stats (slow kick non-zero), return total, and that
+`view.events` is cleared. The test then calls `World::fanout` and asserts the
+UDP worker flush drained the queues and accounted bytes.
 
 `fanout_tcp_outbox_matches_sequential_handoff` (same fixture, TCP peers):
-`ProdSink` outbox per viewer equals the pre-refactor inline hand-off
-(`bytes`, kill flag, concatenated `Seg` wire bytes in order). Both pass.
+`ProdSink` outbox per viewer equals the pre-refactor inline hand-off, comparing
+ordered segment kind (Own/Shared) and bytes, the return total and residual view
+buffers; outboxes pre-seeded just over and exactly at `MAX_BACKLOG` assert
+`kill == true` / `kill == false`. Both pass.
 
 ### Build/test/clippy/limits
 
 - `cargo test --release --workspace`: all green — tide 28, bot bins 2+2,
-  tide-server lib 32, server bin 0, bench_fanout example 10, bench_tx example 3,
-  doc-tests 0.
+  tide-server lib 33, server bin 0, bench_fanout example 10, bench_tx example 3,
+  doc-tests 0. `cargo test --release -p tide-server --features bench` green.
 - Oracle: `cargo test --release -p tide-server --lib oracle` →
   `game::oracle_tests::zero_set_visibility_oracle` PASS (0 violations).
 - `cargo clippy --release -p tide-server --all-targets [--features bench]`:
   no new warning on `fanout.rs`; only the pre-existing `assert_eq!`-with-bool
   warning at `game/tests.rs:244`.
-- `bash scripts/check_file_limits.sh`: OK (fanout.rs 201 lines, tests.rs 494).
-- PR size (`scripts/check_pr_size.sh` after commit): see PR body.
+- `bash scripts/check_file_limits.sh`: OK (fanout.rs 201, tests.rs 267, fanout_tests.rs 270).
+- PR size: `bash scripts/check_pr_size.sh origin/main HEAD` → 496/500 code LOC.
 
 ### Conformance (both terrains, `run.sh --preset check`, host lock held)
 Raw (gitignored): `research/runs/0045/20261217-093256-check-tidepool`,
@@ -108,11 +120,14 @@ Raw (gitignored): `research/runs/0045/20261217-093256-check-tidepool`,
 No separate audit tool exists, so the audit is the branch-diff inspection
 against `docs/CORE.md`'s fair-play rules plus the conformance run above.
 Command: `git diff origin/main...HEAD -- crates/` (grep for bot/player
-special-casing, protocol tokens and submission-mirror paths). The diff touches
-only `game/fanout.rs` (delivery seam), `game/mod.rs` and tests; the `Peer`
-match is UDP/TCP transport, not bot identity, there is no bot-only message
-path, no protocol/default/gameplay constant changed, and `submissions/` is
-untouched. Bots and humans share the same production `World::fanout`, and
+special-casing, protocol tokens and submission-mirror paths). Full touch set:
+`game/fanout.rs` (delivery seam), `game/mod.rs` (module + bench re-exports),
+`game/tests.rs` (helper visibility), `game/fanout_tests.rs` (tests),
+`udp/mod.rs` (test-only re-export) and `udp/tx.rs` (test-only `Session`/
+`take_queued` accessors, all under `#[cfg(test)]`). The `Peer` match is UDP/TCP
+transport, not bot identity, there is no bot-only message path, no
+protocol/default/gameplay constant changed, and `submissions/` is untouched.
+Bots and humans share the same production `World::fanout`, and
 `tide-bot --mode check` is CONFORMANT on both terrains. Result: **clean**.
 
 ### Loopback A/B (`ab-hold`, baseline vs candidate binaries)
@@ -166,8 +181,8 @@ defaults or submission mirror changed.
 ## Round 1 review corrections (append-only)
 
 - B1 tests moved from `game/tests.rs` to `game/fanout_tests.rs` (declared in
-  `game/mod.rs`), restoring headroom: tests.rs is now 268 lines and
-  fanout_tests.rs 278 (file limit 500).
+  `game/mod.rs`), restoring headroom: tests.rs is now 267 lines and
+  fanout_tests.rs 270 (file limit 500).
 - `fanout_udp_seam_matches_sequential_build` was replaced by
   `fanout_udp_prod_sink_matches_sequential_send_tick`: real `Peer::Udp`
   sessions go through `ProdSink`, comparing packed datagrams (buffer and
