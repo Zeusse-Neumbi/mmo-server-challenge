@@ -1,0 +1,1 @@
+{"schema": 3, "mode": "inline-send", "gate_scope": "full-send-local", "seeds": [1], "periods": [1], "fanout_full_ms_p50": 30.0, "window5s_mean_fanout_ms": [20.0, 25.0], "window5s_mean_bytes_per_player_s": [1000.0], "window5s_late_ticks": [0], "late_ticks_total": 0, "total_tick_ms_max": 40.0, "scan_worker_ms_p50": 5.0, "pack_worker_ms_p50": 6.0}

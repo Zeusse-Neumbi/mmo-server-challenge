@@ -810,3 +810,53 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   production rule change (hook is bench-only). Evidence:
   `research/experiments/0055-benchv2-b8-workload/`. Rebased on main 45fab63
   (B7 merged as #110); replacement PR for closed #111, base main.
+## 2026-12-21 — Bench v2 B9 comparator v3 (#88, exp 0048): KEPT tooling, #88 still open
+- New `research/bench/compare_bench_log.py` (459 lines) + fixture runner
+  `research/bench/compare_bench_log_selftest.py` (38 lines), 497 code LOC
+  total: stdlib parser/comparator for official 5 s server lines and bench
+  schema v3 JSON (seeds/periods, closed `window5s_*` arrays, multi-file/dir/
+  glob, every JSON-object log line), normalized table/JSON with support flags
+  (pack-only fanout unmatched, wire official-missing, modeled late, relative
+  sim/grid/phases), and plan §4.3 tolerance checks.
+- Round-3 fixes: a SKIP no longer yields overall PASS (`--allow-unmatched`
+  pack-only is WARN/exit 2); `worst_fanout_ms` is comparable only from
+  `total_tick_ms_max` on a full-send run (pack-only is unmatched, absent is
+  missing, fanout-phase max is relative); `closed_count=0` is authoritative;
+  zero-sum phase shares are guarded; sim/grid is relative only when present;
+  JSON is written before the verdict is printed so process exit and report
+  agree; self-test moved to the sibling runner.
+- Round-1 v2 fixes: zero-match dirs/globs and empty bench files are input
+  errors (fail closed, no tolerance PASS from silence); duplicate inputs are
+  deduped; over-long tick numbers and wrong-typed closed-window metadata are
+  handled without crashing or silently including a partial window; late
+  `per_window_max` prefers the closed-window array; all-invalid runs report
+  `worst` support; the runner cleans up in `finally` and can read back the JSON
+  file; the test runner is imported lazily; the case matrix is compact JSON
+  data (repo size gate counts code extensions only).
+- Round-2 v2 fixes: removed the `spins` fallback (no fabricated
+  `late_ticks_total=0`); `num` also rejects `OverflowError`; malformed
+  JSON-object log lines are counted in `bad_lines` and become input errors;
+  non-v3 `schema` warns; the self-test spec is validated (non-empty, known
+  keys) instead of passing vacuously; B2-real assertions pin steady/phase
+  numerics, `contains` tokens target values, the README wire caveat is
+  corrected, latin-1 invalid-byte setup is documented, and the B2 smoke
+  artifact is pretty-printed.
+- Real B2 artifact: merged main `4c83733` `bench_v2` smoke (2000 players, 100
+  ticks, pack, 4 cores) committed as
+  `research/bench/testdata/bench/b2-real-smoke.json`; B7 (#86) still unmerged,
+  so full-send/real-bot fields remain unverified and the PR is `Refs #88`.
+- Round-3 v3 fixes (this branch): server float tokens go through `num` (no
+  `inf`), int counters are capped at u64 (no median overflow), and `json.loads`
+  `ValueError` (>4300-digit ints) fails closed; phase shares use positive
+  values only; payload/late scalars are not used when a closed-window array
+  exists but is empty; existing inputs dedup by canonical path; the runner
+  fails one case on a missing JSON output. New fixtures pin a 400-digit fanout
+  token, an over-long tick, a 5000-digit JSON int, bad closed-window metadata,
+  mixed-sign phases, schema-v3 no-warning and canonical dedup.
+- Self-test 47/47 (see README for the full list); baseline M0 29.1/38.84 ms
+  window fanout vs official fixture 36.55/47.3 (−7.45/−8.46), ratios
+  1.334/1.656 vs 1.294/1.827, peak payload 186k vs 105.8k B/p/s (+75.8%), late
+  8 vs 75 (plan 213). Verdict: ratios calibrated, absolutes NOT official.
+- No `research/cpu_results.csv` rows (no CPU benchmark). No Rust touched →
+  cargo/clippy/oracle N/A. `check_file_limits` OK; `check_pr_size` 497 ≤500.
+  Details: `research/experiments/0048-benchv2-b9-comparator/README.md`.
