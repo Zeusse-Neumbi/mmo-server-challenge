@@ -27,11 +27,15 @@ mod types;
 #[cfg(test)]
 mod gate41_tests;
 #[cfg(test)]
+mod fanout_tests;
+#[cfg(test)]
 mod oracle_tests;
 #[cfg(test)]
 mod tests;
 
 pub use aoi::build_view;
+#[cfg(feature = "bench")]
+pub use fanout::{FanSink, ProdSink};
 pub use types::*;
 
 use crate::net::{IoHandle, NetStats, Peer};

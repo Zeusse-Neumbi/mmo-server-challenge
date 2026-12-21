@@ -11,7 +11,7 @@ use tide::archipelago::archipelago_map;
 use tide::map::TerrainMap;
 use tide::proto::{for_each_frame, S_CHAT, S_FEED, S_HOTSPOT, S_INFO, S_RESULT, S_WALLET, S_WORLD};
 
-fn peer() -> Peer {
+pub(super) fn peer() -> Peer {
     Peer::Tcp(Arc::new(ConnShared { out: Mutex::new(Outbox::default()), kill: AtomicBool::new(false) }))
 }
 
@@ -26,7 +26,7 @@ fn world_with(n: usize) -> (World, Vec<usize>) {
     (w, slots)
 }
 
-fn ctx_of<'a>(w: &'a World, bcast: &'a Arc<Vec<u8>>) -> FanCtx<'a> {
+pub(super) fn ctx_of<'a>(w: &'a World, bcast: &'a Arc<Vec<u8>>) -> FanCtx<'a> {
     FanCtx {
         tick: w.tick, alive: &w.alive, ids: &w.ids, xs: &w.xs, ys: &w.ys, states: &w.states,
         layers: &w.layers, move_seq: &w.move_seq, names: &w.names, chat_idx: &w.chat_idx,

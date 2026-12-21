@@ -32,3 +32,5 @@ pub(crate) use session::CURRENT_TICK;
 pub use pack::{chunk_broadcast, Packer, StateOut};
 pub use session::{start, Session, SessState};
 pub use tx::{flush_workers, send_tick};
+#[cfg(test)]
+pub(crate) use tx::take_queued;

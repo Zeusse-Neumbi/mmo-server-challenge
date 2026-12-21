@@ -569,3 +569,27 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   CodeRabbit/CI/evidence/rollback policy. Historical `bench_fanout`/`bench_tx`
   M0 evidence preserved; old pack-mode E2/E3.2 conclusions marked provisional
   pending Bench v2 re-gate.
+
+## 2026-12-17 — Bench v2 B1: shared production fanout core (#80, exp 0045)
+- `game/fanout.rs`: extracted pure LPT `build_work_units` (dense-first,
+  ≤64-viewer units), a generic per-viewer `FanSink` seam with monomorphized
+  `ProdSink` (exact production UDP `send_tick` and TCP outbox/slow-kick
+  hand-off), and `fanout_with_sink` keeping the exact Rayon atomic-cursor
+  schedule; `World::fanout` remains the production entry and still calls
+  `flush_workers` for UDP. `bench`-gated hook + re-exports only (no bench mode;
+  B2/B4 build pack/full-send sinks on it).
+- Tests: work-unit 1/63/64/65/500 viewers (dense-first, gap-free, deterministic,
+  all ≤64; equal-size tie case asserts coverage/size multisets since tie order is
+  unspecified); deterministic fixture parity for real `ProdSink` UDP (packed
+  datagrams, queued frames, stats, return total, events clear) and TCP outbox/
+  slow-kick/segments/return/residual vs the sequential/old hand-off. `cargo test
+  --release` all green (server lib 33), oracle 0 violations, clippy no new
+  warnings, file limits OK, PR 497 code LOC.
+- Correction (round-1 review): B1 tests now live in `game/fanout_tests.rs`
+  (tests.rs 267, fanout_tests 270); the UDP parity test drives real `Peer::Udp`
+  sessions through `ProdSink`, and the TCP test pre-seeds the backlog boundary.
+- Conformance both terrains CONFORMANT (Tidepool 25/25 checks; Openwater 24/24
+  applicable on its 2-layer terrain), 0 violations. Loopback `ab-hold`: 6000
+  VOID (bot-saturated), 5000 validity-edge/VOID, 3000 ABBA n=8/side fanout
+  −0.75% / peak −1.12% but CV 8–9% (invalid for a strict perf claim, disclosed;
+  no systematic regression). Rollback: revert the PR.
