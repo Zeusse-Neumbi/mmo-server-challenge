@@ -121,7 +121,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let queue_counter = if d.full.is_some() { "null" } else { "0" };
     let arr = |v: Vec<String>| v.join(",");
     let seed_list = cfg.seeds.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
-    let period_rows = if a.scenario == "hold" { period_rows(d, w, &payload) } else { Vec::new() }; // hold has real period boundaries
+    let period_rows = hold_rows(cfg, d, w, &payload);
     let period_json = period_rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>().join(",");
     let period_extra = format!(
         ",\"seed_manifest\":{},\"period_ticks\":{},\"converge_window_ticks\":{},\"period_breakdown\":[{}]",
@@ -227,42 +227,34 @@ fn period_rows(d: &Data<'_>, windows: &[Window5s], bps: &[f64]) -> Vec<(String, 
     let n = d.fan.len();
     let mut late = vec![0u64; d.periods.max(1)];
     let mut cursor = 0usize;
-    for w in windows {
-        let p = cursor / pt;
-        if p < late.len() {
-            late[p] += w.late_ticks;
-        }
-        cursor += w.ticks;
-    }
+    for w in windows { if let Some(l) = late.get_mut(cursor / pt) { *l += w.late_ticks; } cursor += w.ticks; }
     let mut rows = Vec::new();
     for p in 0..d.periods {
         let s = p * pt;
         if s >= n {
             break;
         }
-        let e = ((p + 1) * pt).min(n);
+        let (e, late_p) = (((p + 1) * pt).min(n), late.get(p).copied().unwrap_or(0));
         let ss = (s + cw).min(e);
-        let late_p = late.get(p).copied().unwrap_or(0);
         let json = format!(
             "{{\"index\":{},\"start_tick\":{},\"end_tick\":{},\"jump_tick\":{},\"converge_window\":[{},{}],\"steady_window\":[{},{}],\"ticks\":{},\"fanout_ms_mean\":{},\"fanout_ms_peak\":{},\"steady_fanout_ms_mean\":{},\"steady_fanout_ms_peak\":{},\"total_ms_mean\":{},\"steady_total_ms_mean\":{},\"payload_bytes_per_player_s_mean\":{},\"steady_payload_bytes_per_player_s_mean\":{},\"late_ticks\":{},\"sim_ms_mean\":{},\"grid_ms_mean\":{},\"scan_worker_ms_mean\":{},\"pack_worker_ms_mean\":{}}}",
             p, s, e, s, s, (s + cw).min(e), ss, e, e - s,
-            fnum(slice_mean(d.fan, s, e)), fnum(slice_peak(d.fan, s, e)),
-            fnum(slice_mean(d.fan, ss, e)), fnum(slice_peak(d.fan, ss, e)),
-            fnum(slice_mean(d.tot, s, e)), fnum(slice_mean(d.tot, ss, e)),
-            fnum(slice_mean(bps, s, e)), fnum(slice_mean(bps, ss, e)),
+            fnum(slice_mean(d.fan, s, e)), fnum(slice_peak(d.fan, s, e)), fnum(slice_mean(d.fan, ss, e)), fnum(slice_peak(d.fan, ss, e)),
+            fnum(slice_mean(d.tot, s, e)), fnum(slice_mean(d.tot, ss, e)), fnum(slice_mean(bps, s, e)), fnum(slice_mean(bps, ss, e)),
             late_p,
-            fnum(slice_mean(d.sim, s, e)), fnum(slice_mean(d.grid, s, e)),
-            fnum(slice_mean(d.scan, s, e)), fnum(slice_mean(d.pack, s, e)),
+            fnum(slice_mean(d.sim, s, e)), fnum(slice_mean(d.grid, s, e)), fnum(slice_mean(d.scan, s, e)), fnum(slice_mean(d.pack, s, e)),
         );
         let human = format!(
             "period {} ticks [{},{}) steady [{},{}) fanout mean {:.2} peak {:.2} payload mean {:.0} B/p/s late {}",
-            p, s, e, ss, e,
-            slice_mean(d.fan, s, e), slice_peak(d.fan, s, e), slice_mean(bps, s, e), late_p,
+            p, s, e, ss, e, slice_mean(d.fan, s, e), slice_peak(d.fan, s, e), slice_mean(bps, s, e), late_p,
         );
         rows.push((json, human));
     }
     rows
 }
+
+/// `hold` is the only scenario with real hotspot periods; JSON and human output share this gate.
+fn hold_rows(cfg: &Config, d: &Data<'_>, w: &[Window5s], bps: &[f64]) -> Vec<(String, String)> { if cfg.args.scenario == "hold" { period_rows(d, w, bps) } else { Vec::new() } }
 
 fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let a = &cfg.args;
@@ -289,9 +281,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
     let modeled = model_late_windows(d.tot, d.fan, &wire, 50.0);
-    for (_, line) in period_rows(d, &modeled.windows, &payload) {
-        println!("{line}");
-    }
+    for (_, line) in hold_rows(cfg, d, &modeled.windows, &payload) { println!("{line}"); }
     println!("payload B/player/s avg {:.1} peak {:.1}   wire avg {:.1} peak {:.1}", avg(&payload), peak(&payload), avg(&wire), peak(&wire));
     println!("dgrams/player/s avg {:.2} peak {:.2}   neighbors avg {:.2} max {}   enters/tick {:.2} leaves/tick {:.2}",
         avg(&dgrams), peak(&dgrams), avg(d.neigh_avg), d.neigh_max,
@@ -426,6 +416,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&j).expect("schema fixture is valid JSON");
         assert_eq!((v["schema"].as_u64(), v["mode"].as_str(), v["calibration"].as_str()), (Some(3), Some("pack"), Some("screening")));
         assert!(v["period_breakdown"].as_array().unwrap().is_empty(), "no period rows outside hold");
+        assert!(hold_rows(&cfg, &d, &[], &[]).is_empty(), "human loop uses the same hold gate");
         assert_eq!(v["avg_neighbors"].as_f64(), Some(2.0));
         assert_eq!(legacy_num("{\"a\":1.5}", "a"), Some(1.5));
     }

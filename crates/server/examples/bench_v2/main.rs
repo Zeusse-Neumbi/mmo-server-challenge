@@ -32,6 +32,9 @@ use sink::{FullSendSink, FullStats, PackSink};
 
 fn ms(d: std::time::Duration) -> f64 { d.as_secs_f64() * 1000.0 }
 
+fn hold_jump(m_idx: Option<usize>, period_ticks: usize) -> bool { m_idx.is_some_and(|mi| mi % period_ticks == 0) }
+fn production_k(tick: u32) -> u64 { (tick / tide::core::core().hotspot.every_ticks) as u64 }
+
 /// One measured full-send tick.
 struct FullTick {
     full: f64, fanout: f64, flush: f64, barrier: f64, send_max: f64, session: f64, pack: f64, queue: f64, send: f64, scan: f64,
@@ -106,7 +109,7 @@ fn main() {
         // `hold` owns the hotspot schedule (one jump per period): skip the mirror
         // sync and pin `big_k` so production's 1200-tick schedule cannot add a jump.
         if !hold { while path.k < world.big_k { path.advance(&bench_map); spots.push((path.x as f32, path.y as f32)); } }
-        let jump = if hold { m_idx.is_some_and(|mi| mi % cfg.period_ticks == 0) } else { should_jump(&a.scenario, m_idx, a.ticks) };
+        let jump = if hold { hold_jump(m_idx, cfg.period_ticks) } else { should_jump(&a.scenario, m_idx, a.ticks) };
         let converge = matches!(a.scenario.as_str(), "converge" | "hold");
         if jump && converge {
             apply_converge_jump(&mut world, &mut bots, &bench_map, &mut path, &mut spots);
@@ -119,7 +122,7 @@ fn main() {
         think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, converge, tick_no);
 
         // Timed server tick: simulate + grid/encode + production fanout core.
-        if hold { world.big_k = (world.tick / tide::core::core().hotspot.every_ticks) as u64; }
+        if hold { world.big_k = production_k(world.tick); }
         let t0 = Instant::now();
         world.simulate();
         let t1 = Instant::now();
@@ -323,5 +326,10 @@ mod tests {
             assert!((full - fan - flush).abs() <= 1e-6 * full.max(1.0), "full = fanout + flush: {full} vs {fan}+{flush}");
             assert!(flush - send_max >= -1e-6, "join wait is nonnegative: flush {flush} max send {send_max}");
         }
+    }
+
+    #[test]
+    fn hold_schedule_has_one_jump_per_period_and_pins_production_k() {
+        assert_eq!((super::hold_jump(Some(0), 1200), super::hold_jump(Some(1200), 1200), super::hold_jump(Some(1201), 1200), super::hold_jump(None, 1200), super::production_k(0), super::production_k(1199), super::production_k(1200), super::production_k(2400)), (true, true, false, false, 0, 0, 1, 2));
     }
 }
