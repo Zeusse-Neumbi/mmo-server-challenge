@@ -24,7 +24,7 @@ pass/warn/fail. It must never claim local absolutes equal official numbers.
 
 ## Independent variable
 
-New `research/bench/compare_bench_log.py` (single file, 497 lines) plus JSON and
+New `research/bench/compare_bench_log.py` (single file, 499 lines) plus JSON and
 server-log fixtures under `research/bench/testdata/`. No production or engine
 code touched. Server fixtures use `.txt` because the repository root `.gitignore`
 ignores `*.log`; the tool accepts any explicit file path, and only directory
@@ -56,7 +56,7 @@ range. No governor/CV applies: this leaf makes no timing measurements.
 
 ```bash
 python3 -m py_compile research/bench/compare_bench_log.py
-python3 research/bench/compare_bench_log.py --self-test          # 20/20
+python3 research/bench/compare_bench_log.py --self-test          # 26/26
 # Baseline calibration (pack-only M0 fixture vs official-shaped log fixture):
 python3 research/bench/compare_bench_log.py \
   --server-log research/bench/testdata/server/hold19k-sample.txt \
@@ -89,9 +89,11 @@ fixtures in `research/bench/testdata/selftest.json`):
 self-test server-calibration-sample: ok
 self-test server-edge-malformed-missing-online0-large: ok
 self-test bench-pack-unmatched: ok
+self-test bench-pack-no-mode-unmatched: ok
 self-test bench-full-supported-seeds: ok
 self-test bench-missing-fields: ok
 self-test bench-window-arrays: ok
+self-test bench-window-partial-median-closed-only: ok
 self-test bench-b2-schema-pack: ok
 self-test bench-dir-multi-file-malformed: ok
 self-test bench-log-line-json: ok
@@ -99,14 +101,18 @@ self-test bench-no-runs: ok
 self-test bench-per-tick-only-non-comparable: ok
 self-test bench-wrong-types: ok
 self-test bench-all-invalid-inconclusive: ok
+self-test tolerance-no-official-windows-inconclusive: ok
 self-test server-unreadable-file: ok
+self-test server-multifile: ok
 self-test tolerance-pass: ok
 self-test tolerance-warn-pack-unmatched: ok
+self-test tolerance-input-error-warn: ok
 self-test tolerance-pass-pack-allowed: ok
 self-test tolerance-fail: ok
 self-test usage-error: ok
+self-test json-file-output: ok
 self-test deterministic: ok
-self-test: 20/20 passed
+self-test: 26/26 passed
 ```
 
 Fixture mechanics (pack-only M0 fixture vs the official-shaped 6-window log
@@ -168,13 +174,13 @@ Differences from the plan assumptions handled by the comparator:
   (`pack-local`) first, so a pack run is `unmatched` even though a `fanout_full`
   key exists. Without this B2 pack would have been misread as full-send.
 - Actual payload names are `avg_payload_bytes_per_player_s` /
-  `peak_payload_bytes_per_player_s` (aliased), and wire peak is
-  `peak_wire_bytes_per_player_s`; wire is reported steady-only because the
-  official log has no wire metric at all.
+  `peak_payload_bytes_per_player_s` (aliased); wire is reported steady-only
+  (`avg_wire_bytes_per_player_s`) because the official log has no wire metric.
 - `window5s_*` arrays have no `window5s_closed_count`/`window5s_partial_last`;
   when `window5s_count` matches the array length the trailing flush window is
-  excluded per the exp 0031 convention. Steady prefers
-  `window5s_mean_fanout_ms_median` when present.
+  excluded per the exp 0031 convention. Steady/peak use only the closed window
+  array; the emitter `window5s_mean_*_median` scalars are ignored because they
+  can include the trailing partial window.
 - `host` (governor/cores), `workers` and `core_budget` are carried into the
   normalized report; `periods` may be a scalar (B2 emits `1`).
 
@@ -183,22 +189,24 @@ Fixture: `research/bench/testdata/bench/b2-pack.json` mirrors this shape
 
 ### Baseline calibration: local M0 vs official v3 19k
 
-Plan-documented values (`02-workload-and-calibration.md` §1): local frozen M0
-from exp **0031** (`bench_fanout`, pack, seed 42), official hold log from exp
-**0025** (19k, `HOTSPOT_SEED 684978865`, c6in.2xlarge). Numbering note: the
-task brief mentioned "M0/exp 0041", but on `origin` at branch-off exp 0041 is
-`0041-e4-1-terrain-nav` (a different experiment); M0 is exp 0031 in the plan, so
-those plan-documented values are used. Offsets are `local − official`.
+Anchors below are the executable fixture values produced by the baseline command
+(local `m0-pack.json`, official-shaped `hold19k-sample.txt` mirroring exp **0025**
+19k / `HOTSPOT_SEED 684978865` / c6in.2xlarge). Plan-documented values
+(`02-workload-and-calibration.md` §1, M0 exp **0031**) are shown in parentheses
+for reference only and are not mixed into the offsets; every offset is
+`local − official` from the same fixture pair. Numbering note: the task brief
+mentioned "M0/exp 0041", but on `origin` at branch-off exp 0041 is
+`0041-e4-1-terrain-nav` (a different experiment); M0 is exp 0031 in the plan.
 
-| Anchor | Local M0 | Official v3 19k | Offset | Offset % |
+| Anchor | Local M0 fixture | Official fixture | Offset | Offset % |
 |---|---:|---:|---:|---:|
-| steady fanout (ms, window median) | 29.1 | 36.55 (plan 36.0, range 35–37) | −7.45 | −20.4% |
+| steady fanout (ms, window median) | 29.1 | 36.55 (plan 36.0) | −7.45 | −20.4% |
 | peak 5 s-window mean fanout (ms) | 38.84 | 47.3 | −8.46 | −17.9% |
-| peak/steady fanout ratio | 1.334 | 1.33 (range 1.31–1.35) | +0.004 | +0.3% |
-| peak/steady payload bytes ratio | 1.656 | 1.8 | −0.144 | −8.0% |
-| peak payload (B/player/s) | 186,037 | ~105,800 | +80,237 | +75.8% |
-| steady payload (B/player/s, derived peak/ratio) | 112,341 | ~58,000 | +54,341 | +93.7% |
-| late ticks total | 8 | 213 | −205 | — |
+| peak/steady fanout ratio | 1.334 | 1.294 (plan 1.33) | +0.040 | +3.1% |
+| peak/steady payload bytes ratio | 1.656 | 1.827 (plan 1.8) | −0.171 | −9.3% |
+| peak payload (B/player/s) | 186,037 | 105,844 | +80,193 | +75.8% |
+| steady payload (B/player/s) | 112,341 | 57,947.5 | +54,393.5 | +93.9% |
+| late ticks total | 8 | 75 (plan 213) | −67 | — |
 | late ticks max / 5 s window | 5 | 63 | −58 | — |
 | worst tick fanout (ms) | N/A (no M0 worst anchor; 86.31 single-tick diagnostic only) | 53.8 | not compared | — |
 
@@ -217,9 +225,11 @@ score prediction.
 | peak/steady payload bytes ratio | 1.80 | 1.50–2.10 | 1.656 | PASS |
 | Absolute fanout / bytes / late offsets | not forced | report only | table above | informational |
 
-Exit policy: report mode always 0 (unless no data → 2 or usage → 64);
-`--check-tolerance` returns 0 PASS, 1 FAIL, 2 WARN/SKIP-only. Inputs are never
-written.
+Exit policy: report mode 0 unless there is no data or an explicit input is
+unreadable/malformed → 2, usage → 64. `--check-tolerance` returns 0 only when
+every check PASSes with both local and official values, 1 FAIL, and 2 for
+WARN/SKIP/INCONCLUSIVE or an input error; the printed/JSON verdict always matches
+the exit code. Inputs are never modified (`--json OUT` is the only write).
 
 ### Unsupported / caveat flags
 
@@ -256,21 +266,20 @@ durable record; same policy as exp 0028). Raw dirs: none. Governor/CV/host:
 not applicable (deterministic parser fixtures only; fixture invocation ran on
 the local i7-1165G7/powersave laptop, but no timing is claimed).
 `cargo test --release`/clippy/oracle/`tide-bot check`: N/A (no Rust, server or
-production behavior touched). Verification is `py_compile`, the 20-case
+production behavior touched). Verification is `py_compile`, the 26-case
 self-test, file limits and PR size.
 
 ## Verdict
 
-**kept** — all acceptance criteria met. The tool records the M0-vs-official
+**kept as tooling evidence, #88 not closed** — the tool records the M0-vs-official
 baseline honestly: ratios roughly match, absolutes do not, pack-only fanout is
-explicitly unsupported, and tolerance scoring is deterministic.
+explicitly unsupported, and tolerance scoring is deterministic. It is not yet
+the B9 gate: B2 (#81) and B7 (#86) are unmerged, so schema-v3 compatibility
+rests on source inspection of `origin/feat/benchv2-b2-pack` @ 23ff3c3 plus the
+synthetic `b2-pack.json`, and the official log fixture is synthetic rather than
+the real 19k artifact. Re-verify against a real B2-produced artifact after B2
+lands before closing #88 or citing tolerance PASS downstream.
 
 **Rollback:** revert this PR — removes `compare_bench_log.py`, its fixtures and
 this evidence; bench schema v3 JSON stays valid and no engine/production
 behavior changes.
-
-**Held:** B2 (#81) and B7 (#86) were still unmerged on `origin/main` at
-completion, so the branch is pushed and the PR is held for re-verification
-after they land. Follow-up: re-verified against the pushed B2 branch
-(`origin/feat/benchv2-b2-pack` @ 23ff3c3) by source inspection and a
-B2-shaped fixture; B7 remains unavailable.
