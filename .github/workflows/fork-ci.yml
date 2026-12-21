@@ -74,3 +74,6 @@ jobs:
 
       - name: Run unit tests
         run: cargo test --release
+
+      - name: Run bench example tests
+        run: cargo test --release -p tide-server --features bench --example bench_tx

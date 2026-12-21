@@ -643,3 +643,28 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
 - `cargo test --release` and `--features bench` green (bench_v2 13 tests),
   clippy no new `bench_v2` warnings, file limits OK, PR 499 code LOC vs the B1
   base. Content CV 0.00%; timing CV 20–55% (`timing_valid=false`, disclosed).
+
+## 2026-12-17 — Bench v2 B3 (0046, #82): share production TX send staging
+- One send-staging implementation in `crates/server/src/udp/tx.rs`
+  (`SendScratch`/`stage_addr`/`send_batch`, now counting `sendmmsg` calls).
+  Production `Tx::flush_one`/`flush_workers` call `send_batch` directly;
+  `bench_tx` reaches the same function through the `bench`-feature-gated
+  `udp::send_packed_batch` wrapper (the example declares
+  `required-features = ["bench"]`). Duplicate `examples/bench_tx/send.rs`
+  deleted; its loopback byte-identity test moved to `bench_tx/main.rs` and
+  now exercises the production implementation.
+- Neutrality A/B, 20k steady ×3 interleaved, host-locked, powersave:
+  counters byte-identical every run (62,500 syscalls, 6,162,891 segments,
+  7,307,954,308 B attempted=sent, 0 dropped); tick p50 median −0.54%
+  (CV 0.52/1.05%), send_tick p50 −0.48%, RSS 378.5 MiB. Absolute tick
+  times (~108 ms) sit above historical M0 rows (~68–70 ms) on the current
+  slower host; same-session ratio is the signal.
+- `cargo test --release` all default suites pass; `cargo test --release
+  --features bench` adds bench_tx 3 (incl. moved byte test), and CI now runs
+  that bench-example test explicitly in ci.yml/fork-ci.yml. Clippy no new
+  warnings in touched files, `tide-bot --mode check` CONFORMANT both
+  terrains, file limits OK.
+- Non-Linux compile path cross-checked for `x86_64-pc-windows-gnu` (lib, with
+  and without `--features bench`): the `send_to` fallback and the gated bench
+  wrapper compile; runtime non-Linux behavior is not exercised.
+- Verdict: **kept** (exact refactor, no win claimed). Rollback: revert PR.

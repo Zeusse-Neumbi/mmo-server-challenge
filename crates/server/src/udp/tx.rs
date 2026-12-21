@@ -8,6 +8,7 @@ use super::pack::{Packer, StateOut};
 use super::session::{Body, RelOut, Session, SessState, NEVER, RESEND_TICKS};
 use crate::net::{NetStats, MAX_BACKLOG};
 use std::cell::RefCell;
+#[cfg(target_os = "linux")]
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
@@ -142,9 +143,11 @@ impl Tx {
             return;
         }
         #[cfg(target_os = "linux")]
-        let (dropped, bytes) = send_batch(&super::session::sockets()[sock], &q, &mut self.scratch);
+        let (dropped, bytes, _calls) =
+            send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)), &mut self.scratch);
         #[cfg(not(target_os = "linux"))]
-        let (dropped, bytes) = send_batch(&super::session::sockets()[sock], &q);
+        let (dropped, bytes, _calls) =
+            send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)));
         stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
         if dropped > 0 {
             stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
@@ -171,25 +174,31 @@ pub fn flush_workers(stats: &NetStats) {
     rayon::broadcast(|_| TX.with(|tx| tx.borrow_mut().flush_all(stats)));
 }
 
-/// Returns (datagrams dropped, bytes sent). Datagrams the kernel won't take
-/// right now are dropped: they're this tick's data, and the reliable ones
-/// will be resent. All staging vectors live in the caller's thread-local
-/// `SendScratch` — zero allocations per call after warmup.
+/// The one production send-staging implementation: also used by `bench_tx`
+/// via the bench-only `send_packed_batch` wrapper. Returns (datagrams dropped, bytes sent,
+/// `sendmmsg` calls). Datagrams the kernel won't take right now are dropped:
+/// they're this tick's data, and the reliable ones will be resent. All
+/// staging vectors live in the caller's thread-local `SendScratch` — zero
+/// allocations per call after warmup.
 #[cfg(target_os = "linux")]
-fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usize) {
+fn send_batch<'a, I>(sock: &UdpSocket, batch: I, sc: &mut SendScratch) -> (usize, usize, usize)
+where
+    I: IntoIterator<Item = (SocketAddr, &'a [u8], usize)>,
+{
     use std::os::fd::AsRawFd;
     const SOL_UDP: libc::c_int = 17;
     const UDP_SEGMENT: libc::c_int = 103;
+    let mut batch = batch.into_iter();
     sc.clear();
-    sc.reserve(q.len());
-    for o in q {
+    sc.reserve(batch.size_hint().0);
+    for (addr, buf, segs) in &mut batch {
         // Both families are staged (IPv6 was previously silently dropped).
         let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
-        let namelen = stage_addr(&o.addr, &mut ss);
+        let namelen = stage_addr(&addr, &mut ss);
         sc.addrs.push(ss);
         sc.namelens.push(namelen);
-        sc.iovs.push(libc::iovec { iov_base: o.buf.as_ptr() as *mut _, iov_len: o.buf.len() });
-        sc.segs.push(o.segs);
+        sc.iovs.push(libc::iovec { iov_base: buf.as_ptr() as *mut _, iov_len: buf.len() });
+        sc.segs.push(segs);
         sc.cmsgs.push([0u64; 4]);
     }
     let n = sc.iovs.len();
@@ -213,8 +222,9 @@ fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usiz
         }
         sc.msgs.push(libc::mmsghdr { msg_hdr: h, msg_len: 0 });
     }
-    let (mut done, mut bytes, mut skipped) = (0usize, 0usize, 0usize);
+    let (mut done, mut bytes, mut skipped, mut calls) = (0usize, 0usize, 0usize, 0usize);
     while done < sc.msgs.len() {
+        calls += 1;
         let r = unsafe { libc::sendmmsg(sock.as_raw_fd(), sc.msgs[done..].as_mut_ptr(), (sc.msgs.len() - done) as u32, 0) };
         if r <= 0 {
             match std::io::Error::last_os_error().kind() {
@@ -237,21 +247,39 @@ fn send_batch(sock: &UdpSocket, q: &[Out], sc: &mut SendScratch) -> (usize, usiz
         }
         done += r as usize;
     }
-    (skipped + sc.segs[done..].iter().sum::<usize>(), bytes)
+    (skipped + sc.segs[done..].iter().sum::<usize>(), bytes, calls)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {
-    let (mut dropped, mut bytes) = (0, 0);
-    for o in q {
-        for d in o.buf.chunks(DGRAM_MAX) {
-            match sock.send_to(d, o.addr) {
+fn send_batch<'a, I>(sock: &UdpSocket, batch: I) -> (usize, usize, usize)
+where
+    I: IntoIterator<Item = (SocketAddr, &'a [u8], usize)>,
+{
+    let (mut dropped, mut bytes, mut calls) = (0, 0, 0);
+    for (addr, buf, _segs) in batch {
+        for d in buf.chunks(DGRAM_MAX) {
+            calls += 1;
+            match sock.send_to(d, addr) {
                 Ok(n) => bytes += n,
                 Err(_) => dropped += 1,
             }
         }
     }
-    (dropped, bytes)
+    (dropped, bytes, calls)
+}
+
+/// Benchmark-only entry point (`bench_tx`, behind the `bench` feature): send
+/// already-packed buffers through the production staging, returning (dropped
+/// segments, bytes, `sendmmsg` calls). Production `flush_one` discards the
+/// call count.
+#[cfg(all(feature = "bench", target_os = "linux"))]
+pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)]) -> (usize, usize, usize) {
+    TX.with(|tx| send_batch(sock, batch.iter().map(|(a, b, s)| (*a, &b[..], *s)), &mut tx.borrow_mut().scratch))
+}
+
+#[cfg(all(feature = "bench", not(target_os = "linux")))]
+pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)]) -> (usize, usize, usize) {
+    send_batch(sock, batch.iter().map(|(a, b, s)| (*a, &b[..], *s)))
 }
 
 /// Take a recycled staging buffer from the session pool (Phase 2.4):
