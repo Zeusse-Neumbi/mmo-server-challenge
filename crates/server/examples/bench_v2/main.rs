@@ -33,12 +33,15 @@ fn ms(d: std::time::Duration) -> f64 { d.as_secs_f64() * 1000.0 }
 
 /// One measured full-send tick.
 struct FullTick {
-    full: f64, fanout: f64, flush: f64, barrier: f64,
-    session: f64, pack: f64, queue: f64, send: f64, scan: f64,
-    calls: u64, messages: u64, segments: u64, attempted: u64, sent: u64, dropped: u64, errors: u64,
-    tx_drops: u64, slow_kicks: u64, truncated: u64,
+    full: f64, fanout: f64, flush: f64, barrier: f64, send_max: f64, session: f64, pack: f64, queue: f64, send: f64, scan: f64,
+    calls: u64, messages: u64, segments: u64, attempted: u64, sent: u64, dropped: u64, errors: u64, tx_drops: u64, slow_kicks: u64, truncated: u64,
     queued: u64, neigh: u64, neigh_max: u32, viewers: u64, enters: u64, leaves: u64,
 }
+
+/// Receiver-side loss tolerance for the loopback discard sinks. Above this
+/// the run is invalid: a full send gate must not claim 0 unintended drops
+/// while the receiver discarded datagrams.
+const SINK_LOSS_MAX: f64 = 0.001;
 
 fn main() {
     let cfg = parse_args();
@@ -59,20 +62,19 @@ fn main() {
     let mut seqs: Vec<AtomicU32> = (0..world.alive.len()).map(|_| AtomicU32::new(1)).collect();
     let mut churn_cursor = 0usize;
 
-    // Full-send backend: production port sockets (no RX threads), one discard
-    // sink drained by a helper thread, and a production Session per viewer
-    // slot. Slots are reused by churn, so `players + churn headroom` covers
-    // every slot `fanout` can hand us.
+    // Full-send backend: production port sockets (no RX threads), one drained
+    // discard sink per port, and a production Session per viewer slot. Slots
+    // are reused by churn, so `players + churn headroom` covers every slot
+    // `fanout` can hand us.
     let net = NetStats::default();
     let mut ports = None;
-    let mut discard = None;
+    let mut sinks = Vec::new();
     let mut sessions = Vec::new();
     if full {
         ports = Some(sender_bench::Ports::install(cfg.ports).unwrap_or_else(|e| { eprintln!("loopback ports: {e}"); std::process::exit(1) }));
-        discard = Some(sender_bench::DiscardSink::bind(32 << 20).unwrap_or_else(|e| { eprintln!("discard sink: {e}"); std::process::exit(1) }));
-        let addr = discard.as_ref().unwrap().addr();
+        sinks = (0..cfg.ports).map(|_| sender_bench::DiscardSink::bind(32 << 20).unwrap_or_else(|e| { eprintln!("discard sink: {e}"); std::process::exit(1) })).collect();
         let n = world.alive.len() + a.players / 5 + 64;
-        sessions = (0..n).map(|v| bench_support::new_session(v as u32 + 1, addr, v % cfg.ports)).collect();
+        sessions = (0..n).map(|v| bench_support::new_session(v as u32 + 1, sinks[v % sinks.len()].addr(), v % cfg.ports)).collect();
     }
 
     let (mut sim_ms, mut grid_ms, mut fan_ms, mut tot_ms) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -81,14 +83,19 @@ fn main() {
     let (mut max_neigh, mut enters, mut leaves) = (0u32, 0u64, 0u64);
     // Full-send series and totals.
     let (mut f_full, mut f_fanout, mut f_flush, mut f_barrier) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut f_session, mut f_pack, mut f_queue, mut f_send) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut f_send_max, mut f_session, mut f_pack, mut f_queue, mut f_send) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut t_calls, mut t_messages, mut t_segments, mut t_attempted, mut t_sent, mut t_dropped) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut t_tx_drops, mut t_slow, mut t_trunc, mut t_acked, mut t_errors) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut t_neigh, mut t_viewers, mut t_enters, mut t_leaves) = (0u64, 0u64, 0u64, 0u64);
     let mut t_neigh_max = 0u32;
+    // Sink counters at the warmup boundary: measured-tick scope, like `t_segments`.
+    let mut warm_sink: Option<(u64, u64)> = None;
 
     for iter in 0..a.warmup + a.ticks {
         let warm = iter < a.warmup;
+        if full && iter == a.warmup {
+            warm_sink = Some(sinks.iter().map(|s| s.counts()).fold((0, 0), |x, y| (x.0 + y.0, x.1 + y.1)));
+        }
         let m_idx = if warm { None } else { Some(iter - a.warmup) };
         let tick_no = world.tick;
         // Keep the bench mirror on the world's hotspot schedule (simulate also
@@ -116,16 +123,11 @@ fn main() {
         let fan_end;
         if full {
             let b0 = bench_send();
-            let (d0, k0, tr0) = (
-                net.tx_drops.load(Ordering::Relaxed),
-                net.slow_kicks.load(Ordering::Relaxed),
-                net.pack_truncated.load(Ordering::Relaxed),
-            );
+            let (d0, k0, tr0) = (net.tx_drops.load(Ordering::Relaxed), net.slow_kicks.load(Ordering::Relaxed), net.pack_truncated.load(Ordering::Relaxed));
             let sk = FullSendSink { sessions: &sessions, net: &net, st: FullStats::default() };
             let tf0 = Instant::now();
             world.bench_fanout_with_sink(&sk);
             let tf1 = Instant::now();
-            let bf = bench_send();
             flush_workers(&net);
             let tf2 = Instant::now();
             let b1 = bench_send();
@@ -134,7 +136,7 @@ fn main() {
             if !warm {
                 let d = |x: u64, y: u64| y.saturating_sub(x);
                 let flush_ms = ms(tf2 - tf1);
-                let flush_send_ms = d(bf.send_ns, b1.send_ns) as f64 / 1e6;
+                let send_max_ms = b1.flush_send_max_ns as f64 / 1e6;
                 let nv = sk.st.viewers.load(Ordering::Relaxed);
                 let scan_ms = {
                     let ns = sk.st.scan_ns.load(Ordering::Relaxed);
@@ -142,22 +144,14 @@ fn main() {
                     ns as f64 / 1e6 * nv.max(1) as f64 / n.max(1) as f64
                 };
                 let f = FullTick {
-                    full: ms(tf2 - tf0), fanout: ms(tf1 - tf0), flush: flush_ms,
-                    barrier: (flush_ms - flush_send_ms).max(0.0), scan: scan_ms,
-                    session: d(b0.session_ns, b1.session_ns) as f64 / 1e6,
-                    pack: d(b0.pack_ns, b1.pack_ns) as f64 / 1e6,
-                    queue: d(b0.queue_ns, b1.queue_ns) as f64 / 1e6,
-                    send: d(b0.send_ns, b1.send_ns) as f64 / 1e6,
-                    calls: d(b0.calls, b1.calls), messages: d(b0.messages, b1.messages),
-                    segments: d(b0.segments, b1.segments), attempted: d(b0.attempted, b1.attempted),
-                    sent: d(b0.sent, b1.sent), dropped: d(b0.dropped, b1.dropped),
-                    errors: d(b0.errors, b1.errors),
-                    tx_drops: d(d0, net.tx_drops.load(Ordering::Relaxed)),
-                    slow_kicks: d(k0, net.slow_kicks.load(Ordering::Relaxed)),
-                    truncated: d(tr0, net.pack_truncated.load(Ordering::Relaxed)),
-                    queued: sk.st.queued.load(Ordering::Relaxed),
-                    neigh: sk.st.neigh.load(Ordering::Relaxed), neigh_max: sk.st.neigh_max.load(Ordering::Relaxed),
-                    viewers: sk.st.viewers.load(Ordering::Relaxed),
+                    full: ms(tf2 - tf0), fanout: ms(tf1 - tf0), flush: flush_ms, barrier: (flush_ms - send_max_ms).max(0.0), send_max: send_max_ms, scan: scan_ms,
+                    session: d(b0.session_ns, b1.session_ns) as f64 / 1e6, pack: d(b0.pack_ns, b1.pack_ns) as f64 / 1e6,
+                    queue: d(b0.queue_ns, b1.queue_ns) as f64 / 1e6, send: d(b0.send_ns, b1.send_ns) as f64 / 1e6,
+                    calls: d(b0.calls, b1.calls), messages: d(b0.messages, b1.messages), segments: d(b0.segments, b1.segments),
+                    attempted: d(b0.attempted, b1.attempted), sent: d(b0.sent, b1.sent), dropped: d(b0.dropped, b1.dropped), errors: d(b0.errors, b1.errors),
+                    tx_drops: d(d0, net.tx_drops.load(Ordering::Relaxed)), slow_kicks: d(k0, net.slow_kicks.load(Ordering::Relaxed)),
+                    truncated: d(tr0, net.pack_truncated.load(Ordering::Relaxed)), queued: sk.st.queued.load(Ordering::Relaxed),
+                    neigh: sk.st.neigh.load(Ordering::Relaxed), neigh_max: sk.st.neigh_max.load(Ordering::Relaxed), viewers: sk.st.viewers.load(Ordering::Relaxed),
                     enters: sk.st.enters.load(Ordering::Relaxed), leaves: sk.st.leaves.load(Ordering::Relaxed),
                 };
                 t_acked += acked;
@@ -169,11 +163,10 @@ fn main() {
             fan_end = Instant::now();
             if !warm {
                 pack_tick = Some((
-                    ms(fan_end - t2), sk.st.payload.load(Ordering::Relaxed), sk.st.wire.load(Ordering::Relaxed),
-                    sk.st.segs.load(Ordering::Relaxed), sk.st.neigh.load(Ordering::Relaxed), sk.st.neigh_max.load(Ordering::Relaxed),
-                    sk.st.viewers.load(Ordering::Relaxed), sk.st.enters.load(Ordering::Relaxed), sk.st.leaves.load(Ordering::Relaxed),
-                    sk.st.scan_ns.load(Ordering::Relaxed), sk.st.scan_n.load(Ordering::Relaxed),
-                    sk.st.pack_ns.load(Ordering::Relaxed), sk.st.pack_n.load(Ordering::Relaxed),
+                    ms(fan_end - t2), sk.st.payload.load(Ordering::Relaxed), sk.st.wire.load(Ordering::Relaxed), sk.st.segs.load(Ordering::Relaxed),
+                    sk.st.neigh.load(Ordering::Relaxed), sk.st.neigh_max.load(Ordering::Relaxed), sk.st.viewers.load(Ordering::Relaxed),
+                    sk.st.enters.load(Ordering::Relaxed), sk.st.leaves.load(Ordering::Relaxed), sk.st.scan_ns.load(Ordering::Relaxed),
+                    sk.st.scan_n.load(Ordering::Relaxed), sk.st.pack_ns.load(Ordering::Relaxed), sk.st.pack_n.load(Ordering::Relaxed),
                 ));
             }
         }
@@ -186,63 +179,59 @@ fn main() {
             let viewers = |n: u64| n.max(1) as f64;
             if let Some(p) = pack_tick {
                 let (fan, payload, wire, segs, neigh, nmax, nv, en, lv, scan_ns, scan_n, pack_ns, pack_n) = p;
-                let phase_ms = |ns: u64, n: u64| ns as f64 / 1e6 * viewers(nv) / n.max(1) as f64;
-                fan_ms.push(fan);
-                scan_worker_ms.push(phase_ms(scan_ns, scan_n));
-                pack_worker_ms.push(phase_ms(pack_ns, pack_n));
-                tick_payload.push(payload);
-                tick_wire.push(wire);
-                tick_dgrams.push(segs);
-                tick_neigh_avg.push(neigh as f64 / viewers(nv));
-                max_neigh = max_neigh.max(nmax);
-                enters += en;
-                leaves += lv;
+                let phase = |ns: u64, n: u64| ns as f64 / 1e6 * viewers(nv) / n.max(1) as f64;
+                fan_ms.push(fan); scan_worker_ms.push(phase(scan_ns, scan_n)); pack_worker_ms.push(phase(pack_ns, pack_n));
+                tick_payload.push(payload); tick_wire.push(wire); tick_dgrams.push(segs); tick_neigh_avg.push(neigh as f64 / viewers(nv));
+                max_neigh = max_neigh.max(nmax); enters += en; leaves += lv;
             }
             if let Some(f) = full_tick {
-                f_full.push(f.full); f_fanout.push(f.fanout); f_flush.push(f.flush); f_barrier.push(f.barrier);
+                f_full.push(f.full); f_fanout.push(f.fanout); f_flush.push(f.flush); f_barrier.push(f.barrier); f_send_max.push(f.send_max);
                 f_session.push(f.session); f_pack.push(f.pack); f_queue.push(f.queue); f_send.push(f.send);
-                t_calls += f.calls; t_messages += f.messages; t_segments += f.segments;
-                t_attempted += f.attempted; t_sent += f.sent; t_dropped += f.dropped; t_errors += f.errors;
-                t_tx_drops += f.tx_drops; t_slow += f.slow_kicks; t_trunc += f.truncated;
-                t_neigh += f.neigh; t_viewers += f.viewers; t_enters += f.enters; t_leaves += f.leaves;
-                t_neigh_max = t_neigh_max.max(f.neigh_max);
+                t_calls += f.calls; t_messages += f.messages; t_segments += f.segments; t_attempted += f.attempted; t_sent += f.sent;
+                t_dropped += f.dropped; t_errors += f.errors; t_tx_drops += f.tx_drops; t_slow += f.slow_kicks; t_trunc += f.truncated;
+                t_neigh += f.neigh; t_viewers += f.viewers; t_enters += f.enters; t_leaves += f.leaves; t_neigh_max = t_neigh_max.max(f.neigh_max);
                 // Content series shared with pack mode for parity comparison.
-                fan_ms.push(f.full);
-                scan_worker_ms.push(f.scan);
-                pack_worker_ms.push(f.pack);
-                tick_payload.push(f.queued);
-                tick_wire.push(f.queued + 28 * f.segments);
-                tick_dgrams.push(f.segments);
-                tick_neigh_avg.push(f.neigh as f64 / viewers(f.viewers));
-                max_neigh = max_neigh.max(f.neigh_max);
-                enters += f.enters;
-                leaves += f.leaves;
+                fan_ms.push(f.full); scan_worker_ms.push(f.scan); pack_worker_ms.push(f.pack); tick_payload.push(f.queued);
+                tick_wire.push(f.queued + 28 * f.segments); tick_dgrams.push(f.segments); tick_neigh_avg.push(f.neigh as f64 / viewers(f.viewers));
+                max_neigh = max_neigh.max(f.neigh_max); enters += f.enters; leaves += f.leaves;
             }
         }
     }
 
     let full_data = if full {
-        let (sink_dgrams, sink_bytes) = discard.as_mut().unwrap().finish();
-        let fin = bench_send();
+        let (mut sink_dgrams, mut sink_bytes) = (0u64, 0u64);
+        for s in &mut sinks {
+            let (d, b) = s.finish();
+            sink_dgrams += d;
+            sink_bytes += b;
+        }
+        if let Some((wd, wb)) = warm_sink {
+            sink_dgrams -= wd;
+            sink_bytes -= wb;
+        }
         let p = ports.as_ref().unwrap();
-        let sink_rcvbuf = discard.as_ref().unwrap().recv_buf();
-        let sink_missing = fin.segments.saturating_sub(sink_dgrams);
+        let sink_rcvbuf = sinks.iter().map(|s| s.recv_buf()).fold((usize::MAX, 0), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        let sink_missing = t_segments.saturating_sub(sink_dgrams);
+        let delivered = if t_segments == 0 { 1.0 } else { (sink_dgrams as f64 / t_segments as f64).min(1.0) };
         let mut invalid = Vec::new();
         if t_dropped > 0 { invalid.push(format!("sender dropped {} segments", t_dropped)); }
         if t_tx_drops > 0 { invalid.push(format!("tx_drops {}", t_tx_drops)); }
         if t_slow > 0 { invalid.push(format!("slow_kicks {}", t_slow)); }
         if t_trunc > 0 { invalid.push(format!("pack_truncated {}", t_trunc)); }
         if t_errors > 0 { invalid.push(format!("send errors {}", t_errors)); }
+        if 1.0 - delivered > SINK_LOSS_MAX {
+            invalid.push(format!("receiver discarded {sink_missing} datagrams ({:.3}% > {:.3}%)", (1.0 - delivered) * 100.0, SINK_LOSS_MAX * 100.0));
+        }
         let valid = invalid.is_empty();
         Some(Full {
-            full: &f_full, fanout: &f_fanout, flush: &f_flush, barrier: &f_barrier,
+            full: &f_full, fanout: &f_fanout, flush: &f_flush, barrier: &f_barrier, send_max: &f_send_max,
             session: &f_session, pack: &f_pack, queue: &f_queue, send: &f_send,
             calls: t_calls, messages: t_messages, segments: t_segments, attempted: t_attempted,
             sent: t_sent, dropped: t_dropped, errors: t_errors, tx_drops: t_tx_drops, slow_kicks: t_slow,
             truncated: t_trunc, neigh: t_neigh, neigh_max: t_neigh_max, viewers: t_viewers,
             enters: t_enters, leaves: t_leaves, ports: cfg.ports,
             sndbuf: p.sndbuf(), rcvbuf: p.rcvbuf(), sink_rcvbuf, sink_dgrams, sink_bytes,
-            sink_missing, sessions: sessions.len(), acked: t_acked,
+            sink_missing, delivered, sessions: sessions.len(), acked: t_acked,
             valid, invalid_reason: if valid { None } else { Some(invalid.join("; ")) },
         })
     } else { None };
@@ -254,3 +243,4 @@ fn main() {
     };
     metrics::emit(&cfg, &data, &host());
 }
+

@@ -38,6 +38,8 @@ flock /tmp/opencode/mmo-cpu-bench.lock -c \
   './target/release/examples/bench_v2 --profile quick --mode inline-send --json'   # ×3
 flock /tmp/opencode/mmo-cpu-bench.lock -c \
   './target/release/examples/bench_v2 --profile quick --ticks 60 --mode pack --json'
+flock /tmp/opencode/mmo-cpu-bench.lock -c \
+  'taskset -c 0-3 ./target/release/examples/bench_v2 --profile smoke --ticks 30 --mode pack --json'
 cargo test --release --features bench && cargo test --release
 ```
 
@@ -53,64 +55,98 @@ Raw (gitignored): `research/runs-cpu/bench-v2/0052-b4c/`
   `--allow-long`, mode-aware smoke (30 ticks) / quick (60) full-send defaults,
   quick ≤120 / smoke ≤100 tick caps, `standard` 700-tick profile, help.
 - `main.rs`: unchanged deterministic workload loop; full branch installs
-  loopback ports + drained discard sink + per-slot production `Session`s, times
-  fanout, flush and full wall separately, snapshots B4a counters, acks each
-  tick, and reuses the shared content series for parity.
+  loopback ports + one drained discard sink per port + per-slot production
+  `Session`s, times fanout, flush and full wall separately, snapshots B4a
+  counters, acks each tick, reuses the shared content series for parity, and
+  derives validity from sender counters plus receiver discard (measured-tick
+  scope) above a disclosed 0.1% threshold.
 - `sink.rs`: `FullSendSink` calls production `send_tick` with the same
   `StateOut`/view context as `PackSink`; content counters mirror `PackStats`.
 - `sender_bench.rs`: `Ports` (16 sockets, recorded buffers), `DiscardSink`
-  (poll + `recvmmsg` drain thread).
+  (poll + `recvmmsg` drain thread, one per port; stop-aware final drain).
 
 ## Results
 
 Host: 11th Gen Intel i7-1165G7, 4 cores/4 logical, **powersave**, kernel
-6.14.0-37-generic. Local runs are `full-send-local`, `topology_limited=true`;
-timings are screening, not official. CV below is across 3 fresh quick reps.
+6.14.0-37-generic, load varies (shared laptop). Runs are `full-send-local`,
+`topology_limited=true`, screening only. Every run below was host-locked
+(`flock /tmp/opencode/mmo-cpu-bench.lock`) and pinned (`taskset -c 0-3`).
 
 | Run | Wall / cap | fanout_full p50 |
 |---|---:|---:|
-| smoke full 2k×30 | **0.19 s** / 5 s | 3.40 ms (flush 1.09 ms) |
-| quick full 20k×60 ×3 | **8.21 s** / 60 s | 90.04 / 87.04 / 94.50 ms → **CV 3.38%** (total CV 3.42%) |
-| quick pack 20k×60 | 3.48 s | reference |
+| smoke full 2k×30 | **0.75 s** / 5 s | 11.33 ms (flush 4.37 ms) |
+| smoke pack 2k×30 | 0.15 s | reference (fanout 2.37 ms) |
+| quick full 20k×60 ×3 | **14.21 / 19.12 / 9.70 s** / 60 s | 143.99 / 213.82 / 102.83 ms → **CV 36.5%** |
+| quick pack 20k×60 | 2.91 s | reference (fanout 29.72 ms) |
 
-**Parity (exact equality pack vs full):**
+Runtime caps pass with margin. **Timing CV is 36.5% (total-tick CV 37.1%)**, far
+above even the relaxed powersave tolerance: the plan (03-cli-ux-and-profiles)
+accepts `powersave` only with a disclosed caveat and treats a CV breach as
+**INCONCLUSIVE**, not a pass. The 3% target applies to a performance-governor
+run; on this shared powersave laptop the screening tolerance used by exp 0047
+is 5%, and these reps exceed it. The fanout timings are therefore inconclusive,
+not a performance verdict. (The receiver drain threads added by the B4c fixes
+also compete with the fan-out workers on 4 cores, which raises the p50 versus
+the original one-sink run.)
 
-| Field | smoke 2k×30 | quick 20k×60 |
-|---|---|---|
-| `payload_bytes` | 41,815,739 | 5,981,119,200 |
-| `segments` | 75,328 | 5,038,809 |
-| `max_neighbors` | 399 | 4,270 |
-| `avg_neighbors` | 42.387783 | 363.638898 |
-| `enters_per_tick` | 927.8 | 79,164.25 |
-| `leaves_per_tick` | 841.133333 | 37,636.233333 |
+**Parity (exact equality pack vs full, same seed/scenario/ticks):**
 
-**Real send path (quick rep 1):** 39,335 `sendmmsg` calls, 5,038,809
-segments, 5,981,119,200 B attempted == sent, 0 drops/errors/slow-kicks/
-truncation, `reliable_acked` 344,364. Wire = payload + 28 B IPv4+UDP header per
-datagram (documented; `bytes_sent` is UDP payload).
+| Field | smoke pack | smoke full | quick pack | quick full r1 |
+|---|---:|---:|---:|---:|
+| `payload_bytes` | 41,815,739 | 41,815,739 | 5,981,119,200 | 5,981,119,200 |
+| `segments` | 75,328 | 75,328 | 5,038,809 | 5,038,809 |
+| `max_neighbors` | 399 | 399 | 4,270 | 4,270 |
+| `avg_neighbors` | 42.387783 | 42.387783 | 363.638898 | 363.638898 |
+| `enters_per_tick` | 927.8 | 927.8 | 79,164.25 | 79,164.25 |
+| `leaves_per_tick` | 841.133333 | 841.133333 | 37,636.233333 | 37,636.233333 |
 
-**Barrier:** `fanout_full_ms` is timed from before fanout to after
-`flush_workers` (`t2 − t0`), so the barrier is inside it; `flush_worker_ms`
-p50 2.31 / p99 4.45 ms. `barrier_ms = flush − sendmmsg` is 0 at p50/p99 in this
-send-bound run (the residual is small relative to the send syscalls); a barrier
-is still executed and measured, not omitted.
+Content parity is exact in both profiles and is also covered by an automated
+test (`pack_and_full_send_parity_determinism_and_phase_identity`).
 
-**Socket buffers:** requested 32 MiB, actual `(SO_SNDBUF, SO_RCVBUF) =
-(425,984, 425,984)` B (sysctl clamp, recorded via `getsockopt`). The discard
-sink therefore overflows (`sink_missing_est` 4,005,898 datagrams in quick rep 1);
-this is receiver-side discard, not a send-path drop (`bytes_attempted ==
-bytes_sent`, sender drops 0), and is reported as a diagnostic.
+**Real send path (quick rep 1):** 39,282 `sendmmsg` calls, 1,200,252 messages,
+5,038,809 segments, 5,981,119,200 B attempted == sent, 0 sender drops/errors/
+slow-kicks/truncation, `reliable_acked` 344,364. Wire = payload + 28 B IPv4+UDP
+header per datagram (documented; `bytes_sent` is UDP payload).
 
-**Standard 700-tick rep:** reused from the combined 0049 run (main loop code
-identical; 74 s wall, 460,369 calls, 66,065,786 segments, 79,708,902,942 B
-sent, 0 drops/errors). Raw: `research/runs-cpu/bench-v2/0049-fullsend/
-standard-full.json`. Not rerun on 0052 to avoid duplicating the same code path;
-disclosed as reused.
+**Barrier:** `fanout_full_ms` is `t2 - t0` (fanout then `flush_workers`), so
+`fanout_full == fanout + flush` by construction (asserted in the test).
+`flush_worker_ms` is the flush wall; `send_max_worker_ms` is the max
+`sendmmsg` time on any one worker in that flush; `barrier_ms =
+max(0, flush_wall - max_worker_send)` is the join/wake wait. Quick rep 1:
+flush 4.001 ms, max worker send 3.506 ms, join wait 0.186 ms. `send_worker_ms`
+(320.98 ms) is **summed send CPU across all workers and includes auto-flush
+sends that happen inside the fanout phase**; it is a CPU total, not a wall,
+and must not be compared directly with `flush_worker_ms`.
+
+**Socket buffers and receiver loss:** requested 32 MiB, actual
+`(SO_SNDBUF, SO_RCVBUF) = (425,984, 425,984)` B (sysctl clamp, recorded via
+`getsockopt`). One drained discard sink is bound per sender port (16), as the
+issue requires. Even so, at quick scale the sinks discard
+1,229,786 / 1,109,174 / 1,137,256 datagrams (24.4 / 22.0 / 22.6%, delivered
+ratio 0.756 / 0.780 / 0.774): a 425 KiB receive buffer cannot absorb a tick's
+~6 MiB per port while four fan-out workers saturate four cores. The sender
+path itself is clean (`bytes_attempted == bytes_sent`, 0 drops/errors).
+`receiver_discard` is now part of the run validity above a disclosed 0.1%
+threshold, so the quick full-send runs report `status=invalid`,
+`valid=false`; smoke (0 missing) is valid. This is a real local-capacity
+limitation, not hidden: the gate must not claim 0 unintended drops. Raising
+sink count reduces but does not eliminate loss (4 sinks/port ≈3%, 8 ≈1.1% at
+large RSS cost), so the honest local verdict is receiver-limited. Sink
+counters are sampled at the warmup boundary while the drain threads are
+asynchronous, so `sink_delivered_ratio` is an estimate clamped to [0, 1]
+(smoke reported 75,350 received vs 75,328 sent, i.e. late warmup datagrams).
+
+**Standard 700-tick rep:** not rerun. The earlier claim reused an artifact from
+the unmerged 0049 branch (`research/runs-cpu/bench-v2/0049-fullsend/`) that is
+not in this repo; it is withdrawn rather than cited.
 
 ## Tests / limits
 
 - `cargo test --release --features bench`: all green (lib 33 incl. B4a fixture
-  and oracle 0; bench_v2 14 incl. B4b schema fixtures and B4c CLI cap tests).
+  and oracle 0; bench_v2 17 incl. B4b schema fixtures and B4c CLI cap tests).
+  The pack-vs-full parity/determinism/phase-identity test is added on the
+  stacked follow-up branch `feat/benchv2-b4c-parity-tests` (split to keep this
+  leaf under the 500 changed-code-LOC cap).
 - `cargo test --release`: all green (default build; hooks compile out).
 - Clippy `--features bench --all-targets`: no warning in touched files; file
   limits OK.
@@ -118,10 +154,27 @@ disclosed as reused.
   CONFORMANT both terrains (exp 0050); no game/rule/submission change here.
   B4c additions are benchmark-example only.
 
+## Correction notes (appended; raw artifacts unchanged)
+
+- Receiver-side discard was previously computed but not part of validity:
+  quick now correctly reports invalid (22–24% discarded) instead of
+  `full_valid=true`. `sink_missing_est` and `sink_delivered_ratio` are
+  measured-tick scope, comparable with `segments_sent`.
+- `barrier_ms` was `flush_wall - Σ send_ns`, which grows with worker count.
+  It is now `max(0, flush_wall - max worker send)`; the summed CPU stays in
+  `send_worker_ms` and the per-worker max in `send_max_worker_ms`.
+- The parity table now shows both modes instead of one value per field; the
+  timing CV is stated as failing the powersave tolerance (inconclusive), not
+  passed; the reused 0049 standard rep is withdrawn.
+- `fanout_pack_ms` is the fanout wall in both modes and `pack_worker_ms` the
+  pack phase; `send_worker_ms` includes fanout-phase auto-flush sends.
+
 ## Verdict
 
-**Kept.** Exact content parity, real non-zero kernel send path, zero
-sender-side drops/errors, measured barrier, runtime caps met. Stacked on B4a
-and B4b; PR held until #92/#93 and B4a/B4b merge, then rebase and open with
-`Closes #96`. Rollback: revert this leaf PR; `inline-send` is opt-in and the
-production server path is unchanged.
+**Conditionally kept.** Exact content parity, a real non-zero kernel send
+path, and zero sender-side drops/errors are demonstrated. The local full-path
+gate is **not** clean at quick scale: receiver discard (22–24%) invalidates the
+run and timing CV (36.5%) is inconclusive on this 4-core powersave host. A
+target-like 8-vCPU host (or a send-only gate, explicitly labelled) is needed
+before claiming the full-path gate. Stacked on B4a/B4b; rollback: revert this
+leaf PR; `inline-send` is opt-in and the production server path is unchanged.

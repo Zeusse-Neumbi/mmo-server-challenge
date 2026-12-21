@@ -25,6 +25,8 @@ pub struct BenchSend {
     pub calls: u64, pub messages: u64, pub segments: u64, pub attempted: u64,
     pub sent: u64, pub dropped: u64, pub errors: u64, pub send_ns: u64,
     pub session_ns: u64, pub pack_ns: u64, pub queue_ns: u64,
+    /// Max send time on one worker during the last `flush_workers`.
+    pub flush_send_max_ns: u64,
 }
 
 #[cfg(feature = "bench")]
@@ -42,6 +44,9 @@ static COUNTERS: Counters = Counters {
     pack_ns: AtomicU64::new(0), queue_ns: AtomicU64::new(0),
 };
 
+#[cfg(feature = "bench")]
+static FLUSH_SEND_MAX_NS: AtomicU64 = AtomicU64::new(0);
+
 /// Snapshot the bench staging counters (see [`BenchSend`]).
 #[cfg(feature = "bench")]
 pub fn bench_send() -> BenchSend {
@@ -53,6 +58,7 @@ pub fn bench_send() -> BenchSend {
         errors: c.errors.load(Ordering::Relaxed), send_ns: c.send_ns.load(Ordering::Relaxed),
         session_ns: c.session_ns.load(Ordering::Relaxed),
         pack_ns: c.pack_ns.load(Ordering::Relaxed), queue_ns: c.queue_ns.load(Ordering::Relaxed),
+        flush_send_max_ns: FLUSH_SEND_MAX_NS.load(Ordering::Relaxed),
     }
 }
 
@@ -72,6 +78,8 @@ struct Out {
 struct Tx {
     queues: Vec<Vec<Out>>,
     pool: Vec<Vec<u8>>,
+    #[cfg(feature = "bench")]
+    send_ns: u64,
     #[cfg(target_os = "linux")]
     scratch: SendScratch,
 }
@@ -187,6 +195,7 @@ impl Tx {
             send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)));
         #[cfg(feature = "bench")]
         {
+            let ns = t0.elapsed().as_nanos() as u64;
             let c = &COUNTERS;
             c.calls.fetch_add(_calls as u64, Ordering::Relaxed);
             c.messages.fetch_add(q.len() as u64, Ordering::Relaxed);
@@ -194,7 +203,8 @@ impl Tx {
             c.attempted.fetch_add(att, Ordering::Relaxed);
             c.sent.fetch_add(bytes as u64, Ordering::Relaxed);
             c.dropped.fetch_add(dropped as u64, Ordering::Relaxed);
-            c.send_ns.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            c.send_ns.fetch_add(ns, Ordering::Relaxed);
+            self.send_ns += ns;
         }
         stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
         if dropped > 0 {
@@ -208,9 +218,13 @@ impl Tx {
         self.queues[sock] = q;
     }
     fn flush_all(&mut self, stats: &NetStats) {
+        #[cfg(feature = "bench")]
+        { self.send_ns = 0; }
         for s in 0..self.queues.len() {
             self.flush_one(s, stats);
         }
+        #[cfg(feature = "bench")]
+        FLUSH_SEND_MAX_NS.fetch_max(self.send_ns, Ordering::Relaxed);
     }
 }
 
@@ -218,6 +232,8 @@ impl Tx {
 /// The calling thread too: a small fan-out (a few players) runs on it, not on
 /// the pool, and its batch would otherwise wait until BATCH clients piled up.
 pub fn flush_workers(stats: &NetStats) {
+    #[cfg(feature = "bench")]
+    FLUSH_SEND_MAX_NS.store(0, Ordering::Relaxed);
     TX.with(|tx| tx.borrow_mut().flush_all(stats));
     rayon::broadcast(|_| TX.with(|tx| tx.borrow_mut().flush_all(stats)));
 }
