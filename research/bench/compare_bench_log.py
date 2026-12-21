@@ -3,16 +3,12 @@
 
 usage: compare_bench_log.py --server-log FILE... [--bench-json PATH...] [--json [OUT]]
          [--check-tolerance] [--allow-unmatched] | --self-test
-
-Server logs: `tick N |` lines parse; diagnostics ignored; missing fields warn
-(never fatal); online=0 counted but excluded from population anchors; large ints
-kept. Bench JSON: schema v3 objects/files/dirs/globs (seeds) with plan aliases;
-absent fields warn. Pack-only fanout is NOT production server `fanout`
-(send/Tx/flush): unmatched unless --allow-unmatched. `--json -` prints JSON after
-the table, `--json FILE` writes FILE. --check-tolerance: plan 02 SS4.3 ranges
-(fanout 1.15-1.50 target 1.30, bytes 1.50-2.10 target 1.80), 10% warn band.
-Exit: 0 report OK/PASS; 1 tolerance FAIL; 2 WARN or no data; 64 usage.
-Inputs are never modified.
+Server logs: `tick N |` lines; diagnostics ignored; missing fields warn, never fatal;
+online=0 kept but excluded from population; large ints kept. Bench JSON: v3
+objects/files/dirs/globs with plan aliases; absent fields warn. Pack-only fanout is
+NOT production `fanout` (send/Tx/flush): unmatched unless --allow-unmatched.
+--check-tolerance: plan 02 SS4.3 ranges (fanout 1.15-1.50 target 1.30, bytes
+1.50-2.10 target 1.80), 10% warn band. Exit: 0 OK/PASS; 1 FAIL; 2 WARN/no data; 64 usage.
 """
 import argparse, glob, json, math, re, statistics, sys
 from pathlib import Path
@@ -43,6 +39,7 @@ def num(v):
         return None
     return x if math.isfinite(x) else None
 
+def as_text(v): return v if isinstance(v, str) else ("" if v is None else str(v))
 def rnd(v):
     if isinstance(v, float):
         return round(v, 6)
@@ -57,7 +54,6 @@ def med(xs):
 def ratio(a, b):
     a, b = num(a), num(b)
     return round(a / b, 6) if a is not None and b not in (None, 0) else None
-
 def stat(xs):
     xs = [x for x in xs if x is not None]
     return None if not xs else {"n": len(xs), "median": med(xs), "min": min(xs), "max": max(xs)}
@@ -149,6 +145,8 @@ PAY_PEAK = ("peak_bytes_per_player_s", "payload_bytes_per_player_s_peak", "peak_
 WIRE = ("avg_wire_bytes_per_player_s", "wire_bytes_per_player_s_avg", "wire_bytes_per_player_s",
         "peak_wire_bytes_per_player_s")
 WORST = ("fanout_full_ms_max", "fanout_pack_ms_max", "worst_fanout_ms")
+PHASES = (("scan", "scan_worker_ms"), ("pack", "pack_worker_ms"), ("send", "send_worker_ms"),
+          ("flush", "flush_worker_ms"), ("sim", "sim_ms"), ("grid", "grid_ms"))
 
 def pick(doc, names, suffixes=("",)):
     for n in names:
@@ -177,16 +175,16 @@ def load_bench_runs(paths):
     runs, files = [], {}
     for p in expand(paths, "*.json"):
         try:
-            text = Path(p).read_text(errors="replace")
+            raw = Path(p).read_text(errors="replace")
         except OSError as e:
             files[p] = {"error": str(e)}
             continue
         docs = []
         try:
-            d = json.loads(text)
+            d = json.loads(raw)
             docs = d if isinstance(d, list) else [d]
         except json.JSONDecodeError:
-            for line in text.splitlines():
+            for line in raw.splitlines():
                 line = line.strip()
                 if line.startswith("{"):
                     try:
@@ -196,69 +194,71 @@ def load_bench_runs(paths):
                     except json.JSONDecodeError:
                         pass
         runs.extend({"source": p, "doc": d} for d in docs if isinstance(d, dict))
-        files[p] = {"runs": sum(1 for d in docs if isinstance(d, dict))}
+        n = sum(1 for d in docs if isinstance(d, dict))
+        files[p] = {"runs": n, **({"error": "invalid JSON or no runs"} if raw.strip() and not n else {})}
     return runs, files
 
-def S(state, reason=""):
-    return {"state": state, "reason": reason}
+def S(state, reason=""): return {"state": state, "reason": reason}
 
 def bench_record(run):
     d, src = run["doc"], run["source"]
     seeds, periods = d.get("seeds"), d.get("periods")
     host = d.get("host") if isinstance(d.get("host"), dict) else {}
-    rec = {"source": src, "schema": d.get("schema"), "mode": d.get("mode", ""),
-           "profile": d.get("profile", ""), "gate_scope": d.get("gate_scope", ""),
-           "calibration": d.get("calibration", ""), "valid": d.get("valid"),
-           "invalid_reason": d.get("invalid_reason") or "", "players": num(d.get("players")),
+    rec = {"source": src, "schema": d.get("schema"), "mode": as_text(d.get("mode")),
+           "profile": as_text(d.get("profile")), "gate_scope": as_text(d.get("gate_scope")),
+           "calibration": as_text(d.get("calibration")), "valid": d.get("valid"),
+           "invalid_reason": as_text(d.get("invalid_reason")), "players": num(d.get("players")),
            "workload_version": d.get("workload_version"), "warnings": [],
-           "host": {k: host.get(k) for k in ("cpu", "cores", "governor")},
-           "workers": num(d.get("workers")), "core_budget": d.get("core_budget"),
+           "host": {k: as_text(host.get(k)) for k in ("cpu", "cores", "governor")}, "workers": num(d.get("workers")),
+           "core_budget": d.get("core_budget"),
            "seeds": seeds if isinstance(seeds, list) else ([d["seed"]] if d.get("seed") is not None else []),
            "periods": periods if isinstance(periods, list) else ([periods] if periods is not None else [])}
+    if rec["valid"] is not None and not isinstance(rec["valid"], bool):
+        rec.update(valid=None, warnings=rec["warnings"] + ["valid is not a boolean; ignored"])
     wf, wb, wl = (win_vals(d, k) for k in ("window5s_mean_fanout_ms", "window5s_mean_bytes_per_player_s",
                                          "window5s_late_ticks"))
+    wm, wmb = num(d.get("window5s_mean_fanout_ms_median")), num(d.get("window5s_mean_bytes_per_player_s_median"))
     full, _ = pick(d, FULL, ("_p50", ""))
     pack, _ = pick(d, PACK, ("_p50", ""))
-    is_pack = "pack" in str(d.get("mode", "")).lower() or d.get("gate_scope") == "pack-local"
+    is_pack = "pack" in as_text(d.get("mode")).lower() or d.get("gate_scope") == "pack-local"
     if is_pack:
         full = None  # B2 pack still prints fanout_full_ms_* (== pack); not a send measurement
-    peak, peak_src = pick(d, FULL if full is not None else PACK, ("_max", "_p99"))
-    steady = full if full is not None else pack
-    wm, wmb = num(d.get("window5s_mean_fanout_ms_median")), num(d.get("window5s_mean_bytes_per_player_s_median"))
-    steady = steady if wm is None else wm
-    if steady is None and wf:
-        steady = med(wf)
-    if wf:
-        peak, peak_src = max(wf), "window5s_mean_fanout_ms"
+    # steady/peak are 5 s-window averages only; per-tick p50/p99/max mix definitions.
+    steady = wm if wm is not None else (med(wf) if wf else None)
+    peak = max(wf) if wf else None
     pay, ppk, wire = pick(d, PAY_AVG)[0], pick(d, PAY_PEAK)[0], pick(d, WIRE)[0]
     pay = pay if wmb is None else wmb
     ppk = max(wb) if wb else ppk
     if pay is None and wb:
         pay = med(wb)
     worst, sim, grid = pick(d, WORST)[0], pick(d, SIM, ("_p50", ""))[0], pick(d, GRID, ("_p50", ""))[0]
+    ph = {k: pick(d, (n,), ("_p50",))[0] for k, n in PHASES}
+    shares = {k: round(v / sum(x for x in ph.values() if x), 6) for k, v in ph.items() if v}
     lt = num(d.get("late_ticks_total"))
     lt = num(d.get("spins")) if lt is None else lt
     lm = num(d.get("window5s_late_ticks_max"))
     lm = max(wl) if lm is None and wl else lm
     sup = {}
-    if full is not None:
-        sup["fanout"] = S("comparable")
-    elif pack is not None:
+    if is_pack and (steady is not None or pack is not None):
         sup["fanout"] = S("unmatched", "pack-only: local fanout_pack_ms excludes send_tick/Tx/"
                           "flush_workers; official `fanout` includes send/flush")
+        rec["warnings"].append(sup["fanout"]["reason"])
+    elif steady is not None and peak is not None:
+        sup["fanout"] = S("comparable")
+    elif full is not None or pack is not None:
+        sup["fanout"] = S("non-comparable", "no window5s fanout array; per-tick p50/p99/max are not 5 s window averages")
         rec["warnings"].append(sup["fanout"]["reason"])
     else:
         sup["fanout"] = S("missing", "no fanout metric found")
     sup["payload_bytes"] = S("comparable") if pay is not None else S("missing", "no payload bytes/player/s field")
-    sup["wire_bytes"] = (S("official-missing", "official 5 s log reports payload `B/player/s`, not wire "
-                           "bytes; wire needs iptables/derived evidence (plan 02 SS4.1)") if wire is not None
-                         else S("missing", "no wire bytes field"))
+    sup["wire_bytes"] = (S("official-missing", "official 5 s log reports payload `B/player/s`, not wire bytes; "
+                           "wire needs iptables/derived evidence (plan 02 SS4.1)") if wire is not None else S("missing", "no wire bytes field"))
     paced = "paced" in str(d.get("mode", "")).lower() or d.get("paced") is True
     sup["late"] = (S("paced-relative", "real paced late vs official real late; host/topology differ") if paced else
                    S("modeled-vs-real", "offline modeled late vs official real late; relative proxy only (plan 02 SS5)")) \
         if lt is not None else S("missing", "no late ticks field")
-    sup["sim_grid"] = S("relative", "same phase names, different tick population/production path; "
-                        "offset is diagnostic")
+    sup["sim_grid"] = S("relative", "same phase names, different tick population/production path; offset is diagnostic")
+    sup["phases"] = (S("relative", "local phase shares of measured phases; official 5 s log has no phase breakdown") if shares else S("missing", "no phase worker metrics"))
     if rec["valid"] is False:
         rec["warnings"].append("invalid run: " + (rec["invalid_reason"] or "valid=false"))
     if not rec["seeds"]:
@@ -267,20 +267,20 @@ def bench_record(run):
         rec["warnings"].append("no mode field; pack-vs-full support inferred from present metrics")
     rec.update({
         "steady": {"fanout_ms": steady, "payload_bytes_per_player_s": pay, "wire_bytes_per_player_s": wire, "sim_ms": sim, "grid_ms": grid},
-        "peak": {"fanout_ms": peak, "fanout_source": peak_src, "payload_bytes_per_player_s": ppk},
+        "peak": {"fanout_ms": peak, "fanout_source": "window5s_mean_fanout_ms" if wf else None, "payload_bytes_per_player_s": ppk},
         "worst_fanout_ms": worst,
         "late": {"total": lt, "per_window_max": lm, "per_window": wl, "window_total": sum(wl) if wl else None},
-        "ratios": {"fanout": ratio(peak, steady), "bytes": ratio(ppk, pay)}, "support": sup})
+        "ratios": {"fanout": ratio(peak, steady), "bytes": ratio(ppk, pay)},
+        "phase_shares": shares, "support": sup})
     return rec
 
 SUPPORT_ORDER = ("unmatched", "official-missing", "modeled-vs-real", "paced-relative",
-                 "relative", "missing", "comparable")
+                 "relative", "non-comparable", "missing", "comparable")
 
 def summarise_bench(records):
-    used = [r for r in records if r.get("valid") is not False] or records
+    used = [r for r in records if r.get("valid") is not False]  # invalid runs never feed aggregates
 
-    def am(*path):
-        return stat([_get(r, path) for r in used])
+    def am(*path): return stat([_get(r, path) for r in used])
 
     sup = {}
     for k in sorted({k for r in used for k in r["support"]}):
@@ -288,33 +288,30 @@ def summarise_bench(records):
         reasons = sorted({r["support"][k].get("reason", "") for r in used
                           if k in r["support"] and r["support"][k].get("reason")})
         sup[k] = {"state": next((s for s in SUPPORT_ORDER if s in states), "missing"), "reason": "; ".join(reasons)}
+    if not used:
+        sup.update({k: S("non-comparable", "no valid bench runs (all valid=false)") for k in ("fanout", "payload_bytes", "wire_bytes", "late", "sim_grid", "phases") if k not in sup})
     return {"runs": len(records), "runs_used": len(used),
             "invalid_runs": [r["source"] for r in records if r.get("valid") is False],
             "modes": sorted({r["mode"] for r in used if r["mode"]}),
             "gate_scopes": sorted({r["gate_scope"] for r in used if r["gate_scope"]}),
-            "workload_versions": sorted({str(r["workload_version"]) for r in used
-                                         if r["workload_version"] is not None}),
+            "workload_versions": sorted({str(r["workload_version"]) for r in used if r["workload_version"] is not None}),
             "governors": sorted({r["host"].get("governor") for r in used if r["host"].get("governor")}),
             "workers": sorted({r["workers"] for r in used if r["workers"] is not None}),
             "seeds": sorted({str(s) for r in used for s in r["seeds"]}),
-            "periods": sorted({str(p) for r in used for p in r["periods"]}),
-            "players": am("players"),
-            "steady": {k: am("steady", k) for k in ("fanout_ms", "payload_bytes_per_player_s",
-                                                   "wire_bytes_per_player_s", "sim_ms", "grid_ms")},
+            "periods": sorted({str(p) for r in used for p in r["periods"]}), "players": am("players"),
+            "steady": {k: am("steady", k) for k in ("fanout_ms", "payload_bytes_per_player_s", "wire_bytes_per_player_s", "sim_ms", "grid_ms")},
             "peak": {k: am("peak", k) for k in ("fanout_ms", "payload_bytes_per_player_s")},
-            "worst_fanout_ms": am("worst_fanout_ms"),
-            "late": {k: am("late", k) for k in ("total", "per_window_max")},
+            "worst_fanout_ms": am("worst_fanout_ms"), "late": {k: am("late", k) for k in ("total", "per_window_max")},
             "ratios": {k: am("ratios", k) for k in ("fanout", "bytes")},
+            "phase_shares": {k: am("phase_shares", k) for k in sorted({k for r in used for k in r["phase_shares"]})},
             "support": sup, "warnings": sorted({w for r in records for w in r["warnings"]})}
 # ---------------------------------------------------------------- comparison
 COMPARE_ROWS = (
     ("fanout_steady_ms", ("steady", "fanout_ms"), ("steady_fanout_ms",), "fanout"),
     ("fanout_peak_ms", ("peak", "fanout_ms"), ("peak_fanout_ms",), "fanout"),
     ("fanout_ratio", ("ratios", "fanout"), ("ratios", "fanout"), "fanout"),
-    ("payload_steady_bytes_per_player_s", ("steady", "payload_bytes_per_player_s"),
-     ("steady_bytes_per_player_s",), "payload_bytes"),
-    ("payload_peak_bytes_per_player_s", ("peak", "payload_bytes_per_player_s"),
-     ("peak_bytes_per_player_s",), "payload_bytes"),
+    ("payload_steady_bytes_per_player_s", ("steady", "payload_bytes_per_player_s"), ("steady_bytes_per_player_s",), "payload_bytes"),
+    ("payload_peak_bytes_per_player_s", ("peak", "payload_bytes_per_player_s"), ("peak_bytes_per_player_s",), "payload_bytes"),
     ("bytes_ratio", ("ratios", "bytes"), ("ratios", "bytes"), "payload_bytes"),
     ("sim_ms", ("steady", "sim_ms"), ("sim_ms",), "sim_grid"),
     ("grid_ms", ("steady", "grid_ms"), ("grid_ms",), "sim_grid"),
@@ -324,12 +321,9 @@ COMPARE_ROWS = (
     ("wire_bytes_per_player_s", ("steady", "wire_bytes_per_player_s"), None, "wire_bytes"),
 )
 
-
 def _get(d, path):
-    for k in path:
-        d = (d or {}).get(k)
+    for k in path: d = (d or {}).get(k)
     return d
-
 
 def build_comparison(ss, bs):
     comp = {}
@@ -356,7 +350,9 @@ def tolerance_checks(comp, allow_unmatched):
     for name, t in TOLERANCES.items():
         row = comp.get(t["metric"]) or {}
         v, sup = row.get("local"), row.get("support")
-        if v is None:
+        if sup == "non-comparable":
+            state, note = "warn", "non-comparable: " + row.get("reason", "")
+        elif v is None:
             state, note = "warn", "missing local ratio"
         elif sup == "unmatched" and not allow_unmatched:
             state, note = "warn", "unsupported comparison: " + row.get("reason", "")
@@ -374,6 +370,8 @@ def tolerance_checks(comp, allow_unmatched):
     states = [c["state"] for c in checks]
     verdict, code = (("FAIL", 1) if "fail" in states else ("WARN", 2) if "warn" in states
                      else ("PASS", 0) if "pass" in states else ("SKIP", 2))
+    if all(c["value"] is None for c in checks):
+        verdict, code = "INCONCLUSIVE", 2
     return {"checks": checks, "verdict": verdict, "exit_code": code}
 
 # --------------------------------------------------------------------- render
@@ -384,19 +382,18 @@ def render_table(rep):
 
     if s:
         out += [f"== official server log == windows={s['windows']} population={s['population_windows']} "
-                f"online0={s['online_zero_windows']} ignored={rep['server_files_ignored']} "
-                f"malformed={rep['server_files_malformed']}",
+                f"online0={s['online_zero_windows']} ignored={rep['server_files_ignored']} malformed={rep['server_files_malformed']}",
                 f"fanout ms steady={s['steady_fanout_ms']} peak={s['peak_fanout_ms']} worst={s['worst_ms']} | "
-                f"payload B/p/s steady={s['steady_bytes_per_player_s']} peak={s['peak_bytes_per_player_s']} | "
-                f"late total={s['late']['total']} max/window={s['late']['max']}"]
+                f"payload B/p/s steady={s['steady_bytes_per_player_s']} peak={s['peak_bytes_per_player_s']} | late total={s['late']['total']} max/window={s['late']['max']}"]
     if b:
         out.append(f"== bench v3 == runs={b['runs']} used={b['runs_used']} modes={b['modes']} gate_scope={b['gate_scopes']} "
                    f"seeds={b['seeds']} periods={b['periods']} governors={b['governors']} workers={b['workers']}")
         out.append(f"steady={b['steady']} peak={b['peak']} ratios={b['ratios']} late={b['late']}")
+        if b["phase_shares"]:
+            out.append(f"phase shares={b['phase_shares']}")
         out += [f"WARN: {w}" for w in b["warnings"]]
     if c:
-        out += ["== comparison (local vs official) ==",
-                f"{'metric':36} {'local':>12} {'official':>12} {'offset':>10} {'offset%':>9}  support"]
+        out += ["== comparison (local vs official) ==", f"{'metric':36} {'local':>12} {'official':>12} {'offset':>10} {'offset%':>9}  support"]
         out += [f"{k:36} {fmt(r.get('local')):>12} {fmt(r.get('official')):>12} "
                 f"{fmt(r.get('offset')):>10} {fmt(r.get('offset_pct')):>9}  {r.get('support')}"
                 for k, r in sorted(c.items())]
@@ -434,7 +431,6 @@ def self_test():
         print(f"self-test {case['name']}: {'ok' if ok else 'FAIL rc=' + str(code) + ' out=' + text[-300:]}")
     print(f"self-test: {sum(checks)}/{len(checks)} passed")
     return 0 if all(checks) else 1
-
 
 # ----------------------------------------------------------------------- main
 class Parser(argparse.ArgumentParser):
@@ -474,6 +470,9 @@ def main(argv):
         rep.update({"bench": bs, "bench_files": files})
         if not recs:
             warnings.append("no bench JSON runs parsed")
+    input_errors = [f"cannot use {p}: {c['error']}" for files in (rep.get("server_files", {}), rep.get("bench_files", {}))
+                    for p, c in files.items() if c.get("error")]
+    warnings.extend(input_errors)
     if ss and bs:
         rep["comparison"] = build_comparison(ss, bs)
         if a.allow_unmatched:
@@ -485,14 +484,14 @@ def main(argv):
     print(render_table(rep))
     if a.json is not None:
         text = json.dumps(rnd(rep), indent=2, sort_keys=True)
-        if a.json == "-":
-            print(text)
+        if a.json == "-": print(text)
         else:
             Path(a.json).parent.mkdir(parents=True, exist_ok=True)
             Path(a.json).write_text(text + "\n")
     if a.check_tolerance:
-        return rep["tolerance"]["exit_code"]
-    return 2 if ((a.server_log and not ss.get("windows")) or (a.bench_json and not bs)) else 0
+        return 2 if rep["tolerance"]["exit_code"] == 0 and input_errors else rep["tolerance"]["exit_code"]
+    no_data = (a.server_log and not ss.get("windows")) or (a.bench_json and not bs)
+    return 2 if input_errors or no_data else 0
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

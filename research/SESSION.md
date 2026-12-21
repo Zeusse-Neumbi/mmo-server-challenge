@@ -595,7 +595,7 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   no systematic regression). Rollback: revert the PR.
 
 ## 2026-12-17 — Bench v2 B9 server-log/bench calibration comparator (#88, exp 0048): KEPT (tooling, bench N/A)
-- New `research/bench/compare_bench_log.py` (495 lines, stdlib only) parses
+- New `research/bench/compare_bench_log.py` (497 lines, stdlib only) parses
   official 5 s server report lines (`game/mod.rs:425`) and bench schema v3 JSON
   (aliases, seeds/periods, `window5s_*` arrays, multi-file/dirs, last-JSON-line
   logs). Emits a normalized table + deterministic JSON with support flags:
@@ -604,11 +604,13 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   `relative`. `--check-tolerance` scores plan §4.3 ranges (fanout 1.15–1.50
   target 1.30; bytes 1.50–2.10 target 1.80) with a 10% warn band; exit 0/1/2,
   usage 64, inputs never modified.
-- Self-test 15/15 driven from `research/bench/testdata/selftest.json`: log
-  valid/malformed/missing/online0/large-int/multi-file; bench pack-vs-full
-  warning, seeds/periods, window arrays, missing fields, malformed JSON,
-  directory + log-line JSON; tolerance pass/warn/fail/allow-unmatched;
-  byte-identical repeat output.
+- Self-test 20/20 driven from `research/bench/testdata/selftest.json`: log
+  valid/malformed/missing/online0/large-int/multi-file (`.txt` fixtures, since
+  root `.gitignore` ignores `*.log`); bench pack-vs-full warning, seeds/periods,
+  window arrays, missing fields, malformed JSON, directory + log-line JSON,
+  wrong-typed fields, per-tick-only non-comparable, all-invalid inconclusive,
+  unreadable input; tolerance pass/warn/fail/allow-unmatched; byte-identical
+  repeat output.
 - Baseline vs official v3 19k (plan-documented M0 exp 0031 vs exp 0025):
   steady/peak fanout 28.6/38.84 vs 36/47.3 ms (−7.4/−8.46), ratios 1.334/1.656
   vs 1.33/1.8, peak payload 186k vs ~105.8k B/p/s (+75.8%), late 8 vs 213.

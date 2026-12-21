@@ -24,9 +24,11 @@ pass/warn/fail. It must never claim local absolutes equal official numbers.
 
 ## Independent variable
 
-New `research/bench/compare_bench_log.py` (single file, 495 lines) plus JSON/log
-fixtures under `research/bench/testdata/`. No production or engine code touched.
-The tool accepts:
+New `research/bench/compare_bench_log.py` (single file, 497 lines) plus JSON and
+server-log fixtures under `research/bench/testdata/`. No production or engine
+code touched. Server fixtures use `.txt` because the repository root `.gitignore`
+ignores `*.log`; the tool accepts any explicit file path, and only directory
+expansion filters on `*.log`. The tool accepts:
 
 - server logs (`*.log` files/dirs/globs) with the production report line
   `tick N | online N | avg sim …ms grid …ms fanout …ms | worst …ms | late N |
@@ -54,10 +56,10 @@ range. No governor/CV applies: this leaf makes no timing measurements.
 
 ```bash
 python3 -m py_compile research/bench/compare_bench_log.py
-python3 research/bench/compare_bench_log.py --self-test          # 16/16
+python3 research/bench/compare_bench_log.py --self-test          # 20/20
 # Baseline calibration (pack-only M0 fixture vs official-shaped log fixture):
 python3 research/bench/compare_bench_log.py \
-  --server-log research/bench/testdata/server/hold19k-sample.log \
+  --server-log research/bench/testdata/server/hold19k-sample.txt \
   --bench-json research/bench/testdata/calibration/m0-pack.json \
   --check-tolerance --allow-unmatched --json /tmp/opencode/b9-baseline.json
 bash scripts/check_file_limits.sh
@@ -94,13 +96,17 @@ self-test bench-b2-schema-pack: ok
 self-test bench-dir-multi-file-malformed: ok
 self-test bench-log-line-json: ok
 self-test bench-no-runs: ok
+self-test bench-per-tick-only-non-comparable: ok
+self-test bench-wrong-types: ok
+self-test bench-all-invalid-inconclusive: ok
+self-test server-unreadable-file: ok
 self-test tolerance-pass: ok
 self-test tolerance-warn-pack-unmatched: ok
 self-test tolerance-pass-pack-allowed: ok
 self-test tolerance-fail: ok
 self-test usage-error: ok
 self-test deterministic: ok
-self-test: 16/16 passed
+self-test: 20/20 passed
 ```
 
 Fixture mechanics (pack-only M0 fixture vs the official-shaped 6-window log
@@ -111,31 +117,31 @@ official raw log):
 == official server log == windows=6 population=6 online0=0 ignored=0 malformed=0
 fanout ms steady=36.55 peak=47.3 worst=53.8 | payload B/p/s steady=57947.5 peak=105844 | late total=75 max/window=63
 == bench v3 == runs=1 used=1 modes=['pack'] gate_scope=['local-cpu'] seeds=['42'] periods=[] governors=[] workers=[]
-steady={'fanout_ms': {'n': 1, 'median': 28.6, 'min': 28.6, 'max': 28.6}, 'payload_bytes_per_player_s': {'n': 1, 'median': 112341.0, 'min': 112341.0, 'max': 112341.0}, 'wire_bytes_per_player_s': None, 'sim_ms': None, 'grid_ms': None} peak={'fanout_ms': {'n': 1, 'median': 38.84, 'min': 38.84, 'max': 38.84}, 'payload_bytes_per_player_s': {'n': 1, 'median': 186037.0, 'min': 186037.0, 'max': 186037.0}} ratios={'fanout': {'n': 1, 'median': 1.358042, 'min': 1.358042, 'max': 1.358042}, 'bytes': {'n': 1, 'median': 1.656003, 'min': 1.656003, 'max': 1.656003}} late={'total': {'n': 1, 'median': 8.0, 'min': 8.0, 'max': 8.0}, 'per_window_max': {'n': 1, 'median': 5.0, 'min': 5.0, 'max': 5.0}}
+steady={'fanout_ms': {'n': 1, 'median': 29.1, 'min': 29.1, 'max': 29.1}, 'payload_bytes_per_player_s': {'n': 1, 'median': 112341.0, 'min': 112341.0, 'max': 112341.0}, 'wire_bytes_per_player_s': None, 'sim_ms': None, 'grid_ms': None} peak={'fanout_ms': {'n': 1, 'median': 38.84, 'min': 38.84, 'max': 38.84}, 'payload_bytes_per_player_s': {'n': 1, 'median': 186037.0, 'min': 186037.0, 'max': 186037.0}} ratios={'fanout': {'n': 1, 'median': 1.334708, 'min': 1.334708, 'max': 1.334708}, 'bytes': {'n': 1, 'median': 1.656003, 'min': 1.656003, 'max': 1.656003}} late={'total': {'n': 1, 'median': 8.0, 'min': 8.0, 'max': 8.0}, 'per_window_max': {'n': 1, 'median': 5.0, 'min': 5.0, 'max': 5.0}}
 WARN: pack-only: local fanout_pack_ms excludes send_tick/Tx/flush_workers; official `fanout` includes send/flush
 == comparison (local vs official) ==
 metric                                      local     official     offset   offset%  support
 bytes_ratio                                  1.66         1.83      -0.17     -9.34  comparable
 fanout_peak_ms                              38.84        47.30      -8.46    -17.89  unmatched
-fanout_ratio                                 1.36         1.29       0.06      4.94  unmatched
-fanout_steady_ms                            28.60        36.55      -7.95    -21.75  unmatched
-grid_ms                                         -         0.45          -         -  relative
+fanout_ratio                                 1.33         1.29       0.04      3.14  unmatched
+fanout_steady_ms                            29.10        36.55      -7.45    -20.38  unmatched
+grid_ms                                         -         0.51          -         -  relative
 late_per_window_max                          5.00        63.00     -58.00    -92.06  modeled-vs-real
 late_total                                   8.00        75.00     -67.00    -89.33  modeled-vs-real
 payload_peak_bytes_per_player_s         186037.00    105844.00   80193.00     75.77  comparable
 payload_steady_bytes_per_player_s       112341.00     57947.50   54393.50     93.87  comparable
-sim_ms                                          -         1.20          -         -  relative
+sim_ms                                          -         1.32          -         -  relative
 wire_bytes_per_player_s                         -            -          -         -  missing
 worst_fanout_ms                                 -        53.80          -         -  unmatched
 == tolerance (plan 02 SS4.3) ==
-fanout_ratio     value=1.358042 target=1.3 range=[1.15, 1.5] SKIP (unmatched allowed (--allow-unmatched))
+fanout_ratio     value=1.334708 target=1.3 range=[1.15, 1.5] SKIP (unmatched allowed (--allow-unmatched))
 bytes_ratio      value=1.656003 target=1.8 range=[1.5, 2.1] PASS
 VERDICT: PASS (exit 0)
 ```
 
 Without `--allow-unmatched` the same inputs give `fanout_ratio … WARN
 (unsupported comparison: pack-only …)` and `VERDICT: WARN (exit 2)`. The
-full-send fixture (`bench/full.json`) gives `fanout_ratio 1.342857 PASS`,
+full-send fixture (`bench/full.json`) gives `fanout_ratio 1.285714 PASS`,
 `bytes_ratio 1.766667 PASS`, `VERDICT: PASS (exit 0)`, and `wire_bytes_per_player_s`
 support `official-missing`.
 
@@ -186,7 +192,7 @@ those plan-documented values are used. Offsets are `local − official`.
 
 | Anchor | Local M0 | Official v3 19k | Offset | Offset % |
 |---|---:|---:|---:|---:|
-| steady fanout (ms) | 28.6 | 36.0 (range 35–37) | −7.4 | −20.6% |
+| steady fanout (ms, window median) | 29.1 | 36.55 (plan 36.0, range 35–37) | −7.45 | −20.4% |
 | peak 5 s-window mean fanout (ms) | 38.84 | 47.3 | −8.46 | −17.9% |
 | peak/steady fanout ratio | 1.334 | 1.33 (range 1.31–1.35) | +0.004 | +0.3% |
 | peak/steady payload bytes ratio | 1.656 | 1.8 | −0.144 | −8.0% |
@@ -227,6 +233,9 @@ written.
   `modeled-vs-real`; absolute counts are not comparable (plan §5/B10).
 - **Phase offsets:** `sim`/`grid` share names but not tick population/topology;
   `relative` only.
+- **Phase shares:** `scan/pack/send/flush/sim/grid *_worker_ms` p50 values are
+  normalized to shares of their sum and emitted as `phase_shares`; they are
+  local-only (`relative`) because the official 5 s line has no phase breakdown.
 - **Workload:** synthetic v2 workload vs real `tide-bot`; `gate_scope` is
   `local-cpu`, never `official-calibrated`.
 
@@ -247,7 +256,7 @@ durable record; same policy as exp 0028). Raw dirs: none. Governor/CV/host:
 not applicable (deterministic parser fixtures only; fixture invocation ran on
 the local i7-1165G7/powersave laptop, but no timing is claimed).
 `cargo test --release`/clippy/oracle/`tide-bot check`: N/A (no Rust, server or
-production behavior touched). Verification is `py_compile`, the 16-case
+production behavior touched). Verification is `py_compile`, the 20-case
 self-test, file limits and PR size.
 
 ## Verdict
