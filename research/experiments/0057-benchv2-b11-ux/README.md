@@ -172,9 +172,10 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 - `cpu_verdict.py --self-test`: 19/19 green (adds full-send-invalid, drops,
   status, invalid-reason and paced-validity cases).
 - `bench_v2.sh --self-test` (also with `--json` and `--allow-long`): green
-  (5 schema-v3 fixtures + 14 wrapper checks: allow-stale existing/missing,
+  (5 schema-v3 fixtures + 15 wrapper checks: allow-stale existing/missing,
   137 cap mapping, AB classification, workload forwarding, binary-path
-  quoting, `--out "$CPU_AB_OUT"`, CSV mapping, brief gate label).
+  quoting, quoted-form build matching, `--out "$CPU_AB_OUT"`, CSV mapping,
+  brief gate label).
 - `cargo test --release`: all green (lib + bench_fanout 10 + bench_tx 3 + docs).
 - `cargo test --release --features bench`: all green (bench_v2 30, lib, others).
 - Clippy (`-p tide-server --example bench_v2 --features bench`): only the

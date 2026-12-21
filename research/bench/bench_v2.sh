@@ -115,6 +115,7 @@ self_test() {
   chk side-exe "$(side_cmd "$fake" "" "" "")" "$fake --profile quick --mode pack --terrain t --seed 7 --players 9 --ticks 3 --foo bar --out \"\$CPU_AB_OUT\""
   chk side-cmd "$(side_cmd 'echo hi' "" "" "")" "echo hi"
   case "$(bench_cmd '/tmp/a$X')" in *'/tmp/a\$X '*) chk bench-quote yes yes ;; *) chk bench-quote no yes ;; esac
+  BIN='/tmp/a b$X'; chk build-match "$(needs_build "$BIN --x" ""; echo $?)/$(needs_build "$(printf %q "$BIN") --x" ""; echo $?)" 0/0
   local csv="$td/cpu.csv" j="$td/run.json"
   : > "$csv"
   printf '%s\n' '{"players":20000,"total_tick_ms_p50":10.5,"avg_payload_bytes_per_player_s":70000,"peak_payload_bytes_per_player_s":80000,"avg_neighbors":500,"rss_mib":99,"rusage_user_ms":3,"scan_worker_ms_p50":1}' > "$j"
@@ -273,6 +274,7 @@ classify_arg() { # run | exe | cmd (executables are never JSON run sets)
   elif is_run_set "$1"; then echo run
   else echo cmd; fi
 }
+needs_build() { case "$1 $2" in *"$BIN"*|*"$(printf %q "$BIN")"*) return 0 ;; esac; return 1; }
 exec_wargs() { # quick workload + forwarded wrapper flags
   local a=(--profile "${PROFILE:-quick}" --mode "$MODE")
   [ -n "$TERRAIN" ] && a+=(--terrain "$TERRAIN")
@@ -391,7 +393,6 @@ PY
   fi
   return "$rc"
 }
-
 cmd_ab() {
   log "ab: primary=$PRIMARY direction=$DIRECTION min-improvement=${MIN_IMPROV}% blocks=$PAIRS drift=$DRIFT"
   if [ "$DRY" = 1 ]; then
@@ -423,7 +424,7 @@ cmd_ab() {
     bcmd=$(side_cmd "$BASE_ARG" "$BASE_CMD" "$BASE_BIN" "$(bench_cmd "$BIN")")
     ccmd=$(side_cmd "$CAND_ARG" "$CAND_CMD" "$CAND_BIN" "")
     [ -n "$ccmd" ] || die 64 "ab needs --candidate (JSON set, executable or command) or --candidate-cmd/--candidate-bin"
-    case "$bcmd $ccmd" in *"$BIN"*) check_build ;; esac
+    needs_build "$bcmd" "$ccmd" && check_build
     log "ab: exec baseline=[$bcmd] candidate=[$ccmd]"
     if [ "$JSON" = 1 ] || [ "$BRIEF" = 1 ]; then
       timeout --signal=INT --kill-after=5 "$CAP" bash "$HERE/cpu_ab.sh" --pairs "$PAIRS" \
@@ -448,7 +449,6 @@ cmd_ab() {
   fi
   return "$rc"
 }
-
 if [ "$SELF_TEST" = 1 ]; then self_test; exit $?; fi
 if [ "$EXPLAIN" = 1 ]; then explain; exit 0; fi
 if [ "$DRY" = 1 ] && [ "$CMD" != ab ]; then
