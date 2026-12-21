@@ -37,12 +37,11 @@ cargo clippy --release --features bench --all-targets
 
 ## Results
 
-- bench_v2 example tests: 13 passed, including
-  `schema_v3_full_fixture_has_send_path_fields` (asserts
-  `mode=inline-send`, `gate_scope=full-send-local`, `send_calls`, `bytes_sent`,
-  `sink_recv_dgrams`, `barrier_ms_p50`, `topology_limited`, `ports`,
-  `reliable_acked`, `full_valid`, and balanced braces) and the existing pack
-  schema fixture.
+- bench_v2 example tests: 16 passed, including the pack field-mapping fixture
+  (`fanout_pack_ms_*` distinct from `pack_worker_ms_*`, zero send fields), the
+  full field-mapping fixture (distinct series per phase, parsed JSON), the
+  invalid/escaped-reason fixture, the topology fixture, the mode-source
+  fixture and the existing pack schema fixture.
 - Pack smoke 2k×30 vs the B2/0049 reference: `payload_bytes` 41,815,739,
   `segments` 75,328, `max_neighbors` 399, `avg_neighbors` 42.387783,
   enters/leaves identical; `mode=pack`, `gate_scope=pack-local`; send fields
@@ -124,3 +123,5 @@ suites are `_p50`, `_p95`, `_p99`, `_max` over measured ticks.
   percentiles are emitted; `queue_high_water`/`backpressure`/`spins` are
   documented nullable placeholders instead of fake zeros.
 - Raw artifacts above are unchanged; this section records later corrections.
+- Results/INDEX/SESSION test counts corrected from 13 to 16 and stale fixture/
+  key references dropped.

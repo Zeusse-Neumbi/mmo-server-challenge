@@ -650,6 +650,7 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   send calls/messages/segments/attempted/sent/dropped/errors, payload-vs-wire,
   socket/sink and validity diagnostics. One-line `full: None` placeholder in
   `main.rs` keeps pack mode unchanged (send fields 0, `gate_scope=pack-local`).
-- Full schema fixture test green; bench_v2 13 tests pass; pack smoke 2k×30
-  content identical to the B2 reference. Production untouched (example-only),
-  so server conformance/oracle checks are N/A. Rollback: revert PR.
+- Parsed pack/full field-mapping, invalid-reason, topology and mode fixtures
+  green; bench_v2 16 tests pass; pack smoke 2k×30 content identical to the B2
+  reference. Production untouched (example-only), so server conformance/oracle
+  checks are N/A. Rollback: revert PR.
