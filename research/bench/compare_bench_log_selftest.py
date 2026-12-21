@@ -5,10 +5,12 @@ from pathlib import Path
 
 def self_test(main, base):
     spec = json.loads((base / "selftest.json").read_text())
+    allowed = {"name", "args", "exit", "contains", "setup", "cleanup", "file_contains", "twice"}
+    assert spec.get("cases") and all({"name", "args", "exit"} <= set(c) <= allowed for c in spec["cases"]), "malformed selftest spec"
     checks = []
     for case in spec["cases"]:
         args = [x.replace("{testdata}", str(base)) for x in case["args"]]
-        for path, text in case.get("setup", []):
+        for path, text in case.get("setup", []):  # latin-1: \u00ff is written as raw 0xff
             Path(path.replace("{testdata}", str(base))).write_text(text, encoding="latin-1")
         try:
             outs = []

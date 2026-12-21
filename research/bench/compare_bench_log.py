@@ -30,7 +30,7 @@ INT_KEYS = {"online", "late", "bytes_pps", "conns_in", "conns_out", "slow_kicks"
 def num(v):
     if v is None or isinstance(v, bool): return None
     try: x = float(v)
-    except (TypeError, ValueError): return None
+    except (TypeError, ValueError, OverflowError): return None
     return x if math.isfinite(x) else None
 
 def as_text(v): return v if isinstance(v, str) else ("" if v is None or isinstance(v, (dict, list, tuple, set)) else str(v))
@@ -163,7 +163,7 @@ def load_bench_runs(paths):
         except OSError as e:
             files[p] = {"error": str(e)}
             continue
-        docs = []
+        docs, bad = [], 0
         try:
             d = json.loads(raw)
             docs = d if isinstance(d, list) else [d]
@@ -176,10 +176,10 @@ def load_bench_runs(paths):
                         if isinstance(d, dict):
                             docs.append(d)
                     except json.JSONDecodeError:
-                        pass
+                        bad += 1
         runs.extend({"source": p, "doc": d} for d in docs if isinstance(d, dict))
         n = sum(1 for d in docs if isinstance(d, dict))
-        files[p] = {"runs": n, **({"error": "invalid JSON or no runs"} if not n else {})}
+        files[p] = {"runs": n, "bad_lines": bad, **({"error": "invalid JSON or no runs"} if bad or not n else {})}
     return runs, files
 
 def S(state, reason=""): return {"state": state, "reason": reason}
@@ -199,6 +199,8 @@ def bench_record(run):
            "periods": periods if isinstance(periods, list) else ([periods] if periods is not None else [])}
     if rec["valid"] is not None and not isinstance(rec["valid"], bool):
         rec.update(valid=None, warnings=rec["warnings"] + ["valid is not a boolean; ignored"])
+    if rec["schema"] != 3:
+        rec["warnings"].append(f"schema {rec['schema']} is not v3; fields may be misread")
     wf, wb, wl = (win_vals(d, k) for k in ("window5s_mean_fanout_ms", "window5s_mean_bytes_per_player_s",
                                          "window5s_late_ticks"))
     full, pack = pick(d, FULL, ("_p50", ""))[0], pick(d, PACK, ("_p50", ""))[0]
@@ -217,7 +219,6 @@ def bench_record(run):
     tot = sum(v for v in ph.values() if v)
     shares = {k: round(v / tot, 6) for k, v in ph.items() if v and tot}
     lt = num(d.get("late_ticks_total"))
-    lt = num(d.get("spins")) if lt is None else lt
     lm = max(wl) if wl else num(d.get("window5s_late_ticks_max"))
     sup = {}
     pack_only = is_pack or (full is None and pack is not None)
