@@ -263,6 +263,10 @@ mod tests {
 
     /// Run pack and inline-send in lockstep on two identical worlds, one row
     /// per tick, plus `(fanout, flush, full, max worker send)` per full tick.
+    /// Counter-level parity only: the packed DATA header is not compared.
+    /// `PackSink` stamps `rel_next` before queuing reliable frames while
+    /// `send_tick` stamps `next_seq` after, so equal-length headers can hide a
+    /// value difference; the header fix lands on the core B4c branch.
     #[allow(clippy::type_complexity)]
     fn rows(n: usize) -> (Vec<Row>, Vec<Row>, Vec<(f64, f64, f64, f64)>) {
         let (mut a, mut b) = (world(n), world(n));
@@ -271,7 +275,11 @@ mod tests {
         let seqs: Vec<AtomicU32> = (0..n).map(|_| AtomicU32::new(1)).collect();
         let net = NetStats::default();
         let (mut p, mut f, mut ph) = (Vec::new(), Vec::new(), Vec::new());
-        for _ in 0..2 {
+        // 8 ticks advance world ticks through two full survey rounds (every 4).
+        for t in 0..8 {
+            // Churn at the start of tick 1: later surveys (every 4 ticks) must
+            // emit LEAVE for the removed slot, so parity is not vacuous.
+            if t == 1 { a.remove_player(0); b.remove_player(0); }
             a.simulate(); a.encode_and_grid();
             b.simulate(); b.encode_and_grid();
             let ps = PackSink::new(&seqs);
@@ -290,6 +298,7 @@ mod tests {
                 neighbors: fs.st.neigh.load(Ordering::Relaxed), enters: fs.st.enters.load(Ordering::Relaxed), leaves: fs.st.leaves.load(Ordering::Relaxed) });
             ph.push((ms(t1 - t0), ms(t2 - t1), ms(t2 - t0), b1.flush_send_max_ns as f64 / 1e6));
             ss.iter().for_each(|s| { bench_support::ack_all(s); });
+            a.end_tick(); b.end_tick();
         }
         (p, f, ph)
     }
@@ -300,11 +309,13 @@ mod tests {
         let (p1, f1, ph) = rows(32);
         let (p2, f2, _) = rows(32);
         assert_eq!(p1, f1, "pack vs full-send per-tick content series");
-        assert_eq!((p1, f1), (p2, f2), "repeat runs are deterministic");
+        assert_eq!((&p1, &f1), (&p2, &f2), "repeat runs are deterministic");
+        let sum = |r: &[Row], f: fn(&Row) -> u64| r.iter().map(f).sum::<u64>();
+        assert!(sum(&p1, |r| r.enters) > 0 && sum(&p1, |r| r.leaves) > 0, "parity covers enters and leaves");
+        assert!(sum(&p1, |r| r.neighbors) > 0 && sum(&p1, |r| r.segments) > 0 && sum(&p1, |r| r.payload) > 0);
         for (fan, flush, full, send_max) in ph {
             assert!((full - fan - flush).abs() <= 1e-6 * full.max(1.0), "full = fanout + flush: {full} vs {fan}+{flush}");
-            assert!(flush + 1e-6 >= send_max, "flush wall {flush} >= max worker send {send_max}");
-            assert!(flush - send_max >= -1e-6, "join wait is nonnegative");
+            assert!(flush - send_max >= -1e-6, "join wait is nonnegative: flush {flush} max send {send_max}");
         }
     }
 }
