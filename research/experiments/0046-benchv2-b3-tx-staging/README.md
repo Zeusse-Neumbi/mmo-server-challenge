@@ -88,7 +88,11 @@ bash scripts/check_pr_size.sh origin/main HEAD
 Raw dirs (gitignored): `research/runs-cpu/0046-benchv2-b3-tx-staging/`
 (`bench/{a,b}-*.json`, `check/bot-*.log`, `check/server-*.log`,
 `binaries.sha256`). Baselines: `bench_tx` SHA-256 `cc77858a…638f0`,
-candidate `9aac04e1…dec07`.
+candidate `9aac04e1…dec07`. Measured commits: pre rows = `f842263`
+(`origin/main` baseline), post rows = `1ddbc14` (the code commit under test).
+Later commits in this PR only add evidence docs and bench-feature
+gating/test changes, so the measured send path is unchanged from `1ddbc14`
+to the final head.
 
 ### `bench_tx` pre/post (20k steady, 100 ticks + 10 warmup, batch 32, core 0)
 
@@ -157,6 +161,9 @@ destination staging (`sockaddr_in`/`sockaddr_in6`, family, port, address,
   because it now declares `required-features = ["bench"]`.
 - `cargo test --release --features bench`: the same suites plus `bench_tx` 3
   (including the moved byte-identity test); 0 failed.
+- CI now runs `cargo test --release -p tide-server --features bench --example
+  bench_tx` after the default suite in `.github/workflows/ci.yml` and
+  `fork-ci.yml`, so the moved byte-identity test is enforced on every PR.
 - Clippy `-p tide-server --all-targets --features bench`: no warning/error in
   `udp/tx.rs`, `udp/mod.rs` or `examples/bench_tx`; pre-existing warnings
   elsewhere (bench_fanout, lib tests) unchanged.
@@ -196,6 +203,10 @@ destination staging (`sockaddr_in`/`sockaddr_in6`, family, port, address,
   3 = b-6 so they match the interleaved A B B A A B order in the table
   above. Measured values are unchanged and the raw JSON artifacts are
   untouched.
+- **CSV `git_sha`:** the post rows carry `1ddbc14` (the code commit the
+  candidate binary was built from), not the later docs/gating head. The
+  pre/post mapping is recorded in the Results preamble; no measurement was
+  attributed to a commit it was not taken at.
 
 ## Staging source location
 
@@ -210,9 +221,10 @@ exists (`grep -rn "sendmmsg" crates/server`).
 ## Verdict
 
 **kept** — exact refactor: counters byte-identical, loopback byte-identity
-test passes through the production implementation, timing neutral within CV,
-tests/conformance green on both terrains, one staging implementation.
-No performance win is claimed.
+test passes through the production implementation, timing within the >2%
+regression gate (`pack` −1.30% is a small consistent shift above its CV;
+`tick`/`send` are inside noise), tests/conformance green on both terrains,
+one staging implementation. No performance win is claimed.
 
 ## Rollback
 

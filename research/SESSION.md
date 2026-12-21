@@ -660,7 +660,8 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   times (~108 ms) sit above historical M0 rows (~68–70 ms) on the current
   slower host; same-session ratio is the signal.
 - `cargo test --release` all default suites pass; `cargo test --release
-  --features bench` adds bench_tx 3 (incl. moved byte test). Clippy no new
+  --features bench` adds bench_tx 3 (incl. moved byte test), and CI now runs
+  that bench-example test explicitly in ci.yml/fork-ci.yml. Clippy no new
   warnings in touched files, `tide-bot --mode check` CONFORMANT both
   terrains, file limits OK.
 - Non-Linux compile path cross-checked for `x86_64-pc-windows-gnu` (lib, with
