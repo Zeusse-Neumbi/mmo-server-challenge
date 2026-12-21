@@ -66,6 +66,17 @@ fn peak(v: &[f64]) -> f64 { v.iter().cloned().fold(0.0f64, f64::max) }
 fn median(v: Vec<f64>) -> f64 { stats_ms(&v).0 }
 fn per(v: &[u64], nd: f64, hz: f64) -> Vec<f64> { v.iter().map(|b| *b as f64 / nd * hz).collect() }
 
+/// Effective compute threads for this run: the worker budget capped by the
+/// host's available cores. `matched` runs set workers == cores; screening
+/// profiles default to `min(cores, 4)` and are topology-limited on big hosts.
+fn effective_threads(workers: usize, h: &Host) -> usize { workers.min(h.cores.max(1)) }
+
+/// Sender/topology paths are limited when fewer than 8 effective threads are
+/// active, the host itself has fewer than 8 cores, or workers oversubscribe.
+fn topology_limited(full: bool, workers: usize, h: &Host) -> bool {
+    full && (effective_threads(workers, h) < 8 || h.cores < 8 || workers > h.cores)
+}
+
 pub fn emit(cfg: &Config, d: &Data<'_>, h: &Host) {
     let json = render(cfg, d, h);
     if let Some(p) = &cfg.out {
@@ -89,9 +100,21 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let worked: Vec<&Window5s> = w.iter().filter(|x| x.ticks > 0).collect();
     let (sim, grid, tot, scan) = (stats_ms(d.sim), stats_ms(d.grid), stats_ms(d.tot), stats_ms(d.scan));
     let zero = (0.0, 0.0, 0.0, 0.0);
-    let (mode, gate, pack_s, full_s, flush_s, send_s, extra) = match d.full {
-        None => ("pack", "pack-local", stats_ms(d.pack), stats_ms(d.fan), zero, zero, String::new()),
-        Some(f) => ("inline-send", "full-send-local", stats_ms(f.pack), stats_ms(f.full), stats_ms(f.flush), stats_ms(f.send), full_extra(f)),
+    // `fanout_pack_ms` stays the fanout diagnostic and `pack_worker_ms` the pack
+    // phase: pack mode measures fanout+pack wall vs pack phase, full mode
+    // measures the fanout phase (before flush) vs the send_tick pack phase.
+    let (pack_s, pack_worker_s, full_s, flush_s, send_s, extra) = match d.full {
+        None => (stats_ms(d.fan), stats_ms(d.pack), stats_ms(d.fan), zero, zero, String::new()),
+        Some(f) => (stats_ms(f.fanout), stats_ms(f.pack), stats_ms(f.full), stats_ms(f.flush), stats_ms(f.send), full_extra(f)),
+    };
+    let mode = a.mode.as_str();
+    let gate = if d.full.is_some() { "full-send-local" } else { "pack-local" };
+    let active_threads = effective_threads(a.workers, h);
+    let topo_limited = topology_limited(d.full.is_some(), a.workers, h);
+    // The full-send validity is the run validity: no contradictory top-level flag.
+    let (status, valid, invalid_reason) = match d.full {
+        Some(f) if !f.valid => ("invalid", false, f.invalid_reason.as_deref().map(|r| format!("\"{}\"", esc(r))).unwrap_or_else(|| "null".into())),
+        _ => ("ok", true, "null".into()),
     };
     let arr = |v: Vec<String>| v.join(",");
     let host = format!("{{\"cpu\":\"{}\",\"cores\":{},\"logical\":{},\"governor\":\"{}\",\"freq_mhz\":{},\"load1\":{},\"temp_c\":{},\"kernel\":\"{}\"}}",
@@ -103,20 +126,20 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
         Some(f) => (f.sent, f.messages, f.calls, f.dropped, f.errors, f.slow_kicks),
     };
     format!(
-        "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"ok\",\"valid\":true,\"invalid_reason\":null,\"gate_scope\":\"{}\",\"screening\":true,\"workload_version\":\"b2-legacy-workload-v1\",\"calibration\":\"screening\",\"host\":{},\"workers\":{},\"senders\":0,\"active_threads\":{},\"core_budget\":\"all\",\"topology_limited\":{},\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":1,\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
+        "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"invalid_reason\":{},\"gate_scope\":\"{}\",\"screening\":true,\"workload_version\":\"b2-legacy-workload-v1\",\"calibration\":\"screening\",\"host\":{},\"workers\":{},\"senders\":0,\"active_threads\":{},\"core_budget\":\"all\",\"topology_limited\":{},\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":1,\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
 \"sim_ms_p50\":{},\"sim_ms_p95\":{},\"sim_ms_p99\":{},\"sim_ms_max\":{},\"grid_ms_p50\":{},\"grid_ms_p95\":{},\"grid_ms_p99\":{},\"grid_ms_max\":{},\"fanout_pack_ms_p50\":{},\"fanout_pack_ms_p95\":{},\"fanout_pack_ms_p99\":{},\"fanout_pack_ms_max\":{},\"fanout_full_ms_p50\":{},\"fanout_full_ms_p95\":{},\"fanout_full_ms_p99\":{},\"fanout_full_ms_max\":{},\"flush_worker_ms_p50\":{},\"flush_worker_ms_p95\":{},\"flush_worker_ms_p99\":{},\"flush_worker_ms_max\":{},\"total_tick_ms_p50\":{},\"total_tick_ms_p95\":{},\"total_tick_ms_p99\":{},\"total_tick_ms_max\":{},\
 \"scan_worker_ms_p50\":{},\"scan_worker_ms_p95\":{},\"scan_worker_ms_p99\":{},\"scan_worker_ms_max\":{},\"pack_worker_ms_p50\":{},\"pack_worker_ms_p95\":{},\"pack_worker_ms_p99\":{},\"pack_worker_ms_max\":{},\"send_worker_ms_p50\":{},\"send_worker_ms_p95\":{},\"send_worker_ms_p99\":{},\"send_worker_ms_max\":{},\"phase_sample_every\":{},\
 \"avg_payload_bytes_per_player_s\":{},\"peak_payload_bytes_per_player_s\":{},\"avg_wire_bytes_per_player_s\":{},\"peak_wire_bytes_per_player_s\":{},\"avg_dgrams_per_player_s\":{},\"peak_dgrams_per_player_s\":{},\"avg_neighbors\":{},\"max_neighbors\":{},\"enters_per_tick\":{},\"leaves_per_tick\":{},\
-\"segments\":{},\"payload_bytes\":{},\"wire_bytes\":{},\"bytes_sent\":{},\"messages\":{},\"send_calls\":{},\"drops\":{},\"send_errors\":{},\"queue_high_water\":0,\"backpressure\":0,\"slow_kicks\":{},\"spins\":0,\
+\"segments\":{},\"payload_bytes\":{},\"wire_bytes\":{},\"bytes_sent\":{},\"messages\":{},\"send_calls\":{},\"drops\":{},\"send_errors\":{},\"queue_high_water\":null,\"backpressure\":null,\"slow_kicks\":{},\"spins\":null,\
 \"late_ticks_total\":{},\"window5s_count\":{},\"window5s_late_ticks_max\":{},\"window5s_peak_fanout_ms_max\":{},\"window5s_peak_fanout_ms_median\":{},\"window5s_mean_fanout_ms_median\":{},\"window5s_peak_bytes_per_player_s_max\":{},\"window5s_mean_bytes_per_player_s_median\":{},\"window5s_late_ticks\":[{}],\"window5s_peak_fanout_ms\":[{}],\"window5s_mean_fanout_ms\":[{}],\"window5s_peak_bytes_per_player_s\":[{}],\"window5s_mean_bytes_per_player_s\":[{}],\
 \"rss_mib\":{},\"allocs_per_tick\":null,\"rusage_user_ms\":{},\"rusage_sys_ms\":{},\"rusage_minor_faults\":{},\"rusage_vol_ctx_sw\":{},\"rusage_invol_ctx_sw\":{}{}}}",
-        mode, esc(&cfg.profile), gate, host, a.workers, a.workers, d.full.is_some() && h.cores < 8, a.players, a.ticks, a.warmup, esc(&a.scenario), a.seed, a.seed,
+        mode, esc(&cfg.profile), status, valid, invalid_reason, gate, host, a.workers, active_threads, topo_limited, a.players, a.ticks, a.warmup, esc(&a.scenario), a.seed, a.seed,
         esc(&a.terrain), esc(&git_sha()), esc(&std::env::var("RUSTFLAGS").unwrap_or_default()),
         fnum(sim.0), fnum(sim.1), fnum(sim.2), fnum(sim.3), fnum(grid.0), fnum(grid.1), fnum(grid.2), fnum(grid.3),
         fnum(pack_s.0), fnum(pack_s.1), fnum(pack_s.2), fnum(pack_s.3), fnum(full_s.0), fnum(full_s.1), fnum(full_s.2), fnum(full_s.3),
         fnum(flush_s.0), fnum(flush_s.1), fnum(flush_s.2), fnum(flush_s.3),
         fnum(tot.0), fnum(tot.1), fnum(tot.2), fnum(tot.3),
-        fnum(scan.0), fnum(scan.1), fnum(scan.2), fnum(scan.3), fnum(pack_s.0), fnum(pack_s.1), fnum(pack_s.2), fnum(pack_s.3),
+        fnum(scan.0), fnum(scan.1), fnum(scan.2), fnum(scan.3), fnum(pack_worker_s.0), fnum(pack_worker_s.1), fnum(pack_worker_s.2), fnum(pack_worker_s.3),
         fnum(send_s.0), fnum(send_s.1), fnum(send_s.2), fnum(send_s.3),
         crate::sink::SAMPLE_EVERY,
         fnum(avg(&payload)), fnum(peak(&payload)), fnum(avg(&wire)), fnum(peak(&wire)), fnum(avg(&dgrams)), fnum(peak(&dgrams)),
@@ -136,23 +159,27 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     )
 }
 
-/// Mode-specific schema-v3 tail for full-send runs.
+/// Mode-specific schema-v3 tail for full-send runs. Validity is propagated to
+/// the top-level `status`/`valid`/`invalid_reason`, not duplicated here.
 fn full_extra(f: &Full<'_>) -> String {
-    let (b, se, q) = (stats_ms(f.barrier), stats_ms(f.session), stats_ms(f.queue));
     let mut e = String::new();
     let mut push = |k: &str, v: String| e.push_str(&format!(",\"{k}\":{v}"));
-    push("barrier_ms_p50", fnum(b.0));
-    push("barrier_ms_p95", fnum(b.1));
-    push("barrier_ms_p99", fnum(b.2));
-    push("barrier_ms_max", fnum(b.3));
-    push("session_worker_ms_p50", fnum(se.0));
-    push("queue_worker_ms_p50", fnum(q.0));
-    push("fanout_phase_ms_p50", fnum(stats_ms(f.fanout).0));
+    for (name, s) in [
+        ("barrier_ms", stats_ms(f.barrier)),
+        ("session_worker_ms", stats_ms(f.session)),
+        ("queue_worker_ms", stats_ms(f.queue)),
+    ] {
+        push(&format!("{name}_p50"), fnum(s.0));
+        push(&format!("{name}_p95"), fnum(s.1));
+        push(&format!("{name}_p99"), fnum(s.2));
+        push(&format!("{name}_max"), fnum(s.3));
+    }
     push("avg_neighbors_full", fnum(if f.viewers == 0 { 0.0 } else { f.neigh as f64 / f.viewers as f64 }));
     push("max_neighbors_full", f.neigh_max.to_string());
     push("enters_full", f.enters.to_string());
     push("leaves_full", f.leaves.to_string());
     push("bytes_attempted", f.attempted.to_string());
+    push("segments_sent", f.segments.to_string());
     push("tx_drops", f.tx_drops.to_string());
     push("pack_truncated", f.truncated.to_string());
     push("ports", f.ports.to_string());
@@ -160,14 +187,13 @@ fn full_extra(f: &Full<'_>) -> String {
     push("sock_sndbuf_max", f.sndbuf.1.to_string());
     push("sock_rcvbuf_min", f.rcvbuf.0.to_string());
     push("sock_rcvbuf_max", f.rcvbuf.1.to_string());
-    push("sink_rcvbuf", f.sink_rcvbuf.1.to_string());
+    push("sink_rcvbuf_min", f.sink_rcvbuf.0.to_string());
+    push("sink_rcvbuf_max", f.sink_rcvbuf.1.to_string());
     push("sink_recv_dgrams", f.sink_dgrams.to_string());
     push("sink_recv_bytes", f.sink_bytes.to_string());
     push("sink_missing_est", f.sink_missing.to_string());
     push("sessions", f.sessions.to_string());
     push("reliable_acked", f.acked.to_string());
-    push("full_valid", f.valid.to_string());
-    push("full_invalid_reason", f.invalid_reason.as_ref().map(|r| format!("\"{}\"", esc(r))).unwrap_or_else(|| "null".into()));
     e
 }
 
@@ -177,14 +203,14 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
         a.mode, cfg.profile, a.scenario, a.players, a.ticks, a.warmup, a.workers, a.seed, h.cpu, h.cores, h.governor);
     println!("{:<22} {:>10} {:>10} {:>10} {:>10}", "metric", "p50", "p95", "p99", "max");
     let zero = (0.0, 0.0, 0.0, 0.0);
-    let (pack_s, full_s, flush_s, send_s, barrier_s) = match d.full {
-        None => (stats_ms(d.fan), stats_ms(d.fan), zero, zero, zero),
-        Some(f) => (stats_ms(f.pack), stats_ms(f.full), stats_ms(f.flush), stats_ms(f.send), stats_ms(f.barrier)),
+    let (pack_s, pack_worker_s, full_s, flush_s, send_s, barrier_s) = match d.full {
+        None => (stats_ms(d.fan), stats_ms(d.pack), stats_ms(d.fan), zero, zero, zero),
+        Some(f) => (stats_ms(f.fanout), stats_ms(f.pack), stats_ms(f.full), stats_ms(f.flush), stats_ms(f.send), stats_ms(f.barrier)),
     };
     for (name, s) in [
         ("sim_ms", stats_ms(d.sim)), ("grid_ms", stats_ms(d.grid)), ("fanout_pack_ms", pack_s),
         ("fanout_full_ms", full_s), ("total_tick_ms", stats_ms(d.tot)), ("scan_worker_ms", stats_ms(d.scan)),
-        ("pack_worker_ms", stats_ms(d.pack)), ("flush_worker_ms", flush_s), ("send_worker_ms", send_s),
+        ("pack_worker_ms", pack_worker_s), ("flush_worker_ms", flush_s), ("send_worker_ms", send_s),
         ("barrier_ms", barrier_s),
     ] {
         println!("{:<22} {:>10.3} {:>10.3} {:>10.3} {:>10.3}", name, s.0, s.1, s.2, s.3);
@@ -198,7 +224,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
         d.enters as f64 / a.ticks.max(1) as f64, d.leaves as f64 / a.ticks.max(1) as f64);
     println!("segments {}   late_ticks_total {}   windows {}", d.dgrams.iter().sum::<u64>(), modeled.late_total, modeled.windows.len());
     if let Some(f) = d.full {
-        println!("send_calls {} messages {} segments {} attempted/sent B {}/{} drops {} errors {} slow_kicks {}",
+        println!("send_calls {} messages {} segments_sent {} attempted/sent B {}/{} drops {} errors {} slow_kicks {}",
             f.calls, f.messages, f.segments, f.attempted, f.sent, f.dropped, f.errors, f.slow_kicks);
         println!("loopback ports {} sndbuf {:?} rcvbuf {:?} sink_rcvbuf {:?} sink recv dgrams {} B {} missing_est {}",
             f.ports, f.sndbuf, f.rcvbuf, f.sink_rcvbuf, f.sink_dgrams, f.sink_bytes, f.sink_missing);
@@ -207,51 +233,167 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let ru = rusage();
     println!("rss_mib {:.1}   rusage user/sys ms {:.1}/{:.1}", rss_mib(), ru.0, ru.1);
     let gate = if d.full.is_some() { "full-send-local" } else { "pack-local" };
+    let topo = topology_limited(d.full.is_some(), a.workers, h);
     let drops = d.full.map(|f| f.dropped).unwrap_or(0);
-    println!("mode={} gate_scope={} screening=true calibration=screening drops={} send_errors={}", a.mode, gate, drops, d.full.map(|f| f.errors).unwrap_or(0));
+    println!("mode={} gate_scope={} topology_limited={} screening=true calibration=screening drops={} send_errors={}",
+        a.mode, gate, topo, drops, d.full.map(|f| f.errors).unwrap_or(0));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn schema_v3_fixture_has_required_keys() {
-        let raw = ["bench_v2", "--profile", "smoke", "--ticks", "2", "--players", "10"].map(String::from);
-        let cfg = crate::cli::parse_from(&raw);
-        let (v, b) = (vec![1.0, 2.0, 3.0], vec![100u64, 200, 300]);
-        let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, full: None };
-        let j = render(&cfg, &d, &host());
-        for k in ["\"schema\":3", "\"bench\":\"bench_v2\"", "\"mode\":\"pack\"", "\"gate_scope\":\"pack-local\"", "\"host\":{", "\"payload_bytes\"", "\"window5s_late_ticks\":[", "\"rusage_user_ms\""] {
-            assert!(j.contains(k), "missing {k}");
-        }
-        assert_eq!(j.matches('{').count(), j.matches('}').count());
-        assert!(j.contains("\"avg_neighbors\":2.000000"));
+    fn cfg(extra: &[&str]) -> Config {
+        let raw: Vec<String> = ["bench_v2", "--profile", "smoke", "--ticks", "2", "--players", "10"]
+            .iter().chain(extra).map(|s| s.to_string()).collect();
+        crate::cli::parse_from(&raw)
     }
 
-    #[test]
-    fn schema_v3_full_fixture_has_send_path_fields() {
-        let raw = ["bench_v2", "--profile", "smoke", "--ticks", "2", "--players", "10"].map(String::from);
-        let mut cfg = crate::cli::parse_from(&raw);
-        cfg.args.mode = "inline-send".into();
-        let (v, b) = (vec![1.0, 2.0, 3.0], vec![100u64, 200, 300]);
+    fn full_cfg() -> Config {
+        let mut c = cfg(&[]);
+        c.args.mode = "inline-send".into();
+        c
+    }
+
+    fn test_host(cores: usize) -> Host {
+        Host { cpu: "test".into(), cores, logical: cores, governor: String::new(), freq_mhz: 0.0, load1: 0.0, temp_c: None, kernel: String::new() }
+    }
+
+    fn json(cfg: &Config, d: &Data<'_>, h: &Host) -> serde_json::Value {
+        serde_json::from_str(&render(cfg, d, h)).unwrap_or_else(|e| panic!("schema v3 output is not valid JSON: {e}"))
+    }
+
+    fn num(j: &serde_json::Value, key: &str) -> f64 {
+        j.get(key).and_then(|v| v.as_f64()).unwrap_or_else(|| panic!("missing numeric {key} in {j}"))
+    }
+
+    fn pack_json(cfg: &Config, h: &Host) -> serde_json::Value {
+        let (sim, grid, tot, scan) = (vec![1.0], vec![2.0], vec![3.0], vec![4.0]);
+        let (fan, pack, neigh) = (vec![10.0, 20.0, 30.0], vec![1.0, 2.0, 3.0], vec![1.0, 2.0, 3.0]);
+        let b = vec![100u64, 200, 300];
+        let d = Data {
+            sim: &sim, grid: &grid, fan: &fan, tot: &tot, scan: &scan, pack: &pack,
+            payload: &b, wire: &b, dgrams: &b, neigh_avg: &neigh, neigh_max: 3, enters: 4, leaves: 5,
+            full: None,
+        };
+        json(cfg, &d, h)
+    }
+
+    /// Distinct single-sample series per phase so a swapped field changes a
+    /// different asserted value instead of hiding behind one shared vector.
+    fn full_json(cfg: &Config, h: &Host, valid: bool, reason: Option<&str>) -> serde_json::Value {
+        let (full, fanout, flush, barrier) = (vec![100.0], vec![200.0], vec![300.0], vec![400.0]);
+        let (session, pack, queue, send) = (vec![500.0], vec![600.0], vec![700.0], vec![800.0]);
+        let b = vec![100u64, 200, 300];
         let f = Full {
-            full: &v, fanout: &v, flush: &v, barrier: &v, session: &v, pack: &v, queue: &v, send: &v,
+            full: &full, fanout: &fanout, flush: &flush, barrier: &barrier,
+            session: &session, pack: &pack, queue: &queue, send: &send,
             calls: 3, messages: 4, segments: 5, attempted: 6, sent: 7, dropped: 0, errors: 0,
             tx_drops: 0, slow_kicks: 0, truncated: 0, neigh: 8, neigh_max: 2, viewers: 2,
             enters: 1, leaves: 1, ports: 16, sndbuf: (1, 2), rcvbuf: (3, 4), sink_rcvbuf: (5, 6),
             sink_dgrams: 7, sink_bytes: 8, sink_missing: 0, sessions: 9, acked: 10,
-            valid: true, invalid_reason: None,
+            valid, invalid_reason: reason.map(str::to_string),
         };
-        let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, full: Some(&f) };
-        let j = render(&cfg, &d, &host());
-        for k in [
-            "\"mode\":\"inline-send\"", "\"gate_scope\":\"full-send-local\"", "\"send_calls\":3",
-            "\"bytes_sent\":7", "\"sink_recv_dgrams\":7", "\"barrier_ms_p50\"", "\"topology_limited\":",
-            "\"ports\":16", "\"reliable_acked\":10", "\"full_valid\":true",
-        ] {
-            assert!(j.contains(k), "missing {k}");
+        let d = Data {
+            sim: &full, grid: &full, fan: &full, tot: &full, scan: &full, pack: &pack,
+            payload: &b, wire: &b, dgrams: &b, neigh_avg: &full, neigh_max: 3, enters: 4, leaves: 5,
+            full: Some(&f),
+        };
+        json(cfg, &d, h)
+    }
+
+    #[test]
+    fn pack_fixture_keeps_fanout_pack_and_pack_worker_distinct() {
+        let j = pack_json(&cfg(&[]), &test_host(8));
+        assert_eq!(j["schema"].as_u64(), Some(3));
+        assert_eq!(j["bench"], "bench_v2");
+        assert_eq!(j["mode"], "pack");
+        assert_eq!(j["gate_scope"], "pack-local");
+        assert_eq!(j["status"], "ok");
+        assert_eq!(j["valid"].as_bool(), Some(true));
+        assert_eq!(j["invalid_reason"], serde_json::Value::Null);
+        assert_eq!(j["topology_limited"].as_bool(), Some(false));
+        // Base semantics: fanout_pack_ms is the fanout wall, pack_worker_ms the pack phase.
+        assert_eq!(num(&j, "fanout_pack_ms_p50"), 20.0);
+        assert_eq!(num(&j, "fanout_full_ms_p50"), 20.0);
+        assert_eq!(num(&j, "pack_worker_ms_p50"), 2.0);
+        for k in ["send_calls", "messages", "bytes_sent", "drops", "send_errors", "slow_kicks"] {
+            assert_eq!(num(&j, k), 0.0, "{k} must be zero in pack mode");
         }
-        assert_eq!(j.matches('{').count(), j.matches('}').count());
+        assert!(j.get("segments_sent").is_none(), "segments_sent is full-send only");
+        assert_eq!(num(&j, "segments"), 600.0);
+        assert_eq!(num(&j, "avg_neighbors"), 2.0);
+        assert_eq!(j["queue_high_water"], serde_json::Value::Null);
+        assert_eq!(j["backpressure"], serde_json::Value::Null);
+        assert_eq!(j["spins"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn full_fixture_maps_each_phase_field_to_its_own_series() {
+        let j = full_json(&full_cfg(), &test_host(8), true, None);
+        assert_eq!(j["mode"], "inline-send");
+        assert_eq!(j["gate_scope"], "full-send-local");
+        assert_eq!(j["status"], "ok");
+        assert_eq!(j["valid"].as_bool(), Some(true));
+        assert_eq!(j["invalid_reason"], serde_json::Value::Null);
+        for (name, want) in [
+            ("fanout_pack_ms", 200.0), ("pack_worker_ms", 600.0), ("fanout_full_ms", 100.0),
+            ("flush_worker_ms", 300.0), ("send_worker_ms", 800.0), ("barrier_ms", 400.0),
+            ("session_worker_ms", 500.0), ("queue_worker_ms", 700.0),
+        ] {
+            for q in ["p50", "p95", "p99", "max"] {
+                assert_eq!(num(&j, &format!("{name}_{q}")), want, "{name}_{q}");
+            }
+        }
+        assert_eq!(num(&j, "send_calls"), 3.0);
+        assert_eq!(num(&j, "messages"), 4.0);
+        assert_eq!(num(&j, "segments_sent"), 5.0);
+        // Datagram accounting stays separate from sent segments.
+        assert_eq!(num(&j, "segments"), 600.0);
+        assert_eq!(num(&j, "bytes_sent"), 7.0);
+        assert_eq!(num(&j, "bytes_attempted"), 6.0);
+        assert_eq!(num(&j, "sock_sndbuf_min"), 1.0);
+        assert_eq!(num(&j, "sock_sndbuf_max"), 2.0);
+        assert_eq!(num(&j, "sock_rcvbuf_min"), 3.0);
+        assert_eq!(num(&j, "sock_rcvbuf_max"), 4.0);
+        assert_eq!(num(&j, "sink_rcvbuf_min"), 5.0);
+        assert_eq!(num(&j, "sink_rcvbuf_max"), 6.0);
+        assert_eq!(num(&j, "sink_recv_dgrams"), 7.0);
+        assert_eq!(num(&j, "sink_recv_bytes"), 8.0);
+        assert_eq!(num(&j, "sessions"), 9.0);
+        assert_eq!(num(&j, "reliable_acked"), 10.0);
+        assert!(j.get("full_valid").is_none(), "validity lives at the top level");
+        assert!(j.get("full_invalid_reason").is_none(), "reason lives at the top level");
+    }
+
+    #[test]
+    fn full_invalid_reason_reaches_top_level_status() {
+        let reason = "sender dropped 2 segments; tx_drops 1 \"quoted\" \\ path";
+        let j = full_json(&full_cfg(), &test_host(8), false, Some(reason));
+        assert_eq!(j["status"], "invalid");
+        assert_eq!(j["valid"].as_bool(), Some(false));
+        assert_eq!(j["invalid_reason"], reason);
+    }
+
+    #[test]
+    fn topology_limited_uses_effective_threads() {
+        let mut c = full_cfg();
+        for (workers, cores, want) in [(4usize, 4usize, true), (8, 8, false), (4, 16, true), (16, 8, true)] {
+            c.args.workers = workers;
+            let j = full_json(&c, &test_host(cores), true, None);
+            assert_eq!(j["topology_limited"].as_bool(), Some(want), "workers={workers} cores={cores}");
+            assert_eq!(j["active_threads"].as_u64(), Some(workers.min(cores) as u64));
+        }
+        // Pack mode has no sender/topology path: unchanged false even on 4 cores.
+        c.args.workers = 4;
+        assert_eq!(pack_json(&c, &test_host(4))["topology_limited"].as_bool(), Some(false));
+    }
+
+    #[test]
+    fn mode_comes_from_args_not_full_presence() {
+        let mut c = full_cfg();
+        c.args.mode = "pack".into(); // deliberately inconsistent with the full data
+        assert_eq!(full_json(&c, &test_host(8), true, None)["mode"], "pack");
+        assert_eq!(pack_json(&cfg(&[]), &test_host(8))["mode"], "pack");
     }
 }
