@@ -24,9 +24,9 @@ pass/warn/fail. It must never claim local absolutes equal official numbers.
 
 ## Independent variable
 
-New `research/bench/compare_bench_log.py` (468 lines) and its fixture runner
+New `research/bench/compare_bench_log.py` (469 lines) and its fixture runner
 `research/bench/compare_bench_log_selftest.py` (30 lines), plus JSON and
-server-log fixtures under `research/bench/testdata/` (498 code LOC total). No
+server-log fixtures under `research/bench/testdata/` (499 code LOC total). No
 production or engine code touched. Server fixtures use `.txt` because the
 repository root `.gitignore` ignores `*.log`; the tool accepts any explicit file
 path, and only directory expansion filters on `*.log`. The tool accepts:
