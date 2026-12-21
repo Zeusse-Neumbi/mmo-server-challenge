@@ -13,7 +13,7 @@ Making the thread/core budget explicit in `bench_v2` (host fingerprint,
 `oversubscribed`) and adding a topology-aware efficiency metric lets a local
 4-core result state exactly what it can and cannot gate, while `--core-budget
 matched` deterministically reconciles inline (`workers=cores`) and sender
-(`workers=max(1,cores-senders)`) budgets. On the local 4-core host,
+(`workers=cores-senders`, requires `senders<cores`) budgets. On the local 4-core host,
 inline/sender-sensitive modes must report `topology_limited=true` and point at
 the 8-vCPU/official next step; pack mode must stay non-limited unless the
 compute budget is oversubscribed. Existing pack/full-send content, defaults and
@@ -22,8 +22,9 @@ runtime caps must not change.
 ## Pre-registered gate (issue #84 / B5 contract, before runs)
 
 1. **Budget formulas (unit-tested):** `matched` inline/pack `workers=cores`,
-   `senders=0`; `matched` sender `workers=max(1,cores-senders)` and
-   `workers+senders=cores`; `explicit`/`all` keep the flags with
+   `senders=0`; `matched` sender `workers=cores-senders` (rejected when
+   `senders>=cores`, never clamped) and `workers+senders=cores`;
+   `explicit`/`all` keep the flags with
    `oversubscribed = workers+senders > cores`.
 2. **Impossible budgets/flags rejected (exit 64):** unknown `--core-budget`,
    `matched` together with `--workers`, `matched` sender with `senders>=cores`,
@@ -92,8 +93,12 @@ compute budget + RX + main + the inline discard-drain thread.
 ```
 
 Physical cores come from unique `(physical id, core id)` pairs in
-`/proc/cpuinfo`; on the official `c6in.2xlarge` this yields 8 logical / 4
-physical (`smt=true`), matching "8 vCPU = 4 physical cores".
+`/proc/cpuinfo`, restricted to the process CPU mask (`Cpus_allowed_list` from
+`/proc/self/status`, which honors cgroup cpusets and `taskset`/affinity) so a
+pinned or container run cannot count CPUs it cannot use; when the mask or the
+ids are unavailable it falls back to logical `available_parallelism`. On the
+official `c6in.2xlarge` this yields 8 logical / 4 physical (`smt=true`),
+matching "8 vCPU = 4 physical cores".
 
 ## Core-budget examples
 
@@ -159,14 +164,16 @@ are screening only (powersave, shared host).
 
 - `cargo test --release`: all green (server lib 32, bench_fanout 10, bench_tx 3;
   bench_v2 is bench-feature-gated).
-- `cargo test --release --features bench`: all green; `bench_v2` 20 tests
-  (budget formulas, oversubscription, impossible budgets, CLI topology,
-  efficiency fixtures, pack/full schema fixtures) + server lib 33.
+- `cargo test --release --features bench -p tide-server --example bench_v2`:
+  23 tests in the example binary = 13 bench_v2-owned `#[test]` functions
+  (6 `cli` + 7 `metrics`; B4c had 4) + 10 from the path-included shared modules
+  (6 legacy metrics + 2 scenario). `cargo test --release --features bench` is
+  all green with server lib 33.
 - `cargo clippy --release -p tide-server --features bench --all-targets`: no
   warning from `bench_v2/{cli,metrics}.rs` (pre-existing warnings elsewhere).
 - `bash scripts/check_file_limits.sh`: OK.
 - `bash scripts/check_pr_size.sh --base origin/feat/benchv2-b4c-fullsend-mode`:
-  **311 changed code LOC** (limit 500).
+  **394 changed code LOC** (limit 500).
 - Server-affecting: **N/A** — only `examples/bench_v2/{cli,metrics}.rs` change;
   production engine/server code is untouched. Conformance from B4a/B4c remains
   valid for production code.
@@ -174,13 +181,22 @@ are screening only (powersave, shared host).
   schema-matched CPU cell; the legacy header is the `bench_fanout` schema-v2 set
   and B11 owns the v3 parser/CSV migration. Raw v3 JSON is retained above.
 
+## Correction note (2026-12-21)
+
+An earlier revision of this README said "bench_v2 20 tests" without explaining
+the split and wrote the matched sender formula as `max(1, cores - senders)`.
+Verified at this head: the example binary really runs 23 tests, but only 13 are
+bench_v2-owned (6 `cli` + 7 `metrics`); the other 10 come from the shared modules
+it includes. The code rejects `senders >= cores` instead of clamping, so the
+formula is `workers = cores - senders`. Raw run artifacts are unchanged.
+
 ## Verdict
 
 **Kept.** The topology/core-budget model is explicit and unit-tested, the host
 fingerprint and efficiency fields are in schema v3 with fixtures, 4-core runs
 label themselves topology-limited with a concrete next step, 8-vCPU matched
 budgets are modeled correctly, existing modes/defaults/caps/content are
-preserved, and the change is benchmark-example-only at 311 code LOC. Stacked on
+preserved, and the change is benchmark-example-only at 394 code LOC. Stacked on
 B4c; PR held until predecessors merge, then rebase and open with `Closes #84`.
 Rollback: revert this leaf PR (delete the CLI/metrics additions and this
 evidence); benchmark default modes and production code are unchanged.
