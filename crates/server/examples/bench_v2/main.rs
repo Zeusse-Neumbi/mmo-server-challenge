@@ -102,14 +102,11 @@ fn main() {
         }
         let m_idx = if warm { None } else { Some(iter - a.warmup) };
         let tick_no = world.tick;
-        // Keep the bench mirror on the world's hotspot schedule (simulate also
-        // advances it during warmup), then apply the scenario's jumps.
-        while path.k < world.big_k { path.advance(&bench_map); spots.push((path.x as f32, path.y as f32)); }
-        let jump = if a.scenario == "hold" {
-            m_idx.is_some_and(|mi| mi % cfg.period_ticks == 0)
-        } else {
-            should_jump(&a.scenario, m_idx, a.ticks)
-        };
+        let hold = a.scenario == "hold";
+        // `hold` owns the hotspot schedule (one jump per period): skip the mirror
+        // sync and pin `big_k` so production's 1200-tick schedule cannot add a jump.
+        if !hold { while path.k < world.big_k { path.advance(&bench_map); spots.push((path.x as f32, path.y as f32)); } }
+        let jump = if hold { m_idx.is_some_and(|mi| mi % cfg.period_ticks == 0) } else { should_jump(&a.scenario, m_idx, a.ticks) };
         let converge = matches!(a.scenario.as_str(), "converge" | "hold");
         if jump && converge {
             apply_converge_jump(&mut world, &mut bots, &bench_map, &mut path, &mut spots);
@@ -122,6 +119,7 @@ fn main() {
         think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, converge, tick_no);
 
         // Timed server tick: simulate + grid/encode + production fanout core.
+        if hold { world.big_k = (world.tick / tide::core::core().hotspot.every_ticks) as u64; }
         let t0 = Instant::now();
         world.simulate();
         let t1 = Instant::now();

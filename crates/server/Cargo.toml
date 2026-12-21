@@ -29,6 +29,9 @@ required-features = ["bench"]
 count-allocs = []
 bench = []
 
+[dev-dependencies]
+serde_json = "1" # example fixtures parse the rendered schema-v3 JSON
+
 [dependencies]
 tide = { path = "../common" }
 mio = { version = "1", features = ["os-poll", "net"] }

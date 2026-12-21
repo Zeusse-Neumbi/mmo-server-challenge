@@ -50,7 +50,11 @@ pub struct Config {
     pub converge_window: usize,
 }
 
-fn bad(msg: &str) -> ! { eprintln!("bench_v2: {msg}"); std::process::exit(64) }
+/// Reject bad input: tests catch the panic, the binary exits 64.
+fn bad(msg: &str) -> ! {
+    if cfg!(test) { panic!("bench_v2: {msg}"); }
+    eprintln!("bench_v2: {msg}"); std::process::exit(64)
+}
 
 fn val(raw: &[String], i: usize) -> String {
     raw.get(i + 1).cloned().unwrap_or_else(|| bad(&format!("missing value for {}", raw[i])))
@@ -171,6 +175,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     let mut period_ticks = 1200usize;
     let mut period_ticks_set = false;
     let mut converge_window = 300usize;
+    let mut converge_window_set = false;
     let mut ticks_explicit = false;
     let mut scenario_explicit = false;
     let mut i = 1;
@@ -191,7 +196,7 @@ pub fn parse_from(raw: &[String]) -> Config {
             "--random-root" => { random_root = Some(val(raw, i).parse().unwrap_or_else(|_| bad("bad --random-root"))); i += 2; }
             "--periods" => { periods_flag = Some(val(raw, i).parse().unwrap_or_else(|_| bad("bad --periods"))); i += 2; }
             "--period-ticks" => { period_ticks = val(raw, i).parse().unwrap_or_else(|_| bad("bad --period-ticks")); period_ticks_set = true; i += 2; }
-            "--converge-window" => { converge_window = val(raw, i).parse().unwrap_or_else(|_| bad("bad --converge-window")); i += 2; }
+            "--converge-window" => { converge_window = val(raw, i).parse().unwrap_or_else(|_| bad("bad --converge-window")); converge_window_set = true; i += 2; }
             "--ticks" => { ticks = val(raw, i).parse().unwrap_or_else(|_| bad("bad --ticks")); ticks_explicit = true; i += 2; }
             "--warmup" => { warmup = val(raw, i).parse().unwrap_or_else(|_| bad("bad --warmup")); i += 2; }
             "--scenario" => { args.scenario = val(raw, i); scenario_explicit = true; i += 2; }
@@ -216,9 +221,9 @@ pub fn parse_from(raw: &[String]) -> Config {
                 println!("            u64, joined by + or ,; --seed stays one run. quick/smoke default is the");
                 println!("            named screening seed 42, standard defaults to official-v3. random draws");
                 println!("            --seed-count (default 3) from --random-root or the OS and records the list.");
-                println!("periods     --scenario hold (alias multi) runs --periods P (2..8) hotspot periods of");
-                println!("            --period-ticks (default 1200 = 60 s at 20 Hz), each starting with a converge");
-                println!("            jump; quick/smoke and >2 periods or >1 seed require --allow-long.");
+                println!("periods     --scenario hold (alias multi) runs --periods P (2..8) x --period-ticks");
+                println!("            (default 1200 = 60 s at 20 Hz), a converge jump per period; --converge-window");
+                println!("            C (default 300, clamped; 0 = none); quick/smoke and >2 periods/multi-seed need --allow-long.");
                 println!("Profiles are screening defaults (smoke/quick), not official evidence. quick = 20k x 120 converge-mix transit window");
                 println!("(jump at tick 0, not settled convergence); use --profile custom --ticks 700 for a convergence window; inline-send");
                 println!("quick/smoke cap at 120/100 ticks unless --allow-long.");
@@ -239,7 +244,8 @@ pub fn parse_from(raw: &[String]) -> Config {
     if args.scenario == "hold" {
         if !(2..=8).contains(&periods) { bad("--periods must be 2..=8"); }
         if !(100..=12000).contains(&period_ticks) { bad("--period-ticks must be 100..=12000"); }
-        if converge_window > period_ticks { bad("--converge-window must be <= --period-ticks"); }
+        if converge_window_set && converge_window > period_ticks { bad("--converge-window must be <= --period-ticks"); }
+        converge_window = converge_window.min(period_ticks); // default 300 is a hint; 0 = no window
         let want = periods * period_ticks;
         if ticks_explicit && ticks != want { bad("--ticks must equal --periods * --period-ticks for hold"); }
         ticks = want;
@@ -302,7 +308,13 @@ mod tests {
     fn argv(s: &[&str]) -> Vec<String> {
         std::iter::once("bench_v2".to_string()).chain(s.iter().map(|x| x.to_string())).collect()
     }
-
+    /// `bad` panics under `cfg(test)` so one test can cover every rejection.
+    fn rejects(args: &[&str]) -> String {
+        let raw = argv(args);
+        let e = std::panic::catch_unwind(move || parse_from(&raw)).map(|_| ()).unwrap_err();
+        e.downcast_ref::<String>().cloned()
+            .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
+    }
     #[test]
     fn profiles_set_defaults_and_flags_override() {
         let c = parse_from(&argv(&["--profile", "smoke"]));
@@ -312,7 +324,6 @@ mod tests {
         let c = parse_from(&argv(&["--json", "--out", "/tmp/x.json", "--compare", "/tmp/y.json"]));
         assert!(c.args.json && c.out.as_deref() == Some("/tmp/x.json") && c.compare.as_deref() == Some("/tmp/y.json"));
     }
-
     #[test]
     fn inline_send_profile_defaults_and_caps() {
         let c = parse_from(&argv(&["--profile", "smoke", "--mode", "inline-send"]));
@@ -324,7 +335,6 @@ mod tests {
         let c = parse_from(&argv(&["--profile", "quick", "--mode", "inline-send", "--ticks", "121", "--allow-long"]));
         assert_eq!(c.args.ticks, 121, "--allow-long overrides");
     }
-
     #[test]
     fn matched_budget_formulas() {
         let c = resolve_topology(4, "inline-send", "matched", None, None, 16).unwrap();
@@ -338,7 +348,6 @@ mod tests {
         assert!(resolve_topology(4, "sender-send", "matched", None, Some(9), 16).is_err(),
             "matched cannot reconcile more senders than cores; use explicit for oversubscription");
     }
-
     #[test]
     fn explicit_budget_oversubscription_predicate() {
         let c = resolve_topology(4, "inline-send", "explicit", Some(6), None, 16).unwrap();
@@ -353,7 +362,6 @@ mod tests {
         let c = resolve_topology(16, "inline-send", "explicit", Some(4), None, 16).unwrap();
         assert!(!c.oversubscribed && c.topology_limited, "fewer than 8 compute threads is topology-limited");
     }
-
     #[test]
     fn impossible_budgets_are_rejected() {
         assert!(resolve_topology(4, "inline-send", "bogus", None, None, 16).is_err());
@@ -362,7 +370,6 @@ mod tests {
         assert!(resolve_topology(4, "pack", "explicit", Some(0), None, 16).is_err());
         assert!(resolve_topology(0, "pack", "all", None, None, 16).is_err());
     }
-
     #[test]
     fn cli_records_topology_and_ignores_senders_without_backend() {
         let c = parse_from(&argv(&["--core-budget", "matched", "--senders", "2"]));
@@ -373,7 +380,6 @@ mod tests {
         assert_eq!(c.topo.workers, 2);
         assert_eq!(c.topo.active_threads, c.topo.workers + c.topo.senders, "one resolved budget");
     }
-
     #[test]
     fn seed_sets_resolve_and_record_their_source() {
         let c = parse_from(&argv(&["--seeds", "official-v3,42"]));
@@ -388,7 +394,6 @@ mod tests {
         assert_eq!(c.seeds, vec![42]);
         assert!(c.screening && c.seed_source == "screening");
     }
-
     #[test]
     fn hold_periods_set_ticks_and_windows() {
         let c = parse_from(&argv(&["--scenario", "hold", "--periods", "2", "--period-ticks", "100", "--converge-window", "10", "--allow-long"]));
@@ -399,5 +404,17 @@ mod tests {
         // Non-hold runs still report one period spanning the run.
         let c = parse_from(&argv(&["--profile", "smoke", "--ticks", "50"]));
         assert_eq!((c.periods, c.period_ticks), (1, 50));
+        assert_eq!(parse_from(&argv(&["--scenario", "hold", "--periods", "2", "--period-ticks", "100", "--allow-long"])).converge_window, 100);
+        assert_eq!(parse_from(&argv(&["--scenario", "hold", "--periods", "2", "--period-ticks", "100", "--converge-window", "0", "--allow-long"])).converge_window, 0);
+        let e = rejects(&["--scenario", "hold", "--periods", "2", "--period-ticks", "100", "--converge-window", "101", "--allow-long"]);
+        assert!(e.contains("--converge-window"), "{e}");
+    }
+    #[test]
+    fn invalid_flag_combinations_are_rejected() {
+        assert!(rejects(&["--scenario", "mixed", "--periods", "2"]).contains("--periods requires --scenario hold"));
+        assert!(rejects(&["--scenario", "hold", "--periods", "2", "--ticks", "100", "--allow-long"]).contains("--ticks must equal"));
+        assert!(rejects(&["--seed-count", "2"]).contains("--seed-count requires --seeds random"));
+        assert!(rejects(&["--seed", "1", "--seeds", "2"]).contains("mutually exclusive"));
+        assert!(rejects(&["--profile", "quick", "--seeds", "42,43,44,45,46"]).contains("at most 4 seeds"));
     }
 }

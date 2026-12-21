@@ -35,6 +35,8 @@ pub struct Full<'a> {
     pub valid: bool, pub invalid_reason: Option<String>,
 }
 
+fn calibration(cfg: &Config) -> &'static str { if cfg.screening { "screening" } else { "none" } }
+
 fn avg(v: &[f64]) -> f64 { if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() / v.len() as f64 } }
 fn peak(v: &[f64]) -> f64 { v.iter().cloned().fold(0.0f64, f64::max) }
 fn median(v: Vec<f64>) -> f64 { stats_ms(&v).0 }
@@ -119,7 +121,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let queue_counter = if d.full.is_some() { "null" } else { "0" };
     let arr = |v: Vec<String>| v.join(",");
     let seed_list = cfg.seeds.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
-    let period_rows = period_rows(d, w, &payload);
+    let period_rows = if a.scenario == "hold" { period_rows(d, w, &payload) } else { Vec::new() }; // hold has real period boundaries
     let period_json = period_rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>().join(",");
     let period_extra = format!(
         ",\"seed_manifest\":{},\"period_ticks\":{},\"converge_window_ticks\":{},\"period_breakdown\":[{}]",
@@ -310,8 +312,8 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     println!("rss_mib {:.1}   rusage user/sys ms {:.1}/{:.1}", rss_mib(), ru.0, ru.1);
     let (gate, screening_window) = gate_info(d.full.is_some(), &a.scenario, a.ticks);
     let full_label = if d.full.is_some() { "measured" } else { "unmeasured" };
-    println!("mode={} gate_scope={} topology_limited={} oversubscribed={} core_budget={} screening=true screening_window={} calibration=screening fanout_full={} drops={} pack_truncated_rel={} timing_cv={:.1}% timing_valid={} send_errors={}",
-        a.mode, gate, topo.topology_limited, topo.oversubscribed, topo.core_budget, screening_window, full_label, d.truncated + d.truncated_rel + d.full.map(|f| f.dropped).unwrap_or(0), d.truncated_rel, cv(d.tot) * 100.0, cv(d.tot) <= 0.05, d.full.map(|f| f.errors).unwrap_or(0));
+    println!("mode={} gate_scope={} topology_limited={} oversubscribed={} core_budget={} screening={} screening_window={} calibration={} fanout_full={} drops={} pack_truncated_rel={} timing_cv={:.1}% timing_valid={} send_errors={}",
+        a.mode, gate, topology_limited, topo.oversubscribed, topo.core_budget, cfg.screening, screening_window, calibration(cfg), full_label, d.truncated + d.truncated_rel + d.full.map(|f| f.dropped).unwrap_or(0), d.truncated_rel, cv(d.tot) * 100.0, cv(d.tot) <= 0.05, d.full.map(|f| f.errors).unwrap_or(0));
     if !topo.next_step.is_empty() { println!("next: {}", topo.next_step); }
 }
 
@@ -421,11 +423,12 @@ mod tests {
         ] {
             assert!(j.contains(k), "missing {k}");
         }
-        assert_eq!(j.matches('{').count(), j.matches('}').count());
-        assert!(j.contains("\"avg_neighbors\":2.000000"));
+        let v: serde_json::Value = serde_json::from_str(&j).expect("schema fixture is valid JSON");
+        assert_eq!((v["schema"].as_u64(), v["mode"].as_str(), v["calibration"].as_str()), (Some(3), Some("pack"), Some("screening")));
+        assert!(v["period_breakdown"].as_array().unwrap().is_empty(), "no period rows outside hold");
+        assert_eq!(v["avg_neighbors"].as_f64(), Some(2.0));
         assert_eq!(legacy_num("{\"a\":1.5}", "a"), Some(1.5));
     }
-
     #[test]
     fn truncation_marks_run_invalid() {
         let raw = ["bench_v2", "--profile", "smoke", "--ticks", "2", "--players", "10"].map(String::from);
@@ -435,7 +438,6 @@ mod tests {
         let j = render(&cfg, &d, &host());
         assert!(j.contains("\"status\":\"invalid\"") && j.contains("\"valid\":false") && j.contains("\"pack_truncated\":2") && j.contains("\"pack_truncated_rel\":3") && j.contains("\"drops\":5")); assert_eq!((exit_code(0, 0, false), exit_code(0, 1, false), exit_code(1, 0, false), exit_code(0, 0, true)), (0, 1, 2, 2));
     }
-
     #[test]
     fn pack_fixture_keeps_fanout_pack_and_pack_worker_distinct() {
         let j = pack_json(&cfg(&["--workers", "2"]), &test_host(8));
@@ -547,27 +549,29 @@ mod tests {
         assert_eq!(full_json(&c, &test_host(8), true, None)["mode"], "pack");
         assert_eq!(pack_json(&cfg(&[]), &test_host(8))["mode"], "pack");
     }
-
     #[test]
     fn multi_period_breakdown_has_boundaries_and_steady_windows() {
-        let raw = ["bench_v2", "--scenario", "hold", "--periods", "2", "--period-ticks", "100",
-            "--converge-window", "10", "--allow-long"].map(String::from);
-        let cfg = crate::cli::parse_from(&raw);
-        let v = vec![1.0f64; 200];
-        let b = vec![100u64; 200];
-        let d = Data {
-            sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v,
-            payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3,
-            enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None,
-            periods: 2, period_ticks: 100, converge_window: 10,
-        };
-        let bps: Vec<f64> = b.iter().map(|x| *x as f64).collect();
-        let rows = period_rows(&d, &[], &bps);
-        assert_eq!(rows.len(), 2);
-        assert!(rows[0].0.contains("\"index\":0") && rows[0].0.contains("\"steady_window\":[10,100]"), "{}", rows[0].0);
-        assert!(rows[1].0.contains("\"start_tick\":100") && rows[1].0.contains("\"steady_window\":[110,200]"), "{}", rows[1].0);
-        let j = render(&cfg, &d, &host());
-        assert!(j.contains("\"periods\":2"));
-        assert!(j.contains("\"converge_window_ticks\":10"));
+        for pt in [100usize, 1200, 2400] { // 1200 = production period, 2400 = longer
+            let raw = ["bench_v2", "--scenario", "hold", "--periods", "2", "--period-ticks", &pt.to_string(),
+                "--converge-window", "10", "--allow-long"].map(String::from);
+            let cfg = crate::cli::parse_from(&raw);
+            let (v, b) = (vec![1.0f64; 2 * pt], vec![100u64; 2 * pt]);
+            let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b,
+                neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, periods: 2, period_ticks: pt, converge_window: 10 };
+            let bps = b.iter().map(|x| *x as f64).collect::<Vec<_>>();
+            let rows = period_rows(&d, &[], &bps);
+            assert_eq!(rows.len(), 2);
+            let row = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].0).unwrap();
+            assert_eq!((row(0)["index"].as_u64(), row(0)["steady_window"][0].as_u64()), (Some(0), Some(10)));
+            assert_eq!((row(1)["start_tick"].as_u64(), row(1)["jump_tick"].as_u64(), row(1)["steady_window"][0].as_u64(), row(1)["steady_window"][1].as_u64()), (Some(pt as u64), Some(pt as u64), Some(10 + pt as u64), Some(2 * pt as u64)));
+            let j: serde_json::Value = serde_json::from_str(&render(&cfg, &d, &host())).unwrap();
+            assert_eq!((j["periods"].as_u64(), j["period_ticks"].as_u64(), j["converge_window_ticks"].as_u64(), j["period_breakdown"].as_array().unwrap().len(), j["calibration"].as_str()), (Some(2), Some(pt as u64), Some(10), 2, Some("none")));
+            if pt == 100 { // a window crossing the boundary counts to its start period
+                let w = |ticks, late| Window5s { ticks, late_ticks: late, ..Default::default() };
+                let rows = period_rows(&d, &[w(60, 1), w(60, 2), w(40, 3)], &bps);
+                let late = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].0).unwrap()["late_ticks"].as_u64();
+                assert_eq!((late(0), late(1)), (Some(3), Some(3)));
+            }
+        }
     }
 }
