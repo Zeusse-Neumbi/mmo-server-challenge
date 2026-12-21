@@ -11,6 +11,10 @@
 //! `flush_one`/`flush_workers` use, Bench v2 B3/#82); no packer or
 //! send implementation is duplicated here.
 //!
+//! Requires the `bench` feature: run with `cargo run --release --features
+//! bench -p tide-server --example bench_tx`, and test with `cargo test
+//! --release --features bench`.
+//!
 //! Traffic: synthetic per-viewer STATE record counts from a fixed
 //! mixture (see `record_count`), scaled by `--profile`
 //! (steady/mix/peak; peak approximates the official converge spike)
@@ -307,8 +311,11 @@ mod tests {
     }
 
     /// The bench send entry point must deliver exactly the production
-    /// `Packer` buffer — same segment count/sizes and byte content — over a
-    /// real loopback socket via the shared production `sendmmsg`/GSO staging.
+    /// `Packer` buffer over a real loopback socket through the shared
+    /// staging. On Linux that is `sendmmsg` + UDP_SEGMENT GSO (one syscall
+    /// per batch, one datagram per GSO segment); on other targets it is the
+    /// shared `send_to` fallback (one datagram per `DGRAM_MAX` chunk).
+    /// Either way the reassembled payload must equal the Packer output.
     #[test]
     fn send_packed_batch_delivers_packer_buffer_byte_identical() {
         use std::time::Duration;
@@ -323,17 +330,21 @@ mod tests {
         pk.push_state_slice(42, &recs);
         pk.push_tick_end(42, 3, 1.5, -2.5, 1, 0);
         let (buf, segs) = pk.finish();
-        assert!(segs > 1, "300 records must span multiple GSO segments, segs={segs}");
-        assert!((segs - 1) * DGRAM_MAX < buf.len() && buf.len() <= segs * DGRAM_MAX, "only the final GSO segment may be short");
+        assert!(segs > 1, "300 records must span multiple DGRAM_MAX segments, segs={segs}");
+        assert!((segs - 1) * DGRAM_MAX < buf.len() && buf.len() <= segs * DGRAM_MAX, "only the final segment may be short");
         let expect = buf.clone();
         let batch = vec![(dest, buf, segs)];
         let (dropped, bytes, calls) = send_packed_batch(&sender, &batch);
         assert_eq!((dropped, bytes), (0, expect.len()), "calls={calls}");
         assert!(calls >= 1);
+        // Linux GSO stages the whole batch into one sendmmsg call; the
+        // non-Linux fallback issues one send_to per DGRAM_MAX chunk.
+        #[cfg(target_os = "linux")]
+        assert_eq!(calls, 1, "one sendmmsg call for one staged GSO message");
         let mut got = Vec::new();
         let mut dgram = vec![0u8; DGRAM_MAX];
-        for _ in 0..segs {
-            let (n, _) = recv.recv_from(&mut dgram).expect("every GSO segment arrives");
+        while got.len() < expect.len() {
+            let (n, _) = recv.recv_from(&mut dgram).expect("every sent segment arrives");
             got.extend_from_slice(&dgram[..n]);
         }
         assert_eq!(got, expect, "loopback segments byte-identical to Packer output");

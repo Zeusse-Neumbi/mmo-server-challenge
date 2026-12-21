@@ -17,6 +17,7 @@ test = true
 name = "bench_tx"
 path = "examples/bench_tx/main.rs"
 test = true
+required-features = ["bench"]
 
 [[example]]
 name = "bench_v2"

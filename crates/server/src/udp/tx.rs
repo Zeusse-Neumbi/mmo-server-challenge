@@ -8,6 +8,7 @@ use super::pack::{Packer, StateOut};
 use super::session::{Body, RelOut, Session, SessState, NEVER, RESEND_TICKS};
 use crate::net::{NetStats, MAX_BACKLOG};
 use std::cell::RefCell;
+#[cfg(target_os = "linux")]
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
@@ -267,15 +268,16 @@ where
     (dropped, bytes, calls)
 }
 
-/// Benchmark-only entry point (`bench_tx`): send already-packed buffers
-/// through the production staging, returning (dropped segments, bytes,
-/// `sendmmsg` calls). Production `flush_one` discards the call count.
-#[cfg(target_os = "linux")]
+/// Benchmark-only entry point (`bench_tx`, behind the `bench` feature): send
+/// already-packed buffers through the production staging, returning (dropped
+/// segments, bytes, `sendmmsg` calls). Production `flush_one` discards the
+/// call count.
+#[cfg(all(feature = "bench", target_os = "linux"))]
 pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)]) -> (usize, usize, usize) {
     TX.with(|tx| send_batch(sock, batch.iter().map(|(a, b, s)| (*a, &b[..], *s)), &mut tx.borrow_mut().scratch))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(feature = "bench", not(target_os = "linux")))]
 pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)]) -> (usize, usize, usize) {
     send_batch(sock, batch.iter().map(|(a, b, s)| (*a, &b[..], *s)))
 }
