@@ -11,7 +11,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 BIN="$ROOT/target/release/examples/bench_v2"
 LOCK="${BENCH_LOCK:-/tmp/opencode/mmo-cpu-bench.lock}"
 
-CMD=""; PROFILE=""; MODE="pack"; CAP=""; CAP_SET=0
+CMD=""; PROFILE=""; MODE="pack"; MODE_SET=0; CAP=""; CAP_SET=0
 JSON=0; BRIEF=0; QUIET=0; PROGRESS=auto; EXPLAIN=0; DRY=0
 ALLOW_LONG=0; ALLOW_STALE=0; NO_LOCK=0; WAIT_LOCK=0; SELF_TEST=0
 EXP="${BENCH_EXP:-wrapper}"; OUT=""; TERRAIN=""; SEED=""; PLAYERS=""; TICKS=""
@@ -23,6 +23,14 @@ EXTRA=(); RAW=""; LOCKED=0
 log() { [ "$QUIET" = 1 ] || printf '%s\n' "$*" >&2; }
 die() { local c=$1; shift; printf 'bench_v2.sh: %s\n' "$*" >&2; exit "$c"; }
 need() { [ $# -ge 2 ] || die 64 "missing value for $1"; }
+cap_code() { case "$1" in 124|137) echo 2 ;; 130) echo 130 ;; *) echo "$1" ;; esac; }
+cap_exit() { # rc cmd cap raw
+  local code; code=$(cap_code "$1")
+  [ "$code" = "$1" ] && return "$1"
+  if [ "$code" = 2 ]; then printf 'bench_v2.sh: %s runtime cap %ss exceeded (raw: %s)\n' "$2" "$3" "$4" >&2
+  else printf 'bench_v2.sh: %s interrupted; partial artifacts kept in %s\n' "$2" "$4" >&2; fi
+  exit "$code"
+}
 
 usage() {
   cat <<'EOF'
@@ -41,7 +49,7 @@ options:
   --mode pack|inline-send|auto   auto = pack (screening) except paced
   --terrain PATH   --seed N   --players N   --ticks N
   --json           emit one machine-readable JSON object as the last stdout line
-  --brief          five-line summary instead of the human table
+  --brief          five-line run summary (one-line ab verdict) instead of the human table
   --quiet          suppress wrapper banners/progress (bench output stays)
   --progress       force progress lines even when stderr is not a TTY
   --explain        show what the selected command includes/excludes, run nothing
@@ -96,6 +104,25 @@ self_test() {
   run_case cv 2 --baseline "$fx/cv-base/*.json" --candidate "$fx/cv/*.json"
   run_case byte-drift 1 --baseline "$fx/base/*.json" --candidate "$fx/drift/*.json"
   run_case inconclusive 2 --baseline "$fx/base/*.json" --candidate "$fx/inconclusive/*.json"
+  chk() { if [ "$2" = "$3" ]; then printf 'self-test %-16s %s ok\n' "$1" "$2"; else printf 'self-test %-16s %s expected %s FAIL\n' "$1" "$2" "$3"; fail=1; fi; }
+  local fake="$td/bench_v2"
+  printf '#!/bin/sh\nexit 0\n' > "$fake"; chmod +x "$fake"
+  ( BIN="$fake" SKIP_BUILD=1 ALLOW_STALE=1 check_build ) >/dev/null 2>&1; chk allow-stale-existing $? 0
+  ( BIN="$td/missing" SKIP_BUILD=1 ALLOW_STALE=1 check_build ) >/dev/null 2>&1; chk allow-stale-missing $? 1
+  ( cap_exit 137 x 1 "$td" ) >/dev/null 2>&1; chk cap-137 $? 2
+  ( cap_exit 130 x 1 "$td" ) >/dev/null 2>&1; chk cap-130 $? 130
+  chk classify-exe "$(classify_arg "$fake")" exe
+  chk classify-run "$(classify_arg "$fx/base")" run
+  chk classify-glob "$(classify_arg "$fx/base/*.json")" run
+  chk classify-cmd "$(classify_arg 'echo hi')" cmd
+  MODE=pack; TERRAIN=t; SEED=7; PLAYERS=9; TICKS=3; EXTRA=(--foo bar)
+  chk forward-flags "$(exec_wargs)" "--profile quick --mode pack --terrain t --seed 7 --players 9 --ticks 3 --foo bar"
+  chk side-exe "$(side_cmd "$fake" "" "" "")" "\"$fake\" --profile quick --mode pack --terrain t --seed 7 --players 9 --ticks 3 --foo bar --out \"\$CPU_AB_OUT\""
+  chk side-cmd "$(side_cmd 'echo hi' "" "" "")" "echo hi"
+  local csv="$td/cpu.csv" j="$td/run.json"
+  printf '%s\n' '{"players":20000,"total_tick_ms_p50":10.5,"avg_payload_bytes_per_player_s":70000,"avg_neighbors":500,"rss_mib":99,"rusage_user_ms":3,"scan_worker_ms_p50":1}' > "$j"
+  append_cpu_csv "$j" "$csv" selftest smoke >/dev/null 2>&1
+  python3 -c 'import csv,sys;r=next(csv.DictReader(open(sys.argv[1])));assert r["players"]=="20000" and r["total_tick_ms_p50"]=="10.5" and r["avg_bytes_per_player_s"]=="70000" and r["avg_neighbors"]=="500" and r["scan_worker_ms_p50"]=="1"' "$csv"; chk csv-mapping $? 0
   rm -rf "$td"
   [ "$fail" = 0 ] && { echo "self-test: all schema-v3 fixtures passed"; return 0; }
   echo "self-test: FAILED"; return 1
@@ -105,7 +132,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     smoke|quick|ab|standard|full|paced|help) [ -z "$CMD" ] && CMD=$1 || EXTRA+=("$1"); shift ;;
     -h|--help) CMD=help; shift ;;
-    --mode) need "$@"; MODE=$2; shift 2 ;;
+    --mode) need "$@"; MODE=$2; MODE_SET=1; shift 2 ;;
     --terrain) need "$@"; TERRAIN=$2; shift 2 ;;
     --seed) need "$@"; SEED=$2; shift 2 ;;
     --players) need "$@"; PLAYERS=$2; shift 2 ;;
@@ -137,11 +164,11 @@ while [ $# -gt 0 ]; do
     --min-improvement-pct|--threshold) need "$@"; MIN_IMPROV=$2; shift 2 ;;
     --drift-metrics) need "$@"; DRIFT=$2; shift 2 ;;
     --) shift; EXTRA+=("$@"); break ;;
-    *) [ -z "$CMD" ] && die 64 "unknown command $1 (try --help)"; EXTRA+=("$1"); shift ;;
+    --*) die 64 "unknown option $1 (use -- to pass bench_v2 args)" ;;
+    *) die 64 "unexpected argument $1 (use -- to pass bench_v2 args)" ;;
   esac
 done
-[ -z "$CMD" ] && CMD=help
-if [ "$SELF_TEST" = 1 ]; then self_test; exit $?; fi
+[ -z "$CMD" ] && [ "$SELF_TEST" = 0 ] && CMD=help
 
 new_raw() {
   RAW="$ROOT/research/runs-cpu/bench-v2/$EXP/$(date +%Y%m%d-%H%M%S)-${1}-$$"
@@ -184,7 +211,7 @@ check_build() {
   fi
   [ "$need_build" = 0 ] && return 0
   if [ "${SKIP_BUILD:-0}" = 1 ]; then
-    if [ "$ALLOW_STALE" = 1 ]; then log "build: WARNING stale binary ($why); running with --allow-stale"; return 0; fi
+    if [ "$ALLOW_STALE" = 1 ] && [ -x "$BIN" ]; then log "build: WARNING stale binary ($why); running with --allow-stale"; return 0; fi
     die 1 "stale/missing bench_v2 binary ($why); unset SKIP_BUILD or pass --allow-stale"
   fi
   log "build: cargo build --release -p tide-server --example bench_v2 --features bench ($why)"
@@ -194,12 +221,13 @@ check_build() {
   git -C "$ROOT" rev-parse HEAD > "$BIN.head" 2>/dev/null || true
 }
 
+if [ "$SELF_TEST" = 0 ]; then
 case "$CMD" in
   help) usage; exit 0 ;;
   ab) DEF_CAP=300; [ "$MODE" = inline-send ] && DEF_CAP=360 ;;
   smoke) PROFILE=${PROFILE:-smoke}; DEF_CAP=5 ;;
   quick) PROFILE=${PROFILE:-quick}; DEF_CAP=60 ;;
-  paced) PROFILE=paced; MODE=inline-send; DEF_CAP=90 ;;
+  paced) PROFILE=paced; [ "$MODE_SET" = 1 ] || MODE=inline-send; DEF_CAP=90 ;;
   standard) PROFILE=standard; DEF_CAP=600 ;;
   full)
     PROFILE=standard; DEF_CAP=900
@@ -217,6 +245,7 @@ case "$CAP" in (*[!0-9]*|'') die 64 "--cap must be a positive integer";; esac
 [ "$CAP" -ge 1 ] || die 64 "--cap must be >= 1"
 if [ "$CAP" -gt "$DEF_CAP" ] && [ "$ALLOW_LONG" = 0 ]; then
   die 64 "cap ${CAP}s exceeds the ${CMD} profile cap ${DEF_CAP}s; pass --allow-long"
+fi
 fi
 
 explain() {
@@ -236,9 +265,68 @@ explain() {
 
 is_run_set() {
   local v=$1
-  [ -e "$v" ] && return 0
+  [ -e "$v" ] && { [ -d "$v" ] || [ ! -x "$v" ]; } && return 0
   case "$v" in *'*'*|*'?'*|*'['*) compgen -G "$v" >/dev/null 2>&1 && return 0 ;; esac
   return 1
+}
+classify_arg() { # run | exe | cmd (executables are never JSON run sets)
+  if [ -f "$1" ] && [ -x "$1" ]; then echo exe
+  elif is_run_set "$1"; then echo run
+  else echo cmd; fi
+}
+exec_wargs() { # quick workload + forwarded wrapper flags
+  local a=(--profile quick --mode "$MODE")
+  [ -n "$TERRAIN" ] && a+=(--terrain "$TERRAIN")
+  [ -n "$SEED" ] && a+=(--seed "$SEED")
+  [ -n "$PLAYERS" ] && a+=(--players "$PLAYERS")
+  [ -n "$TICKS" ] && a+=(--ticks "$TICKS")
+  [ ${#EXTRA[@]} -gt 0 ] && a+=("${EXTRA[@]}")
+  printf '%s' "${a[*]}"
+}
+bench_cmd() { printf '"%s" %s --out "$CPU_AB_OUT"' "$1" "$(exec_wargs)"; }
+side_cmd() { # value explicit-cmd explicit-bin default -> command
+  if [ -n "$2" ]; then echo "$2"
+  elif [ -n "$3" ]; then bench_cmd "$3"
+  elif [ -z "$1" ]; then echo "$4"
+  elif [ "$(classify_arg "$1")" = exe ]; then bench_cmd "$1"
+  else echo "$1"; fi
+}
+
+# Durable cpu_results.csv row (schema-v3 -> existing header; B11 mapping).
+# Keep CPU_KEYS in sync with research/bench/cpu_bench.sh JSON_KEYS.
+CPU_KEYS="players workers terrain seed ticks warmup scenario mode zeroset sim_ms_p50 sim_ms_p95 sim_ms_p99 grid_ms_p50 grid_ms_p95 grid_ms_p99 fanout_pack_ms_p50 fanout_pack_ms_p95 fanout_pack_ms_p99 total_tick_ms_p50 total_tick_ms_p95 total_tick_ms_p99 total_tick_ms_max avg_bytes_per_player_s peak_bytes_per_player_s avg_dgrams_per_player_s peak_dgrams_per_player_s avg_wire_gbps peak_wire_gbps avg_wire_kpps avg_neighbors max_neighbors enters_per_tick leaves_per_tick rss_mib allocs_per_tick alloc_bytes_per_tick rusage_user_ms rusage_sys_ms rusage_minor_faults rusage_vol_ctx_sw rusage_invol_ctx_sw schema scan_worker_ms_p50 scan_worker_ms_p95 scan_worker_ms_p99 scan_worker_ms_max pack_worker_ms_p50 pack_worker_ms_p95 pack_worker_ms_p99 pack_worker_ms_max send_worker_ms_p50 send_worker_ms_p95 send_worker_ms_p99 send_worker_ms_max phase_sample_every late_ticks_total window5s_count window5s_late_ticks_max window5s_peak_fanout_ms_max window5s_peak_fanout_ms_median window5s_mean_fanout_ms_median window5s_peak_bytes_per_player_s_max window5s_mean_bytes_per_player_s_median"
+CPU_HEADER="timestamp,exp,label,git_sha,governor,rep,count_allocs,$(echo $CPU_KEYS | tr ' ' ','),perf_ipc,perf_llc_miss_rate,cv_total_tick_ms_p50_pct"
+CPU_ALIAS="avg_bytes_per_player_s=avg_payload_bytes_per_player_s"
+append_cpu_csv() { # run.json csv exp label
+  python3 - "$@" "$CPU_ALIAS" "$CPU_HEADER" <<'PY'
+import csv, datetime, json, os, sys
+run, path, exp, label, alias, header = sys.argv[1:7]
+d = json.load(open(run)); alias = dict(a.split("=", 1) for a in alias.split(",") if a)
+d.setdefault("zeroset", 0)
+desired = header.split(",")
+fields = next(csv.reader(open(path, newline="")), []) if os.path.exists(path) else []
+if fields and fields != desired:  # same migration policy as cpu_bench.sh
+    old = list(csv.DictReader(open(path, newline="")))
+    merged = desired + [f for f in fields if f not in desired]
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=merged); w.writeheader()
+        for r in old: w.writerow({f: r.get(f, "") for f in merged})
+    fields = merged
+fields = fields or desired
+if not os.path.exists(path):
+    with open(path, "w", newline="") as fh: csv.DictWriter(fh, fieldnames=fields).writeheader()
+meta = {"timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "exp": exp, "label": label, "rep": 1, "count_allocs": 0,
+        "git_sha": str(d.get("git_sha", ""))[:12],
+        "governor": (d.get("host") or {}).get("governor", "")}
+row = {f: "" for f in fields}
+row.update({k: v for k, v in meta.items() if k in row})
+for f in fields:
+    v = d.get(alias.get(f, f))
+    if v is not None: row[f] = v
+with open(path, "a", newline="") as fh:
+    csv.DictWriter(fh, fieldnames=fields).writerow(row)
+PY
 }
 
 cmd_run() {
@@ -273,19 +361,28 @@ cmd_run() {
   wait "$pid"; rc=$?
   [ "$QUIET" != 1 ] && { [ "$PROGRESS" = 1 ] || [ -t 2 ]; } && printf '\n' >&2
   [ -s "$RAW/stderr.log" ] && cat "$RAW/stderr.log" >&2
-  case "$rc" in
-    124) printf 'bench_v2.sh: %s runtime cap %ss exceeded (raw: %s)\n' "$CMD" "$CAP" "$RAW" >&2; exit 2 ;;
-    130) printf 'bench_v2.sh: %s interrupted; partial artifacts kept in %s\n' "$CMD" "$RAW" >&2; exit 130 ;;
-  esac
+  cap_exit "$rc" "$CMD" "$CAP" "$RAW"
   if [ "$JSON" = 1 ]; then
     local last; last=$(grep '^{' "$RAW/stdout.log" | tail -n 1 || true)
     if [ -n "$last" ]; then printf '%s\n' "$last"; else cat "$RAW/stdout.log"; fi
   elif [ "$BRIEF" = 1 ]; then
-    printf '%s profile=%s mode=%s rc=%s json=%s raw=%s\n' "$CMD" "$PROFILE" "$MODE" "$rc" "$outjson" "$RAW"
+    python3 - "$outjson" <<'PY' || printf 'brief: rc=%s no JSON artifact raw=%s\n' "$rc" "$RAW"
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(f"{d.get('bench')} {d.get('profile')} mode={d.get('mode')} gate={d.get('gate_scope')} screening={d.get('screening')} valid={d.get('valid')}")
+print(f"players={d.get('players')} ticks={d.get('ticks')} seed={d.get('seed')} workers={d.get('workers')} primary=total_tick_ms_p50")
+print(f"total_tick_ms p50={d.get('total_tick_ms_p50')} p95={d.get('total_tick_ms_p95')} p99={d.get('total_tick_ms_p99')} max={d.get('total_tick_ms_max')}")
+print(f"drops={d.get('drops')} send_errors={d.get('send_errors')} full_valid={d.get('full_valid')} invalid_reason={d.get('invalid_reason')}")
+print(f"json={sys.argv[1]} raw={sys.argv[1].rsplit('/', 1)[0]}")
+PY
   else
     cat "$RAW/stdout.log"
   fi
   [ -n "$OUT" ] && cp "$outjson" "$OUT" 2>/dev/null || true
+  if [ -f "$outjson" ]; then
+    append_cpu_csv "$outjson" "$ROOT/research/cpu_results.csv" "$EXP" "$CMD-$MODE" \
+      || log "csv: append failed (raw JSON kept at $outjson)"
+  fi
   if [ "$JSON" != 1 ] && [ "$BRIEF" != 1 ]; then
     log "json=$outjson raw=$RAW next='bash research/bench/bench_v2.sh ab --candidate <json-dir>'"
   fi
@@ -306,6 +403,9 @@ cmd_ab() {
   local rc bcmd ccmd
   if [ -n "$BASE_ARG" ] && [ -n "$CAND_ARG" ] && is_run_set "$BASE_ARG" && is_run_set "$CAND_ARG"; then
     log "ab: file mode baseline=$BASE_ARG candidate=$CAND_ARG"
+    if [ -n "$TERRAIN$SEED$PLAYERS$TICKS" ] || [ ${#EXTRA[@]} -gt 0 ] || [ "$MODE_SET" = 1 ]; then
+      die 64 "ab file mode runs no benchmark: --mode/--terrain/--seed/--players/--ticks/EXTRA need exec mode"
+    fi
     if [ "$JSON" = 1 ]; then
       timeout --signal=INT --kill-after=5 "$CAP" bash "$HERE/cpu_ab.sh" \
         --baseline "$BASE_ARG" --candidate "$CAND_ARG" "${vargs[@]}" >"$RAW/ab.log" 2>&1; rc=$?
@@ -314,17 +414,13 @@ cmd_ab() {
         --baseline "$BASE_ARG" --candidate "$CAND_ARG" "${vargs[@]}"; rc=$?
     fi
   else
-    bcmd=$BASE_CMD; ccmd=$CAND_CMD
-    if [ -z "$bcmd" ]; then
-      local bb=${BASE_BIN:-$BIN}
-      if [ -n "$BASE_ARG" ] && [ -x "$BASE_ARG" ]; then bb=$BASE_ARG; fi
-      bcmd="\"$bb\" --profile quick --mode $MODE --json"
+    if { [ -n "$BASE_ARG" ] && is_run_set "$BASE_ARG"; } || { [ -n "$CAND_ARG" ] && is_run_set "$CAND_ARG"; }; then
+      die 64 "ab: JSON run sets cannot mix with executables/commands (give both or neither)"
     fi
-    if [ -z "$ccmd" ]; then
-      local cb=${CAND_BIN:-$CAND_ARG}
-      [ -n "$cb" ] || die 64 "ab needs --candidate (JSON set or command) or --candidate-cmd/--candidate-bin"
-      if [ -x "$cb" ]; then ccmd="\"$cb\" --profile quick --mode $MODE --json"; else ccmd=$cb; fi
-    fi
+    bcmd=$(side_cmd "$BASE_ARG" "$BASE_CMD" "$BASE_BIN" "$(bench_cmd "$BIN")")
+    ccmd=$(side_cmd "$CAND_ARG" "$CAND_CMD" "$CAND_BIN" "")
+    [ -n "$ccmd" ] || die 64 "ab needs --candidate (JSON set, executable or command) or --candidate-cmd/--candidate-bin"
+    case "$bcmd $ccmd" in *"$BIN"*) check_build ;; esac
     log "ab: exec baseline=[$bcmd] candidate=[$ccmd]"
     if [ "$JSON" = 1 ]; then
       timeout --signal=INT --kill-after=5 "$CAP" bash "$HERE/cpu_ab.sh" --pairs "$PAIRS" \
@@ -335,10 +431,7 @@ cmd_ab() {
         --out-dir "$RAW/ab-runs" --baseline-cmd "$bcmd" --candidate-cmd "$ccmd" "${vargs[@]}"; rc=$?
     fi
   fi
-  case "$rc" in
-    124) die 2 "ab exceeded the ${CAP}s runtime cap (raw: $RAW)" ;;
-    130) die 130 "ab interrupted; partial artifacts kept in $RAW" ;;
-  esac
+  cap_exit "$rc" ab "$CAP" "$RAW"
   [ -n "$OUT" ] && [ -f "$RAW/verdict.json" ] && cp "$RAW/verdict.json" "$OUT" 2>/dev/null || true
   if [ "$JSON" = 1 ]; then
     if [ -f "$RAW/verdict.json" ]; then
@@ -346,12 +439,15 @@ cmd_ab() {
     else
       tail -n 20 "$RAW/ab.log" >&2
     fi
+  elif [ "$BRIEF" = 1 ] && [ -f "$RAW/verdict.json" ]; then
+    python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));c=d.get("cv") or {};print("ab verdict=%s exit=%s primary=%s improvement=%s%% cv_pass=%s json=%s"%(d.get("verdict"),d.get("exit_code"),d.get("primary_metric"),d.get("improvement_pct"),c.get("pass"),sys.argv[1]))' "$RAW/verdict.json"
   else
     log "ab: verdict=$RAW/verdict.json raw=$RAW"
   fi
   return "$rc"
 }
 
+if [ "$SELF_TEST" = 1 ]; then self_test; exit $?; fi
 if [ "$EXPLAIN" = 1 ]; then explain; exit 0; fi
 if [ "$DRY" = 1 ] && [ "$CMD" != ab ]; then
   printf '%s --profile %s --mode %s' "$BIN" "$PROFILE" "$MODE"

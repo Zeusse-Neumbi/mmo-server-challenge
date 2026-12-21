@@ -185,7 +185,7 @@ All commands accept `--json`, `--brief`, `--explain`, `--dry-run-order`,
 `-- <bench_v2 args>`. The wrapper builds once
 (`cargo build --release -p tide-server --example bench_v2 --features bench`),
 reuses a fresh binary (`SKIP_BUILD=1`; stale sources refuse unless
-`--allow-stale`), holds the host-wide `flock` (`BENCH_LOCK`, default
+`--allow-stale`, which never permits a missing binary), holds the host-wide `flock` (`BENCH_LOCK`, default
 `/tmp/opencode/mmo-cpu-bench.lock`) and refuses a concurrent benchmark, prints
 progress/ETA on stderr, and writes gitignored raw artifacts under
 `research/runs-cpu/bench-v2/<exp>/...`. Exit codes: 0 ok/PASS, 1 NO-WIN/gate or

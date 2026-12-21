@@ -76,6 +76,30 @@ def load_runs(paths, errors):
         if d is not None:
             runs.append(d)
     return runs, sources
+def invalid_run(r):
+    """A run is unusable evidence if any validity field says so (top-level
+    `valid` is not enough: full-send validity lives in `full_valid`)."""
+    why = []
+    st = r.get("status")
+    if st is not None and st != "ok": why.append(f"status={st}")
+    if r.get("valid") is False: why.append("valid=false")
+    for k in ("invalid_reason", "full_invalid_reason"):
+        if r.get(k) not in (None, ""): why.append(f"{k}={r[k]}")
+    if r.get("full_valid") is False: why.append("full_valid=false")
+    for k in ("drops", "send_errors", "tx_drops", "pack_truncated"):
+        v = num(r.get(k))
+        if v is not None and v > 0: why.append(f"{k}={v:g}")
+    return why
+def split_invalid(side, runs, errors):
+    good, bad = [], []
+    for i, r in enumerate(runs, 1):
+        why = invalid_run(r)
+        if why:
+            bad.append({"side": side, "run": i, "reasons": why})
+            errors.append(f"invalid {side} run {i}: {', '.join(why)}")
+        else:
+            good.append(r)
+    return good, bad
 def stats(vals):
     xs = [x for x in vals if x is not None]
     return None if not xs else {"n": len(xs), "median": statistics.median(xs), "min": min(xs), "max": max(xs)}
@@ -100,6 +124,9 @@ def evaluate(base_paths, cand_paths, cfg):
     errors, warnings = [], []
     base, src_a = load_runs(base_paths, errors)
     cand, src_b = load_runs(cand_paths, errors)
+    base, bad_a = split_invalid("baseline", base, errors)
+    cand, bad_b = split_invalid("candidate", cand, errors)
+    invalid_runs = bad_a + bad_b
     if not base or not cand:
         errors.append("no baseline/candidate runs loaded")
     if len(base) != len(cand):
@@ -233,6 +260,7 @@ def evaluate(base_paths, cand_paths, cfg):
                   "max_pct": cv_max, "governor": governor, "governor_source": gov_src, "pass": cv_pass},
            "drift": drift, "metrics": metrics, "skipped_metrics": sorted(keys - set(complete)),
            "counts": {"baseline": len(base), "candidate": len(cand), "pairs": len(pairs)},
+           "invalid_runs": invalid_runs,
            "sources": {"baseline": src_a, "candidate": src_b}, "warnings": warnings,
            "errors": errors, "config": {k: cfg[k] for k in sorted(cfg)}}
     return rnd(out), code
@@ -362,6 +390,14 @@ def self_test():
             f = Path(td) / f"mal-a{i}.json"; f.write_text(json.dumps(r)); gp.append(str(f))
         v, c = evaluate(gp, gp[:2] + [str(bad)], cfg)
         check("malformed", v["verdict"], "INCONCLUSIVE", c, 2)
+        # Run validity is guarded independently of the hardcoded top-level `valid`.
+        def with_field(rows, key, val):
+            rows = [dict(r) for r in rows]; rows[1][key] = val; return rows
+        for name, key, val in (("full-invalid", "full_valid", False), ("drops", "drops", 2),
+                               ("status", "status", "error"), ("invalid-reason", "invalid_reason", "tx_drops")):
+            v, c = _run_case(td, name, _fixture("total_tick_ms_p50", [100, 102, 101]),
+                             with_field(_fixture("total_tick_ms_p50", [90, 91, 92]), key, val), cfg)
+            check(name, v["verdict"], "INCONCLUSIVE", c, 2)
         # ABBA exec order via cpu_ab.sh with trivial printf commands.
         order = Path(td) / "order.log"; order.write_text("")
         outdir = Path(td) / "runs"

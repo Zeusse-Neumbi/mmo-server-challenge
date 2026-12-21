@@ -57,9 +57,19 @@ official) a result can support.
   ≥5%, drift `avg_payload_bytes_per_player_s,avg_neighbors`, CV/guard defaults
   from `cpu_verdict.py`. `--dry-run-order` prints the ABBA plan.
 - `--self-test` runs five schema-v3 fixture cases under
-  `research/bench/testdata/bench-v2/` through `cpu_verdict.py` (no new Python).
-  No change was needed in `cpu_ab.sh`/`cpu_verdict.py`: it is metric-agnostic and
-  the wrapper passes the schema-v3 drift keys explicitly.
+  `research/bench/testdata/bench-v2/` through `cpu_verdict.py`, plus wrapper
+  unit checks (build/staleness, cap mapping, AB routing/flag forwarding, CSV
+  mapping).
+- `cpu_ab.sh` is unchanged; `cpu_verdict.py` now rejects invalid runs before
+  pairing (`status`, `valid=false`, non-null `invalid_reason`/`full_invalid_reason`,
+  `full_valid=false`, drops/send errors/tx drops/truncation). The binary's
+  top-level `valid` stays true in full-send mode where real validity lives in
+  `full_valid`, so the verdict must not trust it alone.
+- AB exec mode routes `--baseline`/`--candidate` as JSON set, executable or
+  command (never silently substituting `$BIN`), forwards `--terrain/--seed/
+  --players/--ticks/-- <args>`, appends `--out "$CPU_AB_OUT"` to generated
+  commands, and calls the build/staleness check when either side uses this
+  worktree binary.
 
 ## Commands (host lock held for timed runs)
 
@@ -145,19 +155,27 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 
 - `bash -n research/bench/bench_v2.sh`: OK.
 - `shellcheck -S warning research/bench/bench_v2.sh`: clean (rc 0).
-- `python3 -m py_compile`: N/A (no Python touched); `cpu_verdict.py --self-test`
-  unchanged and green.
+- `python3 -m py_compile research/bench/cpu_verdict.py`: OK.
+- `cpu_verdict.py --self-test`: 17/17 green (adds full-send-invalid, drops,
+  status and invalid-reason cases).
+- `bench_v2.sh --self-test`: green (5 schema-v3 fixtures + 13 wrapper checks:
+  allow-stale existing/missing, 137/130 cap mapping, AB classification,
+  workload forwarding, `--out "$CPU_AB_OUT"`, CSV mapping).
 - `cargo test --release`: all green (lib + bench_fanout 10 + bench_tx 3 + docs).
 - `cargo test --release --features bench`: all green (bench_v2 30, lib, others).
 - Clippy (`-p tide-server --example bench_v2 --features bench`): only the
   pre-existing escaped-newline warning in `metrics.rs`; **no new warnings**
   (this leaf changes no Rust).
 - `bash scripts/check_file_limits.sh`: OK (all tracked source files ≤500 lines).
-- Changed code LOC: `bench_v2.sh` only, well under 500 (see
-  `check_pr_size.sh --base origin/feat/benchv2-b10-paced` in the PR).
-- `research/cpu_results.csv`: **N/A** — the AB run is a schema-v3 verdict with
-  no schema-matched CPU cells; raw JSON/verdict stay under the gitignored runs
-  dir.
+- Changed code LOC: `bench_v2.sh` + the `cpu_verdict.py` validity guard, within
+  the 500 limit (see `check_pr_size.sh --base origin/feat/benchv2-b10-paced`).
+- `research/cpu_results.csv`: schema-v3 rows are now mapped by
+  `append_cpu_csv` in `bench_v2.sh` onto the existing header/migration policy
+  (shared cells: `total_tick_ms_p50`, `avg_neighbors`, scan/pack/send worker
+  percentiles, `rss_mib`, `rusage_*`, window scalars;
+  `avg_payload_bytes_per_player_s` -> `avg_bytes_per_player_s`, `zeroset=0`).
+  The self-test asserts the mapping against a fixture JSON; no timing row is
+  claimed for this leaf's AB verdict.
 
 ## Server-affecting gate
 
