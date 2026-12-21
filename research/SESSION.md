@@ -691,3 +691,16 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   (oracle 0) and default `cargo test --release` 33 green; clippy no new
   warnings in touched files; file limits OK; CI runs the bench feature tests;
   check CONFORMANT both terrains. Rollback: revert PR.
+
+## 2026-12-17 — Bench v2 B4b: full-send metrics/schema fields (#95, exp 0051)
+- `bench_v2/metrics.rs` gains the full-send reporting surface: `Full` field
+  group and schema-v3 keys for phase attribution (scan/pack/queue/session/
+  flush/send/barrier), `fanout_full_ms_*`, `flush_worker_ms_*`, `barrier_ms_*`,
+  send calls/messages/segments/attempted/sent/dropped/errors, payload-vs-wire,
+  socket/sink and validity diagnostics. One-line `full: None` placeholder in
+  `main.rs` keeps pack mode unchanged (send fields 0, `gate_scope=pack-local`).
+- Parsed pack/full field-mapping, invalid-reason, topology and mode fixtures
+  green; bench_v2 18 tests pass (after rebasing onto main's pack tests); pack
+  smoke 2k×30 content identical to the B2
+  reference. Production untouched (example-only), so server conformance/oracle
+  checks are N/A. Rollback: revert PR.
