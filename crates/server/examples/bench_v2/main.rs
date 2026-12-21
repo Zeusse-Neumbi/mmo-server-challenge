@@ -235,3 +235,73 @@ fn main() {
     metrics::emit(&cfg, &data, &host());
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+    use tide_server::net::{ConnShared, Outbox, Peer};
+
+    #[derive(Debug, PartialEq)]
+    struct Row { payload: u64, segments: u64, neighbors: u64, enters: u64, leaves: u64 }
+
+    fn world(n: usize) -> World {
+        let mut w = World::new_seeded(7, TerrainMap::open());
+        w.udp = true;
+        for i in 0..n {
+            let peer = Peer::Tcp(Arc::new(ConnShared { out: Mutex::new(Outbox::default()), kill: AtomicBool::new(false) }));
+            w.add_player(i as u32, peer, "p");
+            w.xs[i] = 100.0 + (i % 8) as f32 * 20.0;
+            w.ys[i] = 100.0 + (i / 8) as f32 * 20.0;
+        }
+        w
+    }
+
+    /// Run pack and inline-send in lockstep on two identical worlds, one row
+    /// per tick, plus `(fanout, flush, full, max worker send)` per full tick.
+    #[allow(clippy::type_complexity)]
+    fn rows(n: usize) -> (Vec<Row>, Vec<Row>, Vec<(f64, f64, f64, f64)>) {
+        let (mut a, mut b) = (world(n), world(n));
+        let sink = sender_bench::DiscardSink::bind(1 << 20).unwrap();
+        let ss: Vec<_> = (0..n).map(|v| bench_support::new_session(b.ids[v], sink.addr(), 0)).collect();
+        let seqs: Vec<AtomicU32> = (0..n).map(|_| AtomicU32::new(1)).collect();
+        let net = NetStats::default();
+        let (mut p, mut f, mut ph) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..2 {
+            a.simulate(); a.encode_and_grid();
+            b.simulate(); b.encode_and_grid();
+            let ps = PackSink::new(&seqs);
+            a.bench_fanout_with_sink(&ps);
+            p.push(Row { payload: ps.st.payload.load(Ordering::Relaxed), segments: ps.st.segs.load(Ordering::Relaxed),
+                neighbors: ps.st.neigh.load(Ordering::Relaxed), enters: ps.st.enters.load(Ordering::Relaxed), leaves: ps.st.leaves.load(Ordering::Relaxed) });
+            let b0 = bench_send();
+            let fs = FullSendSink { sessions: &ss, net: &net, st: FullStats::default() };
+            let t0 = Instant::now();
+            b.bench_fanout_with_sink(&fs);
+            let t1 = Instant::now();
+            flush_workers(&net);
+            let t2 = Instant::now();
+            let b1 = bench_send();
+            f.push(Row { payload: fs.st.queued.load(Ordering::Relaxed), segments: b1.segments - b0.segments,
+                neighbors: fs.st.neigh.load(Ordering::Relaxed), enters: fs.st.enters.load(Ordering::Relaxed), leaves: fs.st.leaves.load(Ordering::Relaxed) });
+            ph.push((ms(t1 - t0), ms(t2 - t1), ms(t2 - t0), b1.flush_send_max_ns as f64 / 1e6));
+            ss.iter().for_each(|s| { bench_support::ack_all(s); });
+        }
+        (p, f, ph)
+    }
+
+    #[test]
+    fn pack_and_full_send_parity_determinism_and_phase_identity() {
+        sender_bench::Ports::install(1).unwrap();
+        let (p1, f1, ph) = rows(32);
+        let (p2, f2, _) = rows(32);
+        assert_eq!(p1, f1, "pack vs full-send per-tick content series");
+        assert_eq!((p1, f1), (p2, f2), "repeat runs are deterministic");
+        for (fan, flush, full, send_max) in ph {
+            assert!((full - fan - flush).abs() <= 1e-6 * full.max(1.0), "full = fanout + flush: {full} vs {fan}+{flush}");
+            assert!(flush + 1e-6 >= send_max, "flush wall {flush} >= max worker send {send_max}");
+            assert!(flush - send_max >= -1e-6, "join wait is nonnegative");
+        }
+    }
+}
