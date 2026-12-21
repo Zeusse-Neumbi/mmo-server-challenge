@@ -809,8 +809,8 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   `research/experiments/0055-benchv2-b8-workload/`. PR held until B1–B7
   predecessors merge.
 ## 2026-12-21 — Bench v2 B9 comparator v3 (#88, exp 0048): KEPT tooling, #88 still open
-- New `research/bench/compare_bench_log.py` (459 lines) + fixture runner
-  `research/bench/compare_bench_log_selftest.py` (38 lines), 497 code LOC
+- New `research/bench/compare_bench_log.py` (462 lines) + fixture runner
+  `research/bench/compare_bench_log_selftest.py` (38 lines), 500 code LOC
   total: stdlib parser/comparator for official 5 s server lines and bench
   schema v3 JSON (seeds/periods, closed `window5s_*` arrays, multi-file/dir/
   glob, every JSON-object log line), normalized table/JSON with support flags
@@ -851,7 +851,12 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   fails one case on a missing JSON output. New fixtures pin a 400-digit fanout
   token, an over-long tick, a 5000-digit JSON int, bad closed-window metadata,
   mixed-sign phases, schema-v3 no-warning and canonical dedup.
-- Self-test 47/47 (see README for the full list); baseline M0 29.1/38.84 ms
+- Pre-PR review fixes: arithmetic results are finite-checked (`med` rejects a
+  non-finite median, `ratio`/offset guard overflow, `rnd` maps non-finite to
+  null) with a two-huge-token fixture; the runner supports `not_contains`, so
+  schema-v3 warning absence is pinned directly; README wire/payload wording
+  corrected (wire 14010.2471 > payload 13313.3859 in the real B2 artifact).
+- Self-test 48/48 (see README for the full list); baseline M0 29.1/38.84 ms
   window fanout vs official fixture 36.55/47.3 (−7.45/−8.46), ratios
   1.334/1.656 vs 1.294/1.827, peak payload 186k vs 105.8k B/p/s (+75.8%), late
   8 vs 75 (plan 213). Verdict: ratios calibrated, absolutes NOT official.

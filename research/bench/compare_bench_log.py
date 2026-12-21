@@ -35,14 +35,17 @@ def num(v):
 
 def as_text(v): return v if isinstance(v, str) else ("" if v is None or isinstance(v, (dict, list, tuple, set)) else str(v))
 def rnd(v):
-    if isinstance(v, float): return round(v, 6)
+    if isinstance(v, float): return round(v, 6) if math.isfinite(v) else None
     if isinstance(v, dict): return {k: rnd(x) for k, x in sorted(v.items())}
     return [rnd(x) for x in v] if isinstance(v, list) else v
 
 def med(xs):
-    xs = [x for x in xs if x is not None]; return statistics.median(xs) if xs else None
+    xs = [x for x in xs if x is not None]
+    try: m = statistics.median(xs) if xs else None
+    except OverflowError: return None
+    return m if m is None or not isinstance(m, float) or math.isfinite(m) else None
 def ratio(a, b):
-    a, b = num(a), num(b); return round(a / b, 6) if a is not None and b not in (None, 0) else None
+    a, b = num(a), num(b); r = a / b if a is not None and b not in (None, 0) else None; return round(r, 6) if r is not None and math.isfinite(r) else None
 def stat(xs):
     xs = [x for x in xs if x is not None]
     return None if not xs else {"n": len(xs), "median": med(xs), "min": min(xs), "max": max(xs)}
@@ -316,9 +319,9 @@ def build_comparison(ss, bs):
         sv = sv["median"] if isinstance(sv, dict) else sv
         sup = bs["support"].get(supk, {})
         r = {"local": rnd(bv), "official": rnd(sv), "support": sup.get("state"), "reason": sup.get("reason", "")}
-        if num(bv) is not None and num(sv) not in (None, 0):
-            r["offset"] = round(float(bv) - float(sv), 6)
-            r["offset_pct"] = round(100.0 * (float(bv) - float(sv)) / float(sv), 4)
+        off = float(bv) - float(sv) if num(bv) is not None and num(sv) not in (None, 0) else None
+        if off is not None and math.isfinite(off):
+            r["offset"] = round(off, 6); pct = 100.0 * off / float(sv); r["offset_pct"] = round(pct, 4) if math.isfinite(pct) else None
         comp[name] = r
     return comp
 

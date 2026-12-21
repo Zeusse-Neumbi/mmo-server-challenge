@@ -26,9 +26,9 @@ It must never claim local absolutes equal official numbers.
 
 ## Independent variable
 
-`research/bench/compare_bench_log.py` (comparator, 459 lines) plus
+`research/bench/compare_bench_log.py` (comparator, 462 lines) plus
 `research/bench/compare_bench_log_selftest.py` (fixture-driven runner, 38 lines)
-and JSON/server-log fixtures under `research/bench/testdata/`; 497 changed code
+and JSON/server-log fixtures under `research/bench/testdata/`; 500 changed code
 LOC total. No production or engine code touched. Server fixtures use `.txt`
 because the repository root `.gitignore` ignores `*.log`; the directory/glob
 fixtures under `testdata/server/logs/` are `.log` and tracked through an explicit
@@ -73,7 +73,7 @@ range. No governor/CV applies: this leaf makes no timing measurements.
 
 ```bash
 python3 -m py_compile research/bench/compare_bench_log.py research/bench/compare_bench_log_selftest.py
-python3 research/bench/compare_bench_log.py --self-test          # 47/47
+python3 research/bench/compare_bench_log.py --self-test          # 48/48
 # Baseline calibration (pack-only M0 fixture vs official-shaped log fixture):
 python3 research/bench/compare_bench_log.py \
   --server-log research/bench/testdata/server/hold19k-sample.txt \
@@ -146,13 +146,14 @@ self-test bench-schema-not-v3: ok
 self-test bench-log-bad-object-line: ok
 self-test bench-huge-int-fails-closed: ok
 self-test server-huge-float-token-missing: ok
+self-test server-huge-float-median-finite: ok
 self-test server-overlong-tick-fail-closed: ok
 self-test server-canonical-dedup: ok
 self-test bench-overlong-int-fails-closed: ok
 self-test bench-closed-bad-metadata: ok
 self-test bench-phase-mixed-sign-positive-only: ok
 self-test bench-schema-v3-no-warning: ok
-self-test: 47/47 passed
+self-test: 48/48 passed
 ```
 
 Fixture mechanics (pack-only M0 fixture vs the official-shaped 6-window log
@@ -227,9 +228,11 @@ Differences from the plan assumptions handled by the comparator:
 - Actual payload names are `avg_payload_bytes_per_player_s` /
   `peak_payload_bytes_per_player_s` (aliased); wire is reported steady-only
   (`avg_wire_bytes_per_player_s`) because the official log has no wire metric.
-  In the committed pack artifact wire happens to equal payload, so that artifact
-  does not by itself demonstrate payload/wire separation; the comparator keeps
-  them as distinct fields and marks wire `official-missing`.
+  In the committed pack artifact the fields are distinct and separately
+  reported: `avg_wire_bytes_per_player_s` 14010.2471 exceeds
+  `avg_payload_bytes_per_player_s` 13313.3859 (an earlier draft wrongly said
+  they were equal; corrected). The comparator keeps them distinct and marks
+  wire `official-missing` because the official 5 s line has no wire metric.
 - `window5s_*` arrays have no `window5s_closed_count`/`window5s_partial_last`;
   when `window5s_count` matches the array length the trailing flush window is
   excluded per the exp 0031 convention. A single window is kept because B2 does
@@ -332,7 +335,7 @@ the local i7-1165G7/powersave laptop, but no timing is claimed). The one
 `bench_v2 --profile smoke` artifact is a schema-shape check, not a performance
 measurement. `cargo test --release`/clippy/oracle/`tide-bot check`: N/A (no
 Rust, server or production behavior changed by this PR). Verification is
-`py_compile`, the 47-case self-test, file limits and PR size.
+`py_compile`, the 48-case self-test, file limits and PR size.
 
 ## Verdict
 

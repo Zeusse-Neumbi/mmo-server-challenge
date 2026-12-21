@@ -5,7 +5,7 @@ from pathlib import Path
 
 def self_test(main, base):
     spec = json.loads((base / "selftest.json").read_text())
-    allowed = {"name", "args", "exit", "contains", "setup", "cleanup", "file_contains", "twice"}
+    allowed = {"name", "args", "exit", "contains", "not_contains", "setup", "cleanup", "file_contains", "twice"}
     assert spec.get("cases") and all({"name", "args", "exit"} <= set(c) <= allowed for c in spec["cases"]), "malformed selftest spec"
     checks = []
     for case in spec["cases"]:
@@ -27,7 +27,7 @@ def self_test(main, base):
             for f in case.get("cleanup", []):
                 Path(f.replace("{testdata}", str(base))).unlink(missing_ok=True)
         ok = (code == case["exit"] and all(x in text for x in case.get("contains", []))
-              and all(x in file_text for x in case.get("file_contains", []))
+              and all(x not in text for x in case.get("not_contains", [])) and all(x in file_text for x in case.get("file_contains", []))
               and (not case.get("twice") or outs[0] == outs[1]))
         checks.append(ok)
         print(f"self-test {case['name']}: {'ok' if ok else 'FAIL rc=' + str(code) + ' out=' + text[-300:]}")
