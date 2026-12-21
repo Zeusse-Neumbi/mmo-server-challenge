@@ -111,9 +111,9 @@ final profile. No default command sleeps for minutes.
 
 ## Checks
 
-- `cargo test --release`: all green (lib 34 incl. oracle tests, bench_v2 32,
+- `cargo test --release`: all green (lib 34 incl. oracle tests, bench_v2 33,
   bench_fanout 10, bench_tx 3, others 2/2).
-- `cargo test --release --features bench`: all green (lib 35, bench_v2 32).
+- `cargo test --release --features bench`: all green (lib 35, bench_v2 33).
 - Oracle: covered by the server oracle tests in the runs above, 0 violations.
 - Conformance (`tide-bot --mode check --count 200 --secs 120`, `HOTSPOT_SEED=42`):
   Tidepool **CONFORMANT 25/25**; Openwater
