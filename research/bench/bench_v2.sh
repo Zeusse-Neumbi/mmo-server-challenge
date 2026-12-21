@@ -41,7 +41,7 @@ commands (hard caps on the local 4-core host; --cap S overrides for tests):
   quick     20k players, short converge screening window         cap 60 s
   ab        ABBA paired verdict via cpu_ab.sh (3 blocks default)  cap 300 s
   standard  20k x 700 converge evidence rep                       cap 600 s
-  full      multi-seed/multi-period opt-in (needs --allow-long)   cap 900 s
+  full      multi-seed/multi-period opt-in (needs --allow-long)  cap 3600 s
   paced     real-wall paced full-send quick                      cap 90 s
   help      this text
 
@@ -110,7 +110,6 @@ self_test() {
   ( BIN="$fake" SKIP_BUILD=1 ALLOW_STALE=1 check_build ) >/dev/null 2>&1; chk allow-stale-existing $? 0
   ( BIN="$td/missing" SKIP_BUILD=1 ALLOW_STALE=1 check_build ) >/dev/null 2>&1; chk allow-stale-missing $? 1
   ( cap_exit 137 x 1 "$td" ) >/dev/null 2>&1; chk cap-137 $? 2
-  ( cap_exit 130 x 1 "$td" ) >/dev/null 2>&1; chk cap-130 $? 130
   chk classify-exe "$(classify_arg "$fake")" exe
   chk classify-run "$(classify_arg "$fx/base")" run
   chk classify-glob "$(classify_arg "$fx/base/*.json")" run

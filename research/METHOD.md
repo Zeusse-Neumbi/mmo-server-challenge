@@ -177,7 +177,7 @@ legacy `bench_fanout`/`bench_tx` gates. Plan and gate tiers:
 | `bench_v2.sh quick` | 20k, 120 converge ticks, screening seed 42 | 60 s |
 | `bench_v2.sh ab` | 3 ABBA blocks over the quick workload | 300 s (360 inline) |
 | `bench_v2.sh standard` | 20k x 700 converge, official-v3 seed | 600 s |
-| `bench_v2.sh full` | 2 seeds x 2 periods (requires `--allow-long`) | 900 s/3600 s |
+| `bench_v2.sh full` | 2 seeds x 2 periods (requires `--allow-long`) | 3600 s |
 | `bench_v2.sh paced` | 10k x 120 paced full-send ticks | 90 s |
 
 All commands accept `--json`, `--brief`, `--explain`, `--dry-run-order`,
