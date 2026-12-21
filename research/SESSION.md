@@ -676,10 +676,12 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   builds synthetic production `Session`s and exposes ack/queue helpers. Tx
   gains bench-gated staging counters and session/pack/queue phase timers;
   `SOCKETS` visibility is `pub(super)` only. All hooks compile out without
-  `--features bench`; default build unchanged.
+  `--features bench`; default build unchanged (`udp::start` keeps best-effort
+  `setsockopt`; bench-only helpers return `io::Result`).
 - Reliable/ack fixture green: lock/enqueue, suppression inside
-  `RESEND_TICKS`, resend at 5, ack drain, no re-pack, no false slow-kick, real
-  loopback datagrams via `flush_workers`, 0 tx drops.
-- `cargo test --release --features bench` 33 lib tests (oracle 0) and default
+  `RESEND_TICKS`, resend at `RESEND_TICKS`, shared ack prune/recycle
+  (`spare_rel` cap 8) plus `recv_next` advance, no re-pack, no false
+  slow-kick, exact loopback datagram count via `flush_workers`, 0 tx drops.
+- `cargo test --release --features bench` 34 lib tests (oracle 0) and default
   `cargo test --release` 32 green; clippy no new warnings in touched files;
   file limits OK; check CONFORMANT both terrains. Rollback: revert PR.

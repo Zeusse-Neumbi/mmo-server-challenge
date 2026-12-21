@@ -53,11 +53,13 @@ flock /tmp/opencode/mmo-cpu-bench.lock -c \
 - `crates/server/src/udp/session.rs`: `SOCKETS` visibility `pub(super)` only.
 - `crates/server/src/udp/mod.rs`: bench module + counter re-exports.
 
-No default-build behavior change; no bench_v2 mode files in this leaf.
+No default-build behavior change: `udp::start` keeps the original best-effort
+`setsockopt` (errors ignored), while bench-only helpers return `io::Result`.
+No bench_v2 mode files in this leaf.
 
 ## Results
 
-- Fixture green: `send_tick_lock_resend_ack_branch` (33 lib tests with
+- Fixture green: `send_tick_lock_resend_ack_branch` (34 lib tests with
   `--features bench`, 32 without; oracle test included and 0 violations).
 - Socket buffers: requested 32 MiB, actual `(SO_SNDBUF, SO_RCVBUF) =
   (425,984, 425,984)` B for the port socket and the sink. The local sysctl
@@ -92,10 +94,12 @@ instead of a hardcoded 5.
 The bench socket helpers now reuse the production
 `session::set_buffers`/`SOCK_BUF` instead of duplicating them, so the Linux
 `IP_MTU_DISCOVER` don't-fragment option is applied identically and the two
-paths cannot drift. `getsockopt`/`setsockopt` failures are returned as
-`std::io::Result`; the dead non-unix `set_opt` shim is gone. Recorded buffers
-are unchanged by the local sysctl clamp: `(SO_SNDBUF, SO_RCVBUF) =
-(425,984, 425,984)` B for the port socket and the sink.
+paths cannot drift. Bench `getsockopt`/`setsockopt` failures are returned as
+`std::io::Result`; `udp::start` keeps its original best-effort behavior
+(errors ignored) so startup is unchanged. The dead non-unix `set_opt` shim is
+gone. Recorded buffers are unchanged by the local sysctl clamp:
+`(SO_SNDBUF, SO_RCVBUF) = (425,984, 425,984)` B for the port socket and the
+sink.
 
 Re-verified locally (host CPU-bench lock held): `cargo test --release` (32
 server lib tests), `cargo test --release --features bench` (34 server lib
