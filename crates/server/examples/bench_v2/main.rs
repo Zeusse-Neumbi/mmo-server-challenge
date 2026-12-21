@@ -105,7 +105,7 @@ fn main() {
     let data = Data {
         sim: &sim_ms, grid: &grid_ms, fan: &fan_ms, tot: &tot_ms, scan: &scan_worker_ms, pack: &pack_worker_ms,
         payload: &tick_payload, wire: &tick_wire, dgrams: &tick_dgrams, neigh_avg: &tick_neigh_avg,
-        neigh_max: max_neigh, enters, leaves, truncated, truncated_rel,
+        neigh_max: max_neigh, enters, leaves, truncated, truncated_rel, full: None,
     };
     metrics::emit(&cfg, &data, &host());
 }
