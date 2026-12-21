@@ -39,20 +39,22 @@ versioned (`workload_version`) and inside the smoke/quick caps.
   counts (including accepted/rejected actions) plus an FNV-1a fingerprint of the
   emitted message stream (order-sensitive). Fishing phases are driven by the
   server's own `F_CAST_OK`/`F_BITE`/`F_FIGHT`/outcome events; the hotspot field is
-  built in `prepare` before the timed tick.
+  built in `prepare` before the timed tick. Tester probes (USE + LAYER toggles)
+  are routed through the same production handler as User actions.
 - `bench_v2/cli.rs`: `--workload realistic|legacy` (default realistic),
   `workload_version`/`workload_preset` in the config, help and validation.
 - `bench_v2/main.rs`: builds the workload after population, prebuilds the hotspot
   field before `t0`, runs flow steering + User ingress before the timer (reported
   as `ingress_input_ms_p50`), then `simulate`/`sim_ms` from a fresh `Instant`,
-  folds server events back into the plans after `simulate`, runs the ack policy
-  before fanout in inline-send mode, and reports stats.
+  folds server events back into the plans after `t2` (untimed bookkeeping),
+  runs the ack policy before fanout in inline-send mode, and reports stats.
 - `server/src/game/sim.rs`: two bench-gated hooks only (`bench_drain_msgs`
   dispatches through the exact `handle` arm `drain` uses then runs
   `sweep_pending`; `bench_conn` maps a slot to its live connection id).
 - `server/src/udp/bench_support.rs`: `ack_upto` (cumulative `seq < ack` pruning
   exactly like the RX `data.ack` path, with spare-buffer recycling), `next_seq`
-  and `reliable_stats` (depth/queued bytes/due resends).
+  and `reliable_stats` (depth/queued bytes/due resends, sampled before ack so
+  the post-send peak is not hidden).
 - `bench_fanout/scenario.rs`: `think_step` gains an `actions` flag so realistic
   runs drive actions through the timed handler instead of the untimed mutation
   (bench_fanout passes `true`, preserving its behaviour).
@@ -104,10 +106,9 @@ bash scripts/check_pr_size.sh --base origin/feat/benchv2-b7-seeds
 
 Host: 11th Gen Intel i7-1165G7, 4 cores/4 logical, **powersave**, kernel
 6.14.0-37-generic, load1 ≈ 5, 72–75 °C. Raw JSON is under `/tmp/opencode/b8/`
-(not committed). Local numbers are screening, never official. The review-fix
-reruns below were on a loaded shared host (legacy quick 7.18 s vs 3.60 s
-previously), so wall times are comparable only within this rerun, not to the
-earlier evidence.
+(not committed). Local numbers are screening, never official. Shared-host load
+moves wall times (legacy quick ranged 3.21–7.18 s across reruns), so compare
+numbers within one run, not to earlier evidence.
 
 ## Results
 
@@ -115,11 +116,11 @@ Runtime (host locked):
 
 | Run | Wall | Cap | Notes |
 |---|---:|---:|---|
-| smoke pack 2k×100 realistic | **0.45 s** | 5 s | 6,067 ingress actions (5,574 accepted, 493 rejected) |
-| quick pack 20k×120 realistic | **11.95 s** | 45–60 s | 50,821 actions (46,498 accepted, 4,323 rejected) |
-| quick pack 20k×120 legacy | **7.18 s** | 45–60 s | pre-B8 workload; content identical to prior evidence |
-| smoke inline 2k×30 realistic | **0.44 s** | 5 s | depth 4, queued 2,483 B, resends 3,097, slow-kicks 0 |
-| quick inline 20k×60 realistic | **11.78 s** | 60 s | depth 18, queued 21,162 B, resends 84,706, slow-kicks 0; **screening-only**, fanout p50 CV ≈11% over 2 reps (133.5/166.4 ms) > 5% powersave bar |
+| smoke pack 2k×100 realistic | **0.19 s** | 5 s | 6,209 ingress actions (5,675 accepted, 534 rejected) |
+| quick pack 20k×120 realistic | **6.00 s** | 45–60 s | 50,821 actions (46,498 accepted, 4,323 rejected) |
+| quick pack 20k×120 legacy | **3.21 s** | 45–60 s | pre-B8 workload; content identical to prior evidence |
+| smoke inline 2k×30 realistic | **0.25 s** | 5 s | depth 5, queued 2,483 B, resends 6,239, slow-kicks 0 |
+| quick inline 20k×60 realistic | **9.34 s** | 60 s | depth 18, queued 21,162 B, resends 169,228, slow-kicks 0; **screening-only**, fanout p50 CV ≈11% over 2 reps (133.5/166.4 ms) > 5% powersave bar |
 
 Pre/post content on `quick` (20k×120 converge, seed 42, pack):
 
@@ -142,9 +143,9 @@ documented schedules above.
 
 - Two realistic smoke pack runs: `payload_bytes`, `segments`, `avg_neighbors`,
   `enters_per_tick`, `ingress_actions` and `workload_fingerprint`
-  (`84b60f8c3084ed8c`) **identical**.
+  (`e387de971e702cc5`) **identical**.
 - Two realistic quick inline runs: `reliable_depth` 18, `reliable_resends`
-  84,706, `reliable_queued_bytes` 21,162, `reliable_acked` 424,822 and
+  169,228, `reliable_queued_bytes` 21,162, `reliable_acked` 424,822 and
   `workload_fingerprint` (`4dc926cd75dd79eb`) identical; only wall timings differ.
 - Unit test `workload::realistic_ingress_is_deterministic`: two fresh worlds,
   same seed → identical `Stats` (counts + fingerprint), with casts on shore water
@@ -159,7 +160,8 @@ an ack delayed past the 5-tick resend window still prunes: resends refresh
 `sent_tick`, but the sequence threshold does not move backwards. The fixture
 models age 8 explicitly: frames are resent at ticks 21 and 26, then the delayed
 cumulative ack drains the queue at tick 25 with `kill == false`. Peak queued
-reliable bytes are recorded (`reliable_queued_bytes`): smoke 2,483 B and quick
+reliable bytes are recorded (`reliable_queued_bytes`) and sampled **before** the
+ack, so the backlog fanout just queued is not hidden: smoke 2,483 B and quick
 21,162 B, far below MAX_BACKLOG (512 KiB ≈ 524,288 B), so `slow_kicks` and
 `tx_drops` stayed 0. Frame depth alone is not compared to the byte cap.
 
