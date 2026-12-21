@@ -668,3 +668,26 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   and without `--features bench`): the `send_to` fallback and the gated bench
   wrapper compile; runtime non-Linux behavior is not exercised.
 - Verdict: **kept** (exact refactor, no win claimed). Rollback: revert PR.
+
+## 2026-12-17 — Bench v2 B4a: loopback/session/TX hooks (#94, exp 0050)
+- Bench-only `udp/bench_support.rs`: installs loopback port sockets into the
+  production `SOCKETS` table without RX threads, records actual
+  `SO_SNDBUF`/`SO_RCVBUF` via `getsockopt` (clamped to 425,984 B on this host),
+  builds synthetic production `Session`s and exposes ack/queue helpers. Tx
+  gains bench-gated staging counters and session/pack/queue phase timers
+  (pack includes reliable packing; queue excludes inline send).
+  `SOCK_BUF`/`set_buffers` are shared with the bench hooks and
+  `SessState::prune_acked` is the one ack-prune/recycle path. Default startup
+  is unchanged (`udp::start` keeps best-effort `setsockopt`; bench-only
+  helpers return `io::Result`).
+- Reliable/ack fixtures green: lock/enqueue, suppression inside
+  `RESEND_TICKS`, resend at `RESEND_TICKS`, shared ack prune/recycle
+  (`spare_rel` cap 8) plus `recv_next` advance, no re-pack, no false
+  slow-kick, exact loopback datagram count via `flush_workers`, 0 tx drops.
+  The loopback fixture lives in `tests/bench_support.rs` (own process) because
+  `install_ports` fills the global `SOCKETS`; the `on_datagram` fixture stays
+  in the lib.
+- `cargo test --release --features bench` 34 lib + 1 integration bench test
+  (oracle 0) and default `cargo test --release` 33 green; clippy no new
+  warnings in touched files; file limits OK; CI runs the bench feature tests;
+  check CONFORMANT both terrains. Rollback: revert PR.
