@@ -225,8 +225,9 @@ fn period_rows(d: &Data<'_>, windows: &[Window5s], bps: &[f64]) -> Vec<(String, 
 fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let a = &cfg.args;
     let topo = &cfg.topo;
+    let ticks_reported = d.paced.map(|p| p.ticks.len()).unwrap_or(a.ticks);
     println!("bench_v2 {} profile={} scenario={} players={} ticks={} warmup={} workers={} senders={} active={} cores={} budget={} seed={} seeds={:?} periods={}",
-        a.mode, cfg.profile, a.scenario, a.players, a.ticks, a.warmup, topo.workers, topo.senders,
+        a.mode, cfg.profile, a.scenario, a.players, ticks_reported, a.warmup, topo.workers, topo.senders,
         topo.active_threads, topo.cores, topo.core_budget, a.seed, cfg.seeds, cfg.periods);
     topology::print_host(h);
     println!("{:<22} {:>10} {:>10} {:>10} {:>10}", "metric", "p50", "p95", "p99", "max");
@@ -252,7 +253,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     println!("payload B/player/s avg {:.1} peak {:.1}   wire avg {:.1} peak {:.1}", avg(&payload), peak(&payload), avg(&wire), peak(&wire));
     println!("dgrams/player/s avg {:.2} peak {:.2}   neighbors avg {:.2} max {}   enters/tick {:.2} leaves/tick {:.2}",
         avg(&dgrams), peak(&dgrams), avg(d.neigh_avg), d.neigh_max,
-        d.enters as f64 / a.ticks.max(1) as f64, d.leaves as f64 / a.ticks.max(1) as f64);
+        d.enters as f64 / ticks_reported.max(1) as f64, d.leaves as f64 / ticks_reported.max(1) as f64);
     println!("segments {}   segments_sent {}   (late/window stats in JSON)",
         d.dgrams.iter().sum::<u64>(), d.full.map(|f| f.segments.to_string()).unwrap_or_else(|| "n/a".into()));
     if let Some(f) = d.full {

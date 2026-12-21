@@ -60,8 +60,7 @@ impl TickPacer {
 mod tests {
     use super::*;
 
-    /// Replay work with "sleep advances the clock to the deadline"; returns
-    /// (late, rebases, per-window late ticks).
+    /// Replay work with sleep-to-deadline; returns (late, rebases, window late).
     fn simulate(work_ms: &[u64]) -> (u64, u64, Vec<u64>) {
         let start = Instant::now();
         let mut p = TickPacer::new(start, Duration::from_millis(50), 2);

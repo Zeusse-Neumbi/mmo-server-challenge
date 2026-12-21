@@ -341,10 +341,11 @@ struct Prof {
     bytes: u64,
 }
 
-/// `CLOCK_MONOTONIC` sample paired with `Instant::now()` at loop start, so
-/// absolute tick deadlines can be expressed as `clock_nanosleep` timespecs
-/// (Phase 2.5): sleeping until an absolute monotonic deadline avoids the
-/// overshoot drift of repeated relative `thread::sleep` calls.
+/// `CLOCK_MONOTONIC` sample paired with `Instant::now()` at loop start,
+/// so absolute tick deadlines can be expressed as `clock_nanosleep`
+/// timespecs (Phase 2.5): sleeping until an absolute monotonic deadline
+/// avoids the overshoot drift of repeated relative `thread::sleep`
+/// calls, keeping tick jitter (`tick_p95/p99` at the bot) razor-flat.
 #[cfg(target_os = "linux")]
 pub fn mono_timespec() -> libc::timespec {
     unsafe {
@@ -368,8 +369,8 @@ pub fn deadline_timespec(base: libc::timespec, start: Instant, next: Instant) ->
     libc::timespec { tv_sec: sec, tv_nsec: nsec }
 }
 
-/// Sleep until an absolute `CLOCK_MONOTONIC` deadline, retrying on `EINTR`.
-/// A deadline already in the past returns immediately.
+/// Sleep until an absolute `CLOCK_MONOTONIC` deadline, retrying on
+/// `EINTR`. A deadline already in the past returns immediately.
 #[cfg(target_os = "linux")]
 pub fn sleep_until_abs(ts: &libc::timespec) {
     loop {

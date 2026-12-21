@@ -2,7 +2,6 @@
 //! (Bench v2 B10): the model replays recorded work through E1.2 `model_late_windows`.
 
 use crate::metrics::{esc, fnum, model_late_windows, stats_ms, LateWindows};
-
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PacedTick {
     /// Pre-sleep tick end since the first measured tick (model `t_end`).
@@ -137,9 +136,7 @@ mod tests {
 
     #[test]
     fn real_pacer_matches_model_vectors() {
-        let (mut v55, mut v99) = (vec![40u64; 199], vec![40u64; 99]);
-        v55.extend([60, 40]);
-        v99.push(60);
+        let (mut v55, mut v99) = (vec![40u64; 199], vec![40u64; 99]); v55.extend([60, 40]); v99.push(60);
         for work in [vec![55, 46], vec![40, 20, 15, 60], vec![10, 60], v99, v55] {
             let s = summarize(&run(&paced_from(&work)), 10, 20.0, 4);
             assert_eq!((s.late, s.windows.len()), (s.modeled.late_total, s.modeled.windows.len()), "{work:?}");

@@ -110,7 +110,6 @@ fn main() {
     let (mut t_neigh, mut t_viewers, mut t_enters, mut t_leaves, mut warm_sink): (u64, u64, u64, u64, Option<(u64, u64)>) = (0, 0, 0, 0, None); // measured-tick sink scope
 
     // Real-wall pacing (B10): start at the first measured tick; warmup is unpaced.
-    let pace_start = Instant::now();
     #[cfg(target_os = "linux")]
     let mut pace_mono0: Option<libc::timespec> = None;
     let mut pacer: Option<TickPacer> = None;
@@ -265,7 +264,7 @@ fn main() {
                 end_ms: ms(work_end - origin), tick_ms: ms(Instant::now() - iter_start),
                 work_ms: ms(work_end - iter_start), fan_ms: cur_fan, wire: cur_wire, late, rebased,
             });
-            if pace_start.elapsed() > pace_cap && iter + 1 < a.warmup + a.ticks {
+            if origin.elapsed() > pace_cap && iter + 1 < a.warmup + a.ticks {
                 pace_stopped = Some("cap");
                 break;
             }

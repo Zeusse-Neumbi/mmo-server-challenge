@@ -91,13 +91,14 @@ fn field<'a>(json: &'a str, key: &str) -> Option<&'a str> {
 }
 /// Child envelopes are embedded verbatim; validity/totals are read, not assumed.
 fn aggregate(cfg: &Config, runs: &[String]) -> String {
-    let valid = runs.iter().all(|r| field(r, "valid") == Some("true") && field(r, "full_valid") != Some("false"));
+    let pace_valid = runs.iter().all(|r| !r.contains(""paced":true") || r.contains(""pace_valid":true"));
+    let valid = runs.iter().all(|r| field(r, "valid") == Some("true") && field(r, "full_valid") != Some("false")) && pace_valid;
     let sum = |k| runs.iter().map(|r| field(r, k).and_then(|v| v.parse().ok()).unwrap_or(0)).sum::<u64>();
     let seeds = cfg.seeds.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
-    let fps = runs.iter().filter_map(|r| r.split("\"workload_fingerprint\":\"").nth(1)?.split('"').next()).collect::<Vec<_>>();
-    let fp = if !fps.is_empty() && fps.windows(2).all(|w| w[0] == w[1]) { format!("\"{}\"", fps[0]) } else { "null".into() };
-    format!("{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"screening\":{},\"workload_version\":\"{}\",\"workload_preset\":\"{}\",\"workload_fingerprint\":{},\"seed\":{},\"seeds\":[{}],\"seed_manifest\":{},\"periods\":{},\"run_count\":{},\"drops\":{},\"send_errors\":{},\"runs\":[{}]}}",
-        cfg.args.mode, cfg.profile, if valid { "ok" } else { "invalid" }, valid, cfg.screening, cfg.workload_version(), cfg.workload_preset(), fp, cfg.seeds[0], seeds, manifest_json(cfg), cfg.periods, runs.len(), sum("drops"), sum("send_errors"), runs.join(","))
+    let fps = runs.iter().filter_map(|r| r.split(""workload_fingerprint":"").nth(1)?.split('"').next()).collect::<Vec<_>>();
+    let fp = if !fps.is_empty() && fps.windows(2).all(|w| w[0] == w[1]) { format!(""{}"", fps[0]) } else { "null".into() };
+    format!("{{"schema":3,"bench":"bench_v2","mode":"{}","profile":"{}","status":"{}","valid":{},"pace_valid":{},"screening":{},"workload_version":"{}","workload_preset":"{}","workload_fingerprint":{},"seed":{},"seeds":[{}],"seed_manifest":{},"periods":{},"run_count":{},"drops":{},"send_errors":{},"runs":[{}]}}",
+        cfg.args.mode, cfg.profile, if valid { "ok" } else { "invalid" }, valid, pace_valid, cfg.screening, cfg.workload_version(), cfg.workload_preset(), fp, cfg.seeds[0], seeds, manifest_json(cfg), cfg.periods, runs.len(), sum("drops"), sum("send_errors"), runs.join(","))
 }
 
 fn die(msg: String) -> ! { eprintln!("bench_v2: {msg}"); std::process::exit(1) }
@@ -177,5 +178,20 @@ mod tests {
         assert!(w.contains("\"workload_preset\":\"synthetic-v2-default\""));
         assert!(w.contains("\"workload_fingerprint\":\"0000000000000007\""));
         assert!(aggregate(&cfg, &["{}".to_string()]).contains("\"workload_fingerprint\":null"));
+    fn wrapper_propagates_paced_child_validity() {
+        let w = aggregate(&crate::cli::parse_from(&["bench_v2", "--seeds", "42,43"].map(String::from)), &[r#"{"valid":true,"paced":true,"pace_valid":false}"#.to_string(), r#"{"valid":true,"paced":true,"pace_valid":true}"#.to_string()]);
+        assert!(w.contains("\"valid\":false") && w.contains("\"pace_valid\":false"), "{w}");
+    }
+
+    #[test]
+    fn token_order_is_set_independent_and_duplicates_collapse() {
+        let a = resolve("42+official-v3+42", 3, None).unwrap();
+        let b = resolve("official-v3,42", 3, None).unwrap();
+        let (mut sa, mut sb) = (a.seeds.clone(), b.seeds.clone());
+        sa.sort_unstable(); sb.sort_unstable();
+        assert_eq!(sa, sb);
+        assert_eq!(a.seeds.len(), 2);
+        assert!(resolve("official-v3+nope", 3, None).is_err());
+        assert!(resolve("", 3, None).is_err());
     }
 }
