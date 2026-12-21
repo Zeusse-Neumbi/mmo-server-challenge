@@ -43,11 +43,13 @@ fn main() {
     let (mut bots, mut churn_slots, mut spots, mut conn) = seed_population(a, &mut world, &bench_map, &legal_cells, &mut rng, &path);
     let mut seqs: Vec<AtomicU32> = (0..world.alive.len()).map(|_| AtomicU32::new(1)).collect();
     let mut churn_cursor = 0usize;
+    let run_start = Instant::now();
+    let mut progress_at = run_start;
 
     let (mut sim_ms, mut grid_ms, mut fan_ms, mut tot_ms) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut scan_worker_ms, mut pack_worker_ms) = (Vec::new(), Vec::new());
     let (mut tick_payload, mut tick_wire, mut tick_dgrams, mut tick_neigh_avg) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut max_neigh, mut enters, mut leaves) = (0u32, 0u64, 0u64);
+    let (mut max_neigh, mut enters, mut leaves, mut truncated, mut truncated_rel) = (0u32, 0u64, 0u64, 0u64, 0u64);
 
     for iter in 0..a.warmup + a.ticks {
         let warm = iter < a.warmup;
@@ -95,13 +97,16 @@ fn main() {
             max_neigh = max_neigh.max(st.neigh_max.load(Ordering::Relaxed));
             enters += st.enters.load(Ordering::Relaxed);
             leaves += st.leaves.load(Ordering::Relaxed);
+            truncated += st.truncated.load(Ordering::Relaxed);
+            truncated_rel += st.truncated_rel.load(Ordering::Relaxed);
         }
+        if progress_at.elapsed().as_millis() >= 1000 { eprintln!("[{}] {}/{} ticks {:.1}s", cfg.profile, iter + 1, a.warmup + a.ticks, run_start.elapsed().as_secs_f64()); progress_at = Instant::now(); }
     }
 
     let data = Data {
         sim: &sim_ms, grid: &grid_ms, fan: &fan_ms, tot: &tot_ms, scan: &scan_worker_ms, pack: &pack_worker_ms,
         payload: &tick_payload, wire: &tick_wire, dgrams: &tick_dgrams, neigh_avg: &tick_neigh_avg,
-        neigh_max: max_neigh, enters, leaves,
+        neigh_max: max_neigh, enters, leaves, truncated, truncated_rel,
     };
     metrics::emit(&cfg, &data, &host());
 }

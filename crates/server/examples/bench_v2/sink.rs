@@ -25,6 +25,7 @@ pub struct PackStats {
     pub payload: AtomicU64, pub wire: AtomicU64, pub segs: AtomicU64, pub neigh: AtomicU64,
     pub neigh_max: AtomicU32, pub viewers: AtomicU64, pub enters: AtomicU64, pub leaves: AtomicU64,
     pub scan_ns: AtomicU64, pub scan_n: AtomicU64, pub pack_ns: AtomicU64, pub pack_n: AtomicU64,
+    pub truncated: AtomicU64, pub truncated_rel: AtomicU64,
 }
 
 pub struct PackSink<'a> { seqs: &'a [AtomicU32], pub st: PackStats }
@@ -41,9 +42,10 @@ impl FanSink for PackSink<'_> {
         let mut buf = BUF.with(|b| b.take());
         buf.clear();
         let mut pk = Packer::new(buf, (ctx.ids[v], 1, ctx.tick, seq));
-        split_frames(&view.events, |c| { pk.rel(seq, c); seq += 1; });
-        for chunk in bchunks { pk.rel(seq, chunk); seq += 1; }
-        split_frames(&tl.rel_buf, |c| { pk.rel(seq, c); seq += 1; });
+        let mut put = |c: &[u8]| { if pk.rel(seq, c) { seq += 1; } };
+        split_frames(&view.events, &mut put);
+        for chunk in bchunks { put(chunk); }
+        split_frames(&tl.rel_buf, &mut put);
         self.seqs[v].store(seq, Ordering::Relaxed);
         let out = StateOut {
             spans: &tl.state_spans, rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
@@ -52,12 +54,14 @@ impl FanSink for PackSink<'_> {
         pk.push_state_spans(out.tick, out.spans, out.rec);
         pk.unrel(out.bob_frames);
         pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
+        let (trunc, trunc_rel) = (pk.truncated() as u64, pk.truncated_rel() as u64);
         let (buf, segs) = pk.finish();
         let payload = buf.len() as u64;
         let wire = payload + segs as u64 * 28; // +28 IPv4/UDP header per datagram
         self.st.payload.fetch_add(payload, Ordering::Relaxed);
         self.st.wire.fetch_add(wire, Ordering::Relaxed);
         self.st.segs.fetch_add(segs as u64, Ordering::Relaxed);
+        self.st.truncated.fetch_add(trunc, Ordering::Relaxed); self.st.truncated_rel.fetch_add(trunc_rel, Ordering::Relaxed);
         let nsent: u32 = tl.state_spans.iter().map(|&(a, b)| b - a).sum();
         self.st.neigh.fetch_add(nsent as u64, Ordering::Relaxed);
         self.st.neigh_max.fetch_max(nsent, Ordering::Relaxed);
