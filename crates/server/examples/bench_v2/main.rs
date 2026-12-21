@@ -44,7 +44,8 @@ fn main() {
     let cfg = parse_args();
     let a = &cfg.args;
     let full = a.mode == "inline-send";
-    rayon::ThreadPoolBuilder::new().num_threads(a.workers).thread_name(|i| format!("bench-{i}")).build_global().expect("rayon pool");
+    // Topology is the single resolved budget: the same value metrics reports.
+    rayon::ThreadPoolBuilder::new().num_threads(cfg.topo.workers).thread_name(|i| format!("bench-{i}")).build_global().expect("rayon pool");
 
     let map: TerrainMap = if a.terrain == "none" { TerrainMap::open() } else {
         TerrainMap::load(&a.terrain).unwrap_or_else(|e| { eprintln!("terrain: {e}"); std::process::exit(1) })

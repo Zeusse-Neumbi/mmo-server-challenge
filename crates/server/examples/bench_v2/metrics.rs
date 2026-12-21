@@ -2,6 +2,8 @@
 //! Percentiles, modeled late/5 s windows and RSS/rusage are shared verbatim
 //! with the historical `bench_fanout` metrics module (path include, no copy).
 
+use std::collections::HashSet;
+
 use crate::cli::Config;
 use tide::core::core;
 
@@ -21,17 +23,56 @@ fn read(path: &str) -> Option<String> { std::fs::read_to_string(path).ok().map(|
 
 fn khz_mhz(path: &str) -> f64 { read(path).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0 }
 
-/// Unique (physical id, core id) pairs in `/proc/cpuinfo`; `None` when the
-/// platform does not expose them (then logical cores are the best estimate).
+/// CPUs this process may run on, from `/proc/self/status` `Cpus_allowed_list`
+/// (the same mask `sched_getaffinity` returns: cgroup cpusets and taskset/pinning
+/// are honored). `None` when the field is unavailable, so callers fall back to
+/// `available_parallelism`.
+fn allowed_cpus() -> Option<HashSet<usize>> {
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    let list = text.lines().find_map(|l| l.strip_prefix("Cpus_allowed_list:"))?;
+    parse_cpu_list(list)
+}
+
+/// Parse a `Cpus_allowed_list` value (`0-3`, `0,2-3,7`).
+fn parse_cpu_list(list: &str) -> Option<HashSet<usize>> {
+    let mut cpus = HashSet::new();
+    for part in list.split(',') {
+        let part = part.trim();
+        if part.is_empty() { continue; }
+        match part.split_once('-') {
+            Some((lo, hi)) => {
+                let (lo, hi) = (lo.parse::<usize>().ok()?, hi.parse::<usize>().ok()?);
+                cpus.extend(lo..=hi);
+            }
+            None => { cpus.insert(part.parse::<usize>().ok()?); }
+        }
+    }
+    (!cpus.is_empty()).then_some(cpus)
+}
+
+/// Unique (physical id, core id) pairs among the allowed processors; `None`
+/// when the platform does not expose them (then logical cores are the estimate).
 fn physical_cores() -> Option<usize> {
     let text = std::fs::read_to_string("/proc/cpuinfo").ok()?;
-    let mut ids = std::collections::HashSet::new();
+    physical_cores_from(&text, allowed_cpus().as_ref())
+}
+
+/// Pure parser: `allowed` restricts the count to the process CPU mask (all
+/// processors when `None`), so SMT siblings outside a pinned/cgroup set are not
+/// counted and physical can never exceed the logical budget for that mask.
+fn physical_cores_from(text: &str, allowed: Option<&HashSet<usize>>) -> Option<usize> {
+    let mut ids = HashSet::new();
+    let mut processor = None;
     let mut phys = String::new();
     for line in text.lines() {
         let Some((k, v)) = line.split_once(':') else { continue };
         match k.trim() {
+            "processor" => { processor = v.trim().parse::<usize>().ok(); phys.clear(); }
             "physical id" => phys = v.trim().to_string(),
-            "core id" if !phys.is_empty() => { ids.insert((phys.clone(), v.trim().to_string())); }
+            "core id" if !phys.is_empty()
+                && processor.is_some_and(|p| allowed.is_none_or(|a| a.contains(&p))) => {
+                ids.insert((phys.clone(), v.trim().to_string()));
+            }
             _ => {}
         }
     }
@@ -310,6 +351,18 @@ mod tests {
     }
 
     #[test]
+    fn reported_workers_match_the_resolved_run_budget() {
+        let raw = ["bench_v2", "--profile", "smoke", "--ticks", "2", "--players", "10", "--workers", "2"].map(String::from);
+        let cfg = crate::cli::parse_from(&raw);
+        assert_eq!(cfg.topo.workers, 2, "rayon pool size comes from the same field");
+        let (v, b) = (vec![1.0, 2.0, 3.0], vec![100u64, 200, 300]);
+        let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, full: None };
+        let j = render(&cfg, &d, &host());
+        assert!(j.contains("\"workers\":2"), "JSON reports the pool size that runs");
+        assert!(j.contains(&format!("\"active_threads\":{}", cfg.topo.active_threads)));
+    }
+
+    #[test]
     fn efficiency_and_normalized_wall_fixtures() {
         assert!((normalized_wall_ms(12.5, 8) - 100.0).abs() < 1e-9);
         assert_eq!(normalized_wall_ms(12.5, 0), 0.0);
@@ -344,5 +397,24 @@ mod tests {
             assert!(j.contains(k), "missing {k}");
         }
         assert_eq!(j.matches('{').count(), j.matches('}').count());
+    }
+
+    #[test]
+    fn physical_cores_respect_the_process_cpu_mask() {
+        let smt = "processor : 0\nphysical id : 0\ncore id : 0\n\nprocessor : 1\nphysical id : 0\ncore id : 1\n\nprocessor : 2\nphysical id : 0\ncore id : 2\n\nprocessor : 3\nphysical id : 0\ncore id : 3\n\nprocessor : 4\nphysical id : 0\ncore id : 0\n\nprocessor : 5\nphysical id : 0\ncore id : 1\n\nprocessor : 6\nphysical id : 0\ncore id : 2\n\nprocessor : 7\nphysical id : 0\ncore id : 3\n";
+        assert_eq!(physical_cores_from(smt, None), Some(4), "8 logical / 4 physical SMT");
+        assert_eq!(physical_cores_from(smt, Some(&HashSet::from([0, 1]))), Some(2), "pinned to 2 logical CPUs");
+        assert_eq!(physical_cores_from(smt, Some(&HashSet::from([0, 4]))), Some(1), "SMT siblings share one core");
+        assert_eq!(physical_cores_from(smt, Some(&HashSet::new())), None, "empty mask falls back to logical");
+        assert_eq!(physical_cores_from("processor : 0\nmodel name : x\n", None), None, "no core ids");
+    }
+
+    #[test]
+    fn cpu_allowed_list_parsing() {
+        assert_eq!(parse_cpu_list("0-3"), Some(HashSet::from([0, 1, 2, 3])));
+        assert_eq!(parse_cpu_list("0,2-3,7"), Some(HashSet::from([0, 2, 3, 7])));
+        assert_eq!(parse_cpu_list("4"), Some(HashSet::from([4])));
+        assert_eq!(parse_cpu_list(""), None);
+        assert_eq!(parse_cpu_list("0-x"), None);
     }
 }

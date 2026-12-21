@@ -4,7 +4,12 @@
 //! worker/sender budget lives in `Topology` (see `Config`).
 
 pub struct Args {
-    pub players: usize, pub workers: usize, pub terrain: String, pub seed: u64, pub ticks: usize,
+    pub players: usize,
+    /// Historical parity field for the shared `bench_fanout` scenario `Args`
+    /// shape; bench_v2's resolved thread budget is `Topology::workers`.
+    #[allow(dead_code)]
+    pub workers: usize,
+    pub terrain: String, pub seed: u64, pub ticks: usize,
     pub warmup: usize, pub scenario: String, pub mode: String, pub json: bool,
 }
 
@@ -44,8 +49,9 @@ pub fn parse_args() -> Config {
 /// - `all` (default): keep the local default `workers = min(cores, 4)` and the
 ///   given sender count (0 without a sender backend).
 /// - `matched`: reconcile the compute budget to the host:
-///   inline/pack `workers = cores`; sender mode `workers = max(1, cores - senders)`
-///   so `workers + senders = cores`. `--workers` is rejected because it is derived.
+///   inline/pack `workers = cores`; sender mode `workers = cores - senders`
+///   so `workers + senders = cores`. A sender count `>= cores` is rejected
+///   (not clamped), and `--workers` is rejected because it is derived.
 /// - `explicit`: use the flags as given (default `workers = min(cores, 4)`) and
 ///   label the run oversubscribed when `workers + senders > cores`.
 ///
@@ -172,8 +178,9 @@ pub fn parse_from(raw: &[String]) -> Config {
                 println!("pack        production fanout core + production Packer, no sockets (default).");
                 println!("inline-send production fanout + send_tick/Tx + flush_workers barrier + real loopback");
                 println!("            UDP/GSO over --ports (default 16) sockets and a discard sink.");
-                println!("topology    --core-budget all keeps defaults; matched sets inline workers=cores and sender");
-                println!("            workers=max(1,cores-senders); explicit keeps flags and labels oversubscription.");
+                println!("topology    --core-budget all keeps defaults; matched sets inline/pack workers=cores and");
+                println!("            sender workers=cores-senders (requires senders<cores); explicit keeps flags");
+                println!("            and labels oversubscription.");
                 println!("            --senders is recorded for a future sender backend (0/inline today).");
                 println!("            --explain prints what the mode includes/excludes and its gate scope.");
                 println!("Profiles are screening defaults (smoke/quick), not official evidence. quick inline-send");
@@ -195,7 +202,6 @@ pub fn parse_from(raw: &[String]) -> Config {
         eprintln!("bench_v2: note: --senders {} has no effect in {} (no sender threads); recorded senders=0",
             senders.unwrap_or(0), args.mode);
     }
-    args.workers = topo.workers;
     if explain_run { explain(&profile, &args, &topo); std::process::exit(0); }
     // Default-profile caps (03-cli-ux-and-profiles.md): never ship a default over them.
     if !allow_long {
@@ -281,8 +287,8 @@ mod tests {
         assert_eq!(c.topo.core_budget, "matched");
         assert_eq!(c.topo.senders, 0, "inline has no sender threads");
         assert_eq!(c.topo.workers, c.topo.cores);
-        assert_eq!(c.args.workers, c.topo.workers);
         let c = parse_from(&argv(&["--workers", "2"]));
         assert_eq!(c.topo.workers, 2);
+        assert_eq!(c.topo.active_threads, c.topo.workers + c.topo.senders, "one resolved budget");
     }
 }
