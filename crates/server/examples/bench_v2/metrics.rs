@@ -40,6 +40,7 @@ fn avg(v: &[f64]) -> f64 { if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() 
 fn peak(v: &[f64]) -> f64 { v.iter().cloned().fold(0.0f64, f64::max) }
 fn median(v: Vec<f64>) -> f64 { stats_ms(&v).0 }
 fn per(v: &[u64], nd: f64, hz: f64) -> Vec<f64> { v.iter().map(|b| *b as f64 / nd * hz).collect() }
+fn tick_ms(hz: f64) -> f64 { if hz > 0.0 { 1000.0 / hz } else { 50.0 } }
 
 /// `(work_worker_ms, fanout_wall_ms, normalized_wall_ms, parallel_efficiency)`
 /// with one scope per mode: pack uses scan+pack over the fanout wall; full uses
@@ -105,7 +106,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let next_step = if topo.next_step.is_empty() { "null".to_string() } else { format!("\"{}\"", esc(&topo.next_step)) };
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
-    let tick_ms = if hz > 0.0 { 1000.0 / hz } else { 50.0 };
+    let tick_ms = tick_ms(hz);
     let modeled = model_late_windows(d.tot, d.fan, &wire, tick_ms);
     let w = &modeled.windows;
     let worked: Vec<&Window5s> = w.iter().filter(|x| x.ticks > 0).collect();
@@ -202,12 +203,22 @@ fn full_extra(f: &Full<'_>) -> String {
     e
 }
 
-fn slice_mean(v: &[f64], a: usize, b: usize) -> f64 { if b <= a || v.len() < b { 0.0 } else { v[a..b].iter().sum::<f64>() / (b - a) as f64 } } fn slice_peak(v: &[f64], a: usize, b: usize) -> f64 { if b <= a || v.len() < b { 0.0 } else { v[a..b].iter().cloned().fold(0.0f64, f64::max) } }
-fn period_rows(d: &Data<'_>, windows: &[Window5s], bps: &[f64]) -> Vec<(String, String)> { let (pt, cw, n) = (d.period_ticks.max(1), d.converge_window.min(d.period_ticks.max(1)), d.fan.len());
-    let (mut late, mut cursor) = (vec![0u64; d.periods.max(1)], 0usize); for w in windows { if let Some(l) = late.get_mut(cursor / pt) { *l += w.late_ticks; } cursor += w.ticks; } (0..d.periods).take_while(|p| p * pt < n).map(|p| {
-        let (s, e, late_p, ss) = (p * pt, ((p + 1) * pt).min(n), late.get(p).copied().unwrap_or(0), (p * pt + cw).min(((p + 1) * pt).min(n))); (format!("{{\"index\":{},\"start_tick\":{},\"end_tick\":{},\"jump_tick\":{},\"converge_window\":[{},{}],\"steady_window\":[{},{}],\"ticks\":{},\"fanout_ms_mean\":{},\"fanout_ms_peak\":{},\"steady_fanout_ms_mean\":{},\"steady_fanout_ms_peak\":{},\"total_ms_mean\":{},\"steady_total_ms_mean\":{},\"payload_bytes_per_player_s_mean\":{},\"steady_payload_bytes_per_player_s_mean\":{},\"late_ticks\":{},\"sim_ms_mean\":{},\"grid_ms_mean\":{},\"scan_worker_ms_mean\":{},\"pack_worker_ms_mean\":{}}}", p, s, e, s, s, (s + cw).min(e), ss, e, e - s, fnum(slice_mean(d.fan, s, e)), fnum(slice_peak(d.fan, s, e)), fnum(slice_mean(d.fan, ss, e)), fnum(slice_peak(d.fan, ss, e)), fnum(slice_mean(d.tot, s, e)), fnum(slice_mean(d.tot, ss, e)), fnum(slice_mean(bps, s, e)), fnum(slice_mean(bps, ss, e)), late_p, fnum(slice_mean(d.sim, s, e)), fnum(slice_mean(d.grid, s, e)), fnum(slice_mean(d.scan, s, e)), fnum(slice_mean(d.pack, s, e))),
-         format!("period {} ticks [{},{}) steady [{},{}) fanout mean {:.2} peak {:.2} payload mean {:.0} B/p/s late {}", p, s, e, ss, e, slice_mean(d.fan, s, e), slice_peak(d.fan, s, e), slice_mean(bps, s, e), late_p)) }).collect()
-} fn hold_rows(cfg: &Config, d: &Data<'_>, w: &[Window5s], bps: &[f64]) -> Vec<(String, String)> { if cfg.args.scenario == "hold" { period_rows(d, w, bps) } else { Vec::new() } }
+fn slice(v: &[f64], a: usize, b: usize) -> &[f64] { if b <= a || v.len() < b { &[] } else { &v[a..b] } }
+fn cell(v: &[f64]) -> String { if v.is_empty() { "null".into() } else { fnum(avg(v)) } }
+fn peak_cell(v: &[f64]) -> String { if v.is_empty() { "null".into() } else { fnum(peak(v)) } }
+
+fn period_rows(d: &Data<'_>, windows: &[Window5s], bps: &[f64]) -> Vec<(String, String)> {
+    let (pt, cw, n) = (d.period_ticks.max(1), d.converge_window.min(d.period_ticks.max(1)), d.fan.len());
+    let (mut late, mut cursor) = (vec![0u64; d.periods.max(1)], 0usize);
+    for w in windows { if let Some(l) = late.get_mut(cursor / pt) { *l += w.late_ticks; } cursor += w.ticks; }
+    (0..d.periods).take_while(|p| p * pt < n).map(|p| {
+        let (s, e, late_p, ss) = (p * pt, ((p + 1) * pt).min(n), late.get(p).copied().unwrap_or(0), (p * pt + cw).min(((p + 1) * pt).min(n)));
+        (format!("{{\"index\":{p},\"start_tick\":{s},\"end_tick\":{e},\"jump_tick\":{s},\"converge_window\":[{s},{ss}],\"steady_window\":[{ss},{e}],\"ticks\":{},\"fanout_ms_mean\":{},\"fanout_ms_peak\":{},\"steady_fanout_ms_mean\":{},\"steady_fanout_ms_peak\":{},\"total_ms_mean\":{},\"steady_total_ms_mean\":{},\"payload_bytes_per_player_s_mean\":{},\"steady_payload_bytes_per_player_s_mean\":{},\"late_ticks\":{late_p},\"sim_ms_mean\":{},\"grid_ms_mean\":{},\"scan_worker_ms_mean\":{},\"pack_worker_ms_mean\":{}}}",
+            e - s, cell(slice(d.fan, s, e)), peak_cell(slice(d.fan, s, e)), cell(slice(d.fan, ss, e)), peak_cell(slice(d.fan, ss, e)), cell(slice(d.tot, s, e)), cell(slice(d.tot, ss, e)), cell(slice(bps, s, e)), cell(slice(bps, ss, e)), cell(slice(d.sim, s, e)), cell(slice(d.grid, s, e)), cell(slice(d.scan, s, e)), cell(slice(d.pack, s, e))),
+         format!("period {p} ticks [{s},{e}) steady [{ss},{e}) fanout mean {:.2} peak {:.2} payload mean {:.0} B/p/s late {late_p}", avg(slice(d.fan, s, e)), peak(slice(d.fan, s, e)), avg(slice(bps, s, e))))
+    }).collect()
+}
+fn hold_rows(cfg: &Config, d: &Data<'_>, w: &[Window5s], bps: &[f64]) -> Vec<(String, String)> { if cfg.args.scenario == "hold" { period_rows(d, w, bps) } else { Vec::new() } }
 
 fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let a = &cfg.args;
@@ -233,7 +244,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     }
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
-    for (_, line) in hold_rows(cfg, d, &model_late_windows(d.tot, d.fan, &wire, 50.0).windows, &payload) { println!("{line}"); }
+    for (_, line) in hold_rows(cfg, d, &model_late_windows(d.tot, d.fan, &wire, tick_ms(hz)).windows, &payload) { println!("{line}"); }
     println!("payload B/player/s avg {:.1} peak {:.1}   wire avg {:.1} peak {:.1}", avg(&payload), peak(&payload), avg(&wire), peak(&wire));
     println!("dgrams/player/s avg {:.2} peak {:.2}   neighbors avg {:.2} max {}   enters/tick {:.2} leaves/tick {:.2}",
         avg(&dgrams), peak(&dgrams), avg(d.neigh_avg), d.neigh_max,

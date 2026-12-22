@@ -11,7 +11,7 @@
 //! baselines, so steady/transit/mixed keep this mix (and its exact RNG
 //! draw order) unchanged.
 //!
-//! `converge` (E1.1, exp 0029) instead uses the official 40/40/20 mix,
+//! `converge` (E1.1, exp 0029) and `hold` (B7) use the official 40/40/20 mix,
 //! mapped onto the internal types above: Swarmers 40% (`Swarmer`, as-is),
 //! Wanderers 40% (`Roamer`: scattered waypoint walking — real Wanderers
 //! follow flow fields, the bench walks straight lines), Users 20%
@@ -168,7 +168,7 @@ pub fn seed_population(
     path: &HotspotPath,
 ) -> (Vec<Option<BotSim>>, Vec<usize>, Vec<(f32, f32)>, u32) {
     let n = args.players;
-    // `converge` only: official 40% Swarmer / 40% Wanderer->Roamer /
+    // `converge` and `hold`: official 40% Swarmer / 40% Wanderer->Roamer /
     // 20% User->Camper (see module doc). The User remainder absorbs
     // rounding so the counts always sum to `n`. Every other scenario
     // keeps the recorded 45/25/20/5/5 counts and block order below.

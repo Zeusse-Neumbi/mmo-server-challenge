@@ -43,6 +43,8 @@ pub struct Config {
     pub raw: Vec<String>,
     pub seeds: Vec<u64>,
     pub seed_source: String,
+    /// How each seed entered `--seeds`, aligned with `seeds` (B7 provenance).
+    pub seed_tags: Vec<Vec<&'static str>>,
     pub screening: bool,
     pub random_root: Option<u64>,
     pub periods: usize,
@@ -245,7 +247,9 @@ pub fn parse_from(raw: &[String]) -> Config {
         ticks = want;
     } else {
         period_ticks = ticks;
-        converge_window = converge_window.min((ticks / 2).max(1));
+        let max_cw = (ticks / 2).max(1);
+        if converge_window_set && converge_window > max_cw { bad("--converge-window must be <= ticks/2 outside hold"); }
+        converge_window = converge_window.min(max_cw);
     }
     args.ticks = ticks;
     if args.players == 0 || args.ticks == 0 || ports == 0 || args.warmup.checked_add(args.ticks).is_none() { bad("--players/--ticks/--ports must be > 0 and warmup+ticks must not overflow"); }
@@ -262,6 +266,7 @@ pub fn parse_from(raw: &[String]) -> Config {
         else if profile == "standard" { "official-v3".into() }
         else { "42".into() };
     let resolved = seeds::resolve(&spec, seed_count, random_root).unwrap_or_else(|e| bad(&e));
+    if resolved.seeds.len() > 1 && compare.is_some() { bad("--compare requires a single seed"); }
     let screening = resolved.seeds.len() == 1 && resolved.seeds[0] == 42
         && matches!(profile.as_str(), "quick" | "smoke") && args.scenario != "hold";
     let seed_source = if default_spec && screening { "screening".to_string() } else { resolved.source };
@@ -290,7 +295,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     }
     Config {
         args, profile, out, compare, ports, topo, raw: raw.to_vec(),
-        seeds: resolved.seeds, seed_source, screening, random_root: resolved.random_root,
+        seeds: resolved.seeds, seed_source, seed_tags: resolved.tags, screening, random_root: resolved.random_root,
         periods, period_ticks, converge_window,
     }
 }
@@ -402,6 +407,17 @@ mod tests {
         assert_eq!(parse_from(&argv(&["--scenario", "hold", "--periods", "2", "--period-ticks", "100", "--converge-window", "0", "--allow-long"])).converge_window, 0);
         let e = rejects(&["--scenario", "hold", "--periods", "2", "--period-ticks", "100", "--converge-window", "101", "--allow-long"]);
         assert!(e.contains("--converge-window"), "{e}");
+    }
+    #[test]
+    fn seed_and_period_aliases_bounds_and_caps() {
+        let c = parse_from(&argv(&["--profile", "standard", "--scenario", "multi", "--period-ticks", "100"]));
+        assert_eq!((c.args.scenario.as_str(), c.periods, c.args.ticks), ("hold", 2, 200));
+        assert_eq!(parse_from(&argv(&["--seed-set", "official"])).seeds, vec![seeds::OFFICIAL_V3]);
+        for bad in [&["--scenario", "hold", "--periods", "1", "--allow-long"][..], &["--scenario", "hold", "--periods", "9", "--allow-long"][..], &["--seeds", "random", "--seed-count", "0"][..], &["--seeds", "random", "--seed-count", "17"][..], &["--random-root", "3"][..]] { assert!(!rejects(bad).is_empty(), "{bad:?} must be rejected"); }
+        assert!(rejects(&["--profile", "quick", "--scenario", "hold", "--periods", "2"]).contains("--allow-long") && rejects(&["--profile", "standard", "--scenario", "hold", "--periods", "3"]).contains("--allow-long") && rejects(&["--profile", "standard", "--scenario", "hold", "--seeds", "42,43"]).contains("--allow-long"));
+        assert!(rejects(&["--seeds", "42,43", "--compare", "legacy.json"]).contains("--compare requires a single seed"));
+        // An explicit window beyond the run is rejected outside hold, not silently clamped.
+        assert!(rejects(&["--profile", "smoke", "--ticks", "100", "--converge-window", "80"]).contains("--converge-window") && parse_from(&argv(&["--profile", "smoke", "--ticks", "100", "--converge-window", "50"])).converge_window == 50);
     }
     #[test]
     fn invalid_flag_combinations_are_rejected() {
