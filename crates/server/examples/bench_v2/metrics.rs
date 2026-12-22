@@ -44,7 +44,7 @@ fn per(v: &[u64], nd: f64, hz: f64) -> Vec<f64> { v.iter().map(|b| *b as f64 / n
 /// scan+pack+send over `fanout_full` (fanout+flush), so send time is in the
 /// denominator. Keeps JSON and human output on the same formula.
 fn efficiency(d: &Data<'_>, threads: usize) -> (f64, f64, f64, f64) {
-    let work_ms = d.scan.iter().chain(d.pack.iter()).sum::<f64>()
+    let work_ms = d.scan.iter().chain(d.full.map(|f| f.pack).unwrap_or(d.pack).iter()).sum::<f64>()
         + d.full.map(|f| f.send.iter().sum::<f64>()).unwrap_or(0.0);
     let wall_ms = d.full.map(|f| f.full.iter().sum()).unwrap_or_else(|| d.fan.iter().sum());
     (work_ms, wall_ms, normalized_wall_ms(wall_ms, threads), parallel_efficiency(work_ms, wall_ms, threads))
@@ -278,7 +278,7 @@ mod tests {
     }
 
     fn full_cfg() -> Config {
-        let mut c = cfg(&[]);
+        let mut c = cfg(&["--workers", "2"]);
         c.args.mode = "inline-send".into();
         c
     }
@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn pack_fixture_keeps_fanout_pack_and_pack_worker_distinct() {
-        let j = pack_json(&cfg(&[]), &test_host(8));
+        let j = pack_json(&cfg(&["--workers", "2"]), &test_host(8));
         assert_eq!(j["schema"].as_u64(), Some(3));
         assert_eq!(j["bench"], "bench_v2");
         assert_eq!(j["mode"], "pack");
@@ -385,6 +385,7 @@ mod tests {
         assert_eq!(j["flush_worker_ms_p50"], serde_json::Value::Null);
         assert_eq!(j["send_worker_ms_p50"], serde_json::Value::Null);
         assert_eq!(num(&j, "pack_worker_ms_p50"), 2.0);
+        assert_eq!((num(&j, "work_worker_ms"), num(&j, "fanout_wall_ms"), num(&j, "normalized_wall_ms"), num(&j, "parallel_efficiency")), (10.0, 60.0, 120.0, 0.083333));
         for k in ["send_calls", "messages", "bytes_sent", "send_errors", "slow_kicks"] {
             assert_eq!(num(&j, k), 0.0, "{k} must be zero in pack mode");
         }
@@ -428,6 +429,7 @@ mod tests {
         }
         assert_eq!(num(&j, "send_calls"), 3.0);
         assert_eq!(num(&j, "messages"), 4.0);
+        assert_eq!((num(&j, "work_worker_ms"), num(&j, "fanout_wall_ms"), num(&j, "normalized_wall_ms"), num(&j, "parallel_efficiency")), (1440.0, 100.0, 200.0, 7.2));
         assert_eq!(num(&j, "segments_sent"), 5.0);
         // Datagram accounting stays separate from sent segments.
         assert_eq!(num(&j, "segments"), 600.0);

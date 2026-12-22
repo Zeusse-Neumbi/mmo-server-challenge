@@ -85,7 +85,7 @@ pub fn resolve_topology(cores: usize, mode: &str, budget: &str, workers: Option<
         .and_then(|n| n.checked_add(aux_io_threads)).ok_or("thread count overflow")?;
     let mut next_step = String::new();
     if topology_sensitive && (cores < 8 || active_threads < 8) {
-        next_step.push_str("compute budget <8 threads or host <8 cores: topology-limited, rerun on target-like 8-vCPU or official milestone for a hard gate");
+        next_step.push_str(if cores < 8 { "local host has <8 cores: topology-limited, rerun on target-like 8-vCPU or official milestone for a hard gate" } else { "compute budget <8 threads: topology-limited, raise --workers or use --core-budget matched" });
     }
     if oversubscribed {
         if !next_step.is_empty() { next_step.push_str("; "); }
@@ -229,13 +229,13 @@ mod tests {
     #[test]
     fn matched_budget_formulas() {
         let c = resolve_topology(4, "inline-send", "matched", None, None, 16).unwrap();
-        assert_eq!((c.workers, c.senders, c.active_threads, c.oversubscribed, c.topology_limited), (4, 0, 4, false, true), "4-core inline is topology-limited, not oversubscribed");
+        assert_eq!((c.workers, c.senders, c.rx_threads, c.active_threads, c.oversubscribed, c.topology_limited, c.total_threads), (4, 0, 0, 4, false, true, 21), "4-core inline is topology-limited, not oversubscribed");
         let c = resolve_topology(8, "inline-send", "matched", None, None, 16).unwrap();
-        assert_eq!((c.workers, c.senders, c.active_threads, c.oversubscribed, c.topology_limited), (8, 0, 8, false, false), "8-vCPU inline matched is a target-like topology");
+        assert_eq!((c.workers, c.senders, c.rx_threads, c.active_threads, c.oversubscribed, c.topology_limited, c.total_threads), (8, 0, 0, 8, false, false, 25), "8-vCPU inline matched is a target-like topology");
         let c = resolve_topology(8, "sender-send", "matched", None, Some(2), 16).unwrap();
-        assert_eq!((c.workers, c.senders, c.active_threads, c.oversubscribed, c.topology_limited), (6, 2, 8, false, false), "8-vCPU matched sender fits the budget");
+        assert_eq!((c.workers, c.senders, c.rx_threads, c.active_threads, c.oversubscribed, c.topology_limited, c.total_threads), (6, 2, 0, 8, false, false, 25), "8-vCPU matched sender fits the budget");
         let c = resolve_topology(4, "sender-send", "matched", None, Some(2), 16).unwrap();
-        assert_eq!((c.workers, c.senders, c.active_threads, c.topology_limited), (2, 2, 4, true), "4-core sender mode is topology-limited");
+        assert_eq!((c.workers, c.senders, c.rx_threads, c.active_threads, c.topology_limited, c.total_threads), (2, 2, 0, 4, true, 21), "4-core sender mode is topology-limited");
         assert!(resolve_topology(4, "sender-send", "matched", None, Some(9), 16).is_err(),
             "matched cannot reconcile more senders than cores; use explicit for oversubscription");
     }
@@ -248,7 +248,7 @@ mod tests {
         let c = resolve_topology(4, "inline-send", "explicit", Some(2), None, 16).unwrap();
         assert!(!c.oversubscribed && c.topology_limited);
         let c = resolve_topology(4, "pack", "explicit", Some(4), None, 16).unwrap();
-        assert!(!c.oversubscribed && !c.topology_limited, "pack mode is not topology-sensitive at 4 cores");
+        assert_eq!((c.oversubscribed, c.topology_limited, c.total_threads), (false, false, 5), "pack mode is not topology-sensitive at 4 cores");
         let c = resolve_topology(8, "pack", "explicit", Some(4), None, 16).unwrap();
         assert!(!c.oversubscribed && !c.topology_limited);
         let c = resolve_topology(16, "inline-send", "explicit", Some(4), None, 16).unwrap();

@@ -70,18 +70,23 @@ Raw (gitignored): `research/runs-cpu/bench-v2/0053-b5-topology/`
 `crates/server/examples/bench_v2/` only (no engine change):
 
 - `cli.rs`: `Topology` + pure `resolve_topology(cores, mode, budget, workers,
-  senders)`; `--senders`, `--core-budget`, `--explain`; help text; validation.
-  `Args` keeps the historical 9-field shape so the shared `bench_fanout`
-  scenario module is untouched; the resolved `workers` is written back into it.
-- `metrics.rs`: host fingerprint (physical cores/SMT/arch/freq-max added),
-  topology JSON fields, `normalized_wall_ms`/`parallel_efficiency` helpers,
-  human header/footer with gate scope + next step, updated schema fixtures.
+  senders, sink_threads)`; `--senders`, `--core-budget`, `--explain`; help text;
+  validation. `Args` keeps the historical 9-field shape so the shared
+  `bench_fanout` scenario module is untouched; `Args.workers` mirrors the
+  resolved value but run/report read `Topology::workers`.
+- `metrics.rs`: topology JSON fields, shared efficiency inputs, human
+  header/footer with gate scope + next step, updated schema fixtures.
+- `metrics/topology.rs`: host fingerprint (physical cores restricted to the
+  CPU affinity mask and clamped to the quota-capped logical budget, SMT, arch,
+  freq-max), `normalized_wall_ms`/`parallel_efficiency`, gate scope, tests.
+- `main.rs`: sizes the rayon pool from `Topology::workers`.
 
 Senders only exist with a sender backend: inline-send flushes from its workers,
 so `--senders N` is accepted, noted on stderr and recorded as `senders=0`
 today (B6 wires the real sender adapter). `rx_threads` is 0 in these modes; a
 paced mode (B10) would report real RX threads. `total_threads` counts the
-compute budget + RX + main + the inline discard-drain thread.
+compute budget + RX + main + one discard-sink drain thread per `--ports` socket
+in inline/sender-sensitive modes (pack: compute + main).
 
 ## Host fingerprint (recorded, quick inline rep 1)
 
@@ -105,9 +110,12 @@ topology. On the official `c6in.2xlarge` this yields 8 logical / 4 physical
 
 ## Core-budget examples
 
-4-core rows are **recorded** on this host (`--explain` / JSON); 8-core rows are
-**mocked** from the same formula because no 8-vCPU host is available locally
-(the 8-vCPU cases are asserted in `cli::tests::matched_budget_formulas`).
+4-core inline/pack rows are **recorded** on this host (`--explain` / JSON).
+Sender-send rows are **modeled/unit-fixture only** (the CLI rejects
+`--mode sender-send` until the B6 backend), and 8-vCPU rows are **mocked** from
+the same formula because no 8-vCPU host is available locally. Matched cases are
+asserted in `cli::tests::matched_budget_formulas`; the 8v sender explicit row is
+formula-derived (oversubscribed, total 27).
 
 | Host | Mode | Budget | workers | senders | active | oversub | topology_limited | total |
 |---|---|---|---:|---:|---:|---|---|---:|
@@ -129,6 +137,9 @@ resulting gate scope and the next step, never a hard-gate claim:
 mode=inline-send gate_scope=full-send-local topology_limited=true oversubscribed=false core_budget=matched ...
 next: local host has <8 cores: topology-limited, rerun on target-like 8-vCPU or official milestone for a hard gate
 ```
+
+On an >=8-core host with a <8-thread budget the next line instead reads
+`compute budget <8 threads: topology-limited, raise --workers or use --core-budget matched`.
 
 ## Efficiency metric
 
@@ -175,13 +186,13 @@ are screening only (powersave, shared host).
   (8 legacy metrics + 2 scenario). `cargo test --release --features bench` is
   all green with server lib 34.
 - `cargo clippy --release -p tide-server --features bench --all-targets`: no
-  warning from `bench_v2/{cli,metrics}.rs` (pre-existing warnings elsewhere).
+  warning from any touched `bench_v2` file (pre-existing warnings elsewhere).
 - `bash scripts/check_file_limits.sh`: OK.
 - `bash scripts/check_pr_size.sh --base origin/main`:
-  **494 changed code LOC** (limit 500).
-- Server-affecting: **N/A** — only `examples/bench_v2/{cli,metrics}.rs` change;
-  production engine/server code is untouched. Conformance from B4a/B4c remains
-  valid for production code.
+  **500 changed code LOC** (limit 500).
+- Server-affecting: **N/A** — only `examples/bench_v2/{cli,main,metrics}.rs` and
+  `metrics/topology.rs` change; production engine/server code is untouched.
+  Conformance from B4a/B4c remains valid for production code.
 - `research/cpu_results.csv`: no rows. These are screening timings without a
   schema-matched CPU cell; the legacy header is the `bench_fanout` schema-v2 set
   and B11 owns the v3 parser/CSV migration. Raw v3 JSON is retained above.
@@ -202,7 +213,7 @@ artifacts are unchanged.
 fingerprint and efficiency fields are in schema v3 with fixtures, 4-core runs
 label themselves topology-limited with a concrete next step, 8-vCPU matched
 budgets are modeled correctly, existing modes/defaults/caps/content are
-preserved, and the change is benchmark-example-only at 494 code LOC. Rebased
+preserved, and the change is benchmark-example-only at 500 code LOC. Rebased
 onto main after B1–B4c merged; PR #119 targets `main` with `Closes #84`.
 Rollback: revert this leaf PR (delete the CLI/metrics additions and this
 evidence); benchmark default modes and production code are unchanged.
