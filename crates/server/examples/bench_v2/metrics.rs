@@ -106,8 +106,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let next_step = if topo.next_step.is_empty() { "null".to_string() } else { format!("\"{}\"", esc(&topo.next_step)) };
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
-    let tick_ms = tick_ms(hz);
-    let modeled = model_late_windows(d.tot, d.fan, &wire, tick_ms);
+    let modeled = model_late_windows(d.tot, d.fan, &wire, tick_ms(hz));
     let w = &modeled.windows;
     let worked: Vec<&Window5s> = w.iter().filter(|x| x.ticks > 0).collect();
     let (sim, grid, tot, scan) = (stats_ms(d.sim), stats_ms(d.grid), stats_ms(d.tot), stats_ms(d.scan));
@@ -121,7 +120,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let queue_counter = if d.full.is_some() { "null" } else { "0" };
     let arr = |v: Vec<String>| v.join(",");
     let seed_list = cfg.seeds.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
-    let period_extra = format!(",\"seed_manifest\":{},\"period_ticks\":{},\"converge_window_ticks\":{},\"period_breakdown\":[{}]", crate::seeds::manifest_json(cfg), cfg.period_ticks, cfg.converge_window, hold_rows(cfg, d, w, &payload).into_iter().map(|r| r.0).collect::<Vec<_>>().join(","));
+    let period_extra = format!(",\"seed_manifest\":{},\"period_ticks\":{},\"converge_window_ticks\":{},\"period_breakdown\":[{}]", crate::seeds::manifest_json(cfg), cfg.period_ticks, cfg.converge_window, hold_rows(cfg, d, &payload, tick_ms(hz)).into_iter().map(|r| r.0).collect::<Vec<_>>().join(","));
     let host = topology::host_json(h);
     let (ru, rss) = (rusage(), rss_mib());
     let (sent, messages, calls, dropped, errors, slow) = match d.full {
@@ -204,21 +203,23 @@ fn full_extra(f: &Full<'_>) -> String {
 }
 
 fn slice(v: &[f64], a: usize, b: usize) -> &[f64] { if b <= a || v.len() < b { &[] } else { &v[a..b] } }
-fn cell(v: &[f64]) -> String { if v.is_empty() { "null".into() } else { fnum(avg(v)) } }
-fn peak_cell(v: &[f64]) -> String { if v.is_empty() { "null".into() } else { fnum(peak(v)) } }
-
-fn period_rows(d: &Data<'_>, windows: &[Window5s], bps: &[f64]) -> Vec<(String, String)> {
+fn cell(v: &[f64], f: fn(&[f64]) -> f64) -> String { if v.is_empty() { "null".into() } else { fnum(f(v)) } }
+fn late_flags(durations: &[f64], tick_ms: f64) -> Vec<bool> { let (mut now, mut next) = (0.0, 0.0);
+    durations.iter().map(|&d| { now += d; next += tick_ms; if now < next { now = next; false } else { if now - next > 2.0 * tick_ms { next = now; } true } }).collect()
+}
+fn period_rows(d: &Data<'_>, bps: &[f64], tick_ms: f64) -> Vec<(String, String)> {
     let (pt, cw, n) = (d.period_ticks.max(1), d.converge_window.min(d.period_ticks.max(1)), d.fan.len());
-    let (mut late, mut cursor) = (vec![0u64; d.periods.max(1)], 0usize);
-    for w in windows { if let Some(l) = late.get_mut(cursor / pt) { *l += w.late_ticks; } cursor += w.ticks; }
+    let mut per_period = vec![0u64; d.periods.max(1)];
+    // A late tick belongs to the period that incurred it, including boundary/final ticks.
+    for (i, is_late) in late_flags(d.tot, tick_ms).into_iter().enumerate() { if is_late { let p = (i / pt).min(per_period.len() - 1); per_period[p] += 1; } }
     (0..d.periods).take_while(|p| p * pt < n).map(|p| {
-        let (s, e, late_p, ss) = (p * pt, ((p + 1) * pt).min(n), late.get(p).copied().unwrap_or(0), (p * pt + cw).min(((p + 1) * pt).min(n)));
+        let (s, e, late_p, ss) = (p * pt, ((p + 1) * pt).min(n), per_period[p], (p * pt + cw).min(((p + 1) * pt).min(n)));
         (format!("{{\"index\":{p},\"start_tick\":{s},\"end_tick\":{e},\"jump_tick\":{s},\"converge_window\":[{s},{ss}],\"steady_window\":[{ss},{e}],\"ticks\":{},\"fanout_ms_mean\":{},\"fanout_ms_peak\":{},\"steady_fanout_ms_mean\":{},\"steady_fanout_ms_peak\":{},\"total_ms_mean\":{},\"steady_total_ms_mean\":{},\"payload_bytes_per_player_s_mean\":{},\"steady_payload_bytes_per_player_s_mean\":{},\"late_ticks\":{late_p},\"sim_ms_mean\":{},\"grid_ms_mean\":{},\"scan_worker_ms_mean\":{},\"pack_worker_ms_mean\":{}}}",
-            e - s, cell(slice(d.fan, s, e)), peak_cell(slice(d.fan, s, e)), cell(slice(d.fan, ss, e)), peak_cell(slice(d.fan, ss, e)), cell(slice(d.tot, s, e)), cell(slice(d.tot, ss, e)), cell(slice(bps, s, e)), cell(slice(bps, ss, e)), cell(slice(d.sim, s, e)), cell(slice(d.grid, s, e)), cell(slice(d.scan, s, e)), cell(slice(d.pack, s, e))),
+            e - s, cell(slice(d.fan, s, e), avg), cell(slice(d.fan, s, e), peak), cell(slice(d.fan, ss, e), avg), cell(slice(d.fan, ss, e), peak), cell(slice(d.tot, s, e), avg), cell(slice(d.tot, ss, e), avg), cell(slice(bps, s, e), avg), cell(slice(bps, ss, e), avg), cell(slice(d.sim, s, e), avg), cell(slice(d.grid, s, e), avg), cell(slice(d.scan, s, e), avg), cell(slice(d.pack, s, e), avg)),
          format!("period {p} ticks [{s},{e}) steady [{ss},{e}) fanout mean {:.2} peak {:.2} payload mean {:.0} B/p/s late {late_p}", avg(slice(d.fan, s, e)), peak(slice(d.fan, s, e)), avg(slice(bps, s, e))))
     }).collect()
 }
-fn hold_rows(cfg: &Config, d: &Data<'_>, w: &[Window5s], bps: &[f64]) -> Vec<(String, String)> { if cfg.args.scenario == "hold" { period_rows(d, w, bps) } else { Vec::new() } }
+fn hold_rows(cfg: &Config, d: &Data<'_>, bps: &[f64], tick_ms: f64) -> Vec<(String, String)> { if cfg.args.scenario == "hold" { period_rows(d, bps, tick_ms) } else { Vec::new() } }
 
 fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let a = &cfg.args;
@@ -244,7 +245,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     }
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
-    for (_, line) in hold_rows(cfg, d, &model_late_windows(d.tot, d.fan, &wire, tick_ms(hz)).windows, &payload) { println!("{line}"); }
+    for (_, line) in hold_rows(cfg, d, &payload, tick_ms(hz)) { println!("{line}"); }
     println!("payload B/player/s avg {:.1} peak {:.1}   wire avg {:.1} peak {:.1}", avg(&payload), peak(&payload), avg(&wire), peak(&wire));
     println!("dgrams/player/s avg {:.2} peak {:.2}   neighbors avg {:.2} max {}   enters/tick {:.2} leaves/tick {:.2}",
         avg(&dgrams), peak(&dgrams), avg(d.neigh_avg), d.neigh_max,
@@ -376,7 +377,7 @@ mod tests {
         ] {
             assert!(j.contains(k), "missing {k}");
         }
-        let v: serde_json::Value = serde_json::from_str(&j).expect("schema fixture is valid JSON"); assert_eq!((v["schema"].as_u64(), v["mode"].as_str(), v["calibration"].as_str()), (Some(3), Some("pack"), Some("screening"))); assert!(v["period_breakdown"].as_array().unwrap().is_empty(), "no period rows outside hold"); assert!(hold_rows(&cfg, &d, &[], &[]).is_empty(), "human loop uses the same hold gate"); assert_eq!(v["avg_neighbors"].as_f64(), Some(2.0));
+        let v: serde_json::Value = serde_json::from_str(&j).expect("schema fixture is valid JSON"); assert_eq!((v["schema"].as_u64(), v["mode"].as_str(), v["calibration"].as_str()), (Some(3), Some("pack"), Some("screening"))); assert!(v["period_breakdown"].as_array().unwrap().is_empty(), "no period rows outside hold"); assert!(hold_rows(&cfg, &d, &[], 50.0).is_empty(), "human loop uses the same hold gate"); assert_eq!(v["avg_neighbors"].as_f64(), Some(2.0));
         assert_eq!(legacy_num("{\"a\":1.5}", "a"), Some(1.5));
     }
     #[test]
@@ -481,12 +482,17 @@ mod tests {
         c.args.mode = "pack".into(); // deliberately inconsistent with the full data
         assert_eq!(full_json(&c, &test_host(8), true, None)["mode"], "pack");
         assert_eq!(pack_json(&cfg(&[]), &test_host(8))["mode"], "pack");
-    } #[test] fn multi_period_breakdown_has_boundaries_and_steady_windows() {
+    } #[test]
+    fn multi_period_breakdown_has_boundaries_and_steady_windows() {
         for pt in [100usize, 1200, 2400] { // 1200 = production period, 2400 = longer
-            let cfg = crate::cli::parse_from(&["bench_v2", "--scenario", "hold", "--periods", "2", "--period-ticks", &pt.to_string(), "--converge-window", "10", "--allow-long"].map(String::from)); let (v, b) = (vec![1.0f64; 2 * pt], vec![100u64; 2 * pt]); let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, periods: 2, period_ticks: pt, converge_window: 10 };
-            let bps = b.iter().map(|x| *x as f64).collect::<Vec<_>>(); let rows = period_rows(&d, &[], &bps); let row = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].0).unwrap(); assert_eq!((rows.len(), row(0)["index"].as_u64(), row(0)["steady_window"][0].as_u64()), (2, Some(0), Some(10))); assert_eq!((row(1)["start_tick"].as_u64(), row(1)["jump_tick"].as_u64(), row(1)["steady_window"][0].as_u64(), row(1)["steady_window"][1].as_u64()), (Some(pt as u64), Some(pt as u64), Some(10 + pt as u64), Some(2 * pt as u64)));
+            let cfg = crate::cli::parse_from(&["bench_v2", "--scenario", "hold", "--periods", "2", "--period-ticks", &pt.to_string(), "--converge-window", "10", "--allow-long"].map(String::from));
+            let (v, b) = ((0..2 * pt).map(|i| i as f64).collect::<Vec<_>>(), (0..2 * pt).map(|i| 100 + i as u64).collect::<Vec<_>>());
+            let tot = (0..2 * pt).map(|i| if i == pt - 1 || i == 2 * pt - 1 { 600.0 } else { 1.0 }).collect::<Vec<_>>(); // boundary/final ticks are late
+            let d = Data { sim: &v, grid: &v, fan: &v, tot: &tot, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, periods: 2, period_ticks: pt, converge_window: 10 };
+            let bps = b.iter().map(|x| *x as f64).collect::<Vec<_>>(); let rows = period_rows(&d, &bps, 50.0); let row = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].0).unwrap();
+            assert_eq!((rows.len(), row(0)["index"].as_u64(), row(0)["steady_window"][0].as_u64(), row(1)["start_tick"].as_u64(), row(1)["jump_tick"].as_u64(), row(1)["steady_window"][0].as_u64(), row(1)["steady_window"][1].as_u64()), (2, Some(0), Some(10), Some(pt as u64), Some(pt as u64), Some(10 + pt as u64), Some(2 * pt as u64)));
+            assert_eq!((row(0)["fanout_ms_mean"].as_f64(), row(0)["steady_fanout_ms_mean"].as_f64(), row(1)["fanout_ms_mean"].as_f64(), row(0)["late_ticks"].as_u64(), row(1)["late_ticks"].as_u64()), (Some((pt as f64 - 1.0) / 2.0), Some((10.0 + pt as f64 - 1.0) / 2.0), Some((3.0 * pt as f64 - 1.0) / 2.0), Some(1), Some(1)));
             let j: serde_json::Value = serde_json::from_str(&render(&cfg, &d, &host())).unwrap(); assert_eq!((j["periods"].as_u64(), j["period_ticks"].as_u64(), j["converge_window_ticks"].as_u64(), j["period_breakdown"].as_array().unwrap().len(), j["calibration"].as_str()), (Some(2), Some(pt as u64), Some(10), 2, Some("none")));
-            if pt == 100 { let w = |ticks, late| Window5s { ticks, late_ticks: late, ..Default::default() }; let rows = period_rows(&d, &[w(60, 1), w(60, 2), w(40, 3)], &bps); let late = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].0).unwrap()["late_ticks"].as_u64(); assert_eq!((late(0), late(1)), (Some(3), Some(3))); }
         }
     }
 }

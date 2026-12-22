@@ -1,6 +1,6 @@
 # 0054 — Bench v2 B7: multi-seed sets, multi-period hold, seed/period envelopes
 
-**Status:** decided (seed sets, `hold` periods and per-period envelope kept; PR held until stacked predecessors merge)
+**Status:** decided (seed sets, `hold` periods and per-period envelope kept; PR #110, base `main`)
 **Source:** own idea — issue #86 (Bench v2 B7), `research/plans/07-bench-v2/`
 **Bottleneck:** workload representativeness (single seed / single jump) + reporting envelope
 
@@ -40,7 +40,7 @@ flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/exa
 flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/examples/bench_v2 --profile smoke --seeds 43,42 --json'
 flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && ./target/release/examples/bench_v2 --profile smoke --players 200 --seeds 42,43'
 cargo test --release && cargo test --release --features bench
-bash scripts/check_file_limits.sh && bash scripts/check_pr_size.sh --base origin/feat/benchv2-b5-topology
+bash scripts/check_file_limits.sh && bash scripts/check_pr_size.sh --base origin/main
 ```
 
 Host: 11th Gen Intel i7-1165G7, 4 cores/4 logical, **powersave**, kernel
@@ -100,6 +100,11 @@ This is an extrapolation, not a measurement: quick/smoke refuse hold without
 `--allow-long`, and any run with >2 periods or >1 seed needs it too;
 `--allow-long` prints the exact seed × tick × player work envelope.
 Periods are capped at 8 and period length at 12,000 ticks.
+
+`--profile standard` deliberately defaults to the single `official-v3` seed
+rather than the plan's official+regression evidence set: it keeps a bare
+standard run inside the default 3-seed cap and fast enough to be useful, and
+multi-seed evidence is opt-in via `--seeds official-v3+regression --allow-long`.
 
 ## Determinism
 

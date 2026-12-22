@@ -52,9 +52,7 @@ pub fn resolve(spec: &str, count: usize, root: Option<u64>) -> Result<Resolved, 
     Ok(Resolved { seeds, source: source.join("+"), random_root, tags })
 }
 fn tags(cfg: &Config, i: usize) -> Vec<&'static str> {
-    let mut t = cfg.seed_tags[i].clone();
-    if cfg.screening && cfg.seeds[i] == 42 { t.push("screening"); }
-    t
+    let mut t = cfg.seed_tags[i].clone(); if cfg.screening && cfg.seeds[i] == 42 { t.push("screening"); } t
 }
 pub fn manifest_json(cfg: &Config) -> String {
     let entries = (0..cfg.seeds.len()).map(|i| {
@@ -104,6 +102,9 @@ fn temp_dir() -> std::io::Result<PathBuf> {
 pub fn run_multi(cfg: &Config) {
     let dir = temp_dir().unwrap_or_else(|e| die(format!("temp dir: {e}")));
     let exe = std::env::current_exe().unwrap_or_else(|e| fail(&dir, format!("current_exe: {e}")));
+    // Children resolve a bare numeric seed, so their provenance/screening would
+    // contradict the wrapper; rewrite those fields from the parent config.
+    let manifest: serde_json::Value = serde_json::from_str(&manifest_json(cfg)).unwrap_or_default();
     let mut runs = Vec::new();
     for (i, &seed) in cfg.seeds.iter().enumerate() {
         let out = dir.join(format!("run-{i}.json"));
@@ -113,7 +114,11 @@ pub fn run_multi(cfg: &Config) {
             _ => fail(&dir, format!("seed {seed} child run failed (no envelope)")),
         }
         let text = fs::read_to_string(&out).unwrap_or_else(|e| fail(&dir, format!("read {}: {e}", out.display())));
-        runs.push(serde_json::from_str(&text).unwrap_or_else(|e| fail(&dir, format!("parse {}: {e}", out.display()))));
+        let mut run: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| fail(&dir, format!("parse {}: {e}", out.display())));
+        run["screening"] = cfg.screening.into();
+        run["calibration"] = (if cfg.screening { "screening" } else { "none" }).into();
+        run["seed_manifest"] = manifest.clone();
+        runs.push(run);
     }
     let wrapper = aggregate(cfg, &runs);
     if let Some(p) = &cfg.out { if let Err(e) = fs::write(p, &wrapper) { fail(&dir, format!("write {p}: {e}")); } }
@@ -151,16 +156,12 @@ mod tests {
     #[test]
     fn wrapper_aggregates_real_envelopes_and_creates_private_temp_dirs() {
         let cfg = crate::cli::parse_from(&["bench_v2", "--seeds", "42,43"].map(String::from));
-        let child = |valid: bool| serde_json::json!({
-            "schema": 3, "status": if valid { "ok" } else { "invalid" }, "valid": valid,
-            "drops": 2, "send_errors": 1,
-            "invalid_reason": if valid { serde_json::Value::Null } else { serde_json::json!("pack_truncated:3") },
-        });
+        let child = |valid: bool| serde_json::json!({ "schema": 3, "status": if valid { "ok" } else { "invalid" }, "valid": valid, "drops": 2, "send_errors": 1,
+            "invalid_reason": if valid { serde_json::Value::Null } else { serde_json::json!("pack_truncated:3") } });
         let w: serde_json::Value = serde_json::from_str(&aggregate(&cfg, &[child(true), child(false)])).unwrap();
         assert_eq!((w["valid"].as_bool(), w["status"].as_str(), w["drops"].as_u64(), w["send_errors"].as_u64(), w["run_count"].as_u64()), (Some(false), Some("invalid"), Some(4), Some(2), Some(2)));
         assert_eq!(w["runs"][1]["invalid_reason"], "pack_truncated:3", "child envelopes are embedded verbatim");
-        let (a, b) = (temp_dir().unwrap(), temp_dir().unwrap());
-        assert_ne!(a, b);
+        let (a, b) = (temp_dir().unwrap(), temp_dir().unwrap()); assert_ne!(a, b);
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; assert_eq!(fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700); }
         for d in [a, b] { fs::remove_dir_all(d).unwrap(); }
     }

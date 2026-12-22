@@ -410,14 +410,11 @@ mod tests {
     }
     #[test]
     fn seed_and_period_aliases_bounds_and_caps() {
-        let c = parse_from(&argv(&["--profile", "standard", "--scenario", "multi", "--period-ticks", "100"]));
-        assert_eq!((c.args.scenario.as_str(), c.periods, c.args.ticks), ("hold", 2, 200));
-        assert_eq!(parse_from(&argv(&["--seed-set", "official"])).seeds, vec![seeds::OFFICIAL_V3]);
-        for bad in [&["--scenario", "hold", "--periods", "1", "--allow-long"][..], &["--scenario", "hold", "--periods", "9", "--allow-long"][..], &["--seeds", "random", "--seed-count", "0"][..], &["--seeds", "random", "--seed-count", "17"][..], &["--random-root", "3"][..]] { assert!(!rejects(bad).is_empty(), "{bad:?} must be rejected"); }
+        let c = parse_from(&argv(&["--profile", "standard", "--scenario", "multi", "--period-ticks", "100"])); assert_eq!((c.args.scenario.as_str(), c.periods, c.args.ticks), ("hold", 2, 200)); assert_eq!(parse_from(&argv(&["--seed-set", "official"])).seeds, vec![seeds::OFFICIAL_V3]);
+        for bad in [&["--scenario", "hold", "--periods", "1", "--allow-long"][..], &["--scenario", "hold", "--periods", "9", "--allow-long"][..], &["--seeds", "random", "--seed-count", "0"][..], &["--seeds", "random", "--seed-count", "17"][..], &["--random-root", "3"][..], &["--seeds", "42", "--seeds", "43"][..], &["--scenario", "mixed", "--period-ticks", "100"][..], &["--scenario", "hold", "--period-ticks", "99", "--allow-long"][..], &["--scenario", "hold", "--period-ticks", "12001", "--allow-long"][..]] { assert!(!rejects(bad).is_empty(), "{bad:?} must be rejected"); }
         assert!(rejects(&["--profile", "quick", "--scenario", "hold", "--periods", "2"]).contains("--allow-long") && rejects(&["--profile", "standard", "--scenario", "hold", "--periods", "3"]).contains("--allow-long") && rejects(&["--profile", "standard", "--scenario", "hold", "--seeds", "42,43"]).contains("--allow-long"));
-        assert!(rejects(&["--seeds", "42,43", "--compare", "legacy.json"]).contains("--compare requires a single seed"));
-        // An explicit window beyond the run is rejected outside hold, not silently clamped.
-        assert!(rejects(&["--profile", "smoke", "--ticks", "100", "--converge-window", "80"]).contains("--converge-window") && parse_from(&argv(&["--profile", "smoke", "--ticks", "100", "--converge-window", "50"])).converge_window == 50);
+        // Explicit windows beyond the run are rejected outside hold, not silently clamped.
+        assert!(rejects(&["--seeds", "42,43", "--compare", "legacy.json"]).contains("--compare requires a single seed")); assert!(rejects(&["--profile", "smoke", "--ticks", "100", "--converge-window", "80"]).contains("--converge-window") && parse_from(&argv(&["--profile", "smoke", "--ticks", "100", "--converge-window", "50"])).converge_window == 50);
     }
     #[test]
     fn invalid_flag_combinations_are_rejected() {

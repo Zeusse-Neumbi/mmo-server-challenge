@@ -767,5 +767,4 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   (≤500). Correction: earlier 428 LOC / 19 tests (B4c), 498/26 and 500/27
   (B5 branch) were stale or mixed-base and are superseded by 499/38 against
   `origin/main`. No engine change.
-  Evidence: `research/experiments/0054-benchv2-b7-seeds/`. PR held until B1–B4c
-  predecessors merge.
+  Evidence: `research/experiments/0054-benchv2-b7-seeds/`. PR #110 (base `main`).
