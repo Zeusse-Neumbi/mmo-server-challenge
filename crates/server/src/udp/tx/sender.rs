@@ -3,8 +3,9 @@
 //! every block, and sleep on a coalesced per-tick wake.
 //!
 //! Each port has exactly one owner (`port % senders`) using its own
-//! `try_clone` of the socket; originals/RX clones are untouched (a port without
-//! a socket just recycles). The wake bumps a generation under a mutex and
+//! `try_clone` of the socket; originals/RX clones are untouched (test/bench
+//! socket-less ports recycle; production startup reports clone failure and
+//! falls back to local drain). The wake bumps a generation under a mutex and
 //! broadcasts a condvar, and the predicate is re-checked under the same lock so
 //! notifies are never lost; one batch per port per round-robin pass keeps it
 //! fair. Shutdown drains every owned port, then joins. `WouldBlock` drops this
