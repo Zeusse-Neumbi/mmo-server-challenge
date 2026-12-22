@@ -64,7 +64,6 @@ pub fn tx_mode() -> TxMode {
 }
 
 /// Per-port queues, created once when the port count is known (`main` or the
-/// Per-port queues, created once when the port count is known (`main` or the
 /// benchmark). Inline mode never touches them. Default config: 32 queued blocks
 /// and 40 total blocks per port (<=1.71 MiB queued / 2.14 MiB pool each; 16 ports =>
 /// <=27.3 MiB queued, <=34.2 MiB pool, lazily allocated).

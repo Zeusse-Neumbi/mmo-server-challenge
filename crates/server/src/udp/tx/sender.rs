@@ -278,11 +278,9 @@ pub fn start_senders(nports: usize, cli_senders: usize, stats: Arc<NetStats>) ->
     let cfg = SenderConfig::resolve(nports, cli_senders);
     let queues: &'static [TxQueue] = txmode::queues();
     let socks = super::super::session::sockets();
-    let ports = queues
-        .iter()
-        .enumerate()
-        .map(|(i, q)| SenderPort { q, sock: socks.get(i).and_then(|s| s.try_clone().ok()) })
-        .collect();
+    let Some(ports) = queues.iter().enumerate().map(|(i, q)| {
+        socks.get(i).and_then(|s| s.try_clone().ok()).map(|sock| SenderPort { q, sock: Some(sock) })
+    }).collect::<Option<Vec<_>>>() else { eprintln!("udp: sender socket clone failed; using local drain"); return false; };
     POOL.set(SenderPool::spawn(ports, cfg, stats)).is_ok()
 }
 
