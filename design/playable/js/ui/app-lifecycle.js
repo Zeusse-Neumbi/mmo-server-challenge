@@ -1,0 +1,205 @@
+// App lifecycle, boot flow, preferences and core actions (mixed into app.js).
+import { createLocalAdapter } from '../sim/adapter.local.js';
+import { createGameClient } from '../client.js';
+import { savePrefs, loadCallSign, saveCallSign, loadOrientation, saveOrientation, sanitizeCallSign } from '../store.js';
+import { announce } from './dom.js';
+import * as hud from './hud.js';
+import { renderBoot } from './boot.js';
+import * as join from './join.js';
+import { handleSimEvent } from './events.js';
+
+const PREF_KEYS = ['sound', 'ambient', 'captions', 'haptics', 'reduceMotion', 'reducedVisuals', 'leftHanded', 'reelMode', 'stick', 'textSize', 'highContrast', 'quality', 'onscreen'];
+
+export function coreActions() {
+  return {
+    open: (app, el) => app.openSheet(el.dataset.sheet, { ...el.dataset }),
+    'close-sheet': (app) => app.closeSheet(),
+    'close-dialog': (app) => app.closeDialog(false),
+    'toggle-sound': (app) => app.togglePref('sound'),
+    describe: (app) => app.describe(),
+    dredge: (app) => { if (!app.client.fight) app.client.dredge(); },
+    'skip-tips': (app) => app.skipTips(),
+    'hint-open': (app, el) => app.openSheet(el.dataset.sheet, {}),
+    'ribbon-expand': (app) => app.expandRibbon(),
+    'dismiss-tag': (app) => { app.tagCard = null; app.invalidate(); },
+    'open-tag-log': (app) => { app.tagCard = null; app.tagReceipt = null; app.openSheet('log', { tab: 'titans' }); },
+    'replay-tips': (app) => app.replayTips(),
+    'leave-watch': (app) => app.openDialog('session'),
+    'session-fresh': (app) => app.startFreshWatch(),
+    'session-cancel': (app) => app.closeDialog(true),
+    'retry-boot': () => window.location.reload(),
+  };
+}
+
+export function lifecycleMethods() {
+  return {
+async init() {
+      this.callSign = loadCallSign(this.data.gameplay.callsign.default);
+      this.orientation = loadOrientation();
+      this.applyPrefs();
+      this.updateLayout(true);
+      this.bindGlobal();
+      this.input = (await import('./input.js')).createInput(this);
+      this.showBoot();
+      const started = performance.now();
+      await Promise.race([
+        (document.fonts && document.fonts.ready) || Promise.resolve(),
+        new Promise((r) => setTimeout(r, 500)),
+      ]);
+      const wait = Math.max(0, 380 - (performance.now() - started));
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      if (this.screen === 'boot') { this.startWatch(this.pickSeed()); this.showJoin(); }
+      this.sound.setPrefs(this.prefs);
+    },
+    pickSeed() {
+      if (this.seedOverride != null) return this.seedOverride;
+      return this.data.gameplay.demoSeed;
+    },
+    randomSeed() {
+      try { const a = new Uint32Array(1); crypto.getRandomValues(a); return (a[0] % 900000000) + 1; } catch (e) { return (Date.now() % 900000000) + 1; }
+    },
+    startWatch(seed) {
+      if (this.client) this.client.unsubscribe && this.client.unsubscribe();
+      this.adapter = createLocalAdapter({ seed, data: this.data, callSign: this.callSign, dev: !!this.debug });
+      this.client = createGameClient({ adapter: this.adapter, data: this.data, callSign: this.callSign });
+      this.view = this.client.view;
+      this.client.reelMode = this.prefs.reelMode;
+      this.client.subscribe((ev) => {
+        if (ev && typeof ev.type === 'string' && ev.type.startsWith('L_')) this.onLocalEvent(ev);
+        else handleSimEvent(this, ev);
+      });
+      this.orientation = loadOrientation();
+      this.ui = { ...this.ui, radioDraft: '', radioErr: '', tbDraft: null, tbReview: false, tbResult: null, crateSel: null, callEdit: false, callDraft: '', callErr: '' };
+      this.fx = []; this.toasts = []; this.toastCurrent = null; this.pendingCards = []; this.feed = [];
+      this.sheet = null; this.dialog = null; this.ribbon = null; this.tagCard = null; this.tagReceipt = null;
+      this.turnBanner = null; this.settleRibbon = null; this.pendingTurnAnnounce = null; this.lastFeedLine = null;
+      this.hint = null; this.hintKey = ''; this.lastSlip = null; this.lastSell = null; this.lastBought = null; this.lastKept = null; this.glance = null; this.tideResult = null;
+      this._lastHudAt = 0; this._lastHintAt = 0; this._sheetFresh = false; this._dialogFresh = false;
+    },
+    showBoot() {
+      this.screen = 'boot';
+      this.joinLayer.innerHTML = ''; this.joinLayer.__html = '';
+      this.bootLayer.innerHTML = renderBoot(); this.bootLayer.__html = renderBoot();
+      this.hudRoot.innerHTML = ''; this.hudEls = null;
+      this.overlayRoot.innerHTML = ''; this.overlayRoot.__html = '';
+      this.dialogRoot.innerHTML = ''; this.dialogRoot.__html = '';
+    },
+    showJoin() {
+      this.screen = 'join';
+      this.bootLayer.innerHTML = ''; this.bootLayer.__html = '';
+      this.sheet = null; this.dialog = null;
+      this.hudRoot.innerHTML = ''; this.hudEls = null;
+      this.overlayRoot.innerHTML = ''; this.overlayRoot.__html = '';
+      this.dialogRoot.innerHTML = ''; this.dialogRoot.__html = '';
+      const html = join.render(this);
+      this.joinLayer.innerHTML = html; this.joinLayer.__html = html;
+      join.afterRender(this, this.joinLayer);
+      this.updateLayout(false);
+    },
+    startJoin() {
+      this.sound.unlock();
+      const v = sanitizeCallSign(this.callSign) || this.data.gameplay.callsign.default;
+      this.callSign = v; saveCallSign(v);
+      this.client.callSign = v;
+      this.client.join();
+      if (this.screen === 'join') this.enterWorld();
+    },
+    enterWorld() {
+      if (this.screen === 'world') return;
+      this.screen = 'world';
+      this.bootLayer.innerHTML = ''; this.bootLayer.__html = '';
+      this.joinLayer.innerHTML = ''; this.joinLayer.__html = '';
+      this.closeTransientInput();
+      this.updateLayout(true);
+      this.lastFeedLine = this.client.lastFeedLine;
+      this._lastHintAt = 0;
+      this.invalidate('enter-world');
+    },
+    startFreshWatch() {
+      this.dialog = null; this._dialogFresh = false;
+      this.sound.unlock();
+      this.screen = 'boot';
+      this.overlayRoot.innerHTML = ''; this.overlayRoot.__html = '';
+      this.dialogRoot.innerHTML = ''; this.dialogRoot.__html = '';
+      this.hudRoot.innerHTML = ''; this.hudEls = null;
+      this.bootLayer.innerHTML = renderBoot(); this.bootLayer.__html = this.bootLayer.innerHTML;
+      this.joinLayer.innerHTML = ''; this.joinLayer.__html = '';
+      const seed = this.seedOverride != null ? this.seedOverride : this.randomSeed();
+      this.startWatch(seed);
+      this.startJoin();
+      const token = (this._watchToken = (this._watchToken || 0) + 1);
+      window.setTimeout(() => { if (this._watchToken === token && this.screen === 'boot') this.enterWorld(); }, 320);
+    },
+
+    // ── layout, prefs, sound ───────────────────────────────────────────
+    updateLayout(force) {
+      const W = window.innerWidth, H = window.innerHeight;
+      const layout = (W >= 1024 && H >= 600) ? 'desktop' : 'phone';
+      const device = layout === 'desktop' ? 'desktop' : ((W < 720 || H < 500) ? 'phone' : 'tablet');
+      const changed = layout !== this.layout || device !== this.device;
+      this.layout = layout; this.device = device; this.width = W; this.height = H;
+      this.root.dataset.device = device;
+      this.root.classList.toggle('screen--narrow', W < 360);
+      this.root.classList.toggle('screen--landscape', W > H && H < 560);
+      this.root.classList.toggle('screen--short', H < 640 && W <= H);
+      if (force || changed) {
+        if (this.screen === 'world' && this.client) this.mountHud();
+        if (this.screen === 'join') { const html = join.render(this); if (this.joinLayer.__html !== html) { this.joinLayer.innerHTML = html; this.joinLayer.__html = html; } }
+      }
+    },
+    mountHud() {
+      if (!this.hudRoot) return;
+      hud.mountHud(this, this.hudRoot);
+      hud.update(this);
+    },
+    applyPrefs() {
+      const p = this.prefs;
+      this.root.dataset.text = p.textSize;
+      this.root.dataset.hand = p.leftHanded ? 'left' : 'right';
+      this.root.dataset.contrast = p.highContrast ? 'high' : 'normal';
+      this.root.dataset.quality = p.quality;
+      document.documentElement.dataset.motion = (p.reduceMotion || p.reducedVisuals) ? 'reduce' : 'normal';
+      document.documentElement.dataset.hand = p.leftHanded ? 'left' : 'right';
+      this.sound.setPrefs(p);
+      if (this.client) { this.client.reelMode = p.reelMode; }
+    },
+    togglePref(key) {
+      if (!PREF_KEYS.includes(key)) return;
+      if (key === 'haptics' && !(typeof navigator !== 'undefined' && 'vibrate' in navigator)) return;
+      this.prefs[key] = !this.prefs[key];
+      this.commitPrefs(key);
+    },
+    setPref(key, value) {
+      if (!PREF_KEYS.includes(key)) return;
+      this.prefs[key] = value;
+      this.commitPrefs(key);
+    },
+    commitPrefs(changed) {
+      savePrefs(this.prefs);
+      this.applyPrefs();
+      if (changed) announce(`${labelOfPref(changed)}: ${prefLabel(this.prefs[changed])}.`);
+      this.invalidate('prefs');
+    },
+    describe() {
+      hud.updateWorldSummary(this);
+      const sum = document.getElementById('world-summary');
+      announce(sum ? sum.textContent : 'No description available.');
+    },
+    saveCallSign(v) { saveCallSign(v); },
+  };
+}
+
+function labelOfPref(key) {
+  return ({
+    sound: 'Sound effects', ambient: 'Ambient', captions: 'Captions', haptics: 'Haptics', reduceMotion: 'Reduce motion',
+    reducedVisuals: 'Reduced visuals', leftHanded: 'Left-handed', reelMode: 'Reel', stick: 'Stick', textSize: 'Text size',
+    highContrast: 'High contrast', quality: 'Quality', onscreen: 'On-screen controls',
+  })[key] || key;
+}
+function prefLabel(v) {
+  if (v === true) return 'On';
+  if (v === false) return 'Off';
+  if (v === 'hold') return 'Hold';
+  if (v === 'toggle') return 'Toggle';
+  return String(v);
+}

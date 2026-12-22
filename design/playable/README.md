@@ -1,0 +1,118 @@
+# Openwater: Tides of Titans — playable slice
+
+A standalone, real-time, playable draft of **Tides of Titans** that runs entirely in the browser.
+It uses the locked design package in `design/` but shares **no code and no runtime** with the Rust
+engine, server, bridge or `web/` client. Nothing outside `design/playable/` is touched.
+
+## Play it
+
+```bash
+cd design
+python3 -m http.server 8123
+# open http://127.0.0.1:8123/playable/
+```
+
+Phone portrait is the primary layout. Desktop gets a keyboard + mouse HUD; touch gets a floating
+thumbstick and one contextual verb button. No build step, no dependencies, no network calls.
+
+**Controls**
+
+| Verb | Keyboard / mouse | Touch |
+|---|---|---|
+| Sail | WASD / arrows, or right-click to drop a pin | left floating stick; tap water beyond 80 m to pin |
+| Cast | click water within 80 m, or `Space` along your heading | tap water within 80 m, or the big verb button |
+| Hook / Reel in | `Space` / click (tap Hook on Bite, hold to reel, release to drop) | verb button or any free water: tap Hook, hold to reel |
+| Tag a Titan | `Space` on Tag | `Tag` button |
+| Dredge | `T` | Dredge chip |
+| Dock / trade | `E` in range (within 140 m), or verb `Dock & sell` / `Dock` | verb button |
+| Chart | `M` or mini-map chip | mini-map chip |
+| Captain's Log | `L` | Log |
+| Tidebook | `B` or ticket chip | Tidebook / ticket chip |
+| Radio / chat | `R`, `Enter` sends | Radio tab; Send lifts above the keyboard |
+| Settings & Help | `?` / gear | top-right buttons |
+| Hear surroundings | `I` | ear button (desktop) |
+| Tide Forecast | `V` or the dial | tap the dial |
+
+Onboarding is six event-driven hints (Cast → Catch → Read the tide → Titan → Tidebook → Dock),
+stored per device. **Skip tips** is always one tap away; `Settings & Help → Replay tips` starts them again.
+
+## What is playable
+
+- **One live 60-second tide** at 20 Hz: Surfacing → Open water → Last call → The Hush → Turn.
+- **Real sailing, casting, bites, hooks, hold-to-reel fights, catches, hold limits and selling.**
+- **All six Titans** rotating on the fixed cycle, at the Wake: hook window, 2–3 phases, The Comma's
+  one-second pause, The Lampwick's dimming, 40-second freeze at 100% until Tag, bounties, Wake /
+  Stampede crowd bonus, stamps and rank.
+- **Tidebook:** geometry candidates (2,048-ray scan), probability-first slips, play-money tenth-chit
+  ledger, 0:50 lock, escrow, tear-up refund, Turn settlement, courtesy chit below one chit, session
+  record and Landing Book.
+- **Quartermaster's Table:** Sell all, three launches, three Supply Crates (three reveal cards,
+  choose one to keep, soft pity, gating, escalating prices), six field-upgrade skills.
+- **Captain's Log:** six Titans with field notes, 23 species across three zones, Tidebook record,
+  nine station dossiers. **Radio & chat**, **Settings & Help**, **Catch Ribbon / Catch Card**,
+  **Tag celebration**, **Supply Crate** pick, **Leave watch** → fresh-watch card.
+- **1,000 deterministic Wardens** sail the Nine Reefs and gather at the Wake. They never cast, bet,
+  chat, dock or buy.
+
+## Architecture — gameplay outside the engine, behind one seam
+
+```
+UI (DOM/CSS)  +  Canvas renderer
+        │  commands C_*        ▲  events S_* / view snapshot
+        ▼                      │
+   GameClient (input, prediction, autopilot, fight bar)
+        │
+   Transport adapter interface
+        │
+   LocalAdapter (authoritative local simulation, pure rules, 20 Hz + 60 Hz fight replay)
+        │
+   js/engine/*   pure shared rules (FightSim, TitanFight, rules ports, HotspotPath, odds)
+```
+
+- `js/engine/` is deterministic, pure and browser-safe: `FightSim` is a bit-identical port of
+  `web/sim.js` / `crates/common/src/sim.rs`; rules are ported from `crates/common/src/rules.rs`;
+  hotspot geometry from `core.rs` + `archipelago.rs`.
+- `js/sim/adapter.local.js` owns all game truth and exposes the command/event contract documented
+  at the top of that file (`C_HELLO`, `C_MOVE`, `C_CAST`, `C_HOOK`, `C_FIGHT_END`, `C_TAG`,
+  `C_TIDE_SIGN`, `C_TIDE_SETTLE`, … / `S_*` actor-only replies). It has no timers and no wall clock:
+  time only moves through `advance(ms)`.
+- The UI never imports `js/sim/*`; it only calls `GameClient` and reads `client.view`. The future
+  engine adapter implements the same `send` / `subscribe` / `getView` interface over the WebSocket
+  bridge, so the client-side prediction + replay contract is already exercised locally.
+- Fights use the real engine seam: the client predicts at 60 Hz, records press toggles, and sends
+  `C_FIGHT_END`; the adapter replays the same deterministic sim before `S_CAUGHT` / `S_TAG_READY`.
+- Data comes from `data/*.json` (species, atolls, Titans, crates, feed, tunables), derived from
+  `data/game_data.json`, `data/core.json`, `design/STORY_BIBLE.md`, `design/GAME_DESIGN.md` and the
+  23 fish SVG modules copied from `web/fish/` into `art/fish/` (unchanged except a provenance header).
+
+## Local-demo truth (deliberate, not hidden)
+
+- One watch, in memory: refreshing starts a fresh watch with only the call sign, preferences and
+  orientation bits kept in `localStorage` (`oott.v1.*`). No accounts, no saved cash/hold/chits.
+- No network, no real multiplayer. The 1,000 Wardens are deterministic local bots for crowd feel and
+  the Wake bonus; they never place Tidebook slips. The Tidebook pool glance therefore shows only
+  slips signed in this watch (never fabricated bets).
+- No reconnect simulation; S13 appears for **Leave watch**, with *Start a fresh watch* or *Keep this
+  watch*. The reconnect flow belongs to the engine adapter.
+- Sound is synthesised live with WebAudio and starts only after a gesture. Captions mirror cues;
+  haptics use `navigator.vibrate` where available.
+- No generated concept art; all visuals are procedural canvas/CSS/SVG in the Bureau of Titanology
+  palette.
+
+## Dev flags & debug
+
+- `?seed=<number|string>` — override the watch seed (default is `gameplay.demoSeed`).
+- `?debug=1` — exposes `window.__oott = { app, client, adapter, view, advance(ticks), renderer() }`.
+  `advance(n)` steps the local sim n × 50 ms ticks without waiting.
+- `?paused=1` — do not start the rAF loop automatically (the debug helpers drive it).
+
+Default demo seed: **1**, which puts the first Wake at Tidebreaker — one atoll south of the Coral Keys spawn, about 30 seconds away at core speed. `?seed=` overrides it for repeat watches.
+
+## Tests
+
+```bash
+node --test design/playable/tests/*.test.mjs        # 113 tests: engine ports, hotspot, fight parity, adapter contract, UI hygiene
+```
+
+Static checks: every `.js`/`.css` file is ≤ 500 lines; `bash scripts/check_file_limits.sh` passes
+once the slice is committed; no external URLs at runtime.

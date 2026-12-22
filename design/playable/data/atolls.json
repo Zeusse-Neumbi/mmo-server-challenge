@@ -1,0 +1,137 @@
+[
+  {
+    "index": 0,
+    "name": "Coral Keys",
+    "station": "Station One",
+    "local": "the Keys",
+    "originCell": 68,
+    "cx": 1787.5,
+    "cy": 1787.5,
+    "crest": "keys",
+    "dossier": [
+      "Bureau headquarters: the Chart Room, Quartermaster's stores and the mail counter share a converted coaling shed.",
+      "Nine pink islets ring the lagoon, and the Keys have the best-stamped mail in the Reefs."
+    ],
+    "heard": "Old Ferrer filed his 1948 catch for the Sixty again. The clerk had the stamp ready."
+  },
+  {
+    "index": 1,
+    "name": "Pelican Shoal",
+    "station": "Station Two",
+    "local": "the Shoal",
+    "originCell": 188,
+    "cx": 4787.5,
+    "cy": 1787.5,
+    "crest": "shoal",
+    "dossier": [
+      "A shifting sandbar, a chowder counter and a weather perch tended by a pelican with a brass leg band.",
+      "The pelican is a Grade II tide marker paid one fish per hour; the Bureau says the back pay is 'in committee.'"
+    ],
+    "heard": "The pelican is still owed back pay from 1953. It has not commented, but it stands near the pay desk."
+  },
+  {
+    "index": 2,
+    "name": "Siren Atoll",
+    "station": "Station Three",
+    "local": "the Sirens",
+    "originCell": 308,
+    "cx": 7787.5,
+    "cy": 1787.5,
+    "crest": "sirens",
+    "dossier": [
+      "Three standing rocks hum when the wind backs west, around a hut of hydrophones and one patient keeper.",
+      "Wardens bring their ears here; the instruments are careful not to say too much."
+    ],
+    "heard": "The hydrophone heard the Bell twice last night. The Bureau sent a plumber."
+  },
+  {
+    "index": 3,
+    "name": "Tidebreaker",
+    "station": "Station Four",
+    "local": "the Breaker",
+    "originCell": 68,
+    "cx": 1787.5,
+    "cy": 4787.5,
+    "crest": "breaker",
+    "dossier": [
+      "A wide lagoon and a floating market where launches tie up side by side.",
+      "The official Tidebook board hangs on the main dock; the Commodore is traditionally sulking under its steps."
+    ],
+    "heard": "The Commodore spent the morning under the dock steps, glaring at the Tidebook board. He'll get over it."
+  },
+  {
+    "index": 4,
+    "name": "Emerald Reef",
+    "station": "Station Five",
+    "local": "the Glass",
+    "originCell": 188,
+    "cx": 4787.5,
+    "cy": 4787.5,
+    "crest": "glass",
+    "dossier": [
+      "Shallow emerald water so clear the Wardens say you can read the date on a lost watch.",
+      "The oldest Long Watch logbook is kept behind glass here, open to a page about patience."
+    ],
+    "heard": "The Long Watch opened its oldest logbook to a page nobody remembers writing. The ink is still blue."
+  },
+  {
+    "index": 5,
+    "name": "Gale Harbor",
+    "station": "Station Six",
+    "local": "the Gale",
+    "originCell": 308,
+    "cx": 7787.5,
+    "cy": 4787.5,
+    "crest": "gale",
+    "dossier": [
+      "The windiest atoll in the Nine, held together by Gale Harbor Light, a radio mast and Keeper Silas Tull.",
+      "The first Tidebook notebook was kept at this light; the Pool keeps a blank replacement ready in case the wind wins."
+    ],
+    "heard": "Keeper Tull says the wind is backing. He has told it not to."
+  },
+  {
+    "index": 6,
+    "name": "Sunken Spire",
+    "station": "Station Seven",
+    "local": "the Spire",
+    "originCell": 68,
+    "cx": 1787.5,
+    "cy": 7787.5,
+    "crest": "spire",
+    "dossier": [
+      "A drowned volcanic plug lies below the waterline, marked by one buoy and a deep-sound cable.",
+      "Long Watch says the Bell lies under the Spire; the Bureau's circular says otherwise, and the circular is shorter."
+    ],
+    "heard": "The Sexton was logged at the edge of the Wake again. The form has a column for it; nobody likes to fill it in."
+  },
+  {
+    "index": 7,
+    "name": "Marlin Cay",
+    "station": "Station Eight",
+    "local": "the Cay",
+    "originCell": 188,
+    "cx": 4787.5,
+    "cy": 7787.5,
+    "crest": "cay",
+    "dossier": [
+      "The smallest atoll in the Nine: one jetty, one breakfast counter and Auntie Ines's odds board, all within sight of each other.",
+      "Marlin leap in the pass at dawn; the griddle starts earlier."
+    ],
+    "heard": "The Bellwether went by Marlin Cay heading north this morning. Auntie Ines says that is weather, not a tip."
+  },
+  {
+    "index": 8,
+    "name": "Kraken Reach",
+    "station": "Station Nine",
+    "local": "the Reach",
+    "originCell": 308,
+    "cx": 7787.5,
+    "cy": 7787.5,
+    "crest": "reach",
+    "dossier": [
+      "The farthest atoll, one jetty, one tall mast and the clearest radio signal in the Nine — a fact the Bureau calls 'provisional.'",
+      "There is no kraken here; the Bureau's file says so twice, and the Landlady keeps the mooring lines tidy regardless."
+    ],
+    "heard": "The Landlady had the mooring lines coiled before the mail launch arrived. No bill. That is how you know she is not Bureau."
+  }
+]

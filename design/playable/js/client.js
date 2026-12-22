@@ -1,0 +1,268 @@
+// GameClient — the only layer that talks to the transport adapter.
+// UI state is ephemeral; every game change travels as C_* in / S_* out.
+import { FightSim, TitanFight } from './engine/fight.js';
+import { clamp } from './ui/util.js';
+
+const STYLE_COPY = {
+  steady: ['Steady', 'Even pull — keep the bar on it'],
+  darter: ['Darter', 'Short darts — small corrections'],
+  bulldog: ['Bulldog', 'Dives hard — chase it down'],
+  runner: ['Runner', 'Long runs — save some line'],
+  jumper: ['Jumper', 'Watch for leaps!'],
+};
+
+export class GameClient {
+  constructor({ adapter, data, callSign }) {
+    this.adapter = adapter;
+    this.data = data;
+    this.callSign = callSign;
+    this.view = adapter.getView();
+    this.listeners = new Set();
+    this.feed = [];
+    this.chat = [];
+    this.lastFeedLine = null;
+    this.fight = null;
+    this.tagReady = false;
+    this.reelDown = false;
+    this.reelMode = 'hold';
+    this.course = null;
+    this.pin = null;
+    this.lastMoveSent = { dx: 0, dy: 0 };
+    this.signedPeriods = new Set();
+    this.dueTurnPeriods = [];
+    this.unsubscribe = adapter.subscribe((ev) => this.onEvent(ev));
+  }
+
+  subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  emit(type, payload = {}) { const ev = { type, ...payload }; for (const fn of this.listeners) { try { fn(ev); } catch (e) { console.error(e); } } }
+
+  refresh() { this.view = this.adapter.getView(); return this.view; }
+  send(msg) { this.adapter.send(msg); this.refresh(); }
+
+  /** Main-loop hook: autopilot, 20 Hz sim advance, fight prediction. */
+  frame(dtMs) {
+    this.updateCourse();
+    this.adapter.advance(dtMs);
+    this.refresh();
+    this.stepPrediction(dtMs);
+    if (this.dueTurnPeriods.length) this.flushTurns();
+    this.refresh();
+  }
+  /** Explicit tick advance for debug/tests (no prediction stepping). */
+  advanceTicks(n = 1) {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      this.updateCourse();
+      this.adapter.advance(50);
+      this.refresh();
+      if (this.dueTurnPeriods.length) this.flushTurns();
+    }
+    this.refresh();
+    return out;
+  }
+  flushTurns() {
+    const due = this.dueTurnPeriods.splice(0);
+    for (const turnPeriod of due) {
+      const prev = turnPeriod - 1;
+      if (this.signedPeriods.has(prev)) this.send({ type: 'C_TIDE_SETTLE', period: prev });
+    }
+  }
+
+  onEvent(ev) {
+    switch (ev.type) {
+      case 'S_TURN':
+        this.dueTurnPeriods.push(ev.period);
+        break;
+      case 'S_FIGHT_START': {
+        const params = { ...ev.params, max_ticks: ev.params.max_ticks ?? ev.params.maxTicks ?? 7200 };
+        let pred;
+        if (ev.isTitan) {
+          pred = new TitanFight(ev.seed, params, {
+            phases: ev.phases || [],
+            pauseOnPhaseChange: !!ev.pauseOnPhaseChange,
+            timeoutTicks: params.max_ticks,
+          });
+        } else {
+          pred = new FightSim(ev.seed, params);
+        }
+        const v = this.refresh();
+        this.fight = {
+          isTitan: !!ev.isTitan, titanId: ev.titanId, speciesId: ev.speciesId,
+          phases: ev.phases || null, period: v ? v.period : 0,
+          pred, params, tick: 0, toggles: [], lastPressed: false, acc: 0,
+          localDone: null, sentEnd: false, tagReady: false,
+        };
+        this.tagReady = false;
+        break;
+      }
+      case 'S_TAG_READY':
+        this.tagReady = true;
+        if (this.fight) this.fight.tagReady = true;
+        break;
+      case 'S_CAUGHT':
+      case 'S_ESCAPED':
+      case 'S_TAG_RESULT':
+        this.fight = null; this.tagReady = false; this.reelDown = false;
+        break;
+      case 'S_FEED':
+        this.feed.push(ev);
+        if (this.feed.length > 120) this.feed.shift();
+        this.lastFeedLine = ev;
+        break;
+      case 'S_CHAT':
+        this.chat.push(ev);
+        if (this.chat.length > 120) this.chat.shift();
+        break;
+      case 'S_TIDE_SIGNED':
+        this.signedPeriods.add(ev.period);
+        break;
+      case 'S_TIDE_RESULT':
+        this.signedPeriods.delete(ev.period);
+        break;
+      default: break;
+    }
+    this.refresh();
+    for (const fn of this.listeners) { try { fn(ev); } catch (e) { console.error(e); } }
+  }
+
+  // ── commands ─────────────────────────────────────────────────────────
+  join() { this.send({ type: 'C_HELLO', callSign: this.callSign }); }
+  sync() { this.send({ type: 'C_SYNC', callSign: this.callSign }); }
+  castAt(x, y) { this.send({ type: 'C_CAST', x, y }); }
+  reelIn() { this.send({ type: 'C_REEL_IN' }); }
+  hook() { this.send({ type: 'C_HOOK' }); }
+  tag() { this.send({ type: 'C_TAG' }); }
+  dredge() { this.send({ type: 'C_USE' }); }
+  sellAll() { this.send({ type: 'C_SELL' }); }
+  buyLaunch(level) { this.send({ type: 'C_BUY_LAUNCH', level }); }
+  openCrate(tier) { this.send({ type: 'C_OPEN_CRATE', tier }); }
+  pickCrate(index) { this.send({ type: 'C_PICK_CRATE', index }); }
+  signSlip(atoll, stake) { this.send({ type: 'C_TIDE_SIGN', atoll, stake }); }
+  tearSlip() { this.send({ type: 'C_TIDE_TEAR' }); }
+  glance() { this.send({ type: 'C_TIDE_GLANCE' }); }
+  sendChat(text) { this.send({ type: 'C_CHAT', text }); }
+  settle(period) { this.send({ type: 'C_TIDE_SETTLE', period }); }
+
+  // ── input / movement ─────────────────────────────────────────────────
+  sendMove(dx, dy) {
+    if (Math.abs(dx - this.lastMoveSent.dx) < 0.01 && Math.abs(dy - this.lastMoveSent.dy) < 0.01) return;
+    this.lastMoveSent = { dx, dy };
+    this.send({ type: 'C_MOVE', dx, dy });
+  }
+  setMove(dx, dy) {
+    let x = Number(dx) || 0, y = Number(dy) || 0;
+    const len = Math.hypot(x, y);
+    if (len > 1e-6) { x /= len; y /= len; } else { x = 0; y = 0; }
+    if (len > 1e-6 && this.course) this.cancelCourse(true);
+    this.sendMove(x, y);
+  }
+  setCoursePoint(x, y) {
+    this.course = { x, y, atollIndex: null, stop: 24, label: 'pinned water' };
+    this.pin = null;
+  }
+  setCourseAtoll(index) {
+    const a = this.data.atolls[index];
+    if (!a) return;
+    this.course = { x: a.cx, y: a.cy, atollIndex: index, stop: 70, label: a.name };
+    this.pin = null;
+  }
+  setPin(x, y) { this.pin = { x, y }; this.cancelCourse(true); this.sendMove(0, 0); }
+  clearPin() { this.pin = null; }
+  cancelCourse(silent = false) {
+    if (!this.course) return;
+    const c = this.course;
+    this.course = null;
+    if (this.lastMoveSent.dx || this.lastMoveSent.dy) this.sendMove(0, 0);
+    if (!silent) this.emit('L_COURSE_CANCELLED', { course: c });
+  }
+  updateCourse() {
+    const c = this.course;
+    if (!c) return;
+    const v = this.view;
+    if (!v) return;
+    const dx = c.x - v.player.x, dy = c.y - v.player.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= c.stop) {
+      const done = this.course;
+      this.course = null;
+      this.sendMove(0, 0);
+      this.emit('L_COURSE_DONE', { course: done });
+      return;
+    }
+    this.sendMove(dx / dist, dy / dist);
+  }
+
+  // ── fight prediction (shared deterministic FlightSim, server replay) ──
+  setReelDown(down) { this.reelDown = !!down; }
+  setReelMode(mode) { this.reelMode = mode; }
+  pressedForReel() { return !!this.reelDown; }
+
+  stepPrediction(dtMs) {
+    const f = this.fight;
+    if (!f || f.localDone) return;
+    f.acc += Math.min(Math.max(dtMs, 0), 100);
+    const stepMs = 1000 / 60;
+    let guard = 0;
+    while (f.acc >= stepMs && !f.localDone && guard++ < 12) {
+      f.acc -= stepMs;
+      const pressed = this.pressedForReel();
+      if (pressed !== f.lastPressed) {
+        // Toggle recorded at the tick index where the new state begins.
+        f.toggles.push(f.tick);
+        f.lastPressed = pressed;
+      }
+      let res = null;
+      try { res = f.pred.step(pressed); } catch (e) { console.error('fight step failed', e); res = 'escaped'; }
+      f.tick++;
+      if (res === 'landed' || res === 'escaped' || res === 'tag_ready') {
+        f.localDone = res;
+        if (!f.sentEnd) {
+          f.sentEnd = true;
+          this.send({ type: 'C_FIGHT_END', toggles: f.toggles.slice() });
+        }
+        break;
+      }
+    }
+  }
+
+  getFightView() {
+    const f = this.fight;
+    if (!f) return null;
+    const pred = f.pred;
+    const sim = pred.sim || pred;
+    const rawProg = pred.progress != null ? pred.progress : (sim.prog != null ? sim.prog : 0);
+    const progress = clamp(rawProg, 0, 1);
+    const inside = pred.inside != null ? pred.inside : !!sim.inside;
+    const styleIdx = sim.style != null ? sim.style : (f.params.style || 0);
+    const sc = STYLE_COPY[['steady', 'darter', 'bulldog', 'runner', 'jumper'][styleIdx]] || STYLE_COPY.steady;
+    const phaseCount = f.phases && f.phases.length ? f.phases.length : 1;
+    let phaseIndex = pred.phaseIndex;
+    if (phaseIndex == null) {
+      phaseIndex = 0;
+      if (f.phases) {
+        for (let i = 0; i < f.phases.length; i++) if (progress >= f.phases[i].threshold) phaseIndex = Math.max(phaseIndex, i);
+      }
+    }
+    let heroName = 'Fish';
+    if (f.isTitan) {
+      const t = this.data.titans[f.titanId];
+      heroName = t ? t.name : 'Titan';
+    } else if (f.speciesId != null) {
+      const sp = this.data.species.species[f.speciesId];
+      heroName = sp ? sp.name : 'Fish';
+    }
+    return {
+      isTitan: f.isTitan, titanId: f.titanId, heroName,
+      phaseIndex, phaseCount, styleLabel: sc[0], styleHint: sc[1],
+      progress, inside,
+      paused: !!pred.paused, pauseTicksLeft: pred.pauseTicksLeft || 0,
+      tagReady: !!f.tagReady, localDone: f.localDone,
+      crossTurn: !!(this.view && this.view.period !== f.period),
+      toggleReel: this.reelMode === 'toggle', pressed: !!this.reelDown,
+    };
+  }
+}
+
+export function createGameClient({ adapter, data, callSign }) {
+  return new GameClient({ adapter, data, callSign });
+}

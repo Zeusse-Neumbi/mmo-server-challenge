@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "demoSeed": 1,
+  "world": {
+    "size": 10000,
+    "tickHz": 20,
+    "fightHz": 60,
+    "periodTicks": 1200,
+    "speed": 100,
+    "hotspotMargin": 500,
+    "hotspotMaxJump": 3000,
+    "hotspotRadius": 200,
+    "castRange": 80,
+    "dockRadius": 140,
+    "wakeCrowdRadius": 250,
+    "phaseTicks": {
+      "surfacingEnd": 40,
+      "openEnd": 900,
+      "lastCallEnd": 1000
+    }
+  },
+  "spawn": {
+    "atoll": 0,
+    "offsetX": 260,
+    "offsetY": 260
+  },
+  "tidebook": {
+    "allowanceTenths": 200,
+    "maxStake": 25,
+    "returnRate": 0.95,
+    "minPayout": 1.01,
+    "courtesyBelowTenths": 10,
+    "courtesyCreditTenths": 10,
+    "candidatesRays": 2048,
+    "lockTick": 1000,
+    "quickStakes": [
+      1,
+      5
+    ]
+  },
+  "stamps": [
+    {
+      "landings": 1,
+      "name": "Sighted",
+      "bonusCents": 2500
+    },
+    {
+      "landings": 3,
+      "name": "Documented",
+      "bonusCents": 5000
+    },
+    {
+      "landings": 6,
+      "name": "Certified",
+      "bonusCents": 10000
+    }
+  ],
+  "bands": [
+    {
+      "key": "ordinary",
+      "name": "Ordinary",
+      "weight": 85,
+      "mult": 1.0,
+      "minLb": null,
+      "maxLb": null
+    },
+    {
+      "key": "trophy",
+      "name": "Trophy",
+      "weight": 12,
+      "mult": 1.5,
+      "minLb": "typicalHi",
+      "maxLb": "recordLb"
+    },
+    {
+      "key": "record",
+      "name": "Record",
+      "weight": 3,
+      "mult": 3.0,
+      "minLb": "recordLb",
+      "maxLb": "recordLb*1.2"
+    }
+  ],
+  "wakeBonus": [
+    {
+      "badge": null,
+      "minCrowd": 0,
+      "maxCrowd": 9,
+      "bountyMult": 1.0,
+      "biteDeltaS": 0
+    },
+    {
+      "badge": "Wake",
+      "minCrowd": 10,
+      "maxCrowd": 49,
+      "bountyMult": 1.15,
+      "biteDeltaS": 0.2,
+      "promoteBand": 0
+    },
+    {
+      "badge": "Stampede",
+      "minCrowd": 50,
+      "maxCrowd": 9999,
+      "bountyMult": 1.3,
+      "biteDeltaS": 0.4,
+      "promoteBand": 1
+    }
+  ],
+  "ranks": [
+    {
+      "threshold": 0,
+      "name": "Deputy Warden"
+    },
+    {
+      "threshold": 1,
+      "name": "Tide Warden"
+    },
+    {
+      "threshold": 2,
+      "name": "Wake Watcher"
+    },
+    {
+      "threshold": 4,
+      "name": "Linekeeper"
+    },
+    {
+      "threshold": 7,
+      "name": "Reef Inspector"
+    },
+    {
+      "threshold": 10,
+      "name": "Stormreader"
+    },
+    {
+      "threshold": 14,
+      "name": "Titanographer"
+    },
+    {
+      "threshold": 18,
+      "name": "Keeper of the Almanac"
+    }
+  ],
+  "fullAlmanacRank": 7,
+  "fullAlmanacStamps": 18,
+  "stampTotalPerTitan": 3,
+  "chat": {
+    "maxBytes": 120,
+    "cooldownMs": 2000
+  },
+  "callsign": {
+    "maxChars": 16,
+    "default": "Warden 27"
+  },
+  "combat": {
+    "fishBiteMinS": 3,
+    "fishBiteMaxS": 15,
+    "firstCastBiteCapS": 2.5,
+    "wakeBiteFactor": 0.5,
+    "structureBiteFactor": 0.6,
+    "fleeLockoutS": 3,
+    "titanBiteMinS": 1.2,
+    "titanBiteMaxS": 2.8,
+    "titanBiteFloorS": 0.9,
+    "titanTimeoutS": 40,
+    "titanPauseS": 1,
+    "titanTargetMinS": 12,
+    "titanTargetMaxS": 22,
+    "ledgerTargetMinS": 20,
+    "ledgerTargetMaxS": 30
+  },
+  "titanFight": {
+    "base": {
+      "h": 0.3,
+      "fill": 0.002,
+      "drain": 0.0016,
+      "sc": 0.42,
+      "rs": 1.45
+    },
+    "perTitan": {
+      "0": {
+        "h": 0.3,
+        "fill": 0.0008,
+        "drain": 0.0016,
+        "sc": 0.4,
+        "rs": 1.45
+      },
+      "1": {
+        "h": 0.31,
+        "fill": 0.0008,
+        "drain": 0.0015,
+        "sc": 0.44,
+        "rs": 1.5
+      },
+      "2": {
+        "h": 0.27,
+        "fill": 0.0009,
+        "drain": 0.0018,
+        "sc": 0.52,
+        "rs": 1.35
+      },
+      "3": {
+        "h": 0.3,
+        "fill": 0.00075,
+        "drain": 0.0016,
+        "sc": 0.42,
+        "rs": 1.45
+      },
+      "4": {
+        "h": 0.29,
+        "fill": 0.00085,
+        "drain": 0.0017,
+        "sc": 0.48,
+        "rs": 1.4
+      },
+      "5": {
+        "h": 0.29,
+        "fill": 0.00058,
+        "drain": 0.0015,
+        "sc": 0.4,
+        "rs": 1.5
+      }
+    },
+    "maxTicks": 7200
+  },
+  "tidebookRanks": {}
+}

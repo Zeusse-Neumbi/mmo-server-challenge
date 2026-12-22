@@ -1,0 +1,578 @@
+{
+  "zones": [
+    {
+      "id": 0,
+      "key": "reef",
+      "name": "Reef Shallows",
+      "rewardCents": 5000
+    },
+    {
+      "id": 1,
+      "key": "midsea",
+      "name": "Mid-Sea Channels",
+      "rewardCents": 40000
+    },
+    {
+      "id": 2,
+      "key": "abyssal",
+      "name": "Abyssal Deep",
+      "rewardCents": 250000
+    }
+  ],
+  "rarities": [
+    {
+      "id": 0,
+      "key": "common",
+      "name": "Common",
+      "boostLo": 0.01,
+      "boostHi": 0.02
+    },
+    {
+      "id": 1,
+      "key": "rare",
+      "name": "Rare",
+      "boostLo": 0.03,
+      "boostHi": 0.05
+    },
+    {
+      "id": 2,
+      "key": "epic",
+      "name": "Epic",
+      "boostLo": 0.06,
+      "boostHi": 0.09
+    },
+    {
+      "id": 3,
+      "key": "legendary",
+      "name": "Legendary",
+      "boostLo": 0.12,
+      "boostHi": 0.15
+    }
+  ],
+  "styles": [
+    "steady",
+    "darter",
+    "bulldog",
+    "runner",
+    "jumper"
+  ],
+  "structures": [
+    {
+      "kind": "rig",
+      "x": 8383,
+      "y": 4633,
+      "r": 60
+    },
+    {
+      "kind": "rig",
+      "x": 9450,
+      "y": 7634,
+      "r": 60
+    },
+    {
+      "kind": "rig",
+      "x": 6939,
+      "y": 6314,
+      "r": 60
+    },
+    {
+      "kind": "rig",
+      "x": 8929,
+      "y": 9072,
+      "r": 60
+    },
+    {
+      "kind": "rig",
+      "x": 8426,
+      "y": 834,
+      "r": 60
+    },
+    {
+      "kind": "rig",
+      "x": 6427,
+      "y": 2085,
+      "r": 60
+    },
+    {
+      "kind": "rig",
+      "x": 6252,
+      "y": 5260,
+      "r": 60
+    },
+    {
+      "kind": "rig",
+      "x": 6696,
+      "y": 1112,
+      "r": 60
+    },
+    {
+      "kind": "rig",
+      "x": 8990,
+      "y": 3837,
+      "r": 60
+    },
+    {
+      "kind": "wreck",
+      "x": 6428,
+      "y": 8769,
+      "r": 40
+    },
+    {
+      "kind": "wreck",
+      "x": 6022,
+      "y": 8317,
+      "r": 40
+    },
+    {
+      "kind": "wreck",
+      "x": 7327,
+      "y": 2421,
+      "r": 40
+    },
+    {
+      "kind": "wreck",
+      "x": 9307,
+      "y": 8298,
+      "r": 40
+    },
+    {
+      "kind": "wreck",
+      "x": 6718,
+      "y": 7733,
+      "r": 40
+    },
+    {
+      "kind": "wreck",
+      "x": 5395,
+      "y": 8576,
+      "r": 40
+    },
+    {
+      "kind": "wreck",
+      "x": 2639,
+      "y": 1195,
+      "r": 35
+    },
+    {
+      "kind": "wreck",
+      "x": 1663,
+      "y": 7323,
+      "r": 35
+    },
+    {
+      "kind": "wreck",
+      "x": 1780,
+      "y": 8465,
+      "r": 35
+    },
+    {
+      "kind": "wreck",
+      "x": 2787,
+      "y": 3079,
+      "r": 35
+    },
+    {
+      "kind": "wreck",
+      "x": 2716,
+      "y": 5534,
+      "r": 35
+    },
+    {
+      "kind": "wreck",
+      "x": 4134,
+      "y": 3340,
+      "r": 35
+    },
+    {
+      "kind": "wreck",
+      "x": 3963,
+      "y": 718,
+      "r": 35
+    },
+    {
+      "kind": "reef",
+      "x": 3720,
+      "y": 2369,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 2184,
+      "y": 1270,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 2633,
+      "y": 5996,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 4204,
+      "y": 5747,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 3602,
+      "y": 3777,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 3133,
+      "y": 7856,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 4035,
+      "y": 7582,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 4059,
+      "y": 4609,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 3480,
+      "y": 635,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 1960,
+      "y": 4348,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 3243,
+      "y": 4078,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 3226,
+      "y": 6733,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 1894,
+      "y": 650,
+      "r": 45
+    },
+    {
+      "kind": "reef",
+      "x": 4153,
+      "y": 8737,
+      "r": 45
+    }
+  ],
+  "species": [
+    {
+      "id": 0,
+      "zone": 0,
+      "name": "Sheepshead",
+      "typicalLo": 1,
+      "typicalHi": 5,
+      "recordLb": 21.3,
+      "price": 1.04,
+      "rarity": 0,
+      "fight": 0,
+      "difficulty": 15,
+      "spawnWeight": 25
+    },
+    {
+      "id": 1,
+      "zone": 0,
+      "name": "Southern Flounder",
+      "typicalLo": 1,
+      "typicalHi": 4,
+      "recordLb": 20.6,
+      "price": 4.78,
+      "rarity": 0,
+      "fight": 0,
+      "difficulty": 20,
+      "spawnWeight": 15
+    },
+    {
+      "id": 2,
+      "zone": 0,
+      "name": "Spotted Seatrout",
+      "typicalLo": 1,
+      "typicalHi": 4,
+      "recordLb": 17.4,
+      "price": 3.81,
+      "rarity": 0,
+      "fight": 1,
+      "difficulty": 20,
+      "spawnWeight": 25
+    },
+    {
+      "id": 3,
+      "zone": 0,
+      "name": "Black Drum",
+      "typicalLo": 2,
+      "typicalHi": 30,
+      "recordLb": 113,
+      "price": 1.3,
+      "rarity": 0,
+      "fight": 2,
+      "difficulty": 30,
+      "spawnWeight": 15
+    },
+    {
+      "id": 4,
+      "zone": 0,
+      "name": "Florida Pompano",
+      "typicalLo": 1,
+      "typicalHi": 3,
+      "recordLb": 8.25,
+      "price": 5.07,
+      "rarity": 1,
+      "fight": 1,
+      "difficulty": 35,
+      "spawnWeight": 10
+    },
+    {
+      "id": 5,
+      "zone": 0,
+      "name": "Red Drum",
+      "typicalLo": 3,
+      "typicalHi": 40,
+      "recordLb": 94.1,
+      "price": null,
+      "rarity": 1,
+      "fight": 2,
+      "difficulty": 40,
+      "spawnWeight": 8
+    },
+    {
+      "id": 6,
+      "zone": 0,
+      "name": "Tarpon",
+      "typicalLo": 40,
+      "typicalHi": 150,
+      "recordLb": 286.6,
+      "price": null,
+      "rarity": 3,
+      "fight": 4,
+      "difficulty": 85,
+      "spawnWeight": 2
+    },
+    {
+      "id": 7,
+      "zone": 1,
+      "name": "Vermilion Snapper",
+      "typicalLo": 0.5,
+      "typicalHi": 2,
+      "recordLb": 7.2,
+      "price": 3.66,
+      "rarity": 0,
+      "fight": 1,
+      "difficulty": 25,
+      "spawnWeight": 20
+    },
+    {
+      "id": 8,
+      "zone": 1,
+      "name": "Spanish Mackerel",
+      "typicalLo": 1,
+      "typicalHi": 4,
+      "recordLb": 13,
+      "price": 1.36,
+      "rarity": 0,
+      "fight": 1,
+      "difficulty": 30,
+      "spawnWeight": 20
+    },
+    {
+      "id": 9,
+      "zone": 1,
+      "name": "Gray Triggerfish",
+      "typicalLo": 1.5,
+      "typicalHi": 5,
+      "recordLb": 13.6,
+      "price": 3.03,
+      "rarity": 0,
+      "fight": 0,
+      "difficulty": 30,
+      "spawnWeight": 15
+    },
+    {
+      "id": 10,
+      "zone": 1,
+      "name": "Red Snapper",
+      "typicalLo": 4,
+      "typicalHi": 20,
+      "recordLb": 50.25,
+      "price": 5.4,
+      "rarity": 1,
+      "fight": 2,
+      "difficulty": 45,
+      "spawnWeight": 15
+    },
+    {
+      "id": 11,
+      "zone": 1,
+      "name": "Gag Grouper",
+      "typicalLo": 8,
+      "typicalHi": 30,
+      "recordLb": 80.4,
+      "price": 7.19,
+      "rarity": 1,
+      "fight": 2,
+      "difficulty": 55,
+      "spawnWeight": 8
+    },
+    {
+      "id": 12,
+      "zone": 1,
+      "name": "King Mackerel",
+      "typicalLo": 8,
+      "typicalHi": 30,
+      "recordLb": 93,
+      "price": 2.86,
+      "rarity": 1,
+      "fight": 3,
+      "difficulty": 55,
+      "spawnWeight": 10
+    },
+    {
+      "id": 13,
+      "zone": 1,
+      "name": "Cobia",
+      "typicalLo": 15,
+      "typicalHi": 50,
+      "recordLb": 135.6,
+      "price": 4.1,
+      "rarity": 2,
+      "fight": 2,
+      "difficulty": 60,
+      "spawnWeight": 5
+    },
+    {
+      "id": 14,
+      "zone": 1,
+      "name": "Greater Amberjack",
+      "typicalLo": 20,
+      "typicalHi": 60,
+      "recordLb": 155.75,
+      "price": 2.37,
+      "rarity": 2,
+      "fight": 2,
+      "difficulty": 65,
+      "spawnWeight": 5
+    },
+    {
+      "id": 15,
+      "zone": 1,
+      "name": "Goliath Grouper",
+      "typicalLo": 50,
+      "typicalHi": 400,
+      "recordLb": 680,
+      "price": null,
+      "rarity": 3,
+      "fight": 2,
+      "difficulty": 90,
+      "spawnWeight": 2
+    },
+    {
+      "id": 16,
+      "zone": 2,
+      "name": "Mahi-mahi",
+      "typicalLo": 5,
+      "typicalHi": 25,
+      "recordLb": 87,
+      "price": 2.99,
+      "rarity": 0,
+      "fight": 4,
+      "difficulty": 50,
+      "spawnWeight": 30
+    },
+    {
+      "id": 17,
+      "zone": 2,
+      "name": "Golden Tilefish",
+      "typicalLo": 5,
+      "typicalHi": 25,
+      "recordLb": 50,
+      "price": 4.13,
+      "rarity": 1,
+      "fight": 0,
+      "difficulty": 45,
+      "spawnWeight": 15
+    },
+    {
+      "id": 18,
+      "zone": 2,
+      "name": "Snowy Grouper",
+      "typicalLo": 5,
+      "typicalHi": 30,
+      "recordLb": 70.4,
+      "price": 6.24,
+      "rarity": 1,
+      "fight": 2,
+      "difficulty": 60,
+      "spawnWeight": 15
+    },
+    {
+      "id": 19,
+      "zone": 2,
+      "name": "Wahoo",
+      "typicalLo": 20,
+      "typicalHi": 60,
+      "recordLb": 184,
+      "price": 4.13,
+      "rarity": 2,
+      "fight": 3,
+      "difficulty": 75,
+      "spawnWeight": 15
+    },
+    {
+      "id": 20,
+      "zone": 2,
+      "name": "Yellowfin Tuna",
+      "typicalLo": 30,
+      "typicalHi": 120,
+      "recordLb": 427,
+      "price": 4.71,
+      "rarity": 2,
+      "fight": 3,
+      "difficulty": 80,
+      "spawnWeight": 15
+    },
+    {
+      "id": 21,
+      "zone": 2,
+      "name": "Swordfish",
+      "typicalLo": 60,
+      "typicalHi": 200,
+      "recordLb": 1182,
+      "price": 4.66,
+      "rarity": 3,
+      "fight": 4,
+      "difficulty": 90,
+      "spawnWeight": 7
+    },
+    {
+      "id": 22,
+      "zone": 2,
+      "name": "Blue Marlin",
+      "typicalLo": 150,
+      "typicalHi": 500,
+      "recordLb": 1402,
+      "price": null,
+      "rarity": 3,
+      "fight": 4,
+      "difficulty": 100,
+      "spawnWeight": 3
+    }
+  ]
+}

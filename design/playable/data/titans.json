@@ -1,0 +1,190 @@
+[
+  {
+    "id": 0,
+    "name": "The Commodore",
+    "file": "The Commodore",
+    "fisher": "the Dock Mayor",
+    "watch": "Squire of the Steps",
+    "pronouns": "he/him",
+    "styles": [
+      "steady",
+      "bulldog"
+    ],
+    "thresholds": [
+      55
+    ],
+    "baseBountyCents": 4000,
+    "biteWindowMs": 1000,
+    "weightLb": [
+      500,
+      750
+    ],
+    "creature": "grouper",
+    "art": "commodore",
+    "wake": "Wide amber ring, bubbles rising in slow offended puffs, a broad shadow like a barge with opinions.",
+    "tagRemark": "Tagged the Commodore. He was not pleased. He'll get over it.",
+    "fieldNotes": [
+      "Holds court under the Tidebreaker dock steps. The hat-shaped barnacle on his crown is older than the station.",
+      "He inspects a launch before he inspects a line. If he snorts, he is listening.",
+      "The dock hands say he tells the other titans when the Bureau is coming. Nobody has asked him to stop."
+    ],
+    "boardLine": "THE COMMODORE · base $40 · Tidebreaker's Dock Mayor. He was here first."
+  },
+  {
+    "id": 1,
+    "name": "Old Perigee",
+    "file": "Old Perigee",
+    "fisher": "the Big Shade",
+    "watch": "the Slow Sky",
+    "pronouns": "she/her",
+    "styles": [
+      "jumper",
+      "jumper"
+    ],
+    "thresholds": [
+      55
+    ],
+    "baseBountyCents": 5000,
+    "biteWindowMs": 900,
+    "weightLb": [
+      700,
+      1100
+    ],
+    "creature": "manta",
+    "art": "perigee",
+    "wake": "Pale ring under a moving cloud shadow; bubbles in a slow spiral; a small squall dimples the water, then stops.",
+    "tagRemark": "Tagged Old Perigee. She took her time about it, and so did I.",
+    "fieldNotes": [
+      "She carries her own weather. Today it is one small grey cloud and a good-natured breeze.",
+      "When her shadow crosses a station, the glass drops two points and the chowder smells better.",
+      "The Long Watch calls her the Slow Sky. She has never once been early, and nobody has ever called her late."
+    ],
+    "boardLine": "OLD PERIGEE · base $50 · Jumper to jumper. Nobody minds waiting for her."
+  },
+  {
+    "id": 2,
+    "name": "The Comma",
+    "file": "The Comma",
+    "fisher": "the Question Mark",
+    "watch": "the Unfinished Sentence",
+    "pronouns": "it/its",
+    "styles": [
+      "darter",
+      "darter"
+    ],
+    "thresholds": [
+      55
+    ],
+    "baseBountyCents": 5500,
+    "biteWindowMs": 750,
+    "weightLb": [
+      180,
+      320
+    ],
+    "creature": "ribbon eel",
+    "art": "comma",
+    "wake": "Thin copper ring, bubbles in a dotted line, a long S-shaped shadow that curls like a question mark.",
+    "tagRemark": "Tagged the Comma. It held still for one second, as if to let me finish the thought.",
+    "fieldNotes": [
+      "Curled around my line like punctuation. The scar behind the gill is a question mark, or a comma that changed its mind.",
+      "At its turn it holds still for one full second. It does not need anything from you; then it is gone.",
+      "The Long Watch calls it the Unfinished Sentence. They say the sentence has been running for a very long time."
+    ],
+    "boardLine": "THE COMMA · base $55 · Darter to darter. One-second pause at the turn."
+  },
+  {
+    "id": 3,
+    "name": "The Harbourmaster",
+    "file": "The Harbourmaster",
+    "fisher": "the Postbox",
+    "watch": "the Toll-Keeper",
+    "pronouns": "she/her",
+    "styles": [
+      "bulldog",
+      "steady"
+    ],
+    "thresholds": [
+      55
+    ],
+    "baseBountyCents": 6500,
+    "biteWindowMs": 850,
+    "weightLb": [
+      450,
+      800
+    ],
+    "creature": "hermit crab",
+    "art": "harbourmaster",
+    "wake": "Small floats bobbing around the ring, a red postbox on a spar, bubbles rising in tidy columns, one knock against the hull.",
+    "tagRemark": "Tagged the Harbourmaster. Inspection passed. She kept the loose float and most of my dignity.",
+    "fieldNotes": [
+      "Shell like a station office, postbox included. The buoys are not decorations; they are a collection.",
+      "She inspects every launch, taps the hull twice and writes nothing down. The postbox is always empty when she leaves.",
+      "Long Watch says she keeps everything the Nine loses: buoys, boots, a postbox and one bell nobody has claimed."
+    ],
+    "boardLine": "THE HARBOURMASTER · base $65 · Bulldog to steady. Have your papers ready."
+  },
+  {
+    "id": 4,
+    "name": "The Lampwick",
+    "file": "The Lampwick",
+    "fisher": "the Night Lamp",
+    "watch": "the Answering Light",
+    "pronouns": "it/its",
+    "styles": [
+      "runner",
+      "darter"
+    ],
+    "thresholds": [
+      55
+    ],
+    "baseBountyCents": 7500,
+    "biteWindowMs": 700,
+    "weightLb": [
+      300,
+      550
+    ],
+    "creature": "angler",
+    "art": "lampwick",
+    "wake": "Warm amber ring, bubbles in a neat row from small to large, a lit-window glow rising under the surface.",
+    "tagRemark": "Tagged the Lampwick. It straightened my fenders before it let me go.",
+    "fieldNotes": [
+      "Its lure matches Gale Harbor Light flash for flash. Keeper Tull does not like to talk about it.",
+      "It does not eat boats. It collects them, by size, the way a keeper collects brass: neatly, and with labels.",
+      "The Long Watch calls it the Answering Light. When the real lamp flashes, something out on the reef flashes back."
+    ],
+    "boardLine": "THE LAMPWICK · base $75 · Runner to darter. It does not eat boats; it collects them."
+  },
+  {
+    "id": 5,
+    "name": "The Ledger",
+    "file": "The Ledger",
+    "fisher": "the Old Count",
+    "watch": "the Long Sum",
+    "pronouns": "it/its",
+    "styles": [
+      "steady",
+      "bulldog",
+      "runner"
+    ],
+    "thresholds": [
+      55,
+      80
+    ],
+    "baseBountyCents": 15000,
+    "biteWindowMs": 800,
+    "weightLb": [
+      400,
+      700
+    ],
+    "creature": "coelacanth",
+    "art": "ledger",
+    "wake": "Deep-indigo ring ruled with fine tick marks, three measured bubbles at a time, a broad shadow square as a closed book.",
+    "tagRemark": "Tagged the Ledger. Balance owing: one brass tag. Paid in full.",
+    "fieldNotes": [
+      "Scales in ruled columns. It moves like a page being turned by someone with time to spare.",
+      "The first titan in the Bureau's books, 1947. The Bureau has been counting ever since.",
+      "The Long Watch calls it the Long Sum. They will not say what is being added."
+    ],
+    "boardLine": "THE LEDGER · base $150 · Steady, bulldog, runner. Three phases. Always arrives."
+  }
+]
