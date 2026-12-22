@@ -35,7 +35,7 @@ remains conditional/blocked. New
 `research/bench/bench_v2.sh` wraps the `bench_v2` example with
 `smoke`/`quick`/`ab`/`standard`/`full`/`paced` profiles, hard caps
 (5/60/300/600/3600/90 s) enforced by `timeout`, `--allow-long` for long runs
-(`full` refuses without it), host-wide `flock` + preflight refusal, build
+(`full` refuses without it), host-wide `flock` + preflight report, build
 reuse/staleness (`SKIP_BUILD`, `--allow-stale`), stderr progress/ETA,
 gitignored raw artifacts, JSON as the last stdout line and exit codes
 0/1/2/64/130. `ab` maps schema-v3 JSON to `cpu_ab.sh`/`cpu_verdict.py`

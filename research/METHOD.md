@@ -213,8 +213,9 @@ Gate tiers (`07-bench-v2/README.md` §6, `04-execution-gates.md`):
 
 Legacy status: `bench_fanout` and `bench_tx` remain readable historical
 harness/M0 evidence (the `37d1723` baseline stays reproducible) but are **not
-new gates**. Their pack mode omits production work-units, session/TX, kernel
-send and `flush_workers`, so old pack-mode E2/E3.2 conclusions are
+new gates**. `bench_fanout` pack mode omits production work-units, session/TX,
+kernel send and `flush_workers`; `bench_tx` is a TX-only microbench, not the
+full server path. Old pack-mode E2/E3.2 conclusions are
 **provisional** and must be re-gated with Bench v2 full-send + matched budget
 (note: on a 4-core host full-send stays `topology_limited`, so it cannot
 hard-promote sender/threading/topology claims) or official evidence. Never mix

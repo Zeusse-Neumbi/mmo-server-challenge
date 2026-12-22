@@ -114,7 +114,7 @@ screening, not official.
 | `smoke` (pack) | **1.2 s** | 5 s | ok, schema-v3 JSON last line |
 | `smoke --mode inline-send` | **1.1–2.5 s** | 5 s | ok |
 | `quick` (pack, 20k×120) | **8.1 s** | 60 s | ok, `screening` seed 42 |
-| `paced` (20k×120 inline, shipped default) | **24.2 s** (0056 B10; 7.1 s at `--players 10000`) | 90 s | ok |
+| `paced` (20k×120 inline, shipped default) | **24.2 s** (B10 binary-direct; 7.1 s at `--players 10000`) | 90 s | cited, not re-measured by this wrapper |
 | `standard` (20k×700) | **45.3 s** | 600 s | ok |
 | `ab` default (3 blocks, 6 pairs) | **122 s** | 300 s | INCONCLUSIVE (see below) |
 
@@ -216,7 +216,9 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
   rc=0 evidence runs (not screening, aggregate multi-seed or invalid runs);
   wrapper metadata (truncated `git_sha`, timestamp, exp/label) wins over JSON
   fields, and the self-test asserts avg/peak/shared cells; no timing row is
-  claimed for this leaf's AB verdict.
+  claimed for this leaf's AB verdict, and no `cpu_results.csv` row is committed
+  for the standard/AB local runs (they stay in gitignored raw artifacts): N/A
+  for tooling-only evidence.
 
 ## Server-affecting gate
 

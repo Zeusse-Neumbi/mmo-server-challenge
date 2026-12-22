@@ -362,13 +362,13 @@ cmd_run() {
       printf '\r[%s] elapsed %ss / cap %ss (eta <=%ss)' "$CMD" "$el" "$CAP" "$(( CAP > el ? CAP - el : 0 ))" >&2
     fi
   done
-  wait "$pid"; rc=$?; trap - INT TERM
+  wait "$pid"; rc=$?; trap - INT TERM; [ "$rc" = 143 ] && rc=130
   [ "$QUIET" != 1 ] && { [ "$PROGRESS" = 1 ] || [ -t 2 ]; } && printf '\n' >&2
   [ -s "$RAW/stderr.log" ] && cat "$RAW/stderr.log" >&2
   cap_exit "$rc" "$CMD" "$CAP" "$RAW"
   if [ "$JSON" = 1 ]; then
     local last; last=$(grep '^{' "$RAW/stdout.log" | tail -n 1 || true)
-    if [ -n "$last" ]; then printf '%s\n' "$last"; else cat "$RAW/stdout.log" >&2; python3 -c 'import json,sys;print(json.dumps({"error":"no bench json","rc":int(sys.argv[1]),"raw":sys.argv[2]}))' "$rc" "$RAW"; fi
+    if [ -n "$last" ]; then printf '%s\n' "$last"; else cat "$RAW/stdout.log" >&2; python3 -c 'import json,sys;print(json.dumps({"error":"no bench json","rc":int(sys.argv[1]),"raw":sys.argv[2]}))' "$rc" "$RAW"; [ "$rc" = 0 ] && rc=2; fi
   elif [ "$BRIEF" = 1 ]; then
     python3 - "$outjson" <<'PY' || printf 'brief: rc=%s no JSON artifact raw=%s\n' "$rc" "$RAW"
 import json, sys
@@ -446,7 +446,7 @@ cmd_ab() {
 if [ "$SELF_TEST" = 1 ]; then self_test; exit $?; fi
 if [ "$EXPLAIN" = 1 ]; then explain; exit 0; fi
 if [ "$DRY" = 1 ] && [ "$CMD" != ab ]; then
-  printf '%s %s --out <raw>/run.json\n' "$BIN" "$(exec_wargs)"
+  printf '%q %s --out <raw>/run.json\n' "$BIN" "$(exec_wargs)"
   printf 'cap=%ss raw=research/runs-cpu/bench-v2/%s/...\n' "$CAP" "$EXP"
   exit 0
 fi
