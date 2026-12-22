@@ -128,7 +128,7 @@ pub fn run_multi(cfg: &Config) {
         println!("json={}", cfg.out.as_deref().unwrap_or("stdout"));
     }
     if cfg.args.json || cfg.out.is_none() { println!("{wrapper}"); } // never claim an unwritten destination
-    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&dir); if !runs.iter().all(|r| r["valid"] == true) { std::process::exit(2); } // invalid evidence is not a success
 }
 #[cfg(test)]
 mod tests {
