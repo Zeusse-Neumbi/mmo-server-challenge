@@ -17,6 +17,12 @@ mod workload;
 #[path = "../bench_fanout/scenario.rs"]
 mod scenario;
 
+// Shared with bench_fanout so the scenario signature compiles here too;
+// bench_v2 keeps `direct` steering (its realistic workload owns Swarmer flow).
+#[allow(dead_code)]
+#[path = "../bench_fanout/nav.rs"]
+mod nav;
+
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -147,7 +153,7 @@ fn main() {
         let cur_spot = spots[path.k as usize];
         churn_step(&mut world, &mut bots, &mut churn_slots, &mut churn_cursor, &bench_map, &legal_cells, &mut rng, &mut conn, tick_no);
         if seqs.len() < world.alive.len() { seqs.resize_with(world.alive.len(), || AtomicU32::new(1)); }
-        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, converge, tick_no, legacy);
+        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, converge, None, tick_no, legacy);
 
         // Timed server tick: input/actions + simulate + grid/encode + production fanout core.
         if hold { world.big_k = production_k(world.tick); }
