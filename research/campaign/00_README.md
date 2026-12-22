@@ -13,6 +13,8 @@ not in `/tmp` or a chat transcript.
 | [`03_BENCHMARK_AND_METHOD_AUDIT.md`](03_BENCHMARK_AND_METHOD_AUDIT.md) | Audit of the local Bench v2 / ABBA / verdict harness, the December 22 rebench case studies, statistical weaknesses and a recommended protocol. |
 | [`04_IMPLEMENTATION_IDEAS.md`](04_IMPLEMENTATION_IDEAS.md) | Hypothesis-first implementation ideas ranked by impact/confidence/effort/risk, with the experiment that would decide each one. |
 | [`05_BRANCH_AND_FEATURE_INVENTORY.md`](05_BRANCH_AND_FEATURE_INVENTORY.md) | Read-only inventory of branches, worktrees, PRs and issues, with evidence and deletion guidance. |
+| [`06_FOLLOWUP_EXPERIMENTS_2026-12-22.md`](06_FOLLOWUP_EXPERIMENTS_2026-12-22.md) | Follow-up A/B results (chat single-range, survey balance, cell bitset, timer slack), the archive of rejected candidates, and the merged/submission state. All four candidates were not kept. |
+| [`archive/`](archive/) | Archived rejected/reopened candidate READMEs and the durable rebench verdict JSONs (`archive/verdicts/`). Evidence is kept here before a branch is deleted. |
 
 ## Reading order
 
