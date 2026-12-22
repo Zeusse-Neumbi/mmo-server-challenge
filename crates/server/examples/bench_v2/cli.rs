@@ -210,17 +210,11 @@ pub fn parse_from(raw: &[String]) -> Config {
             "--profile" => i += 2,
             "--help" | "-h" => {
                 println!("usage: bench_v2 [--profile smoke|quick|standard|custom] [--players N] [--workers W] [--senders N] [--core-budget all|matched|explicit] [--terrain PATH] [--seed U64 | --seeds SET] [--seed-count N] [--random-root U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge|hold] [--periods P] [--period-ticks T] [--converge-window C] [--mode pack|inline-send] [--ports P] [--allow-long] [--explain] [--out PATH] [--compare LEGACY_JSON] [--json]");
-                println!("pack        production fanout core + production Packer, no sockets (default).");
-                println!("inline-send production fanout + send_tick/Tx + flush_workers barrier + real loopback");
-                println!("            UDP/GSO over --ports (default 16) sockets and a discard sink.");
-                println!("topology    --core-budget all keeps defaults; matched sets inline/pack workers=cores and");
-                println!("            sender workers=cores-senders (requires senders<cores); explicit keeps flags and labels oversubscription.");
-                println!("            --senders is recorded for a future sender backend (0/inline today).");
-                println!("            --explain prints what the mode includes/excludes and its gate scope.");
-                println!("seeds       official-v3 (684978865) | regression (42,567781045,1337,987654321) | random |");
-                println!("            u64, joined by + or ,; --seed stays one run. quick/smoke default is the");
-                println!("            named screening seed 42, standard defaults to official-v3. random draws");
-                println!("            --seed-count (default 3) from --random-root or the OS and records the list.");
+                println!("pack        production fanout core + production Packer, no sockets (default); inline-send adds send_tick/Tx + flush_workers barrier + real loopback UDP/GSO over --ports (default 16) sockets and a discard sink.");
+                println!("topology    --core-budget all keeps defaults; matched sets inline/pack workers=cores and sender workers=cores-senders (requires senders<cores); explicit keeps flags and labels oversubscription.");
+                println!("            --senders is recorded for a future sender backend (0/inline today); --explain prints what the mode includes/excludes and its gate scope.");
+                println!("seeds       official-v3 (684978865) | regression (42,567781045,1337,987654321) | random | u64, joined by + or ,; --seed stays one run.");
+                println!("            quick/smoke default is the named screening seed 42, standard defaults to official-v3. random draws --seed-count (default 3) from --random-root or the OS and records the list.");
                 println!("periods     --scenario hold (alias multi) runs --periods P (2..8) x --period-ticks");
                 println!("            (default 1200 = 60 s at 20 Hz), a converge jump per period; --converge-window");
                 println!("            C (default 300, clamped; 0 = none); quick/smoke and >2 periods/multi-seed need --allow-long.");
