@@ -10,8 +10,9 @@ use tide::core::core;
 mod legacy;
 mod topology;
 
-pub use legacy::{esc, fnum, model_late_windows, rss_mib, rusage, stats_ms, Window5s};
+pub use legacy::{esc, fnum, model_late_windows, rss_mib, rusage, stats_ms, LateWindows, Window5s};
 pub use topology::{gate_info, git_sha, host, normalized_wall_ms, parallel_efficiency, Host};
+use crate::paced::{self, PacedRun}; pub fn load1() -> f64 { host().load1 }
 
 pub struct Data<'a> {
     pub sim: &'a [f64], pub grid: &'a [f64], pub fan: &'a [f64], pub tot: &'a [f64],
@@ -19,8 +20,8 @@ pub struct Data<'a> {
     pub payload: &'a [u64], pub wire: &'a [u64], pub dgrams: &'a [u64],
     pub neigh_avg: &'a [f64], pub neigh_max: u32, pub enters: u64, pub leaves: u64,
     pub truncated: u64, pub truncated_rel: u64,
-    pub full: Option<&'a Full<'a>>, pub periods: usize, pub period_ticks: usize, pub converge_window: usize,
-    pub input: &'a [f64], pub workload: &'a crate::workload::Stats,
+    pub full: Option<&'a Full<'a>>, pub paced: Option<&'a PacedRun<'a>>,
+    pub periods: usize, pub period_ticks: usize, pub converge_window: usize, pub input: &'a [f64], pub workload: &'a crate::workload::Stats,
 }
 
 /// Full-send mode fields (B4): real kernel send path plus phase split.
@@ -84,19 +85,19 @@ pub fn emit(cfg: &Config, d: &Data<'_>, h: &Host) {
         println!("json={}", cfg.out.as_deref().unwrap_or("stdout(--json)"));
     }
     let bad = if d.truncated + d.truncated_rel > 0 { 0 } else if let Some(p) = &cfg.compare { compare_legacy(p, cfg, d) } else { 0 };
-    let code = exit_code(d.truncated + d.truncated_rel, bad, d.full.is_some_and(|f| !f.valid));
+    let code = exit_code(d.truncated + d.truncated_rel, bad, d.full.is_some_and(|f| !f.valid) || d.paced.is_some_and(|p| !paced::summarize(p, cfg.args.players, core().world.tick_hz as f64, h.cores).valid));
     if code != 0 { std::process::exit(code); }
 }
 
 pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let a = &cfg.args;
     let trunc = d.truncated + d.truncated_rel;
-    // Run validity combines pack truncation with full-send validity.
-    let mut reasons = Vec::new();
+    let paced_summary = d.paced.map(|p| paced::summarize(p, a.players, core().world.tick_hz as f64, h.cores)); let mut reasons = Vec::new(); // pack truncation + full-send + paced validity
     if trunc > 0 { reasons.push(format!("pack_truncated:{trunc}")); }
     if let Some(f) = d.full.filter(|f| !f.valid) {
         reasons.push(f.invalid_reason.clone().unwrap_or_else(|| "full_send_invalid".into()));
     }
+    if let Some(p) = paced_summary.as_ref().filter(|p| !p.valid) { reasons.push(format!("paced_invalid:{}", p.invalid_reason.as_deref().unwrap_or("paced"))); }
     let (status, valid, reason) = if reasons.is_empty() {
         ("ok", true, "null".to_string())
     } else {
@@ -133,15 +134,14 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let drops = trunc + dropped;
     let extra = d.full.map(full_extra).unwrap_or_default();
     format!(
-        "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"invalid_reason\":{},\"gate_scope\":\"{}\",\"screening\":{},\"screening_window\":\"{}\",\"workload_version\":\"{}\",\"workload_preset\":\"{}\",\"calibration\":\"{}\",\"host\":{},\"workers\":{},\"senders\":{},\"rx_threads\":{},\"active_threads\":{},\"total_threads\":{},\"core_budget\":\"{}\",\"oversubscribed\":{},\"topology_limited\":{},\"next_step\":{},\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":{},\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
-\"sim_ms_p50\":{},\"sim_ms_p95\":{},\"sim_ms_p99\":{},\"sim_ms_max\":{},\"grid_ms_p50\":{},\"grid_ms_p95\":{},\"grid_ms_p99\":{},\"grid_ms_max\":{},\"fanout_pack_ms_p50\":{},\"fanout_pack_ms_p95\":{},\"fanout_pack_ms_p99\":{},\"fanout_pack_ms_max\":{},\"fanout_full_ms_p50\":{},\"fanout_full_ms_p95\":{},\"fanout_full_ms_p99\":{},\"fanout_full_ms_max\":{},\"timing_cv\":{},\"timing_valid\":{},\"flush_worker_ms_p50\":{},\"flush_worker_ms_p95\":{},\"flush_worker_ms_p99\":{},\"flush_worker_ms_max\":{},\"total_tick_ms_p50\":{},\"total_tick_ms_p95\":{},\"total_tick_ms_p99\":{},\"total_tick_ms_max\":{},\
-\"scan_worker_ms_p50\":{},\"scan_worker_ms_p95\":{},\"scan_worker_ms_p99\":{},\"scan_worker_ms_max\":{},\"pack_worker_ms_p50\":{},\"pack_worker_ms_p95\":{},\"pack_worker_ms_p99\":{},\"pack_worker_ms_max\":{},\"send_worker_ms_p50\":{},\"send_worker_ms_p95\":{},\"send_worker_ms_p99\":{},\"send_worker_ms_max\":{},\"phase_sample_every\":{},\
+        "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"paced\":{},\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"invalid_reason\":{},\"gate_scope\":\"{}\",\"screening\":{},\"screening_window\":\"{}\",\"workload_version\":\"{}\",\"workload_preset\":\"{}\",\"calibration\":\"{}\",\"host\":{},\"workers\":{},\"senders\":{},\"rx_threads\":{},\"active_threads\":{},\"total_threads\":{},\"core_budget\":\"{}\",\"oversubscribed\":{},\"topology_limited\":{},\"next_step\":{},\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":{},\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
+\"sim_ms_p50\":{},\"sim_ms_p95\":{},\"sim_ms_p99\":{},\"sim_ms_max\":{},\"grid_ms_p50\":{},\"grid_ms_p95\":{},\"grid_ms_p99\":{},\"grid_ms_max\":{},\"fanout_pack_ms_p50\":{},\"fanout_pack_ms_p95\":{},\"fanout_pack_ms_p99\":{},\"fanout_pack_ms_max\":{},\"fanout_full_ms_p50\":{},\"fanout_full_ms_p95\":{},\"fanout_full_ms_p99\":{},\"fanout_full_ms_max\":{},\"timing_cv\":{},\"timing_valid\":{},\"flush_worker_ms_p50\":{},\"flush_worker_ms_p95\":{},\"flush_worker_ms_p99\":{},\"flush_worker_ms_max\":{},\"total_tick_ms_p50\":{},\"total_tick_ms_p95\":{},\"total_tick_ms_p99\":{},\"total_tick_ms_max\":{},\"scan_worker_ms_p50\":{},\"scan_worker_ms_p95\":{},\"scan_worker_ms_p99\":{},\"scan_worker_ms_max\":{},\"pack_worker_ms_p50\":{},\"pack_worker_ms_p95\":{},\"pack_worker_ms_p99\":{},\"pack_worker_ms_max\":{},\"send_worker_ms_p50\":{},\"send_worker_ms_p95\":{},\"send_worker_ms_p99\":{},\"send_worker_ms_max\":{},\"phase_sample_every\":{},\
 \"avg_payload_bytes_per_player_s\":{},\"peak_payload_bytes_per_player_s\":{},\"avg_wire_bytes_per_player_s\":{},\"peak_wire_bytes_per_player_s\":{},\"avg_dgrams_per_player_s\":{},\"peak_dgrams_per_player_s\":{},\"avg_neighbors\":{},\"max_neighbors\":{},\"enters_per_tick\":{},\"leaves_per_tick\":{},\
 \"segments\":{},\"payload_bytes\":{},\"wire_bytes\":{},\"bytes_sent\":{},\"messages\":{},\"send_calls\":{},\"drops\":{},\"pack_truncated\":{},\"pack_truncated_rel\":{},\"send_errors\":{},\"queue_high_water\":{},\"backpressure\":{},\"slow_kicks\":{},\"spins\":{},\
 \"late_ticks_total\":{},\"window5s_count\":{},\"window5s_late_ticks_max\":{},\"window5s_peak_fanout_ms_max\":{},\"window5s_peak_fanout_ms_median\":{},\"window5s_mean_fanout_ms_median\":{},\"window5s_peak_bytes_per_player_s_max\":{},\"window5s_mean_bytes_per_player_s_median\":{},\"window5s_late_ticks\":[{}],\"window5s_peak_fanout_ms\":[{}],\"window5s_mean_fanout_ms\":[{}],\"window5s_peak_bytes_per_player_s\":[{}],\"window5s_mean_bytes_per_player_s\":[{}],\
-\"work_worker_ms\":{},\"fanout_wall_ms\":{},\"normalized_wall_ms\":{},\"parallel_efficiency\":{},\"efficiency_formula\":\"sum_phase_worker_ms/(fanout_wall_ms*active_threads)\",\"rss_mib\":{},\"allocs_per_tick\":null,\"rusage_user_ms\":{},\"rusage_sys_ms\":{},\"rusage_minor_faults\":{},\"rusage_vol_ctx_sw\":{},\"rusage_invol_ctx_sw\":{}{}{}{}}}",
-        esc(mode), esc(&cfg.profile), status, valid, reason, gate, cfg.screening, esc(screening_window), esc(cfg.workload_version()), esc(cfg.workload_preset()), esc(calibration(cfg)), host, topo.workers, topo.senders, topo.rx_threads, topo.active_threads, topo.total_threads,
-        esc(&topo.core_budget), topo.oversubscribed, topo.topology_limited, next_step, a.players, a.ticks, a.warmup, esc(&a.scenario), a.seed, seed_list, cfg.periods, esc(&a.terrain), esc(&git_sha()), esc(&build_flags()),
+\"work_worker_ms\":{},\"fanout_wall_ms\":{},\"normalized_wall_ms\":{},\"parallel_efficiency\":{},\"efficiency_formula\":\"sum_phase_worker_ms/(fanout_wall_ms*active_threads)\",\"rss_mib\":{},\"allocs_per_tick\":null,\"rusage_user_ms\":{},\"rusage_sys_ms\":{},\"rusage_minor_faults\":{},\"rusage_vol_ctx_sw\":{},\"rusage_invol_ctx_sw\":{}{}{}{}{}}}",
+        esc(mode), paced_summary.is_some(), esc(&cfg.profile), status, valid, reason, gate, cfg.screening, esc(screening_window), esc(cfg.workload_version()), esc(cfg.workload_preset()), esc(calibration(cfg)), host, topo.workers, topo.senders, topo.rx_threads, topo.active_threads, topo.total_threads,
+        esc(&topo.core_budget), topo.oversubscribed, topo.topology_limited, next_step, a.players, d.paced.map(|p| p.ticks.len()).unwrap_or(a.ticks), a.warmup, esc(&a.scenario), a.seed, seed_list, cfg.periods, esc(&a.terrain), esc(&git_sha()), esc(&build_flags()),
         fnum(sim.0), fnum(sim.1), fnum(sim.2), fnum(sim.3), fnum(grid.0), fnum(grid.1), fnum(grid.2), fnum(grid.3),
         fnum(fanout_pack.0), fnum(fanout_pack.1), fnum(fanout_pack.2), fnum(fanout_pack.3), ff0, ff1, ff2, ff3, fnum(tcv), tcv <= 0.05,
         fl0, fl1, fl2, fl3,
@@ -150,7 +150,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
         sd0, sd1, sd2, sd3,
         crate::sink::SAMPLE_EVERY,
         fnum(avg(&payload)), fnum(peak(&payload)), fnum(avg(&wire)), fnum(peak(&wire)), fnum(avg(&dgrams)), fnum(peak(&dgrams)),
-        fnum(avg(d.neigh_avg)), d.neigh_max, fnum(d.enters as f64 / a.ticks.max(1) as f64), fnum(d.leaves as f64 / a.ticks.max(1) as f64),
+        fnum(avg(d.neigh_avg)), d.neigh_max, fnum(d.enters as f64 / d.paced.map(|p| p.ticks.len()).unwrap_or(a.ticks).max(1) as f64), fnum(d.leaves as f64 / d.paced.map(|p| p.ticks.len()).unwrap_or(a.ticks).max(1) as f64),
         d.dgrams.iter().sum::<u64>(), d.payload.iter().sum::<u64>(), d.wire.iter().sum::<u64>(),
         sent, messages, calls, drops, d.truncated, d.truncated_rel, errors, queue_counter, queue_counter, slow, queue_counter,
         modeled.late_total, w.len(), w.iter().map(|x| x.late_ticks).max().unwrap_or(0),
@@ -163,7 +163,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
         arr(w.iter().map(|x| fnum(x.mean_fanout_ms)).collect()), arr(w.iter().map(|x| fnum(x.peak_bytes_per_player_s)).collect()),
         arr(w.iter().map(|x| fnum(x.mean_bytes_per_player_s)).collect()),
         fnum(work_worker_ms), fnum(fanout_wall_ms), fnum(norm_wall_ms), fnum(efficiency),
-        fnum(rss), fnum(ru.0), fnum(ru.1), ru.2, ru.3, ru.4, period_extra, extra, wl_extra
+        fnum(rss), fnum(ru.0), fnum(ru.1), ru.2, ru.3, ru.4, paced_summary.as_ref().map(paced::json_fields).unwrap_or_default(), period_extra, extra, wl_extra
     )
 }
 
@@ -232,7 +232,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let a = &cfg.args;
     let topo = &cfg.topo;
     println!("bench_v2 {} profile={} scenario={} players={} ticks={} warmup={} workers={} senders={} active={} cores={} budget={} seed={} seeds={:?} periods={}",
-        a.mode, cfg.profile, a.scenario, a.players, a.ticks, a.warmup, topo.workers, topo.senders,
+        a.mode, cfg.profile, a.scenario, a.players, d.paced.map(|p| p.ticks.len()).unwrap_or(a.ticks), a.warmup, topo.workers, topo.senders,
         topo.active_threads, topo.cores, topo.core_budget, a.seed, cfg.seeds, cfg.periods);
     topology::print_host(h);
     println!("{:<22} {:>10} {:>10} {:>10} {:>10}", "metric", "p50", "p95", "p99", "max");
@@ -256,7 +256,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     println!("payload B/player/s avg {:.1} peak {:.1}   wire avg {:.1} peak {:.1}", avg(&payload), peak(&payload), avg(&wire), peak(&wire));
     println!("dgrams/player/s avg {:.2} peak {:.2}   neighbors avg {:.2} max {}   enters/tick {:.2} leaves/tick {:.2}",
         avg(&dgrams), peak(&dgrams), avg(d.neigh_avg), d.neigh_max,
-        d.enters as f64 / a.ticks.max(1) as f64, d.leaves as f64 / a.ticks.max(1) as f64);
+        d.enters as f64 / d.paced.map(|p| p.ticks.len()).unwrap_or(a.ticks).max(1) as f64, d.leaves as f64 / d.paced.map(|p| p.ticks.len()).unwrap_or(a.ticks).max(1) as f64);
     println!("segments {}   segments_sent {}   (late/window stats in JSON)",
         d.dgrams.iter().sum::<u64>(), d.full.map(|f| f.segments.to_string()).unwrap_or_else(|| "n/a".into()));
     if let Some(f) = d.full {
@@ -267,11 +267,11 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
             f.ports, f.sndbuf, f.rcvbuf, f.sink_rcvbuf, f.sink_dgrams, f.sink_bytes, f.sink_missing,
             f.sink_dgrams.saturating_sub(f.segments), f.delivered, f.sessions, f.acked, rel, f.valid, f.invalid_reason.as_deref().unwrap_or(""));
     }
+    if let Some(p) = d.paced.map(|p| paced::summarize(p, a.players, hz, h.cores)) { paced::human(&p); }
     let (work_worker_ms, fanout_wall_ms, norm_wall_ms, efficiency) = efficiency(d, topo.active_threads);
     println!("work_worker_ms {:.3} fanout_wall_ms {:.3} normalized_wall_ms {:.3} parallel_efficiency {:.3} (active threads {})",
         work_worker_ms, fanout_wall_ms, norm_wall_ms, efficiency, topo.active_threads);
-    let ru = rusage();
-    println!("rss_mib {:.1}   rusage user/sys ms {:.1}/{:.1}", rss_mib(), ru.0, ru.1);
+    let ru = rusage(); println!("rss_mib {:.1}   rusage user/sys ms {:.1}/{:.1}", rss_mib(), ru.0, ru.1);
     let (gate, screening_window) = gate_info(d.full.is_some(), &a.scenario, a.ticks);
     let full_label = if d.full.is_some() { "measured" } else { "unmeasured" };
     println!("mode={} gate_scope={} topology_limited={} oversubscribed={} core_budget={} screening={} screening_window={} calibration={} fanout_full={} drops={} pack_truncated_rel={} timing_cv={:.1}% timing_valid={} send_errors={}",
@@ -333,7 +333,7 @@ mod tests {
         let d = Data {
             sim: &sim, grid: &grid, fan: &fan, tot: &tot, scan: &scan, pack: &pack,
             payload: &b, wire: &b, dgrams: &b, neigh_avg: &neigh, neigh_max: 3, enters: 4, leaves: 5,
-            truncated: 0, truncated_rel: 0, full: None, periods: 1, period_ticks: 2, converge_window: 2, input: &sim, workload: &crate::workload::Stats::default(),
+            truncated: 0, truncated_rel: 0, full: None, paced: None, periods: 1, period_ticks: 2, converge_window: 2, input: &sim, workload: &crate::workload::Stats::default(),
         };
         json(cfg, &d, h)
     }
@@ -359,7 +359,7 @@ mod tests {
         let d = Data {
             sim: &sim, grid: &grid, fan: &fan, tot: &tot, scan: &scan, pack: &pack_data,
             payload: &b, wire: &b, dgrams: &b, neigh_avg: &neigh, neigh_max: 3, enters: 4, leaves: 5,
-            truncated: 0, truncated_rel: 0, full: Some(&f), periods: 1, period_ticks: 2, converge_window: 2, input: &sim, workload: &crate::workload::Stats::default(),
+            truncated: 0, truncated_rel: 0, full: Some(&f), paced: None, periods: 1, period_ticks: 2, converge_window: 2, input: &sim, workload: &crate::workload::Stats::default(),
         };
         json(cfg, &d, h)
     }
@@ -371,7 +371,7 @@ mod tests {
         let (v, b) = (vec![1.0, 2.0, 3.0], vec![100u64, 200, 300]);
         let inp = vec![10.0, 20.0, 30.0];
         let stats = crate::workload::Stats { actions: 9, moves: 1, uses: 2, casts: 3, fishing: 4, chats: 5, interacts: 6, layers: 7, rejected: 2, cast_ok: 2, acked: 1, resends: 2, depth_max: 3, queued_max: 4, fingerprint: 0xabc };
-        let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, periods: 1, period_ticks: 2, converge_window: 2, input: &inp, workload: &stats };
+        let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, paced: None, periods: 1, period_ticks: 2, converge_window: 2, input: &inp, workload: &stats };
         let j = render(&cfg, &d, &host());
         for k in [
             "\"schema\":3", "\"bench\":\"bench_v2\"", "\"mode\":\"pack\"", "\"gate_scope\":\"pack-local\"",
@@ -397,7 +397,7 @@ mod tests {
         let raw = ["bench_v2", "--profile", "smoke", "--ticks", "2", "--players", "10"].map(String::from);
         let cfg = crate::cli::parse_from(&raw);
         let (v, b) = (vec![1.0, 2.0], vec![10u64, 20]);
-        let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 1, enters: 1, leaves: 1, truncated: 2, truncated_rel: 3, full: None, periods: 1, period_ticks: 2, converge_window: 2, input: &v, workload: &crate::workload::Stats::default() };
+        let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 1, enters: 1, leaves: 1, truncated: 2, truncated_rel: 3, full: None, paced: None, periods: 1, period_ticks: 2, converge_window: 2, input: &v, workload: &crate::workload::Stats::default() };
         let j = render(&cfg, &d, &host());
         assert!(j.contains("\"status\":\"invalid\"") && j.contains("\"valid\":false") && j.contains("\"pack_truncated\":2") && j.contains("\"pack_truncated_rel\":3") && j.contains("\"drops\":5")); assert_eq!((exit_code(0, 0, false), exit_code(0, 1, false), exit_code(1, 0, false), exit_code(0, 0, true)), (0, 1, 2, 2));
     }
@@ -490,7 +490,7 @@ mod tests {
             let cfg = crate::cli::parse_from(&["bench_v2", "--scenario", "hold", "--periods", "2", "--period-ticks", &pt.to_string(), "--converge-window", "10", "--allow-long"].map(String::from));
             let (v, b) = ((0..2 * pt).map(|i| i as f64).collect::<Vec<_>>(), (0..2 * pt).map(|i| 100 + i as u64).collect::<Vec<_>>());
             let tot = (0..2 * pt).map(|i| if i == pt - 1 || i == 2 * pt - 1 { 600.0 } else { 1.0 }).collect::<Vec<_>>(); // boundary/final ticks are late
-            let d = Data { sim: &v, grid: &v, fan: &v, tot: &tot, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, periods: 2, period_ticks: pt, converge_window: 10, input: &v, workload: &crate::workload::Stats::default() };
+            let d = Data { sim: &v, grid: &v, fan: &v, tot: &tot, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, paced: None, periods: 2, period_ticks: pt, converge_window: 10, input: &v, workload: &crate::workload::Stats::default() };
             let bps = b.iter().map(|x| *x as f64).collect::<Vec<_>>(); let rows = period_rows(&d, &bps, 50.0); let row = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].0).unwrap();
             assert_eq!((rows.len(), row(0)["index"].as_u64(), row(0)["steady_window"][0].as_u64(), row(1)["start_tick"].as_u64(), row(1)["jump_tick"].as_u64(), row(1)["steady_window"][0].as_u64(), row(1)["steady_window"][1].as_u64()), (2, Some(0), Some(10), Some(pt as u64), Some(pt as u64), Some(10 + pt as u64), Some(2 * pt as u64)));
             assert_eq!((row(0)["fanout_ms_mean"].as_f64(), row(0)["steady_fanout_ms_mean"].as_f64(), row(1)["fanout_ms_mean"].as_f64(), row(0)["late_ticks"].as_u64(), row(1)["late_ticks"].as_u64()), (Some((pt as f64 - 1.0) / 2.0), Some((10.0 + pt as f64 - 1.0) / 2.0), Some((3.0 * pt as f64 - 1.0) / 2.0), Some(1), Some(1)));

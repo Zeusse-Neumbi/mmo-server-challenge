@@ -867,3 +867,28 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
 - No `research/cpu_results.csv` rows (no CPU benchmark). No Rust touched →
   cargo/clippy/oracle N/A. `check_file_limits` OK; `check_pr_size` 499 ≤500.
   Details: `research/experiments/0048-benchv2-b9-comparator/README.md`.
+
+## 2026-12-17 — Bench v2 B10: paced real-wall mode + model-vs-real late (#89, exp 0056)
+- Extracted the production absolute-deadline schedule into `game/pacing.rs`
+  (`TickPacer`: `next += 50 ms`, late/rebase counters); the tick loop keeps the
+  `clock_nanosleep` helpers and uses the pacer, so production behavior is
+  unchanged. `bench_v2 --pace`/`--profile paced` runs full-send under the same
+  pacer for 120 ticks (90 s wall guard) and records real tick wall, late/rebase
+  and real-elapsed 5 s windows beside the offline `model_late_windows` model,
+  with difference/offset fields (schema v3) and human output.
+- Vectors unchanged (`[55,46]→2`, `[40,20,15,60]→1`, `[10,60]→1`,
+  `[99×40,60]→[0,1]`, `[100×40,99×40,60,40]→[0,1,1]`), asserted both on the
+  production pacer and against the bench model.
+- Paced rep (20k×120, host locked, powersave): 24.2 s; real late 120 exactly
+  equals model 120 (Δ 0), window late Δ `[0,0,0,0,0]`, peak fanout Δ 0.000 ms,
+  elapsed offset +0.24 ms; 108 rebases flagged `pace_valid=false`. `--pace`
+  smoke 1.5 s is the on-time path (0 late/rebase, tick p50 49.997 ms), flagged
+  only for host noise (pre-run load1 8.95 > 4 cores). Conformance Tidepool
+  25/25 + Openwater 24/24.
+- All release tests green (`--features bench` too); file limits OK; **497
+  changed code LOC** vs the B8 parent after rebase (≤500). Earlier 10k rows
+  and their +8/+12/+20 ms offsets were teardown-inclusive and are superseded
+  by the pre-teardown clock above. Evidence:
+  `research/experiments/0056-benchv2-b10-paced/`. After B9 merged, #113 auto-closed
+  and the replacement PR is rebased on `main` (`38c235e`): **482 code LOC**,
+  bench_v2 52 tests, file limits OK.
