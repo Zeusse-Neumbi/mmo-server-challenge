@@ -4,7 +4,7 @@
 usage: compare_bench_log.py --server-log FILE... [--bench-json PATH...] [--json [OUT]]
          [--check-tolerance] [--allow-unmatched] | --self-test
 Server logs: `tick N |` lines; diagnostics ignored; missing fields warn, never fatal;
-online=0 kept but excluded from population; large ints kept. Bench JSON: v3
+online=0 kept but excluded from population; int counters capped at u64. Bench JSON: v3
 objects/files/dirs/globs with plan aliases; absent fields warn. Pack-only fanout is
 NOT production `fanout` (send/Tx/flush): unmatched unless --allow-unmatched.
 --check-tolerance: plan 02 SS4.3 ranges (fanout 1.15-1.50 target 1.30, bytes
@@ -209,12 +209,11 @@ def bench_record(run):
     is_pack = "pack" in as_text(d.get("mode")).lower() or d.get("gate_scope") == "pack-local"
     if is_pack:
         full = None  # B2 pack still prints fanout_full_ms_* (== pack); not a send measurement
-    # steady/peak are 5 s-window averages only; per-tick p50/p99/max mix definitions.
+    # fanout steady/peak are 5 s-window averages; payload uses run avg/peak scalars (per-tick p50/p99/max mix definitions).
     steady = med(wf) if wf else None
     peak = max(wf) if wf else None
     pay, ppk, wire = pick(d, PAY_AVG)[0], pick(d, PAY_PEAK)[0], pick(d, WIRE)[0]
-    pay = med(wb) if wb else (None if isinstance(d.get("window5s_mean_bytes_per_player_s"), list) else pay)
-    ppk = max(wb) if wb else (None if isinstance(d.get("window5s_mean_bytes_per_player_s"), list) else ppk)
+    wire = med(wb) if wb else wire  # window5s bytes are modeled from the wire series (metrics.rs)
     worst, worst_src = pick(d, WORST)
     sim, grid = pick(d, SIM, ("_p50", ""))[0], pick(d, GRID, ("_p50", ""))[0]
     ph = {k: pick(d, (n,), ("_p50",))[0] for k, n in PHASES}

@@ -26,9 +26,9 @@ It must never claim local absolutes equal official numbers.
 
 ## Independent variable
 
-`research/bench/compare_bench_log.py` (comparator, 462 lines) plus
+`research/bench/compare_bench_log.py` (comparator, 461 lines) plus
 `research/bench/compare_bench_log_selftest.py` (fixture-driven runner, 38 lines)
-and JSON/server-log fixtures under `research/bench/testdata/`; 500 changed code
+and JSON/server-log fixtures under `research/bench/testdata/`; 499 changed code
 LOC total. No production or engine code touched. Server fixtures use `.txt`
 because the repository root `.gitignore` ignores `*.log`; the directory/glob
 fixtures under `testdata/server/logs/` are `.log` and tracked through an explicit
@@ -73,14 +73,14 @@ range. No governor/CV applies: this leaf makes no timing measurements.
 
 ```bash
 python3 -m py_compile research/bench/compare_bench_log.py research/bench/compare_bench_log_selftest.py
-python3 research/bench/compare_bench_log.py --self-test          # 48/48
+python3 research/bench/compare_bench_log.py --self-test          # 50/50
 # Baseline calibration (pack-only M0 fixture vs official-shaped log fixture):
 python3 research/bench/compare_bench_log.py \
   --server-log research/bench/testdata/server/hold19k-sample.txt \
   --bench-json research/bench/testdata/calibration/m0-pack.json \
   --check-tolerance --allow-unmatched --json /tmp/opencode/b9-baseline.json
 bash scripts/check_file_limits.sh
-bash scripts/check_pr_size.sh --base origin/main --head HEAD
+bash scripts/check_pr_size.sh --base origin/feat/benchv2-b8-workload --head HEAD  # stacked; use origin/main once rebased
 ```
 
 ## Acceptance criteria (from issue #88, written before the runs)
@@ -153,7 +153,9 @@ self-test bench-overlong-int-fails-closed: ok
 self-test bench-closed-bad-metadata: ok
 self-test bench-phase-mixed-sign-positive-only: ok
 self-test bench-schema-v3-no-warning: ok
-self-test: 48/48 passed
+self-test bench-list-form-json: ok
+self-test bench-paced-late-support: ok
+self-test: 50/50 passed
 ```
 
 Fixture mechanics (pack-only M0 fixture vs the official-shaped 6-window log
@@ -226,20 +228,23 @@ Differences from the plan assumptions handled by the comparator:
   (pack total tick excludes production send/Tx/flush). Without this B2 pack
   would have been misread as full-send.
 - Actual payload names are `avg_payload_bytes_per_player_s` /
-  `peak_payload_bytes_per_player_s` (aliased); wire is reported steady-only
-  (`avg_wire_bytes_per_player_s`) because the official log has no wire metric.
-  In the committed pack artifact the fields are distinct and separately
-  reported: `avg_wire_bytes_per_player_s` 14010.2471 exceeds
-  `avg_payload_bytes_per_player_s` 13313.3859 (an earlier draft wrongly said
-  they were equal; corrected). The comparator keeps them distinct and marks
-  wire `official-missing` because the official 5 s line has no wire metric.
+  `peak_payload_bytes_per_player_s` (aliased); payload steady/peak come from
+  those run scalars. Wire is reported steady-only (median
+  `window5s_mean_bytes_per_player_s`, falling back to
+  `avg_wire_bytes_per_player_s`) because the producer models the 5 s window
+  bytes from the wire series (`bench_v2/metrics.rs`), not from payload. In the
+  committed pack artifact the fields are distinct: `avg_wire_bytes_per_player_s`
+  14010.2471 exceeds `avg_payload_bytes_per_player_s` 13313.3859. The comparator
+  keeps them distinct and marks wire `official-missing` because the official 5 s
+  line has no wire metric.
 - `window5s_*` arrays have no `window5s_closed_count`/`window5s_partial_last`;
   when `window5s_count` matches the array length the trailing flush window is
   excluded per the exp 0031 convention. A single window is kept because B2 does
   not emit whether it is partial. When `window5s_closed_count` *is* present it is
-  authoritative, including `0` (no closed windows). Steady/peak use only the
-  closed window array; the emitter `window5s_mean_*_median` scalars are ignored
-  because they can include the trailing partial window.
+  authoritative, including `0` (no closed windows). Fanout/late steady use only
+  the closed window array; window bytes are wire (see above) and the emitter
+  `window5s_mean_*_median` scalars are ignored because they can include the
+  trailing partial window.
 - The summary line reports host `governor` and `workers`; per-run host
   `cpu`/`cores` and `core_budget` are parsed into the run records but are not
   part of the aggregated summary. `periods` may be a scalar (B2 emits `1`).
@@ -301,8 +306,8 @@ only write).
   full-send run; fanout-phase maxima are `relative` with a reason, and pack-only
   total tick is `unmatched`.
 - **Wire bytes:** the official 5 s line has payload `B/player/s` only; wire
-  (IP+UDP headers) is `official-missing` and must come from iptables/derived
-  evidence.
+  (IP+UDP headers, and the `window5s_mean_bytes_per_player_s` array) is
+  `official-missing` and must come from iptables/derived evidence.
 - **Late ticks:** offline modeled late vs official real late is
   `modeled-vs-real`; absolute counts are not comparable (plan §5/B10).
 - **Phase offsets:** `sim`/`grid` share names but not tick population/topology;

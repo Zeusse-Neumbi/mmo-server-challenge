@@ -811,7 +811,7 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   `research/experiments/0055-benchv2-b8-workload/`. Rebased on main 45fab63
   (B7 merged as #110); replacement PR for closed #111, base main.
 ## 2026-12-21 — Bench v2 B9 comparator v3 (#88, exp 0048): KEPT tooling, #88 still open
-- New `research/bench/compare_bench_log.py` (462 lines) + fixture runner
+- New `research/bench/compare_bench_log.py` (461 lines) + fixture runner
   `research/bench/compare_bench_log_selftest.py` (38 lines), 500 code LOC
   total: stdlib parser/comparator for official 5 s server lines and bench
   schema v3 JSON (seeds/periods, closed `window5s_*` arrays, multi-file/dir/
@@ -858,10 +858,10 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   null) with a two-huge-token fixture; the runner supports `not_contains`, so
   schema-v3 warning absence is pinned directly; README wire/payload wording
   corrected (wire 14010.2471 > payload 13313.3859 in the real B2 artifact).
-- Self-test 48/48 (see README for the full list); baseline M0 29.1/38.84 ms
+- Self-test 50/50 (see README for the full list); baseline M0 29.1/38.84 ms
   window fanout vs official fixture 36.55/47.3 (−7.45/−8.46), ratios
   1.334/1.656 vs 1.294/1.827, peak payload 186k vs 105.8k B/p/s (+75.8%), late
   8 vs 75 (plan 213). Verdict: ratios calibrated, absolutes NOT official.
 - No `research/cpu_results.csv` rows (no CPU benchmark). No Rust touched →
-  cargo/clippy/oracle N/A. `check_file_limits` OK; `check_pr_size` 497 ≤500.
+  cargo/clippy/oracle N/A. `check_file_limits` OK; `check_pr_size` 499 ≤500.
   Details: `research/experiments/0048-benchv2-b9-comparator/README.md`.

@@ -5,5 +5,4 @@ research/runs/
 research/runs-cpu/
 submissions/*/target/
 /tmp/
-!research/bench/testdata/server/logs/a.log
-!research/bench/testdata/server/logs/b.log
+!research/bench/testdata/server/logs/*.log

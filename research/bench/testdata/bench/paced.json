@@ -1,0 +1,1 @@
+{"schema": 3, "mode": "paced", "paced": true, "fanout_full_ms_p50": 5.0, "late_ticks_total": 10, "window5s_late_ticks": [2, 3], "avg_bytes_per_player_s": 100, "peak_bytes_per_player_s": 200}
