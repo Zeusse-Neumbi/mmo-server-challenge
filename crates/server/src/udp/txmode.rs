@@ -64,18 +64,24 @@ pub fn tx_mode() -> TxMode {
 }
 
 /// Per-port queues, created once when the port count is known (`main` or the
-/// benchmark). Inline mode never touches them. Config: 32 queued blocks and 40
-/// total blocks per port (<=1.71 MiB queued / 2.14 MiB pool each; 16 ports =>
-/// <=27.3 MiB queued, <=34.2 MiB pool, lazily allocated), sized for one tick of
-/// a 200-bot conformance run per port with the stub per-tick drain; larger
-/// populations backpressure explicitly until E2.4 sender threads drain
-/// concurrently.
+/// benchmark). Inline mode never touches them. Default config: 32 queued blocks
+/// and 40 total blocks per port (<=1.71 MiB queued / 2.14 MiB pool each; 16 ports =>
+/// <=27.3 MiB queued, <=34.2 MiB pool, lazily allocated).
+/// `TIDE_TXQ_DEPTH` overrides the queued depth (clamped 4..=64; the pool keeps
+/// 8 extra checked-out slots per port), so memory stays bounded either way.
 static QUEUES: OnceLock<Vec<TxQueue>> = OnceLock::new();
+
+/// Queue config from an optional `TIDE_TXQ_DEPTH` value: queued depth clamped
+/// 4..=64 (default 32) plus 8 pool slots for blocks in flight.
+fn txq_config_for(depth: Option<usize>) -> TxQueueConfig {
+    let max_queued_blocks = depth.unwrap_or(32).clamp(4, 64);
+    TxQueueConfig { max_blocks: max_queued_blocks + 8, max_queued_blocks, block_bytes: DEFAULT_BLOCK_BYTES }
+}
 
 /// Create the per-port queues. Idempotent: returns false if already done.
 pub fn init_tx_queues(nports: usize) -> bool {
-    let cfg = TxQueueConfig { max_blocks: 40, max_queued_blocks: 32, block_bytes: DEFAULT_BLOCK_BYTES };
-    QUEUES.set((0..nports).map(|_| TxQueue::with_config(cfg)).collect()).is_ok()
+    let depth = std::env::var("TIDE_TXQ_DEPTH").ok().and_then(|s| s.parse().ok());
+    QUEUES.set((0..nports).map(|_| TxQueue::with_config(txq_config_for(depth))).collect()).is_ok()
 }
 
 pub(crate) fn queues() -> &'static [TxQueue] {
@@ -188,6 +194,7 @@ pub fn drain_local(stats: &NetStats) {
     });
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 fn drain_port(q: &TxQueue, sock: &UdpSocket, tx: &mut Tx, stats: &NetStats) {
     while let Some(mut b) = q.try_pop() {
         let (addr, segs) = (b.addr().expect("queued block has an address"), b.segs());
@@ -258,6 +265,15 @@ mod tests {
             q.recycle(b);
         }
         got
+    }
+
+    #[test]
+    fn txq_depth_env_config_clamps() {
+        assert_eq!(txq_config_for(None).max_queued_blocks, 32);
+        assert_eq!(txq_config_for(None).max_blocks, 40);
+        assert_eq!(txq_config_for(Some(1)).max_queued_blocks, 4);
+        assert_eq!(txq_config_for(Some(1000)).max_queued_blocks, 64);
+        assert_eq!(txq_config_for(Some(16)).max_blocks, 24);
     }
 
     #[test]

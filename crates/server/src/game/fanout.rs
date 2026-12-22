@@ -121,8 +121,9 @@ impl super::World {
         let n = self.fanout_with_sink(&ProdSink { stats });
         if self.udp {
             if crate::udp::tx_mode() == crate::udp::TxMode::Sender {
-                // E2.3: no broadcast flush barrier; local drain is the stub until E2.4.
-                crate::udp::drain_local(stats);
+                // E2.3/E2.4a: no broadcast flush barrier; coalesced sender wake
+                // when sender threads run, else the local-drain stub (bench).
+                crate::udp::drain_or_wake(stats);
             } else {
                 crate::udp::flush_workers(stats);
             }
