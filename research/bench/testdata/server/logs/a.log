@@ -1,0 +1,1 @@
+tick 10 | online 100 | avg sim 1.00ms grid 0.50ms fanout 10.00ms | worst 12.00ms | late 0 | out 1.00 MB/s (1000 B/player/s) | conns +1 -0 slow-kicks 0 udp-tx-drops 0

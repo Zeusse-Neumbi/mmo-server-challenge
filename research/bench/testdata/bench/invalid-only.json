@@ -1,0 +1,1 @@
+{"schema": 3, "mode": "inline-send", "valid": false, "invalid_reason": "host load too high", "gate_scope": "full-send-local", "players": 20000, "seed": 42, "fanout_full_ms_p50": 999.0, "fanout_full_ms_max": 1000.0, "window5s_mean_fanout_ms": [999.0], "window5s_mean_bytes_per_player_s": [999999.0], "avg_bytes_per_player_s": 500000, "peak_bytes_per_player_s": 900000}

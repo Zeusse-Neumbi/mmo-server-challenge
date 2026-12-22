@@ -1,0 +1,1 @@
+{"schema": 2, "mode": "inline-send", "gate_scope": "full-send-local", "fanout_full_ms_p50": 30.0, "window5s_mean_fanout_ms": [20.0, 20.0, 32.0], "window5s_closed_count": 3}
