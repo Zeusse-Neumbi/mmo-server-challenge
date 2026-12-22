@@ -1,6 +1,5 @@
 //! Real-wall paced tick records and modeled-vs-real late/window comparison
 //! (Bench v2 B10): the model replays recorded work through E1.2 `model_late_windows`.
-
 use crate::metrics::{esc, fnum, model_late_windows, stats_ms, LateWindows};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PacedTick {
@@ -8,7 +7,6 @@ pub struct PacedTick {
     pub end_ms: f64, pub tick_ms: f64, pub work_ms: f64,
     pub fan_ms: f64, pub wire: u64, pub late: bool, pub rebased: bool,
 }
-
 /// Measured tick series plus the run context the validator needs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PacedRun<'a> {
@@ -16,11 +14,9 @@ pub struct PacedRun<'a> {
     /// Requested ticks, production rebase threshold and pre-run load1.
     pub planned: usize, pub rebase_ticks: u32, pub load1_start: f64,
 }
-
 /// One real-elapsed 5 s window, same aggregation semantics as `Window5s`.
 #[derive(Clone, Debug, Default)]
 pub struct RealWindow { pub ticks: usize, pub late_ticks: u64, pub peak_fanout_ms: f64, pub peak_bytes_per_player_s: f64 }
-
 /// Real pacing outcome plus its offline model difference.
 #[derive(Clone, Debug, Default)]
 pub struct Summary {
@@ -30,9 +26,7 @@ pub struct Summary {
     pub tick_ms: Vec<f64>, pub valid: bool, pub invalid_reason: Option<String>, pub stopped: Option<&'static str>,
     pub executed: usize, pub planned: usize, pub rebase_ticks: u32, pub load1_start: f64,
 }
-
 fn bps(t: &PacedTick, players: usize, hz: f64) -> f64 { t.wire as f64 / players.max(1) as f64 * hz }
-
 /// Real-elapsed 5 s windows; as in the model, a closing tick keeps its peak in
 /// the closing window while its late increment lands in the next one.
 pub fn real_windows(ticks: &[PacedTick], players: usize, hz: f64) -> Vec<RealWindow> {
