@@ -50,13 +50,13 @@ pub fn parse_args() -> Config {
 /// `explicit` keeps the flags and labels `workers + senders > cores` as
 /// oversubscribed. Senders exist only with a sender backend (inline records 0);
 /// `rx_threads` is 0 until a paced mode (B10) reports real RX threads.
-pub fn resolve_topology(cores: usize, mode: &str, budget: &str, workers: Option<usize>, senders: Option<usize>) -> Result<Topology, String> {
+pub fn resolve_topology(cores: usize, mode: &str, budget: &str, workers: Option<usize>, senders: Option<usize>, sink_threads: usize) -> Result<Topology, String> {
     if cores == 0 { return Err("no available cores reported by the host".into()); }
     if !matches!(budget, "all" | "matched" | "explicit") {
         return Err(format!("--core-budget must be all|matched|explicit (got {budget})"));
     }
     let inline = mode == "inline-send";
-    let sender_mode = mode == "sender-send";
+    let sender_mode = mode == "sender-send"; // modeled budget only; runnable sender mode is B6
     let senders = if sender_mode { senders.unwrap_or(2) } else { 0 };
     let workers = match budget {
         "matched" => {
@@ -75,16 +75,17 @@ pub fn resolve_topology(cores: usize, mode: &str, budget: &str, workers: Option<
         _ => workers.unwrap_or(cores.min(4)),
     };
     if workers == 0 { return Err("--workers must be > 0".into()); }
-    let active_threads = workers + senders;
+    let active_threads = workers.checked_add(senders).ok_or("workers + senders overflow")?;
     let oversubscribed = active_threads > cores;
     let topology_sensitive = inline || sender_mode;
-    let topology_limited = oversubscribed || (cores < 8 && topology_sensitive);
+    let topology_limited = oversubscribed || (topology_sensitive && (cores < 8 || active_threads < 8));
     let rx_threads = 0;
-    let aux_io_threads = usize::from(inline || sender_mode); // drained discard-sink thread
-    let total_threads = active_threads + rx_threads + 1 + aux_io_threads;
+    let aux_io_threads = if topology_sensitive { sink_threads } else { 0 }; // drained discard sinks
+    let total_threads = active_threads.checked_add(rx_threads).and_then(|n| n.checked_add(1))
+        .and_then(|n| n.checked_add(aux_io_threads)).ok_or("thread count overflow")?;
     let mut next_step = String::new();
-    if cores < 8 && topology_sensitive {
-        next_step.push_str("local host has <8 cores: topology-limited, rerun on target-like 8-vCPU or official milestone for a hard gate");
+    if topology_sensitive && (cores < 8 || active_threads < 8) {
+        next_step.push_str("compute budget <8 threads or host <8 cores: topology-limited, rerun on target-like 8-vCPU or official milestone for a hard gate");
     }
     if oversubscribed {
         if !next_step.is_empty() { next_step.push_str("; "); }
@@ -181,11 +182,12 @@ pub fn parse_from(raw: &[String]) -> Config {
     if args.warmup >= 1200 { bad("--warmup must be < 1200 (hotspot period boundary)"); }
     if !matches!(args.scenario.as_str(), "steady" | "transit" | "mixed" | "converge") { bad("--scenario must be steady|transit|mixed|converge"); }
     if !matches!(args.mode.as_str(), "pack" | "inline-send") { bad("--mode must be pack|inline-send (no silent fallback)"); }
-    let topo = resolve_topology(cores, &args.mode, &budget, workers, senders).unwrap_or_else(|e| bad(&e));
+    let topo = resolve_topology(cores, &args.mode, &budget, workers, senders, ports).unwrap_or_else(|e| bad(&e));
     if senders.unwrap_or(0) > 0 && topo.senders == 0 {
         eprintln!("bench_v2: note: --senders {} has no effect in {} (no sender threads); recorded senders=0",
             senders.unwrap_or(0), args.mode);
     }
+    args.workers = topo.workers; // mirror for the shared scenario shape; run/report read Topology
     if explain_run { explain(&profile, &args, &topo); std::process::exit(0); }
     // Default-profile caps (03-cli-ux-and-profiles.md): never ship a default over them.
     if !allow_long && args.mode == "inline-send" && ((profile == "quick" && args.ticks > 120) || (profile == "smoke" && args.ticks > 100)) {
@@ -226,38 +228,40 @@ mod tests {
 
     #[test]
     fn matched_budget_formulas() {
-        let c = resolve_topology(4, "inline-send", "matched", None, None).unwrap();
+        let c = resolve_topology(4, "inline-send", "matched", None, None, 16).unwrap();
         assert_eq!((c.workers, c.senders, c.active_threads, c.oversubscribed, c.topology_limited), (4, 0, 4, false, true), "4-core inline is topology-limited, not oversubscribed");
-        let c = resolve_topology(8, "inline-send", "matched", None, None).unwrap();
+        let c = resolve_topology(8, "inline-send", "matched", None, None, 16).unwrap();
         assert_eq!((c.workers, c.senders, c.active_threads, c.oversubscribed, c.topology_limited), (8, 0, 8, false, false), "8-vCPU inline matched is a target-like topology");
-        let c = resolve_topology(8, "sender-send", "matched", None, Some(2)).unwrap();
+        let c = resolve_topology(8, "sender-send", "matched", None, Some(2), 16).unwrap();
         assert_eq!((c.workers, c.senders, c.active_threads, c.oversubscribed, c.topology_limited), (6, 2, 8, false, false), "8-vCPU matched sender fits the budget");
-        let c = resolve_topology(4, "sender-send", "matched", None, Some(2)).unwrap();
+        let c = resolve_topology(4, "sender-send", "matched", None, Some(2), 16).unwrap();
         assert_eq!((c.workers, c.senders, c.active_threads, c.topology_limited), (2, 2, 4, true), "4-core sender mode is topology-limited");
-        assert!(resolve_topology(4, "sender-send", "matched", None, Some(9)).is_err(),
+        assert!(resolve_topology(4, "sender-send", "matched", None, Some(9), 16).is_err(),
             "matched cannot reconcile more senders than cores; use explicit for oversubscription");
     }
 
     #[test]
     fn explicit_budget_oversubscription_predicate() {
-        let c = resolve_topology(4, "inline-send", "explicit", Some(6), None).unwrap();
+        let c = resolve_topology(4, "inline-send", "explicit", Some(6), None, 16).unwrap();
         assert!(c.oversubscribed && c.topology_limited);
         assert!(c.next_step.contains("oversubscribed"));
-        let c = resolve_topology(4, "inline-send", "explicit", Some(2), None).unwrap();
+        let c = resolve_topology(4, "inline-send", "explicit", Some(2), None, 16).unwrap();
         assert!(!c.oversubscribed && c.topology_limited);
-        let c = resolve_topology(4, "pack", "explicit", Some(4), None).unwrap();
+        let c = resolve_topology(4, "pack", "explicit", Some(4), None, 16).unwrap();
         assert!(!c.oversubscribed && !c.topology_limited, "pack mode is not topology-sensitive at 4 cores");
-        let c = resolve_topology(8, "pack", "explicit", Some(4), None).unwrap();
+        let c = resolve_topology(8, "pack", "explicit", Some(4), None, 16).unwrap();
         assert!(!c.oversubscribed && !c.topology_limited);
+        let c = resolve_topology(16, "inline-send", "explicit", Some(4), None, 16).unwrap();
+        assert!(!c.oversubscribed && c.topology_limited, "fewer than 8 compute threads is topology-limited");
     }
 
     #[test]
     fn impossible_budgets_are_rejected() {
-        assert!(resolve_topology(4, "inline-send", "bogus", None, None).is_err());
-        assert!(resolve_topology(4, "inline-send", "matched", Some(2), None).is_err(), "matched derives workers");
-        assert!(resolve_topology(4, "sender-send", "matched", None, Some(4)).is_err(), "matched needs senders < cores");
-        assert!(resolve_topology(4, "pack", "explicit", Some(0), None).is_err());
-        assert!(resolve_topology(0, "pack", "all", None, None).is_err());
+        assert!(resolve_topology(4, "inline-send", "bogus", None, None, 16).is_err());
+        assert!(resolve_topology(4, "inline-send", "matched", Some(2), None, 16).is_err(), "matched derives workers");
+        assert!(resolve_topology(4, "sender-send", "matched", None, Some(4), 16).is_err(), "matched needs senders < cores");
+        assert!(resolve_topology(4, "pack", "explicit", Some(0), None, 16).is_err());
+        assert!(resolve_topology(0, "pack", "all", None, None, 16).is_err());
     }
 
     #[test]

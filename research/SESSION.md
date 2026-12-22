@@ -38,9 +38,9 @@ arch/freq-max), prints gate scope + next step in human output, supports
 inline workers=cores; sender workers=cores−senders (senders<cores is required). Local 4-core
 inline/sender runs are `topology_limited=true`; 8-vCPU matched is not limited.
 Quick pack 4.31–5.91 s, quick inline 8.01–8.94 s (cap 60 s), smoke ≤0.98 s
-(cap 5 s); content/defaults unchanged; 499 code LOC; bench_v2 example 30 tests
-(20 owned: 6 cli + 9 metrics + 4 topology + 1 main).
-PR #109 targets main. Details:
+(cap 5 s); content/defaults unchanged; 494 code LOC; bench_v2 example 29 tests
+(19 owned: 6 cli + 8 metrics + 4 topology + 1 main).
+PR #119 targets main. Details:
 `research/experiments/0053-benchv2-b5-topology/README.md`.
 
 ## Step 03A (0022, Dec 14) — Archipelago map + fair-play rules: KEPT (PR1 of 2 for #5)

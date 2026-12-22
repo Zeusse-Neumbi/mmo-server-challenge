@@ -38,6 +38,17 @@ fn avg(v: &[f64]) -> f64 { if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() 
 fn peak(v: &[f64]) -> f64 { v.iter().cloned().fold(0.0f64, f64::max) }
 fn median(v: Vec<f64>) -> f64 { stats_ms(&v).0 }
 fn per(v: &[u64], nd: f64, hz: f64) -> Vec<f64> { v.iter().map(|b| *b as f64 / nd * hz).collect() }
+
+/// `(work_worker_ms, fanout_wall_ms, normalized_wall_ms, parallel_efficiency)`
+/// with one scope per mode: pack uses scan+pack over the fanout wall; full uses
+/// scan+pack+send over `fanout_full` (fanout+flush), so send time is in the
+/// denominator. Keeps JSON and human output on the same formula.
+fn efficiency(d: &Data<'_>, threads: usize) -> (f64, f64, f64, f64) {
+    let work_ms = d.scan.iter().chain(d.pack.iter()).sum::<f64>()
+        + d.full.map(|f| f.send.iter().sum::<f64>()).unwrap_or(0.0);
+    let wall_ms = d.full.map(|f| f.full.iter().sum()).unwrap_or_else(|| d.fan.iter().sum());
+    (work_ms, wall_ms, normalized_wall_ms(wall_ms, threads), parallel_efficiency(work_ms, wall_ms, threads))
+}
 fn cv(v: &[f64]) -> f64 { let m = avg(v); if m == 0.0 { 0.0 } else { (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len() as f64).sqrt() / m } }
 fn build_flags() -> String { option_env!("RUSTFLAGS").unwrap_or("unset").to_string() }
 
@@ -88,11 +99,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     };
     let tcv = cv(d.tot);
     let topo = &cfg.topo;
-    let work_worker_ms: f64 = d.scan.iter().chain(d.pack.iter()).sum::<f64>()
-        + d.full.map(|f| f.send.iter().sum::<f64>()).unwrap_or(0.0);
-    let fanout_wall_ms: f64 = d.fan.iter().sum();
-    let norm_wall_ms = normalized_wall_ms(fanout_wall_ms, topo.active_threads);
-    let efficiency = parallel_efficiency(work_worker_ms, fanout_wall_ms, topo.active_threads);
+    let (work_worker_ms, fanout_wall_ms, norm_wall_ms, efficiency) = efficiency(d, topo.active_threads);
     let next_step = if topo.next_step.is_empty() { "null".to_string() } else { format!("\"{}\"", esc(&topo.next_step)) };
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
@@ -105,8 +112,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let (full_s, flush_s, send_s) = (d.full.map(|f| stats_ms(f.full)), d.full.map(|f| stats_ms(f.flush)), d.full.map(|f| stats_ms(f.send)));
     let ([ff0, ff1, ff2, ff3], [fl0, fl1, fl2, fl3], [sd0, sd1, sd2, sd3]) = (cells(full_s), cells(flush_s), cells(send_s));
     let mode = a.mode.as_str();
-    let (gate, _, effective_limited, screening_window) = gate_info(d.full.is_some(), topo.workers, &a.scenario, a.ticks, h);
-    let topology_limited = topo.topology_limited || effective_limited;
+    let (gate, screening_window) = gate_info(d.full.is_some(), &a.scenario, a.ticks);
     // Pack mode has no send queue: 0 is a real value there. In full-send the
     // queue exists but is not instrumented yet, so report null, not a fake 0.
     let queue_counter = if d.full.is_some() { "null" } else { "0" };
@@ -128,7 +134,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
 \"late_ticks_total\":{},\"window5s_count\":{},\"window5s_late_ticks_max\":{},\"window5s_peak_fanout_ms_max\":{},\"window5s_peak_fanout_ms_median\":{},\"window5s_mean_fanout_ms_median\":{},\"window5s_peak_bytes_per_player_s_max\":{},\"window5s_mean_bytes_per_player_s_median\":{},\"window5s_late_ticks\":[{}],\"window5s_peak_fanout_ms\":[{}],\"window5s_mean_fanout_ms\":[{}],\"window5s_peak_bytes_per_player_s\":[{}],\"window5s_mean_bytes_per_player_s\":[{}],\
 \"work_worker_ms\":{},\"fanout_wall_ms\":{},\"normalized_wall_ms\":{},\"parallel_efficiency\":{},\"efficiency_formula\":\"sum_phase_worker_ms/(fanout_wall_ms*active_threads)\",\"rss_mib\":{},\"allocs_per_tick\":null,\"rusage_user_ms\":{},\"rusage_sys_ms\":{},\"rusage_minor_faults\":{},\"rusage_vol_ctx_sw\":{},\"rusage_invol_ctx_sw\":{}{}}}",
         esc(mode), esc(&cfg.profile), status, valid, reason, gate, esc(screening_window), host, topo.workers, topo.senders, topo.rx_threads,
-        topo.active_threads, topo.total_threads, esc(&topo.core_budget), topo.oversubscribed, topology_limited, next_step, a.players, a.ticks, a.warmup,
+        topo.active_threads, topo.total_threads, esc(&topo.core_budget), topo.oversubscribed, topo.topology_limited, next_step, a.players, a.ticks, a.warmup,
         esc(&a.scenario), a.seed, a.seed, (a.warmup + a.ticks).div_ceil(1200).max(1), esc(&a.terrain), esc(&git_sha()), esc(&build_flags()),
         fnum(sim.0), fnum(sim.1), fnum(sim.2), fnum(sim.3), fnum(grid.0), fnum(grid.1), fnum(grid.2), fnum(grid.3),
         fnum(fanout_pack.0), fnum(fanout_pack.1), fnum(fanout_pack.2), fnum(fanout_pack.3), ff0, ff1, ff2, ff3, fnum(tcv), tcv <= 0.05,
@@ -230,19 +236,15 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
             f.ports, f.sndbuf, f.rcvbuf, f.sink_rcvbuf, f.sink_dgrams, f.sink_bytes, f.sink_missing,
             f.sink_dgrams.saturating_sub(f.segments), f.delivered, f.sessions, f.acked, f.valid, f.invalid_reason.as_deref().unwrap_or(""));
     }
-    let work_worker_ms: f64 = d.scan.iter().chain(d.pack.iter()).sum::<f64>()
-        + d.full.map(|f| f.send.iter().sum::<f64>()).unwrap_or(0.0);
-    let fanout_wall_ms: f64 = d.fan.iter().sum();
+    let (work_worker_ms, fanout_wall_ms, norm_wall_ms, efficiency) = efficiency(d, topo.active_threads);
     println!("work_worker_ms {:.3} fanout_wall_ms {:.3} normalized_wall_ms {:.3} parallel_efficiency {:.3} (active threads {})",
-        work_worker_ms, fanout_wall_ms, normalized_wall_ms(fanout_wall_ms, topo.active_threads),
-        parallel_efficiency(work_worker_ms, fanout_wall_ms, topo.active_threads), topo.active_threads);
+        work_worker_ms, fanout_wall_ms, norm_wall_ms, efficiency, topo.active_threads);
     let ru = rusage();
     println!("rss_mib {:.1}   rusage user/sys ms {:.1}/{:.1}", rss_mib(), ru.0, ru.1);
-    let (gate, _, effective_limited, screening_window) = gate_info(d.full.is_some(), topo.workers, &a.scenario, a.ticks, h);
-    let topology_limited = topo.topology_limited || effective_limited;
+    let (gate, screening_window) = gate_info(d.full.is_some(), &a.scenario, a.ticks);
     let full_label = if d.full.is_some() { "measured" } else { "unmeasured" };
     println!("mode={} gate_scope={} topology_limited={} oversubscribed={} core_budget={} screening=true screening_window={} calibration=screening fanout_full={} drops={} pack_truncated_rel={} timing_cv={:.1}% timing_valid={} send_errors={}",
-        a.mode, gate, topology_limited, topo.oversubscribed, topo.core_budget, screening_window, full_label, d.truncated + d.truncated_rel + d.full.map(|f| f.dropped).unwrap_or(0), d.truncated_rel, cv(d.tot) * 100.0, cv(d.tot) <= 0.05, d.full.map(|f| f.errors).unwrap_or(0));
+        a.mode, gate, topo.topology_limited, topo.oversubscribed, topo.core_budget, screening_window, full_label, d.truncated + d.truncated_rel + d.full.map(|f| f.dropped).unwrap_or(0), d.truncated_rel, cv(d.tot) * 100.0, cv(d.tot) <= 0.05, d.full.map(|f| f.errors).unwrap_or(0));
     if !topo.next_step.is_empty() { println!("next: {}", topo.next_step); }
 }
 
@@ -454,23 +456,6 @@ mod tests {
         assert_eq!(j["status"], "invalid");
         assert_eq!(j["valid"].as_bool(), Some(false));
         assert_eq!(j["invalid_reason"], reason);
-    }
-
-    #[test]
-    fn topology_limited_uses_effective_threads() {
-        let mut c = full_cfg();
-        for (workers, cores, want) in [(4usize, 4usize, true), (8, 8, false), (4, 16, true), (16, 8, true)] {
-            c.topo.workers = workers;
-            c.topo.active_threads = workers;
-            c.topo.topology_limited = false;
-            let j = full_json(&c, &test_host(cores), true, None);
-            assert_eq!(j["topology_limited"].as_bool(), Some(want), "workers={workers} cores={cores}");
-            assert_eq!(j["active_threads"].as_u64(), Some(workers as u64));
-        }
-        // Pack mode has no sender/topology path: unchanged false even on 4 cores.
-        c.topo.workers = 4;
-        c.topo.active_threads = 4;
-        assert_eq!(pack_json(&c, &test_host(4))["topology_limited"].as_bool(), Some(false));
     }
 
     #[test]

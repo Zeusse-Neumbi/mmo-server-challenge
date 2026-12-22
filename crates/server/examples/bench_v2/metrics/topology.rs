@@ -129,23 +129,11 @@ pub fn print_host(h: &Host) {
         h.temp_c.map(|t| format!("{t:.1}C")).unwrap_or_else(|| "n/a".into()), h.kernel);
 }
 
-/// Effective compute threads for this run: the worker budget capped by the
-/// host's available cores. `matched` runs set workers == cores; screening
-/// profiles default to `min(cores, 4)` and are topology-limited on big hosts.
-fn effective_threads(workers: usize, h: &Host) -> usize { workers.min(h.cores.max(1)) }
-
-/// Sender/topology paths are limited when fewer than 8 effective threads are
-/// active, the host itself has fewer than 8 cores, or workers oversubscribe.
-fn topology_limited(full: bool, workers: usize, h: &Host) -> bool {
-    full && (effective_threads(workers, h) < 8 || h.cores < 8 || workers > h.cores)
-}
-
-/// Gate, worker budget, topology classification and screening label shared by
-/// JSON and human output. `topology_limited` uses effective threads, not just
-/// the requested worker count.
-pub fn gate_info<'a>(full: bool, workers: usize, scenario: &'a str, ticks: usize, h: &Host) -> (&'static str, usize, bool, &'a str) {
+/// Gate scope and screening label shared by JSON and human output. Topology
+/// limiting is computed once in `cli::resolve_topology` (`Topology`).
+pub fn gate_info(full: bool, scenario: &str, ticks: usize) -> (&'static str, &str) {
     let screening = if scenario == "converge" && ticks < 600 { "transit" } else { scenario };
-    (if full { "full-send-local" } else { "pack-local" }, workers, topology_limited(full, workers, h), screening)
+    (if full { "full-send-local" } else { "pack-local" }, screening)
 }
 
 #[cfg(test)]
