@@ -17,10 +17,10 @@ const WAYPOINTS: usize = 32; // shared Wanderer waypoint fields, as production `
 /// Documented rates for one realistic User; tick units are 50 ms server ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rates {
-    pub move_chance: f64, pub move_min: f32, pub move_max: f32, pub pause_max: u32, pub use_ticks: (u32, u32), pub cast_ticks: (u32, u32), pub fight_ticks: (u32, u32), pub chat_ticks: (u32, u32), pub interact_ticks: (u32, u32), pub ack_age: (u32, u32),
+    pub move_chance: f64, pub move_min: f32, pub move_max: f32, pub pause_max: u32, pub use_ticks: (u32, u32), pub cast_ticks: (u32, u32), pub fight_ticks: (u32, u32), pub chat_ticks: (u32, u32), pub interact_ticks: (u32, u32), pub ack_age: (u32, u32), pub tester_use_ticks: (u32, u32), pub tester_layer_ticks: (u32, u32),
 }
 impl Default for Rates {
-    fn default() -> Self { Rates { move_chance: 0.005, move_min: 30.0, move_max: 150.0, pause_max: 100, use_ticks: (40, 80), cast_ticks: (100, 300), fight_ticks: (20, 60), chat_ticks: (200, 800), interact_ticks: (400, 1600), ack_age: (1, 5) } }
+    fn default() -> Self { Rates { move_chance: 0.005, move_min: 30.0, move_max: 150.0, pause_max: 100, use_ticks: (40, 80), cast_ticks: (100, 300), fight_ticks: (20, 60), chat_ticks: (200, 800), interact_ticks: (400, 1600), ack_age: (1, 5), tester_use_ticks: (80, 159), tester_layer_ticks: (120, 359) } }
 }
 impl Rates {
     fn span(rng: &mut SplitMix64, (a, b): (u32, u32)) -> u32 { if b <= a { a } else { a + rng.below(b - a + 1) } }
@@ -31,7 +31,7 @@ enum WRole { Swarmer, User, Tester, Other }
 
 /// Cast state: 0 idle, 1 cast active/waiting bite, 2 bite -> hook, 3 hook sent, 4 fighting, 5 fight ended -> waiting outcome. Advanced from server events.
 struct Plan {
-    role: WRole, rng: SplitMix64, move_seq: u32, use_seq: u32, target: Option<(f32, f32)>, move_ticks: u32, pause: u32, way: usize, next_use: u32, next_cast: u32, cast_phase: u8, cast_at: u32, next_chat: u32, next_interact: u32,
+    role: WRole, rng: SplitMix64, move_seq: u32, use_seq: u32, target: Option<(f32, f32)>, move_ticks: u32, pause: u32, way: usize, next_use: u32, next_cast: u32, cast_phase: u8, cast_at: u32, next_chat: u32, next_interact: u32, next_layer: u32,
 }
 
 /// Deterministic workload bookkeeping reported in schema v3.
@@ -55,8 +55,8 @@ impl Workload {
     pub fn new(seed: u64, rates: Rates, bots: &[Option<BotSim>], map: TerrainMap) -> Self {
         let plans = bots.iter().enumerate().map(|(slot, b)| b.as_ref().map(|b| {
             let role = match b.role { Role::Swarmer => WRole::Swarmer, Role::Camper => WRole::User, Role::Tester => WRole::Tester, _ => WRole::Other };
-            let mut p = Plan { role, rng: SplitMix64(seed ^ (slot as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)), move_seq: 0, use_seq: 0, target: None, move_ticks: 0, pause: 0, way: 0, next_use: 0, next_cast: 0, cast_phase: 0, cast_at: 0, next_chat: 0, next_interact: 0 };
-            p.next_use = 5 + p.rng.below(30); p.next_cast = 20 + p.rng.below(60); p.next_chat = 40 + p.rng.below(200); p.next_interact = 100 + p.rng.below(400); p
+            let mut p = Plan { role, rng: SplitMix64(seed ^ (slot as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)), move_seq: 0, use_seq: 0, target: None, move_ticks: 0, pause: 0, way: slot % WAYPOINTS, next_use: 0, next_cast: 0, cast_phase: 0, cast_at: 0, next_chat: 0, next_interact: 0, next_layer: 0 };
+            p.next_use = 5 + p.rng.below(30); p.next_cast = 20 + p.rng.below(60); p.next_chat = 40 + p.rng.below(200); p.next_interact = 100 + p.rng.below(400); p.next_layer = p.next_chat; p
         })).collect();
         Workload { rates, stats: Stats { fingerprint: FNV_OFFSET, ..Default::default() }, plans, map, hot: None, way: Vec::new(), lag: Vec::new() }
     }
@@ -79,7 +79,7 @@ impl Workload {
             if !world.alive.get(slot).copied().unwrap_or(false) { continue; }
             let Some(conn) = world.bench_conn(slot) else { continue };
             let Some(p) = self.plans[slot].as_mut() else { continue };
-            match p.role { WRole::User => user_step(world, p, slot, conn, tick, &rates, &mut msgs), WRole::Tester => tester_step(p, conn, tick, &mut msgs), _ => {} }
+            match p.role { WRole::User => user_step(world, p, slot, conn, tick, &rates, &mut msgs), WRole::Tester => tester_step(p, conn, tick, &rates, &mut msgs), _ => {} }
         }
         for (_, m) in &msgs { record(&mut self.stats, m); }
         msgs
@@ -137,10 +137,9 @@ impl Workload {
                 Role::Swarmer if b.converge_phase == 0 => follow(field, map, x, y, l),
                 Role::Roamer if n > 0 => {
                     let Some(p) = self.plans[slot].as_mut() else { continue };
-                    match follow(&self.way[p.way % n], map, x, y, l) {
-                        Some(d) => Some(d),
-                        None => { p.way = p.rng.below(n as u32) as usize; None }
-                    }
+                    let mut d = follow(&self.way[p.way % n], map, x, y, l);
+                    if d.is_none() { p.way = p.rng.below(n as u32) as usize; d = follow(&self.way[p.way], map, x, y, l); }
+                    d
                 }
                 _ => None,
             };
@@ -208,10 +207,10 @@ fn user_step(world: &World, p: &mut Plan, slot: usize, conn: u32, tick: u32, r: 
     }
 }
 
-/// Tester probes (USE + LAYER toggles) through the same production handler as Users; `next_chat` doubles as the layer timer.
-fn tester_step(p: &mut Plan, conn: u32, tick: u32, out: &mut Vec<(u32, CMsg)>) {
-    if tick >= p.next_use { p.use_seq += 1; out.push((conn, CMsg::Use { seq: p.use_seq })); p.next_use = tick + 80 + p.rng.below(80); }
-    if tick >= p.next_chat { out.push((conn, CMsg::Layer { seq: p.use_seq, layer: (p.use_seq & 1) as u8 })); p.next_chat = tick + 120 + p.rng.below(240); }
+/// Tester probes (USE + LAYER toggles) through the same production handler as Users, at documented `Rates`.
+fn tester_step(p: &mut Plan, conn: u32, tick: u32, r: &Rates, out: &mut Vec<(u32, CMsg)>) {
+    if tick >= p.next_use { p.use_seq += 1; out.push((conn, CMsg::Use { seq: p.use_seq })); p.next_use = tick + Rates::span(&mut p.rng, r.tester_use_ticks); }
+    if tick >= p.next_layer { out.push((conn, CMsg::Layer { seq: p.use_seq, layer: (p.use_seq & 1) as u8 })); p.next_layer = tick + Rates::span(&mut p.rng, r.tester_layer_ticks); }
 }
 
 #[cfg(test)]
@@ -259,6 +258,17 @@ mod tests {
             ev.clear(); let at = begin(&mut ev, S_FISH); ev.u8(sub); end(&mut ev, at);
             w.views[0].events = ev.clone(); wl.observe(&w, t);
             assert_eq!(wl.plans[0].as_ref().unwrap().cast_phase, want, "F_FISH sub {sub}");
+            if want == 2 {
+                let mut out = Vec::new();
+                user_step(&w, wl.plans[0].as_mut().unwrap(), 0, w.bench_conn(0).unwrap(), t + 1, &wl.rates, &mut out);
+                assert!(out.iter().any(|(_, m)| matches!(m, CMsg::Hook)) && wl.plans[0].as_ref().unwrap().cast_phase == 3, "bite emits HOOK");
+            }
+            if want == 4 {
+                let at = wl.plans[0].as_ref().unwrap().cast_at;
+                let mut out = Vec::new();
+                user_step(&w, wl.plans[0].as_mut().unwrap(), 0, w.bench_conn(0).unwrap(), at, &wl.rates, &mut out);
+                assert!(out.iter().any(|(_, m)| matches!(m, CMsg::FightEnd { .. })) && wl.plans[0].as_ref().unwrap().cast_phase == 5, "fight end emits FIGHT_END");
+            }
         }
         assert!(wl.plans[0].as_ref().unwrap().next_cast > 3, "outcome scheduled the next cast");
     }
@@ -269,23 +279,22 @@ mod tests {
         let (net, rec, spans) = (NetStats::default(), vec![[0u8; tide::proto::STATE_RECORD]; 8], [(0u32, 4u32)]);
         let out = StateOut { spans: &spans, rec: &rec, bob_frames: &[], tick: 0, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };
         send_tick(&s, &[], &[], &[1u8, 0, 0xA0], 10, &net, &out);
+        let queued = bench_support::out_len(&s).1 as u64;
         let mut wl = Workload::new(1, Rates { ack_age: (5, 5), ..Rates::default() }, &[], TerrainMap::open());
         for t in 11..=15 { wl.ack(std::slice::from_ref(&s), 1, t); }
         send_tick(&s, &[], &[], &[], 15, &net, &out); // resend refreshes sent_tick, not the ack seq
         for t in 16..=20 { wl.ack(std::slice::from_ref(&s), 1, t); }
-        assert_eq!((wl.stats.acked, wl.stats.depth_max, wl.stats.queued_max > 0, wl.stats.resends), (1, 1, true, 1), "lagged ack, peaks and due resends");
+        assert_eq!((wl.stats.acked, wl.stats.depth_max, wl.stats.queued_max, wl.stats.resends), (1, 1, queued, 1), "lagged ack, exact peaks and due resends");
         assert_eq!(bench_support::out_len(&s).0, 0, "delayed cumulative ack drained the ring after resends");
     }
 
     #[test]
     fn cast_points_are_shore_water_in_range() {
         let range = tide::data::game().world.cast_range as f32;
-        for (x, y) in [(5000.0, 5000.0), (tide::terrain::coast_x(3000.0) as f32 - 60.0, 3000.0), (100.0, 100.0)] {
-            if let Some((cx, cy)) = cast_point(x, y) {
-                assert!(terrain::is_open_water(cx as f64, cy as f64) && terrain::zone_at(cx as f64, cy as f64) == 0, "cast target is shore water");
-                assert!(((cx - x).powi(2) + (cy - y).powi(2)).sqrt() <= range, "cast target is in range");
-            }
+        for (x, y) in [(tide::terrain::coast_x(5000.0) as f32 + 40.0, 5000.0), (tide::terrain::coast_x(3000.0) as f32 - 60.0, 3000.0)] {
+            let (cx, cy) = cast_point(x, y).expect("shore point has castable water in range");
+            assert!(terrain::is_open_water(cx as f64, cy as f64) && terrain::zone_at(cx as f64, cy as f64) == 0, "cast target is shore water");
+            assert!(((cx - x).powi(2) + (cy - y).powi(2)).sqrt() <= range, "cast target is in range");
         }
-        assert!(cast_point(tide::terrain::coast_x(5000.0) as f32 + 10.0, 5000.0).is_some(), "shore point has castable water");
     }
 }

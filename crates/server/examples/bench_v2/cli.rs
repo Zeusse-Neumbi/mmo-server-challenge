@@ -327,6 +327,14 @@ mod tests {
             .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
     }
     #[test]
+    fn workload_flag_selects_version_and_rejects_unknown() {
+        let c = parse_from(&argv(&["--workload", "legacy"]));
+        assert_eq!((c.workload.as_str(), c.workload_version(), c.workload_preset()), ("legacy", crate::workload::LEGACY_VERSION, "legacy"));
+        let c = parse_from(&argv(&[]));
+        assert_eq!((c.workload.as_str(), c.workload_version()), ("realistic", crate::workload::REALISTIC_VERSION));
+        assert!(rejects(&["--workload", "nope"]).contains("--workload must be realistic|legacy"));
+    }
+    #[test]
     fn profiles_set_defaults_and_flags_override() {
         let c = parse_from(&argv(&["--profile", "smoke"]));
         assert_eq!((c.args.players, c.args.ticks, c.args.warmup, c.args.scenario.as_str()), (2_000, 100, 10, "mixed"));

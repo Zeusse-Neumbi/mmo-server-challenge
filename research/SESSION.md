@@ -600,7 +600,7 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   datagrams, queued frames, stats, return total, events clear) and TCP outbox/
   slow-kick/segments/return/residual vs the sequential/old hand-off. `cargo test
   --release` all green (server lib 33), oracle 0 violations, clippy no new
-  warnings, file limits OK, PR 492 code LOC.
+  warnings, file limits OK, PR 497 code LOC.
 - Correction (round-1 review): B1 tests now live in `game/fanout_tests.rs`
   (tests.rs 267, fanout_tests 270); the UDP parity test drives real `Peer::Udp`
   sessions through `ProdSink`, and the TCP test pre-seeds the backlog boundary.
@@ -774,39 +774,39 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   `b2-legacy-workload-v1` and realistic `b8-realistic-v1`. Realistic User
   clients emit MOVE/USE/CAST/HOOK/FIGHT_END/CHAT/town messages through the real
   production `handle` dispatch (bench-gated `bench_drain_msgs` hook) inside the
-  timed tick; Swarmer flow steering uses a BFS `tide::map::Field` for the
-  converge approach (steady/transit/mixed keep the shared personal-target
-  kinematics). Rates live in one documented `Rates` table (bot-code sources
-  where they exist, approximations otherwise).
-- Full-send sessions now run a deterministic delayed cumulative ack policy:
-  each viewer acks `seq < next_seq` as sampled `age` ticks earlier (default
-  1..5 ≤ RESEND_TICKS) via production-equivalent `ack_upto`, so late acks still
-  prune after resends (age-8 regression), and peak queued bytes are recorded.
-  Schema v3 reports `reliable_depth_max`, `reliable_resends`,
-  `reliable_queued_bytes_max`, ingress counts (including accepted/rejected), input
-  p50 and an order-sensitive `workload_fingerprint`; `workload_version` is no
-  longer hardcoded and the multi-seed aggregate carries the workload metadata.
+  timed tick; Swarmers flow to the hotspot over a BFS `tide::map::Field`, and
+  Wanderers roam 32 shared waypoint `Field`s (repicking on arrival) instead of
+  straight vectors. Rates live in one documented `Rates` table (bot-code
+  sources where they exist, approximations otherwise).
+- Full-send sessions run a deterministic delayed cumulative ack policy: each
+  viewer acks `seq < next_seq` as sampled `age` ticks earlier (default 1..5 ≤
+  RESEND_TICKS) via production-equivalent `ack_upto`, so late acks still prune
+  after resends, and peak queued bytes are recorded. Schema v3 reports
+  `reliable_depth_max`, `reliable_resends`, `reliable_queued_bytes_max`,
+  ingress counts (including accepted/rejected), input p50 and an
+  order-sensitive `workload_fingerprint`; `workload_version` is no longer
+  hardcoded and the multi-seed aggregate carries the workload metadata.
   `--workload realistic|legacy` selects the path.
-- Ingress generation and the production handler drain are timed together as
-  `ingress_input_ms_p50`; the drain is folded once into `total_tick_ms`, and
-  `sim_ms` starts after the drain. `observe`/ack run after `t2` and are
-  excluded from both fanout and total. Fishing
-  phases follow server `F_CAST_OK`/`F_BITE`/`F_FIGHT`/outcome events instead of
-  open-loop timers; Tester USE/LAYER probes are routed through the same
-  production handler as User actions. Reliable stats are sampled before the
+- `ingress_input_ms_p50` times only the production handler drain; generation is
+  loadgen and is excluded from `total_tick_ms`, which folds the drain in once.
+  `sim_ms` starts after the drain; `observe`/ack run after `t2` and are excluded
+  from both fanout and total. Fishing phases follow server
+  `F_CAST_OK`/`F_BITE`/`F_FIGHT`/outcome events instead of open-loop timers;
+  Tester USE/LAYER probes are routed through the same production handler as
+  User actions at documented `Rates`. Reliable stats are sampled before the
   ack so the post-send peak is recorded, while due resends are counted after
-  the ack but before fanout's pack-cap/slow-kick filtering. Runs (host locked,
-  powersave, load ~5): smoke pack 0.2 s; quick pack 9.3 s (cap 45–60 s) vs
-  legacy 4.0 s; smoke inline 0.3 s (depth 5, resends 3,097); quick inline
-  12.2 s (cap 60 s) with depth 18, 21,162 queued B, 84,019 resend events, 0
-  slow-kicks/0 tx drops. Content is deterministic: smoke
+  the ack but before fanout's pack-cap/slow-kick filtering.
+- Runs (host locked, powersave, load ~5): smoke pack 0.2 s; quick pack 9.3 s
+  (cap 45–60 s) vs legacy 4.0 s; smoke inline 0.3 s (depth 5, resends 3,097);
+  quick inline 12.2 s (cap 60 s) with depth 18, 21,162 queued B, 83,563 resend
+  events, 0 slow-kicks/0 tx drops. Content is deterministic: smoke
   payload/segments/neighbours/fingerprint (`f42f171c80e5596e`) identical
-  across repeats (realistic quick payload 19.02 GB vs legacy 13.78 GB, +38%).
-  Inline quick is **screening-only**: its timing CV ≈13% is above the 5%
+  across repeats (realistic quick payload 19.21 GB vs legacy 13.78 GB, +39.4%).
+  Inline quick is **screening-only**: its timing CV ≈13–17% is above the 5%
   powersave bar.
-- cargo tests default and `--features bench` green (bench_v2 42, server lib 35,
-  oracle 0); clippy no bench_v2 warning; file limits OK; **500 changed code
-  LOC** vs main (≤500, at the limit); CONFORMANT both terrains. No
+- cargo tests default and `--features bench` green (bench_v2 45, server lib 34
+  with bench / 33 default, oracle 0); clippy no bench_v2 warning; file limits
+  OK; **484 changed code LOC** vs main (≤500); CONFORMANT both terrains. No
   production rule change (hook is bench-only). Evidence:
   `research/experiments/0055-benchv2-b8-workload/`. Rebased on main 45fab63
   (B7 merged as #110); replacement PR for closed #111, base main.

@@ -83,8 +83,11 @@ fn aggregate(cfg: &Config, runs: &[serde_json::Value]) -> String {
     let sum = |k: &str| runs.iter().map(|r| r[k].as_u64().unwrap_or(0)).sum::<u64>();
     let seeds = cfg.seeds.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
     let joined = runs.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(",");
-    let fps = runs.iter().filter_map(|r| r["workload_fingerprint"].as_str()).collect::<Vec<_>>();
-    let fp = if !fps.is_empty() && fps.windows(2).all(|w| w[0] == w[1]) { format!("\"{}\"", fps[0]) } else { "null".into() };
+    let fps = runs.iter().map(|r| r["workload_fingerprint"].as_str()).collect::<Vec<_>>();
+    let fp = match fps.split_first() {
+        Some((Some(first), rest)) if rest.iter().all(|f| *f == Some(first)) => format!("\"{first}\""),
+        _ => "null".into(),
+    };
     format!("{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"screening\":{},\"workload_version\":\"{}\",\"workload_preset\":\"{}\",\"workload_fingerprint\":{},\"seed\":{},\"seeds\":[{}],\"seed_manifest\":{},\"periods\":{},\"run_count\":{},\"drops\":{},\"send_errors\":{},\"runs\":[{}]}}",
         cfg.args.mode, cfg.profile, if valid { "ok" } else { "invalid" }, valid, cfg.screening, cfg.workload_version(), cfg.workload_preset(), fp, cfg.seeds[0], seeds, manifest_json(cfg), cfg.periods, runs.len(), sum("drops"), sum("send_errors"), joined)
 }

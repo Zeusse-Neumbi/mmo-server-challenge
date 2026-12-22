@@ -131,12 +131,10 @@ fn main() {
         // Timed server tick: input/actions + simulate + grid/encode + production fanout core.
         if hold { world.big_k = production_k(world.tick); }
         if !legacy { wl.prepare(cur_spot, path.k); }
-        let i0 = Instant::now();
         let msgs = if legacy { Vec::new() } else { wl.generate(&mut world, &bots, tick_no, cur_spot, path.k) };
         let d0 = Instant::now();
         if !msgs.is_empty() { world.bench_drain_msgs(msgs); }
-        let drain_ms = ms(d0.elapsed());
-        let input_ms = ms(d0 - i0) + drain_ms; // generation + the production handler drain
+        let input_ms = ms(d0.elapsed()); // production drain only; generation is loadgen
         let t0 = Instant::now();
         world.simulate();
         let t1 = Instant::now();
@@ -203,7 +201,7 @@ fn main() {
             input_series.push(if legacy { 0.0 } else { input_ms });
             sim_ms.push(ms(t1 - t0));
             grid_ms.push(ms(t2 - t1));
-            tot_ms.push(ms(fan_end - t0) + drain_ms - ms(t3 - t2)); // production drain+sim+grid+fanout; excludes loadgen observe/ack
+            tot_ms.push(ms(fan_end - t0) + input_ms - ms(t3 - t2)); // production drain+sim+grid+fanout; excludes loadgen observe/ack
             let viewers = |n: u64| n.max(1) as f64;
             if let Some(p) = pack_tick {
                 let (fan, payload, wire, segs, neigh, nmax, nv, en, lv, scan_ns, scan_n, pack_ns, pack_n, trunc, trunc_rel) = p;

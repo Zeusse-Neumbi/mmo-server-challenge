@@ -32,7 +32,7 @@ versioned (`workload_version`) and inside the smoke/quick caps.
 
 ## Implementation
 
-- `bench_v2/workload.rs` (new, 291 lines): versioned workload (`b2-legacy-workload-v1`
+- `bench_v2/workload.rs` (new, 300 lines): versioned workload (`b2-legacy-workload-v1`
   vs `b8-realistic-v1`), one documented `Rates` table, per-slot deterministic
   plans, User action schedule, Swarmer BFS `Field` gradient for the converge
   approach, and the session ack/depth/bytes/resend bookkeeping. `Stats` carries
@@ -44,10 +44,12 @@ versioned (`workload_version`) and inside the smoke/quick caps.
 - `bench_v2/cli.rs`: `--workload realistic|legacy` (default realistic),
   `workload_version`/`workload_preset` in the config, help and validation.
 - `bench_v2/main.rs`: builds the workload after population, prebuilds the hotspot
-  field before `t0`, runs flow steering + User ingress before the timer (reported
-  as `ingress_input_ms_p50`), then `simulate`/`sim_ms` from a fresh `Instant`,
-  folds server events back into the plans after `t2` (untimed bookkeeping),
-  runs the ack policy before fanout in inline-send mode, and reports stats.
+  field before `t0`, runs flow steering + User ingress, times only the production
+  handler drain as `ingress_input_ms_p50` (generation is loadgen), then
+  `simulate`/`sim_ms` from a fresh `Instant`; the drain is folded once into
+  `total_tick_ms`, folds server events back into the plans after `t2` (untimed
+  bookkeeping), runs the ack policy before fanout in inline-send mode, and
+  reports stats.
 - `server/src/game/sim.rs`: two bench-gated hooks only (`bench_drain_msgs`
   dispatches through the exact `handle` arm `drain` uses then runs
   `sweep_pending`; `bench_conn` maps a slot to its live connection id).
@@ -80,6 +82,8 @@ versioned (`workload_version`) and inside the smoke/quick caps.
 | FIGHT_END | 20..60 ticks after `F_FIGHT` | documented approximation, two reel toggles |
 | CHAT interval | 200..800 ticks | documented approximation |
 | Town interaction | 400..1600 ticks | documented approximation |
+| Tester USE interval | 80..159 ticks | Tester probe schedule |
+| Tester LAYER interval | 120..359 ticks | Tester probe schedule |
 | Ack lag per viewer | 1..5 ticks | ≤ RESEND_TICKS = 5 by default; the workload ack test models a delayed ack after a resend |
 
 Swarmer targets stay 1.5 hotspot radii with a 6 u settle; Wanderers roam over
@@ -126,19 +130,19 @@ Runtime (host locked):
 | smoke pack 2k×100 realistic | **0.2 s** | 5 s | 5,754 ingress actions (5,700 accepted, 54 rejected) |
 | quick pack 20k×120 realistic | **9.3 s** | 45–60 s | 47,100 actions (46,679 accepted, 421 rejected); host load ~5, timing CV 26% |
 | quick pack 20k×120 legacy | **4.0 s** | 45–60 s | pre-B8 workload; content identical to prior evidence |
-| smoke inline 2k×30 realistic | **0.3 s** | 5 s | depth 5, queued 2,483 B, resends 3,097, slow-kicks 0 |
-| quick inline 20k×60 realistic | **12.2 s** | 60 s | depth 18, queued 21,162 B, resends 84,019, slow-kicks 0; **screening-only**, timing CV ≈13% > 5% powersave bar |
+| smoke inline 2k×30 realistic | **0.3 s** | 5 s | depth 5, queued 2,567 B, resends 3,050, slow-kicks 0 |
+| quick inline 20k×60 realistic | **12.2 s** | 60 s | depth 18, queued 21,162 B, resends 83,563, acked 418,876, slow-kicks 0; **screening-only**, timing CV ≈13–17% > 5% powersave bar |
 
 Pre/post content on `quick` (20k×120 converge, seed 42, pack):
 
 | Field | Legacy | Realistic | Delta |
 |---|---:|---:|---:|
-| payload bytes | 13,784,483,813 | 19,023,553,621 | +38.0% |
-| wire bytes | 14,103,874,689 | 19,448,943,621 | +37.9% |
-| segments | 11,406,817 | 15,192,500 | +33.2% |
-| avg / max neighbours | 415.33 / 5,481 | 573.44 / 5,935 | +38.1% / +8.3% |
-| enters / leaves per tick | 149,667.8 / 76,845.5 | 230,201.3 / 83,303.5 | +53.8% / +8.4% |
-| avg payload B/player/s | 114,870.7 | 158,529.6 | +38.0% |
+| payload bytes | 13,784,483,813 | 19,213,835,248 | +39.4% |
+| wire bytes | 14,103,874,689 | 19,640,606,096 | +39.3% |
+| segments | 11,406,817 | 15,241,816 | +33.6% |
+| avg / max neighbours | 415.33 / 5,481 | 579.23 / 5,935 | +39.5% / +8.3% |
+| enters / leaves per tick | 149,667.8 / 76,845.5 | 232,695.6 / 81,237.8 | +55.5% / +5.7% |
+| avg payload B/player/s | 114,870.7 | 160,115.3 | +39.4% |
 
 Realistic ingress per measured tick: 392.5 actions = 303.2 moves, 65.8 uses,
 2.8 casts, 0.35 fishing events, 16.8 chats, 3.5 town interactions; 3.5 rejected
@@ -151,8 +155,8 @@ documented schedules above.
 - Two realistic smoke pack runs: `payload_bytes`, `segments`, `avg_neighbors`,
   `enters_per_tick`, `ingress_actions` and `workload_fingerprint`
   (`f42f171c80e5596e`) **identical**.
-- Realistic quick inline: `reliable_depth_max` 18, `reliable_resends` 84,019,
-  `reliable_queued_bytes_max` 21,162, `reliable_acked` 421,406, `workload_fingerprint`
+- Realistic quick inline: `reliable_depth_max` 18, `reliable_resends` 83,563,
+  `reliable_queued_bytes_max` 21,162, `reliable_acked` 418,876, `workload_fingerprint`
   (`8565947f545a4824`). Resends are counted after the ack but before fanout's
   pack-cap/slow-kick filtering (the pre-fix count was roughly double).
 - Unit test `workload::realistic_ingress_is_deterministic`: two fresh worlds,
@@ -169,7 +173,7 @@ an ack delayed past the 5-tick resend window still prunes: resends refresh
 ack test models a delayed ack: the chunk is resent at tick 15, then the
 cumulative ack drains the queue at tick 16 with no false kick. Peak queued
 reliable bytes are recorded (`reliable_queued_bytes_max`) and sampled **before** the
-ack, so the backlog fanout just queued is not hidden: smoke 2,483 B and quick
+ack, so the backlog fanout just queued is not hidden: smoke 2,567 B and quick
 21,162 B, far below MAX_BACKLOG (512 KiB ≈ 524,288 B), so `slow_kicks` and
 `tx_drops` stayed 0. Frame depth alone is not compared to the byte cap.
 
@@ -177,14 +181,14 @@ ack, so the backlog fanout just queued is not hidden: smoke 2,483 B and quick
 
 - `cargo test --release`: all green (tide 28, tide-bot 2, tide-server lib 33
   including oracle 0 violations, bench_fanout 10, bench_tx 3).
-- `cargo test --release --features bench`: all green (server lib 35, bench_v2 44
+- `cargo test --release --features bench`: all green (server lib 34, bench_v2 45
   including workload determinism, fishing-phase progression, ack lag/peak/resend
   drain, seed-aggregate metadata, and reliable/ack fixtures, others unchanged).
 - `cargo clippy --release --features bench --example bench_v2`: no bench_v2
   warning; the server lib keeps its 24 pre-existing warnings.
-- `scripts/check_file_limits.sh`: OK (workload.rs 291 lines, all ≤500).
+- `scripts/check_file_limits.sh`: OK (workload.rs 300 lines, all ≤500).
 - `scripts/check_pr_size.sh --base origin/main`:
-  **500 changed code LOC** vs main (≤500, at the limit); B5/B7 schema fields preserved.
+  **484 changed code LOC** vs main (≤500); B5/B7 schema fields preserved.
 - Multi-seed wrapper (smoke, seeds 42+1337): the aggregate envelope now carries
   `workload_version`/`workload_preset` and `workload_fingerprint` (the common
   child fingerprint, or `null` when seeds differ).
@@ -204,8 +208,8 @@ timed tick, `sim_ms` measures only the simulation phase (ingress is reported
 separately), fishing phases follow server events, and reliable acks are
 cumulative-sequence acks with queued-byte tracking, exercised deterministically
 with no false slow-kick. Legacy stays selectable and content is reproducible.
-The cost is a documented +38% byte/neighbour load. Inline quick is
-**screening-only**: its fanout p50 CV (~11%) is above the 5% powersave bar, so it
+The cost is a documented +39% byte/neighbour load. Inline quick is
+**screening-only**: its fanout p50 CV (~13–17%) is above the 5% powersave bar, so it
 is not kept as a performance measurement. Rollback: revert this leaf;
 `--workload legacy` and the prior `synthetic-v2-default` evidence remain
 readable. Rebased on main 45fab63 (B7 merged as #110); this replacement PR for
