@@ -46,7 +46,7 @@ commands (hard caps on the local 4-core host; --cap S overrides for tests):
 options:
   --mode pack|inline-send|auto   auto = pack (screening) except paced
   --terrain PATH   --seed N   --players N   --ticks N
-  --json           emit one machine-readable JSON object as the last stdout line
+  --json           machine-readable JSON as the last stdout line (run/ab; other modes ignore it)
   --brief          five-line run summary (one-line ab verdict) instead of the human table
   --quiet          suppress wrapper banners/progress (bench output stays)
   --progress       force progress lines even when stderr is not a TTY
@@ -239,7 +239,7 @@ case "$CMD" in
   paced) PROFILE=paced; [ "$MODE_SET" = 1 ] || MODE=inline-send; DEF_CAP=90 ;;
   standard) PROFILE=standard; DEF_CAP=600 ;;
   full)
-    PROFILE=standard; DEF_CAP=900
+    PROFILE=standard
     EXTRA+=(--seeds official-v3+42 --scenario hold --periods 2 --period-ticks 1200)
     [ "$ALLOW_LONG" = 0 ] && [ "$EXPLAIN$DRY" = 00 ] && die 64 "full is opt-in and can exceed 15 min: pass --allow-long (estimate ~4-8 min: 2 seeds x 2 periods)"
     DEF_CAP=3600 ;;

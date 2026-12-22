@@ -81,7 +81,7 @@ def invalid_run(r):
     why = [f"status={r['status']}"] if r.get("status") not in (None, "ok") else []
     why += [f"{k}=false" for k in ("valid", "full_valid", "pace_valid") if r.get(k) is False]
     why += [f"{k}={r[k]}" for k in ("invalid_reason", "full_invalid_reason", "pace_invalid_reason") if r.get(k) not in (None, "")]
-    why += [f"{k}={num(r.get(k)):g}" for k in ("drops", "send_errors", "tx_drops", "pack_truncated", "pack_truncated_rel", "slow_kicks") if num(r.get(k)) and num(r.get(k)) > 0]
+    why += [f"{k}={num(r.get(k)):g}" for k in ("drops", "send_errors", "tx_drops", "dropped_segments", "pack_truncated", "pack_truncated_rel", "slow_kicks") if num(r.get(k)) and num(r.get(k)) > 0]
     return why
 def split_invalid(side, runs, errors):
     bad = {}
@@ -389,7 +389,7 @@ def self_test():
                                ("pace-reason", "pace_invalid_reason", "late"), ("slow-kicks", "slow_kicks", 3),
                                ("valid", "valid", False), ("full-invalid-reason", "full_invalid_reason", "x"),
                                ("send-errors", "send_errors", 1), ("tx-drops", "tx_drops", 1),
-                               ("pack-truncated", "pack_truncated", 1), ("pack-truncated-rel", "pack_truncated_rel", 1)):
+                               ("pack-truncated", "pack_truncated", 1), ("pack-truncated-rel", "pack_truncated_rel", 1), ("dropped-segments", "dropped_segments", 1)):
             v, c = _run_case(td, name, _fixture("total_tick_ms_p50", [100, 102, 101]), with_field(_fixture("total_tick_ms_p50", [90, 91, 92]), key, val), cfg); check(name, v["verdict"], "INCONCLUSIVE", c, 2)
         # ABBA exec order via cpu_ab.sh with trivial printf commands.
         order = Path(td) / "order.log"; order.write_text("")

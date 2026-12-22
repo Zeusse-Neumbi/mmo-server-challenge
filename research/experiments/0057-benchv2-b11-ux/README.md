@@ -184,8 +184,9 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 - `bash -n research/bench/bench_v2.sh`: OK.
 - `shellcheck -S warning research/bench/bench_v2.sh`: clean (rc 0).
 - `python3 -m py_compile research/bench/cpu_verdict.py`: OK.
-- `cpu_verdict.py --self-test`: 26/26 green (adds full-send-invalid, drops,
-  status, invalid-reason, paced-validity, slow-kicks and the other validity fields).
+- `cpu_verdict.py --self-test`: 27/27 green (adds full-send-invalid, drops,
+  status, invalid-reason, paced-validity, slow-kicks, dropped-segments and the
+  other validity fields).
 - `bench_v2.sh --self-test` (also with `--json` and `--allow-long`): green
   (5 schema-v3 fixtures + 21 wrapper checks: allow-stale existing/missing,
   137 cap mapping, AB classification, workload forwarding, binary-path
