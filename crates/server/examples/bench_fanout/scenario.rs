@@ -11,7 +11,7 @@
 //! baselines, so steady/transit/mixed keep this mix (and its exact RNG
 //! draw order) unchanged.
 //!
-//! `converge` (E1.1, exp 0029) instead uses the official 40/40/20 mix,
+//! `converge` (E1.1, exp 0029) and `hold` (B7) use the official 40/40/20 mix,
 //! mapped onto the internal types above: Swarmers 40% (`Swarmer`, as-is),
 //! Wanderers 40% (`Roamer`: scattered waypoint walking — real Wanderers
 //! follow flow fields, the bench walks straight lines), Users 20%
@@ -168,12 +168,12 @@ pub fn seed_population(
     path: &HotspotPath,
 ) -> (Vec<Option<BotSim>>, Vec<usize>, Vec<(f32, f32)>, u32) {
     let n = args.players;
-    // `converge` only: official 40% Swarmer / 40% Wanderer->Roamer /
+    // `converge` and `hold`: official 40% Swarmer / 40% Wanderer->Roamer /
     // 20% User->Camper (see module doc). The User remainder absorbs
     // rounding so the counts always sum to `n`. Every other scenario
     // keeps the recorded 45/25/20/5/5 counts and block order below.
     // (`_n_tester` is the implicit remainder block in the loop below.)
-    let (n_swarmer, n_camper, n_roamer, n_churn, _n_tester) = if args.scenario == "converge" {
+    let (n_swarmer, n_camper, n_roamer, n_churn, _n_tester) = if matches!(args.scenario.as_str(), "converge" | "hold") {
         let s = n * 40 / 100;
         let w = n * 40 / 100;
         (s, n - s - w, w, 0, 0)
@@ -460,6 +460,7 @@ mod tests {
         // (Swarmer, Camper, Roamer, Churner, Tester)
         assert_eq!(role_counts("converge", 100), (40, 20, 40, 0, 0));
         assert_eq!(role_counts("converge", 101), (40, 21, 40, 0, 0)); // User remainder
+        assert_eq!(role_counts("hold", 100), (40, 20, 40, 0, 0));
         assert_eq!(role_counts("mixed", 100), (45, 25, 20, 5, 5));
         assert_eq!(role_counts("steady", 100), (45, 25, 20, 5, 5));
     }

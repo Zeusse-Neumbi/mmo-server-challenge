@@ -7,6 +7,7 @@
 
 mod cli;
 mod metrics;
+mod seeds;
 mod sender_bench;
 mod sink;
 
@@ -31,6 +32,9 @@ use sink::{FullSendSink, FullStats, PackSink};
 
 fn ms(d: std::time::Duration) -> f64 { d.as_secs_f64() * 1000.0 }
 
+fn hold_jump(m_idx: Option<usize>, period_ticks: usize) -> bool { m_idx.is_some_and(|mi| mi % period_ticks == 0) }
+fn production_k(tick: u32) -> u64 { (tick / tide::core::core().hotspot.every_ticks) as u64 }
+
 /// One measured full-send tick.
 struct FullTick {
     full: f64, fanout: f64, flush: f64, barrier: f64, send_max: f64, session: f64, pack: f64, queue: f64, send: f64, scan: f64,
@@ -48,6 +52,10 @@ pub(crate) fn receiver_ok(sent: u64, recv: u64, max_loss: f64) -> bool { recv <=
 
 fn main() {
     let cfg = parse_args();
+    if cfg.seeds.len() > 1 {
+        seeds::run_multi(&cfg);
+        return;
+    }
     let a = &cfg.args;
     let full = a.mode == "inline-send";
     // Topology is the single resolved budget: the same value metrics reports.
@@ -97,11 +105,13 @@ fn main() {
         }
         let m_idx = if warm { None } else { Some(iter - a.warmup) };
         let tick_no = world.tick;
-        // Keep the bench mirror on the world's hotspot schedule (simulate also
-        // advances it during warmup), then apply the scenario's jumps.
-        while path.k < world.big_k { path.advance(&bench_map); spots.push((path.x as f32, path.y as f32)); }
-        let jump = should_jump(&a.scenario, m_idx, a.ticks);
-        if jump && a.scenario == "converge" {
+        let hold = a.scenario == "hold";
+        // `hold` owns the hotspot schedule (one jump per period): skip the mirror
+        // sync and pin `big_k` so production's 1200-tick schedule cannot add a jump.
+        if !hold { while path.k < world.big_k { path.advance(&bench_map); spots.push((path.x as f32, path.y as f32)); } }
+        let jump = if hold { hold_jump(m_idx, cfg.period_ticks) } else { should_jump(&a.scenario, m_idx, a.ticks) };
+        let converge = matches!(a.scenario.as_str(), "converge" | "hold");
+        if jump && converge {
             apply_converge_jump(&mut world, &mut bots, &bench_map, &mut path, &mut spots);
         } else if jump {
             apply_jump(&mut world, &mut bots, &bench_map, &mut rng, &mut path, &mut spots);
@@ -109,9 +119,10 @@ fn main() {
         let cur_spot = spots[path.k as usize];
         churn_step(&mut world, &mut bots, &mut churn_slots, &mut churn_cursor, &bench_map, &legal_cells, &mut rng, &mut conn, tick_no);
         if seqs.len() < world.alive.len() { seqs.resize_with(world.alive.len(), || AtomicU32::new(1)); }
-        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, a.scenario == "converge", tick_no);
+        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, converge, tick_no);
 
         // Timed server tick: simulate + grid/encode + production fanout core.
+        if hold { world.big_k = production_k(world.tick); }
         let t0 = Instant::now();
         world.simulate();
         let t1 = Instant::now();
@@ -232,6 +243,7 @@ fn main() {
         sim: &sim_ms, grid: &grid_ms, fan: &fan_ms, tot: &tot_ms, scan: &scan_worker_ms, pack: &pack_worker_ms,
         payload: &tick_payload, wire: &tick_wire, dgrams: &tick_dgrams, neigh_avg: &tick_neigh_avg,
         neigh_max: max_neigh, enters, leaves, truncated, truncated_rel, full: full_data.as_ref(),
+        periods: cfg.periods, period_ticks: cfg.period_ticks, converge_window: cfg.converge_window,
     };
     metrics::emit(&cfg, &data, &host());
 }
@@ -314,5 +326,10 @@ mod tests {
             assert!((full - fan - flush).abs() <= 1e-6 * full.max(1.0), "full = fanout + flush: {full} vs {fan}+{flush}");
             assert!(flush - send_max >= -1e-6, "join wait is nonnegative: flush {flush} max send {send_max}");
         }
+    }
+
+    #[test]
+    fn hold_schedule_has_one_jump_per_period_and_pins_production_k() {
+        assert_eq!((super::hold_jump(Some(0), 1200), super::hold_jump(Some(1200), 1200), super::hold_jump(Some(1201), 1200), super::hold_jump(None, 1200), super::production_k(0), super::production_k(1199), super::production_k(1200), super::production_k(2400)), (true, true, false, false, 0, 0, 1, 2));
     }
 }
