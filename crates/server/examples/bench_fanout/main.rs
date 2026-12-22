@@ -168,8 +168,9 @@ fn main() {
     #[allow(unused_mut)]
     let (mut alloc_tot, mut alloc_bytes_tot) = (0u64, 0u64);
     let mut churn_cursor: usize = 0;
-    // E4.1: one cached BFS flow per converge hotspot jump (flow mode only).
+    // E4.1: one cached BFS flow per converge hotspot period (flow mode only).
     let mut flow: Option<nav::Flow> = None;
+    let mut flow_k = path.k;
 
     let total_iters = args.warmup + args.ticks;
     for iter in 0..total_iters {
@@ -188,14 +189,15 @@ fn main() {
         let jump = should_jump(&args.scenario, m_idx, args.ticks);
         if jump && args.scenario == "converge" {
             apply_converge_jump(&mut world, &mut bots, &bench_map, &mut path, &mut spots);
-            flow = if args.converge_nav == "flow" {
-                let spot = *spots.last().unwrap();
-                Some(nav::Flow::toward(&bench_map, spot.0, spot.1, core().hotspot.radius as f32))
-            } else {
-                None
-            };
         } else if jump {
             apply_jump(&mut world, &mut bots, &bench_map, &mut rng, &mut path, &mut spots);
+        }
+        // Rebuild the cached flow whenever path.k advances (scenario jump or
+        // the world's own hotspot schedule), so it never steers at a stale spot.
+        if args.converge_nav == "flow" && flow_k != path.k {
+            let (x, y) = spots[path.k as usize];
+            flow = Some(nav::Flow::toward(&bench_map, x, y, core().hotspot.radius as f32));
+            flow_k = path.k;
         }
         let cur_spot = spots[path.k as usize];
 

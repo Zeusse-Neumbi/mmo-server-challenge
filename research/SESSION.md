@@ -984,8 +984,8 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   native, cores 0-3, powersave, interleaved under the host-wide flock):
   p50 CV **0.46% direct / 0.35% flow**; closed-window median ratios (M0
   definition) direct **1.9068x bytes / 1.4542x fanout**, flow **1.5101x /
-  1.4486x**; runtime ~24-30 s per rep (<45 s); flow p50 25.26 ms = **-29.6%**
-  vs direct 35.89 ms (no regression). Flow spreads arrivals, so its peak
+  1.4486x**; runtime ~24-30 s per rep (<45 s); flow p50 25.223 ms = **-30.0%**
+  vs direct 36.014 ms (no regression). Flow spreads arrivals, so its peak
   bytes anchor ~90.3k vs direct ~189.2k B/p/s.
 - Preservation: direct 20k converge deterministic fields identical to the
   pre-change binary; `steady`/`transit`/`mixed` deterministic fields identical

@@ -107,8 +107,8 @@ per side). Durable rows: `research/cpu_results.csv`, exp `0041`, labels
   the lower edge of the band while its fanout ratio is higher: routing
   spreads arrival over more ticks, which is exactly the desynchronization
   E4.3 wants to measure.
-- **Overhead bounded ✓**: flow p50 is **29.6% lower** than direct
-  (25.26 vs 35.89 ms medians) because bots settle sooner along the field;
+- **Overhead bounded ✓**: flow p50 is **30.0% lower** than direct
+  (25.223 vs 36.014 ms medians) because bots settle sooner along the field;
   no regression.
 - Direct's p50 is higher than the frozen M0 30.05 ms (host state), but its
   deterministic fields are identical to M0 and to the pre-change binary
