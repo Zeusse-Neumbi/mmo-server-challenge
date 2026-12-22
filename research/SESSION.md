@@ -595,8 +595,8 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   stub, batched sendmmsg); `game/fanout.rs` skips the `flush_workers` broadcast
   barrier in sender mode. Reliable `sent_tick`/resend, `MAX_BACKLOG` slow-kick
   precheck, per-client/port FIFO unchanged; inline path/default untouched.
-- Bounds: 32 queued x 56,000 B and 40 blocks/port; 16 ports <=28.7 MiB queued /
-  <=35.8 MiB pool, lazily allocated; `Full` -> explicit dropped_blocks/bytes
+- Bounds: 32 queued x 56,000 B and 40 blocks/port; 16 ports <=27.3 MiB queued /
+  <=34.2 MiB pool, lazily allocated; `Full` -> explicit dropped_blocks/bytes
   counter + recycle, never blocks or grows.
 - Gate (preparatory neutrality, locked ABBA x3 = 6 pairs, 20k converge 700
   ticks/warmup 40, taskset 0-3, native release, seed 42, openwater terrain,
@@ -613,7 +613,7 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
 - Tests: `cargo test --release` 80 pass (new: FIFO across ticks + explicit
   backpressure, packed-bytes identity via local drain, resend
   stamp/defer/re-stamp/ack, backlog kick, default-inline parsing); clippy clean
-  on touched files; file limits OK; PR 498 code LOC.
+  on touched files; file limits OK; PR 500 code LOC.
 - Conformance: inline tidepool **25/25**, inline openwater **24/24 applicable**
   (no locked layers there), sender-mode openwater **24/24** CONFORMANT;
   oracle 0 violations in `cargo test`.

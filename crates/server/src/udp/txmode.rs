@@ -44,13 +44,18 @@ pub fn parse_tx_mode_arg(v: Option<&str>) -> Option<TxMode> {
 }
 
 static MODE: AtomicU8 = AtomicU8::new(TxMode::Inline as u8);
+// Unit tests override this per thread, so concurrent tests never observe Sender.
+#[cfg(test)]
+thread_local! { static TEST_MODE: std::cell::Cell<Option<TxMode>> = const { std::cell::Cell::new(None) }; }
 
-/// Set from `--tx-mode` at startup (tests may switch it).
+/// Set from `--tx-mode` at startup.
 pub fn set_tx_mode(mode: TxMode) {
     MODE.store(mode as u8, Ordering::Relaxed);
 }
 
 pub fn tx_mode() -> TxMode {
+    #[cfg(test)]
+    if let Some(m) = TEST_MODE.with(|c| c.get()) { return m; }
     if MODE.load(Ordering::Relaxed) == TxMode::Sender as u8 {
         TxMode::Sender
     } else {
@@ -60,8 +65,8 @@ pub fn tx_mode() -> TxMode {
 
 /// Per-port queues, created once when the port count is known (`main` or the
 /// benchmark). Inline mode never touches them. Config: 32 queued blocks and 40
-/// total blocks per port (<=1.79 MiB queued / 2.24 MiB pool each; 16 ports =>
-/// <=28.7 MiB queued, <=35.8 MiB pool, lazily allocated), sized for one tick of
+/// total blocks per port (<=1.71 MiB queued / 2.14 MiB pool each; 16 ports =>
+/// <=27.3 MiB queued, <=34.2 MiB pool, lazily allocated), sized for one tick of
 /// a 200-bot conformance run per port with the stub per-tick drain; larger
 /// populations backpressure explicitly until E2.4 sender threads drain
 /// concurrently.
@@ -309,20 +314,15 @@ mod tests {
         assert_eq!(data.len().div_ceil(DGRAM_MAX), MAX_SEGS + 1);
     }
 
-    /// Global sender mode/queues are process-wide: serialize the tests that
-    /// touch them (the queue set is created once).
-    static SENDER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    fn sender_fixture() -> (std::sync::MutexGuard<'static, ()>, Session, NetStats) {
-        let g = SENDER_TEST_LOCK.lock().unwrap();
-        set_tx_mode(TxMode::Sender);
+    fn sender_fixture() -> (Session, NetStats) {
+        TEST_MODE.with(|c| c.set(Some(TxMode::Sender)));
         let _ = init_tx_queues(1);
         let s = Session {
             id: 7, addr: "127.0.0.1:7000".parse().unwrap(), sock: 0,
             kill: std::sync::atomic::AtomicBool::new(false),
             st: std::sync::Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
         };
-        (g, s, NetStats::default())
+        (s, NetStats::default())
     }
 
     fn empty_out(tick: u32) -> StateOut<'static> {
@@ -334,7 +334,7 @@ mod tests {
     /// elapse, then re-packed and re-stamped; an ack removes it.
     #[test]
     fn sender_mode_preserves_resend_bookkeeping() {
-        let (_g, s, stats) = sender_fixture();
+        let (s, stats) = sender_fixture();
         let ev = [1u8, 0, 0xA0]; // one reliable frame
         assert!(send_tick(&s, &ev, &[], &[], 10, &stats, &empty_out(10)) > 0);
         assert_eq!(s.st.lock().unwrap().out.front().unwrap().sent_tick, 10);
@@ -353,19 +353,19 @@ mod tests {
         send_tick(&s, &[], &[], &[], 20, &stats, &empty_out(20));
         assert!(s.st.lock().unwrap().out.is_empty());
         drain_local(&stats);
-        set_tx_mode(TxMode::Inline);
+        TEST_MODE.with(|c| c.set(None));
     }
 
     /// The MAX_BACKLOG slow-kick precheck runs before any sender enqueue:
     /// an over-backlog client is killed, nothing is packed or queued.
     #[test]
     fn sender_mode_keeps_backlog_kick_precheck() {
-        let (_g, s, stats) = sender_fixture();
+        let (s, stats) = sender_fixture();
         s.st.lock().unwrap().out_bytes = MAX_BACKLOG + 1;
         assert_eq!(send_tick(&s, &[], &[], &[], 1, &stats, &empty_out(1)), 0);
         assert!(s.kill.load(Ordering::Relaxed));
         assert_eq!(stats.slow_kicks.load(Ordering::Relaxed), 1);
         drain_local(&stats);
-        set_tx_mode(TxMode::Inline);
+        TEST_MODE.with(|c| c.set(None));
     }
 }

@@ -39,7 +39,7 @@ never touches the queues.
 | Total blocks/port (free + queued + checked out) | 40 |
 | Block bytes | 56,000 B (40 x 1400, one GSO slice) |
 | Queued bytes/port cap | 1,792,000 B (32 x 56,000) |
-| 16 ports | <= 28.7 MiB queued, <= 35.8 MiB pool cap |
+| 16 ports | <= 27.3 MiB queued, <= 34.2 MiB pool cap |
 
 A full queue rejects with an explicit counter (`backpressure_blocks`) and
 the block is recycled; the integration counts dropped blocks/bytes
@@ -196,10 +196,9 @@ gain against M0.
   CONFORMANT, server log `slow-kicks 0 udp-tx-drops 0`.
 - Fair play: userspace UDP send path on ordinary sockets, no kernel
   bypass, no bot special-casing (same code path for bots and humans).
-- `check_file_limits.sh` OK; PR changed code LOC **498** (<=500).
+- `check_file_limits.sh` OK; PR changed code LOC **500** (<=500).
 
 ## Rollback
 
 Inline is the default and sender mode is opt-in (`--tx-mode sender`);
 revert the PR to restore the previous tree. No data migration.
-
