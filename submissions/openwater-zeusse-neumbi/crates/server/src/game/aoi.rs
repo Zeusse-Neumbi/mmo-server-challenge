@@ -36,7 +36,10 @@ pub(super) struct Viewer<'a> {
     pub(super) self_k: u32,
     pub(super) nsent: u32,
     pub(super) bob_always: bool, // TIDE_BOBBER_GATE=0: bobber on every STATE send
-    pub(super) window_chat: bool, // any chat snapshot in (prev_t, tick)?
+    /// Any chat snapshot in `(prev_t, tick)` within this viewer's AOI?
+    /// Only survey paths read it; when false, `chat_introduced` is false
+    /// for every candidate, so `known == in_prev` on the fast paths.
+    pub(super) window_chat: bool,
 }
 
 impl<'a> Viewer<'a> {
@@ -262,7 +265,7 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
         self_k: g.slot_to_grid[v],
         nsent: 0,
         bob_always: !bobber_gate(),
-        window_chat: (1..delta).any(|off| !c.chat_ring[(prev_t.wrapping_add(off) as usize) & HIST_MASK].is_empty()),
+        window_chat: mode == Mode::Survey && chat_in_view_window(c, v, prev_t, tick),
     };
 
     let (_xlo, _xhi, ylo, yhi) = match mode {

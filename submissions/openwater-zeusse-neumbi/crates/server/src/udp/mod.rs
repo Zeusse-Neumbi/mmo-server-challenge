@@ -8,8 +8,12 @@
 //! the fan-out (`tx`): the worker that built a client's update packs
 //! it (`pack`) into datagrams — reliable messages first, then the
 //! STATE snapshot — and sends with `sendmmsg`/GSO from a thread-local
-//! batch. Reliable messages are kept until the client acks them and
-//! resent every `RESEND_TICKS` until then.
+//! batch. `--tx-mode sender` (E2.3, default off) instead packs into
+//! bounded per-port `TxBlock`s and enqueues (`txmode`); E2.4a sender
+//! threads (`sender`) own the port sockets and drain them (the bench runs
+//! the real sender threads via `sender_bench`). Reliable
+//! messages are kept until the client acks them and resent every
+//! `RESEND_TICKS` until then.
 //!
 //! Step 02 (Issue #4 PR1) split the former 751-line `udp.rs` and
 //! removed the `--senders` async pool + global `RETURNED` mutex
@@ -20,12 +24,25 @@
 
 #[cfg(test)]
 mod gate41_tests;
+#[cfg(feature = "bench")]
+pub mod bench_support;
 mod pack;
 mod rx;
 mod session;
 mod tx;
+// E2.2 (#35): bounded per-port TxBlock queue/pool, default unused.
+#[allow(dead_code)]
+mod txqueue;
+// E2.3 (#36): sender-mode enqueue plumbing over `txqueue`, default inline.
+mod txmode;
 
 pub(crate) use session::CURRENT_TICK;
 pub use pack::{chunk_broadcast, Packer, StateOut};
 pub use session::{start, Session, SessState};
+pub use tx::sender::{drain_or_wake, sender_busy_ns, producer_wakeups, start_senders, start_senders_on, stop_senders};
 pub use tx::{flush_workers, send_tick};
+#[cfg(feature = "bench")]
+pub use tx::{bench_send, send_packed_batch, BenchSend};
+#[cfg(test)]
+pub(crate) use tx::take_queued;
+pub use txmode::{drain_local, enqueue, init_tx_queues, parse_tx_mode_arg, set_tx_mode, tx_mode, txq_snapshot, TxMode, TxqSnapshot};

@@ -1,4 +1,4 @@
-//! Bot role mix, `HotspotPath` tracking, and steady/transit/mixed kinematics.
+//! Bot role mix, `HotspotPath` tracking, and scenario kinematics.
 //!
 //! Role mix (bench stress mix, recorded in exp 0018): 45% Swarmers chasing
 //! the seeded `HotspotPath`, 25% Campers (stationary, periodic USE), 20%
@@ -7,8 +7,24 @@
 //! NOTE: this intentionally differs from the bot's role draw in
 //! `crates/bot/src/shard.rs` (~40% Wanderer / 40% Swarmer / 20% User, with
 //! tester probes as subsets) — the extra Churner/Tester load is deliberate
-//! bench coverage. A bot-equivalent mix is a Step 02 scenario candidate;
-//! changing it here would invalidate the recorded Step 01 baselines.
+//! bench coverage. Changing it here would invalidate the recorded Step 01
+//! baselines, so steady/transit/mixed keep this mix (and its exact RNG
+//! draw order) unchanged.
+//!
+//! `converge` (E1.1, exp 0029) and `hold` (B7) use the official 40/40/20 mix,
+//! mapped onto the internal types above: Swarmers 40% (`Swarmer`, as-is),
+//! Wanderers 40% (`Roamer`: scattered waypoint walking — real Wanderers
+//! follow flow fields, the bench walks straight lines), Users 20%
+//! (`Camper`: mostly stationary with periodic USE — real Users also take
+//! occasional short walks, which the bench omits). No Churners/Testers, to
+//! isolate the official mix. At the first measured tick the hotspot
+//! advances 3,000 u and Swarmers flow straight to the new centre
+//! (5 u/tick via `step_terrain` in `World::simulate`, not a flow field),
+//! then — once inside the hotspot radius — pick a personal target uniform
+//! in 1.5 radii and settle there standing still, like the real Swarmer.
+//! Layer simplification (shared with `apply_jump`): the destination
+//! `spot_layer` is assigned at the jump tick instead of switching layers
+//! en route the way a flow-field follower would.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -36,6 +52,10 @@ pub struct BotSim {
     pub layer_alt: u8,
     pub stuck: u32,
     pub last_pos: (f32, f32),
+    /// `converge` Swarmer phase: 0 = flow to hotspot centre, 1 = move to
+    /// the personal spot picked on arrival, 2 = settled. Seeded settled;
+    /// `apply_converge_jump` resets Swarmers to 0. Unused by other scenarios.
+    pub converge_phase: u8,
 }
 
 pub fn disc_pos(rng: &mut SplitMix64, cx: f64, cy: f64, radius: f64) -> (f32, f32) {
@@ -132,6 +152,7 @@ pub fn add_bot(
         layer_alt: 1,
         stuck: 0,
         last_pos: pos,
+        converge_phase: 2,
     });
     slot
 }
@@ -147,11 +168,22 @@ pub fn seed_population(
     path: &HotspotPath,
 ) -> (Vec<Option<BotSim>>, Vec<usize>, Vec<(f32, f32)>, u32) {
     let n = args.players;
-    let n_camper = n * 25 / 100;
-    let n_roamer = n * 20 / 100;
-    let n_churn = n * 5 / 100;
-    let n_tester = n * 5 / 100;
-    let n_swarmer = n - n_camper - n_roamer - n_churn - n_tester;
+    // `converge` and `hold`: official 40% Swarmer / 40% Wanderer->Roamer /
+    // 20% User->Camper (see module doc). The User remainder absorbs
+    // rounding so the counts always sum to `n`. Every other scenario
+    // keeps the recorded 45/25/20/5/5 counts and block order below.
+    // (`_n_tester` is the implicit remainder block in the loop below.)
+    let (n_swarmer, n_camper, n_roamer, n_churn, _n_tester) = if matches!(args.scenario.as_str(), "converge" | "hold") {
+        let s = n * 40 / 100;
+        let w = n * 40 / 100;
+        (s, n - s - w, w, 0, 0)
+    } else {
+        let n_camper = n * 25 / 100;
+        let n_roamer = n * 20 / 100;
+        let n_churn = n * 5 / 100;
+        let n_tester = n * 5 / 100;
+        (n - n_camper - n_roamer - n_churn - n_tester, n_camper, n_roamer, n_churn, n_tester)
+    };
 
     let spots: Vec<(f32, f32)> = vec![(path.x as f32, path.y as f32)];
     let spot0 = spots[0];
@@ -194,14 +226,31 @@ pub fn seed_population(
 /// Whether this measured tick triggers a hotspot jump for the scenario.
 pub fn should_jump(scenario: &str, m_idx: Option<usize>, ticks: usize) -> bool {
     match (scenario, m_idx) {
-        ("transit", Some(0)) => true,
+        ("transit", Some(0)) | ("converge", Some(0)) => true,
         ("mixed", Some(mi)) => ticks >= 3 && (mi == ticks / 3 || mi == 2 * ticks / 3),
         _ => false,
     }
 }
 
-/// Advance the bench-mirror path and the world's active hotspot, retargeting
-/// all Swarmers around the new spot.
+/// Advance the bench-mirror path and the world's active hotspot by one
+/// period (a 3,000 u jump). Returns the new spot and its layer.
+fn advance_hotspot(
+    world: &mut World,
+    bench_map: &TerrainMap,
+    path: &mut HotspotPath,
+    spots: &mut Vec<(f32, f32)>,
+) -> ((f32, f32), u8) {
+    path.advance(bench_map);
+    let spot = (path.x as f32, path.y as f32);
+    spots.push(spot);
+    world.big.advance(bench_map);
+    world.big_k = path.k;
+    (spot, spot_layer(bench_map, spot))
+}
+
+/// Advance the hotspot, retargeting all Swarmers in parallel around the
+/// new spot (`target = new_spot + home_offset`). This is the pre-E1.1
+/// transit/mixed kinematics, preserved exactly (including RNG draws).
 pub fn apply_jump(
     world: &mut World,
     bots: &mut Vec<Option<BotSim>>,
@@ -210,17 +259,39 @@ pub fn apply_jump(
     path: &mut HotspotPath,
     spots: &mut Vec<(f32, f32)>,
 ) {
-    path.advance(bench_map);
-    let spot = (path.x as f32, path.y as f32);
-    spots.push(spot);
-    world.big.advance(bench_map);
-    world.big_k = path.k;
-    let slayer = spot_layer(bench_map, spot);
+    let (spot, slayer) = advance_hotspot(world, bench_map, path, spots);
     for (slot, b) in bots.iter_mut().enumerate() {
         if let Some(b) = b.as_mut() {
             if b.role == Role::Swarmer {
                 let desired = (spot.0 + b.home_offset.0, spot.1 + b.home_offset.1);
                 b.target = disc_legal(bench_map, rng, desired, 75.0, slayer);
+                b.layer = slayer;
+                if slot < world.layers.len() { world.layers[slot] = slayer; }
+            }
+        }
+    }
+}
+
+/// `converge` jump: advance the hotspot 3,000 u and send every Swarmer to
+/// the new centre (phase 0). No personal targets are drawn here — each
+/// Swarmer picks one on arrival inside the hotspot radius (see
+/// `think_step`), so picks are staggered by arrival tick instead of
+/// synchronised in one parallel translation. Layer is assigned instantly
+/// to the destination `spot_layer`, the same simplification `apply_jump`
+/// already makes (module doc).
+pub fn apply_converge_jump(
+    world: &mut World,
+    bots: &mut [Option<BotSim>],
+    bench_map: &TerrainMap,
+    path: &mut HotspotPath,
+    spots: &mut Vec<(f32, f32)>,
+) {
+    let (spot, slayer) = advance_hotspot(world, bench_map, path, spots);
+    for (slot, b) in bots.iter_mut().enumerate() {
+        if let Some(b) = b.as_mut() {
+            if b.role == Role::Swarmer {
+                b.target = spot;
+                b.converge_phase = 0;
                 b.layer = slayer;
                 if slot < world.layers.len() { world.layers[slot] = slayer; }
             }
@@ -260,6 +331,8 @@ pub fn churn_step(
 }
 
 /// Bot think: directions/actions for every alive slot (untimed server work).
+/// `actions` gates the legacy USE/LAYER mutation; B8 realistic runs pass
+/// `false` and drive actions through the timed production handler instead.
 #[allow(clippy::too_many_arguments)]
 pub fn think_step(
     world: &mut World,
@@ -269,8 +342,11 @@ pub fn think_step(
     rng: &mut SplitMix64,
     cur_spot: (f32, f32),
     jump: bool,
+    converge: bool,
     tick_no: u32,
+    actions: bool,
 ) {
+    let hotspot_r = core().hotspot.radius as f32;
     for slot in 0..world.alive.len() {
         if !world.alive[slot] {
             continue;
@@ -279,6 +355,38 @@ pub fn think_step(
         let (cx, cy) = (world.xs[slot], world.ys[slot]);
         let mut dir = (0.0f32, 0.0f32);
         match b.role {
+            Role::Swarmer if converge => {
+                // Flow-to-centre, then spread to a personal spot (E1.1).
+                // Arrival is checked before `unit_dir` in both phases: a
+                // zero/near-zero vector would normalise to (0,0) and stall.
+                if b.converge_phase == 0 {
+                    let (dx, dy) = (cur_spot.0 - cx, cur_spot.1 - cy);
+                    if dx * dx + dy * dy <= hotspot_r * hotspot_r {
+                        // Inside the hotspot disc: pick a personal target
+                        // uniform in 1.5 radii. Picks happen in slot order
+                        // on each arrival tick, so they stay staggered by
+                        // arrival (not synchronised like `apply_jump`).
+                        let bl = b.layer;
+                        b.target = disc_legal(bench_map, rng, cur_spot, 1.5 * hotspot_r, bl);
+                        b.home_offset = (b.target.0 - cur_spot.0, b.target.1 - cur_spot.1);
+                        b.converge_phase = 1;
+                    } else {
+                        dir = unit_dir(dx, dy);
+                    }
+                }
+                if b.converge_phase == 1 {
+                    let (dx, dy) = (b.target.0 - cx, b.target.1 - cy);
+                    if dx * dx + dy * dy >= 36.0 {
+                        dir = unit_dir(dx, dy);
+                    } else {
+                        b.converge_phase = 2;
+                    }
+                }
+                // Phase 2 (settled on the personal spot): stand still.
+                // Unlike the legacy jitter below, converge Swarmers do not
+                // wander — matching the real bot, which stands on its
+                // personal spot (`crates/bot/src/shard/step.rs` Swarmer).
+            }
             Role::Swarmer => {
                 let (dx, dy) = (b.target.0 - cx, b.target.1 - cy);
                 if dx * dx + dy * dy >= 36.0 {
@@ -308,13 +416,13 @@ pub fn think_step(
         }
         b.last_pos = (cx, cy);
         world.dirs[slot] = dir;
-        if b.role == Role::Camper && tick_no >= b.next_use {
+        if actions && b.role == Role::Camper && tick_no >= b.next_use {
             b.use_seq += 1;
             let s = b.use_seq;
             world.on_use(slot, s);
             b.next_use = tick_no + 40 + rng.below(40);
         }
-        if b.role == Role::Tester {
+        if actions && b.role == Role::Tester {
             if tick_no >= b.next_use {
                 b.use_seq += 1;
                 let s = b.use_seq;
@@ -328,5 +436,43 @@ pub fn think_step(
                 b.next_layer = tick_no + 120 + rng.below(240);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn role_counts(scenario: &str, players: usize) -> (usize, usize, usize, usize, usize) {
+        let args = Args {
+            players, workers: 1, terrain: "none".into(), seed: 42, ticks: 1, warmup: 0,
+            scenario: scenario.into(), mode: "pack".into(), tx_mode: "inline".into(), json: false,
+        };
+        let map = TerrainMap::open();
+        let mut world = World::new_seeded(42, map.clone());
+        let legal: Vec<u32> = (0..map.cells.len() as u32).collect();
+        let mut rng = SplitMix64(7);
+        let path = HotspotPath::new(42, &map);
+        let (bots, _, _, _) = seed_population(&args, &mut world, &map, &legal, &mut rng, &path);
+        let count = |r: Role| bots.iter().flatten().filter(|b| b.role == r).count();
+        (count(Role::Swarmer), count(Role::Camper), count(Role::Roamer), count(Role::Churner), count(Role::Tester))
+    }
+
+    #[test]
+    fn converge_uses_official_mix_others_keep_bench_mix() {
+        // (Swarmer, Camper, Roamer, Churner, Tester)
+        assert_eq!(role_counts("converge", 100), (40, 20, 40, 0, 0));
+        assert_eq!(role_counts("converge", 101), (40, 21, 40, 0, 0)); // User remainder
+        assert_eq!(role_counts("hold", 100), (40, 20, 40, 0, 0));
+        assert_eq!(role_counts("mixed", 100), (45, 25, 20, 5, 5));
+        assert_eq!(role_counts("steady", 100), (45, 25, 20, 5, 5));
+    }
+
+    #[test]
+    fn converge_jumps_only_at_first_measured_tick() {
+        assert!(should_jump("converge", Some(0), 700));
+        assert!(!should_jump("converge", Some(1), 700));
+        assert!(!should_jump("converge", None, 700));
+        assert!(!should_jump("steady", Some(0), 700));
     }
 }

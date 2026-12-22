@@ -1,0 +1,162 @@
+//! Bench-only bridges for the full-send mode (Bench v2 B4, #83).
+//!
+//! Installs loopback UDP port sockets into the production [`SOCKETS`] table
+//! without spawning the production RX threads, builds synthetic production
+//! `Session`s for benchmark viewers, and exposes socket-buffer/queue helpers.
+//! Compiled only with `--features bench`; production never calls this and the
+//! default build is unaffected.
+
+use super::session::{set_buffers, Session, SessState, SOCKETS};
+use std::net::{SocketAddr, UdpSocket};
+use std::sync::atomic::AtomicBool;
+use std::sync::Mutex;
+
+/// Production socket-buffer request (`session::SOCK_BUF`), exposed for bench
+/// callers; one definition, so it cannot drift.
+pub const SOCK_BUF: usize = super::session::SOCK_BUF;
+
+/// Production reliable resend window, exposed for bench fixtures (kept in
+/// sync by construction).
+pub const RESEND_TICKS: u32 = super::session::RESEND_TICKS;
+
+/// Apply the production socket options (buffers + Linux don't-fragment) at
+/// `bytes`: the same helper `udp::start` uses, so bench and production cannot
+/// drift.
+pub fn set_bufs(s: &UdpSocket, bytes: usize) -> std::io::Result<()> {
+    set_buffers(s, bytes)
+}
+
+/// Actual `(SO_SNDBUF, SO_RCVBUF)` via `getsockopt` (Linux reports 2× the
+/// value requested on set, and the local sysctl may clamp lower). A failed
+/// `getsockopt` is returned as an error, never silently reported as `(0, 0)`.
+pub fn sock_bufs(s: &UdpSocket) -> std::io::Result<(usize, usize)> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let get = |opt: libc::c_int| -> std::io::Result<usize> {
+            let (mut v, mut len) = (0 as libc::c_int, std::mem::size_of::<libc::c_int>() as libc::socklen_t);
+            let r = unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_SOCKET, opt, &mut v as *mut _ as *mut _, &mut len) };
+            if r == 0 { Ok(v.max(0) as usize) } else { Err(std::io::Error::last_os_error()) }
+        };
+        Ok((get(libc::SO_SNDBUF)?, get(libc::SO_RCVBUF)?))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = s;
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+}
+
+/// Bind `n` nonblocking loopback UDP port sockets with the production socket
+/// options and install them as the process `SOCKETS` table (exactly once).
+/// Returns each socket's actual `(SO_SNDBUF, SO_RCVBUF)`.
+pub fn install_ports(n: usize) -> std::io::Result<Vec<(usize, usize)>> {
+    let mut socks = Vec::with_capacity(n);
+    for _ in 0..n {
+        let s = UdpSocket::bind("127.0.0.1:0")?;
+        s.set_nonblocking(true)?;
+        set_buffers(&s, SOCK_BUF)?;
+        socks.push(s);
+    }
+    let bufs = socks.iter().map(sock_bufs).collect::<std::io::Result<_>>()?;
+    SOCKETS.set(socks).map_err(|_| std::io::Error::other("udp sockets already installed"))?;
+    Ok(bufs)
+}
+
+/// Synthetic production-style UDP session for one benchmark viewer slot.
+pub fn new_session(id: u32, addr: SocketAddr, sock: usize) -> Session {
+    Session {
+        id,
+        addr,
+        sock,
+        kill: AtomicBool::new(false),
+        st: Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
+    }
+}
+
+/// Synthetic ideal-client ACK: prune every queued reliable message through
+/// the production [`SessState::prune_acked`] path (`seq < ack`, owned buffers
+/// recycled into `spare_rel`, cap 8). Returns the number acked. This models an
+/// ACK of all queued sequence numbers; no wire ACK is parsed.
+pub fn ack_all(s: &Session) -> usize {
+    let mut st = s.st.lock().unwrap();
+    let before = st.out.len();
+    let ack = st.next_seq;
+    st.prune_acked(ack);
+    before - st.out.len()
+}
+
+/// Cumulative client ACK (B8): pop `seq < ack` via the production prune path.
+pub fn ack_upto(s: &Session, ack: u32) -> usize {
+    let mut st = s.st.lock().unwrap();
+    let before = st.out.len();
+    st.prune_acked(ack);
+    before - st.out.len()
+}
+
+/// Current next outgoing sequence: the source of a delayed cumulative ACK.
+pub fn next_seq(s: &Session) -> u32 { s.st.lock().unwrap().next_seq }
+
+/// Messages due for a RESEND at `tick` (before pack-cap/slow-kick filtering);
+/// sampled after the ack, so chunks this tick's ack drained are excluded.
+pub fn due_resends(s: &Session, tick: u32) -> usize {
+    let st = s.st.lock().unwrap();
+    st.out.iter()
+        .filter(|m| m.sent_tick != super::session::NEVER && tick.wrapping_sub(m.sent_tick) >= super::session::RESEND_TICKS)
+        .count()
+}
+
+/// `(queued reliable messages, queued bytes)` for the fixture assertions.
+pub fn out_len(s: &Session) -> (usize, usize) {
+    let st = s.st.lock().unwrap();
+    (st.out.len(), st.out_bytes)
+}
+
+/// Pooled reliable buffers available for reuse.
+pub fn spare_rel(s: &Session) -> usize {
+    s.st.lock().unwrap().spare_rel.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::NetStats;
+
+    /// The production ack path in `IoThread::on_datagram`: `seq < ack` is
+    /// pruned, owned bodies are recycled (cap 8), in-order reliable input
+    /// advances `recv_next`.
+    #[test]
+    fn on_datagram_ack_prunes_recycles_and_advances() {
+        use crate::net::IoHandle;
+        use crate::udp::session::{Body, IoThread, Local, RelOut};
+        use mio::net::UdpSocket as MioUdp;
+        use mio::{Poll, Token, Waker};
+        use std::collections::hash_map::RandomState;
+        use std::sync::Arc;
+        use std::time::Instant;
+        use tide::udp::{put_data_header, put_rel, set_nrel};
+
+        let std_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        std_sock.set_nonblocking(true).unwrap();
+        let poll = Poll::new().unwrap();
+        let waker = Waker::new(poll.registry(), Token(usize::MAX)).unwrap();
+        let mut th = IoThread::new(0, vec![MioUdp::from_std(std_sock)], Arc::new(IoHandle::new(waker)), Arc::new(NetStats::default()), RandomState::new());
+        let addr = "127.0.0.1:54321".parse().unwrap();
+        let s = Arc::new(new_session(43, addr, 0));
+        th.sessions.insert((addr, 0), Local { s: s.clone(), conn: 7, nonce: 9, sock_local: 0, last_rx: Instant::now(), rl_tick: 0, rl_count: 0, bytes: 0 });
+        {
+            let mut st = s.st.lock().unwrap();
+            st.next_seq = 2;
+            st.out_bytes = 3;
+            st.out.push_back(RelOut { seq: 1, body: Body::Own(vec![1, 0, 0xA0]), sent_tick: 0 });
+        }
+        let mut d = Vec::new();
+        let at = put_data_header(&mut d, 43, 2, 0, 0, 0, 0);
+        set_nrel(&mut d, at, 1);
+        put_rel(&mut d, 1, &[1, 0, 0xA0]);
+        th.on_datagram(&d, addr, 0);
+        assert_eq!(out_len(&s), (0, 0), "seq < ack pruned by on_datagram");
+        assert_eq!(spare_rel(&s), 1, "acked owned buffer recycled");
+        assert_eq!(s.st.lock().unwrap().recv_next, 2, "in-order rel advanced recv_next");
+    }
+}

@@ -20,7 +20,7 @@ pub(super) const RESEND_TICKS: u32 = 5;
 /// Drop a client we haven't heard from in this long.
 pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const NEVER: u32 = u32::MAX;
-const SOCK_BUF: usize = 32 << 20;
+pub(super) const SOCK_BUF: usize = 32 << 20;
 
 /// Current server tick (stored once per tick by `game::run`).
 pub(crate) static CURRENT_TICK: AtomicU32 = AtomicU32::new(0);
@@ -116,6 +116,18 @@ pub struct SessState {
     pub(super) spare_rel: Vec<Vec<u8>>,
 }
 
+impl SessState {
+    /// Drop acked reliable messages; recycle owned buffers (cap 8).
+    pub(super) fn prune_acked(&mut self, ack: u32) {
+        while self.out.front().is_some_and(|m| m.seq < ack) {
+            let m = self.out.pop_front().unwrap(); self.out_bytes -= m.body.bytes().len();
+            if let Body::Own(mut v) = m.body {
+                if self.spare_rel.len() < 8 { v.clear(); self.spare_rel.push(v); }
+            }
+        }
+    }
+}
+
 pub struct Session {
     pub id: u32,
     pub addr: SocketAddr,
@@ -125,7 +137,8 @@ pub struct Session {
 }
 
 /// The server's sockets, one per port. Fan-out workers send on them too.
-static SOCKETS: OnceLock<Vec<UdpSocket>> = OnceLock::new();
+/// `pub(super)` so the bench-only loopback installer can fill it without RX threads.
+pub(super) static SOCKETS: OnceLock<Vec<UdpSocket>> = OnceLock::new();
 
 pub(super) fn sockets() -> &'static [UdpSocket] {
     SOCKETS.get().map(|v| v.as_slice()).unwrap_or(&[])
@@ -139,7 +152,7 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, _senders: usize, stats: Ar
     for port in ports {
         let s = UdpSocket::bind(format!("{bind}:{port}"))?;
         s.set_nonblocking(true)?;
-        set_buffers(&s);
+        let _ = set_buffers(&s, SOCK_BUF);
         socks.push(s);
     }
     let clones: Vec<UdpSocket> = socks.iter().map(|s| s.try_clone()).collect::<Result<_, _>>()?;
@@ -170,24 +183,22 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, _senders: usize, stats: Ar
     Ok(handles)
 }
 
-fn set_buffers(s: &UdpSocket) {
+pub(super) fn set_buffers(s: &UdpSocket, bytes: usize) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
-        let v = SOCK_BUF as libc::c_int;
-        let sz = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-        unsafe {
-            libc::setsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, &v as *const _ as *const _, sz);
-            libc::setsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVBUF, &v as *const _ as *const _, sz);
-            // Don't-fragment: our datagrams are small enough, and the kernel then
-            // skips the hashed IP-id generation it does for every datagram
-            #[cfg(target_os = "linux")]
-            {
-                let df: libc::c_int = libc::IP_PMTUDISC_DO;
-                libc::setsockopt(s.as_raw_fd(), libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, &df as *const _ as *const _, sz);
-            }
-        }
+        let (fd, v, sz) = (s.as_raw_fd(), bytes as libc::c_int, std::mem::size_of::<libc::c_int>() as libc::socklen_t);
+        let mut err = Ok(()); let mut opt = |level, name, val: &libc::c_int| {
+            if unsafe { libc::setsockopt(fd, level, name, val as *const _ as *const _, sz) } != 0 && err.is_ok() { err = Err(std::io::Error::last_os_error()); }
+        };
+        opt(libc::SOL_SOCKET, libc::SO_SNDBUF, &v); opt(libc::SOL_SOCKET, libc::SO_RCVBUF, &v);
+        // Don't-fragment: small datagrams; the kernel then skips hashed IP-id generation
+        #[cfg(target_os = "linux")]
+        opt(libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, &libc::IP_PMTUDISC_DO);
+        err?;
     }
+    #[cfg(not(unix))] let _ = (s, bytes);
+    Ok(())
 }
 
 pub(super) struct Local {
@@ -332,18 +343,7 @@ impl IoThread {
                 let mut count = 0u32;
                 {
                     let mut st = l.s.st.lock().unwrap();
-                    while st.out.front().is_some_and(|m| m.seq < data.ack) {
-                        let m = st.out.pop_front().unwrap();
-                        st.out_bytes -= m.body.bytes().len();
-                        // Recycle the chunk buffer for the next reliable
-                        // frame (Phase 2.4 pooled staging; cap the pool).
-                        if let Body::Own(mut v) = m.body {
-                            if st.spare_rel.len() < 8 {
-                                v.clear();
-                                st.spare_rel.push(v);
-                            }
-                        }
-                    }
+                    st.prune_acked(data.ack);
                     for (seq, body) in data.rel {
                         if seq < st.recv_next {
                             continue;

@@ -19,6 +19,7 @@ mod fanout;
 mod fishing;
 mod grid;
 mod history;
+pub mod pacing;
 mod ser;
 mod sim;
 mod simd;
@@ -27,11 +28,15 @@ mod types;
 #[cfg(test)]
 mod gate41_tests;
 #[cfg(test)]
+mod fanout_tests;
+#[cfg(test)]
 mod oracle_tests;
 #[cfg(test)]
 mod tests;
 
 pub use aoi::build_view;
+#[cfg(feature = "bench")]
+pub use fanout::{FanSink, ProdSink};
 pub use types::*;
 
 use crate::net::{IoHandle, NetStats, Peer};
@@ -342,7 +347,7 @@ struct Prof {
 /// avoids the overshoot drift of repeated relative `thread::sleep`
 /// calls, keeping tick jitter (`tick_p95/p99` at the bot) razor-flat.
 #[cfg(target_os = "linux")]
-fn mono_timespec() -> libc::timespec {
+pub fn mono_timespec() -> libc::timespec {
     unsafe {
         let mut ts: libc::timespec = std::mem::zeroed();
         libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
@@ -353,7 +358,7 @@ fn mono_timespec() -> libc::timespec {
 /// Absolute deadline timespec for schedule instant `next`, given the
 /// `(mono0, start)` pair sampled together at loop start.
 #[cfg(target_os = "linux")]
-fn deadline_timespec(base: libc::timespec, start: Instant, next: Instant) -> libc::timespec {
+pub fn deadline_timespec(base: libc::timespec, start: Instant, next: Instant) -> libc::timespec {
     let off = next.duration_since(start);
     let mut sec = base.tv_sec + off.as_secs() as libc::time_t;
     let mut nsec = base.tv_nsec + off.subsec_nanos() as libc::c_long;
@@ -367,7 +372,7 @@ fn deadline_timespec(base: libc::timespec, start: Instant, next: Instant) -> lib
 /// Sleep until an absolute `CLOCK_MONOTONIC` deadline, retrying on
 /// `EINTR`. A deadline already in the past returns immediately.
 #[cfg(target_os = "linux")]
-fn sleep_until_abs(ts: &libc::timespec) {
+pub fn sleep_until_abs(ts: &libc::timespec) {
     loop {
         let r = unsafe { libc::clock_nanosleep(libc::CLOCK_MONOTONIC, libc::TIMER_ABSTIME, ts, std::ptr::null_mut()) };
         if r == 0 || r != libc::EINTR {
@@ -381,7 +386,7 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
     let start = Instant::now();
     #[cfg(target_os = "linux")]
     let mono0 = mono_timespec();
-    let mut next = start;
+    let mut pacer = pacing::TickPacer::production(start);
     let mut prof = Prof::default();
     let mut last_report = Instant::now();
     let mut shed_next = false;
@@ -441,23 +446,19 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
             last_report = Instant::now();
         }
 
-        next += TICK;
-        let now = Instant::now();
-        if next > now {
-            // Phase 2.5: absolute monotonic pacing (no relative-sleep
-            // drift). The late/rebase logic below is unchanged.
-            #[cfg(target_os = "linux")]
-            sleep_until_abs(&deadline_timespec(mono0, start, next));
-            #[cfg(not(target_os = "linux"))]
-            std::thread::sleep(next - now);
-            shed_next = false;
-        } else {
-            prof.late += 1;
-            shed_next = true;
-            // Exp 0010: rebase once this many ticks behind instead of bursting
-            // stale catch-up ticks into the network (stock: 20 ticks = 1 s).
-            if now - next > TICK * rebase_ticks() {
-                next = now;
+        match pacer.advance(Instant::now()) {
+            pacing::Pace::OnTime { deadline } => {
+                // Phase 2.5: absolute monotonic pacing (no relative-sleep
+                // drift). The late/rebase policy lives in `pacing.rs`.
+                #[cfg(target_os = "linux")]
+                sleep_until_abs(&deadline_timespec(mono0, start, deadline));
+                #[cfg(not(target_os = "linux"))]
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                shed_next = false;
+            }
+            pacing::Pace::Late { .. } => {
+                prof.late += 1;
+                shed_next = true;
             }
         }
     }

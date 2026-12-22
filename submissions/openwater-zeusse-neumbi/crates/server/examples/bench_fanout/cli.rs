@@ -9,6 +9,7 @@ pub struct Args {
     pub warmup: usize,
     pub scenario: String,
     pub mode: String,
+    pub tx_mode: String,
     pub json: bool,
 }
 
@@ -28,6 +29,7 @@ pub fn parse_args() -> Args {
         warmup: 20,
         scenario: "mixed".into(),
         mode: "pack".into(),
+        tx_mode: "inline".into(),
         json: false,
     };
     let mut i = 1;
@@ -48,9 +50,10 @@ pub fn parse_args() -> Args {
             "--warmup" => { a.warmup = val(i, &raw).parse().unwrap_or_else(|_| bad("warmup")); i += 2; }
             "--scenario" => { a.scenario = val(i, &raw); i += 2; }
             "--mode" => { a.mode = val(i, &raw); i += 2; }
+            "--tx-mode" => { a.tx_mode = val(i, &raw); i += 2; }
             "--json" => { a.json = true; i += 1; }
             "--help" | "-h" => {
-                println!("usage: bench_fanout [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed] [--mode cpu|pack|send-null] (cpu = no-Packer wire estimate; pack = direct Packer path) [--json]");
+                println!("usage: bench_fanout [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge] [--mode cpu|pack|send-null] [--tx-mode inline|sender] (cpu = no-Packer wire estimate; pack = direct Packer path; sender = pack + bounded per-port TxBlock enqueue drained by real sender threads, E2.4b; send-null attaches loopback sink sockets to the senders; scan/pack/send worker-ms timers sampled every 16th viewer, send_worker_ms = sender-thread busy ms in sender mode, JSON schema v2) [--json]");
                 std::process::exit(0);
             }
             other => { eprintln!("unknown flag {other}"); std::process::exit(2); }
@@ -60,12 +63,12 @@ pub fn parse_args() -> Args {
         eprintln!("--players/--ticks/--workers must be > 0");
         std::process::exit(2);
     }
-    if !matches!(a.scenario.as_str(), "steady" | "transit" | "mixed") {
-        eprintln!("--scenario must be steady|transit|mixed");
+    if !matches!(a.scenario.as_str(), "steady" | "transit" | "mixed" | "converge") {
+        eprintln!("--scenario must be steady|transit|mixed|converge");
         std::process::exit(2);
     }
-    if !matches!(a.mode.as_str(), "cpu" | "pack" | "send-null") {
-        eprintln!("--mode must be cpu|pack|send-null");
+    if !matches!(a.mode.as_str(), "cpu" | "pack" | "send-null") || !matches!(a.tx_mode.as_str(), "inline" | "sender") {
+        eprintln!("--mode must be cpu|pack|send-null; --tx-mode must be inline|sender");
         std::process::exit(2);
     }
     if a.warmup >= 1200 {

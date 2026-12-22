@@ -3,6 +3,11 @@
 //! share the same hot cells in L1/L2 and hotspot stragglers start at
 //! t=0 instead of stalling the tail. Work units are pulled through a
 //! lock-free `AtomicUsize` cursor by Rayon workers.
+//!
+//! Bench v2 B1 (#80): the schedule is generic over a per-viewer [`FanSink`]
+//! so benchmark modes can reuse it instead of copying it. Production
+//! [`World::fanout`] is a thin call with [`ProdSink`], which reproduces the
+//! previous inline UDP/TCP delivery exactly.
 
 use super::aoi::build_view;
 use super::types::*;
@@ -12,6 +17,12 @@ use std::cmp::Reverse;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+/// Viewers per work unit: a dense hotspot cell can hold hundreds of
+/// viewers; whole-cell units would let one worker straggle while others idle.
+pub const UNIT_MAX: usize = 64;
+/// Rayon tasks per worker (the atomic cursor keeps them fed).
+const TASKS_PER_WORKER: usize = 2;
+
 /// Raw pointer to the views array (disjoint-slot access, below).
 struct ViewSlice(*mut View);
 // SAFETY (established at both use sites): `grid.items` is a
@@ -20,39 +31,117 @@ struct ViewSlice(*mut View);
 unsafe impl Send for ViewSlice {}
 unsafe impl Sync for ViewSlice {}
 
+/// Build LPT work units: occupied cells sorted by occupancy (densest first),
+/// every cell split into consecutive chunks of at most [`UNIT_MAX`] viewers,
+/// preserving ascending slot order inside each chunk. Scratch vectors live in
+/// the grid (no per-tick allocation); `units` covers `dirty` gap-free.
+pub(crate) fn build_work_units(cells: &[CellMeta], dirty: &[u32], work_cells: &mut Vec<u32>, units: &mut Vec<(u32, u32)>) {
+    work_cells.clear();
+    work_cells.extend_from_slice(dirty);
+    work_cells.par_sort_unstable_by_key(|&c| Reverse(cells[c as usize].len));
+    units.clear();
+    for &cell in work_cells.iter() {
+        let meta = &cells[cell as usize];
+        let (mut s0, b0) = (meta.off, meta.off + meta.len);
+        while s0 < b0 {
+            let e0 = (s0 + UNIT_MAX as u32).min(b0);
+            units.push((s0, e0));
+            s0 = e0;
+        }
+    }
+}
+
+/// Per-viewer emit seam: called after `build_view` filled the view and the
+/// thread-local `Tl` scratch. `bchunks` is this tick's shared broadcast
+/// (already chunked). Returns the bytes attributed to the viewer.
+pub trait FanSink: Sync {
+    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[Arc<Vec<u8>>]) -> u64;
+    /// Bench v2: sample stride for `build_view` (scan) timing; 0 = untimed.
+    #[cfg(feature = "bench")]
+    fn scan_sample_every(&self) -> u64 { 0 }
+    /// Bench v2: sampled `build_view` duration in nanoseconds.
+    #[cfg(feature = "bench")]
+    fn on_scan(&self, _ns: u64) {}
+}
+
+/// Production sink: exactly the previous inline UDP/TCP delivery.
+pub struct ProdSink<'a> {
+    pub stats: &'a NetStats,
+}
+
+impl FanSink for ProdSink<'_> {
+    #[inline]
+    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[Arc<Vec<u8>>]) -> u64 {
+        match peer {
+            Peer::Udp(s) => {
+                let out = crate::udp::StateOut {
+                    spans: &tl.state_spans,
+                    rec: &ctx.grid.rec,
+                    bob_frames: &tl.bob_buf,
+                    tick: ctx.tick,
+                    move_seq: ctx.move_seq[v],
+                    x: ctx.xs[v],
+                    y: ctx.ys[v],
+                    state: ctx.states[v],
+                    layer: ctx.layers[v],
+                };
+                let n = crate::udp::send_tick(s, &view.events, bchunks, &tl.rel_buf, ctx.tick, self.stats, &out);
+                view.events.clear();
+                n
+            }
+            Peer::Tcp(sh) => {
+                // hand the bytes to the IO thread, in order: own events,
+                // shared broadcast, then this client's view
+                let mut o = sh.out.lock().unwrap();
+                if o.bytes > crate::net::MAX_BACKLOG {
+                    sh.kill.store(true, Ordering::Relaxed);
+                }
+                let mut n = view.out.len() as u64;
+                if !view.events.is_empty() {
+                    n += view.events.len() as u64;
+                    let fresh = o.take_spare();
+                    o.push_own(std::mem::replace(&mut view.events, fresh));
+                }
+                if !ctx.bcast.is_empty() {
+                    n += ctx.bcast.len() as u64;
+                    o.push_shared(ctx.bcast);
+                }
+                let fresh = o.take_spare();
+                o.push_own(std::mem::replace(&mut view.out, fresh));
+                n
+            }
+        }
+    }
+}
+
 impl super::World {
+    /// Production entry point: the shared schedule with [`ProdSink`], then the
+    /// UDP worker flush exactly as before.
     pub(crate) fn fanout(&mut self, stats: &NetStats) -> u64 {
+        let n = self.fanout_with_sink(&ProdSink { stats });
+        if self.udp {
+            if crate::udp::tx_mode() == crate::udp::TxMode::Sender {
+                // E2.3/E2.4a: no broadcast flush barrier; coalesced sender wake
+                // when sender threads run, else the local-drain stub (bench).
+                crate::udp::drain_or_wake(stats);
+            } else {
+                crate::udp::flush_workers(stats);
+            }
+        }
+        n
+    }
+
+    /// Shared schedule: LPT bounded work units over the atomic cursor, with
+    /// per-viewer delivery through `sink`. Does not flush UDP workers.
+    pub(crate) fn fanout_with_sink<S: FanSink>(&mut self, sink: &S) -> u64 {
         // the tick's broadcast bytes, shared by every connection without copying
         let bcast = Arc::new(std::mem::take(&mut self.bcast));
         let bchunks = if self.udp { crate::udp::chunk_broadcast(&bcast) } else { Vec::new() };
 
         // LPT work units: occupied cells sorted by occupancy, densest
-        // first. The scratch vec lives in the grid (no per-tick alloc).
-        {
-            let cells = &self.grid.cells;
-            let work = &mut self.grid.work_cells;
-            work.clear();
-            work.extend_from_slice(&self.grid.dirty);
-            work.par_sort_unstable_by_key(|&c| Reverse(cells[c as usize].len));
-        }
+        // first, split to bounded (≤UNIT_MAX) viewer ranges.
+        build_work_units(&self.grid.cells, &self.grid.dirty, &mut self.grid.work_cells, &mut self.grid.work_units);
 
-        // Bounded work units (≤64 viewers): a dense hotspot cell can
-        // hold hundreds of viewers; whole-cell units would let one
-        // worker straggle while others idle.
-        {
-            let ncells = self.grid.work_cells.len();
-            self.grid.work_units.clear();
-            for ci in 0..ncells {
-                let cell = self.grid.work_cells[ci] as usize;
-                let meta = &self.grid.cells[cell];
-                let (mut s0, b0) = (meta.off, meta.off + meta.len);
-                while s0 < b0 {
-                    let e0 = (s0 + 64).min(b0);
-                    self.grid.work_units.push((s0, e0));
-                    s0 = e0;
-                }
-            }
-        }
         let ctx = FanCtx {
             tick: self.tick,
             alive: &self.alive,
@@ -84,8 +173,12 @@ impl super::World {
         let cursor = AtomicUsize::new(0);
         let total = AtomicU64::new(0);
         let nworkers = rayon::current_num_threads().max(1);
-        (0..nworkers * 2).into_par_iter().for_each(|_| {
+        #[cfg(feature = "bench")]
+        let scan_every = sink.scan_sample_every();
+        (0..nworkers * TASKS_PER_WORKER).into_par_iter().for_each(|_| {
             let mut local = 0u64;
+            #[cfg(feature = "bench")]
+            let mut seen = 0u64;
             loop {
                 let i = cursor.fetch_add(1, Ordering::Relaxed);
                 if i >= units.len() {
@@ -105,55 +198,29 @@ impl super::World {
                     let p = players[v].as_ref().unwrap();
                     local += TL.with(|tl| {
                         let tl = &mut *tl.borrow_mut();
+                        #[cfg(feature = "bench")]
+                        let t_scan = (scan_every != 0 && seen.is_multiple_of(scan_every)).then(std::time::Instant::now);
                         build_view(v, view, &ctx, tl);
-                        match &p.shared {
-                            Peer::Udp(s) => {
-                                let out = crate::udp::StateOut {
-                                    spans: &tl.state_spans,
-                                    rec: &ctx.grid.rec,
-                                    bob_frames: &tl.bob_buf,
-                                    tick: ctx.tick,
-                                    move_seq: ctx.move_seq[v],
-                                    x: ctx.xs[v],
-                                    y: ctx.ys[v],
-                                    state: ctx.states[v],
-                                    layer: ctx.layers[v],
-                                };
-                                let n = crate::udp::send_tick(s, &view.events, &bchunks, &tl.rel_buf, ctx.tick, stats, &out);
-                                view.events.clear();
-                                n
+                        #[cfg(feature = "bench")]
+                        {
+                            if let Some(t) = t_scan {
+                                sink.on_scan(t.elapsed().as_nanos() as u64);
                             }
-                            Peer::Tcp(sh) => {
-                                // hand the bytes to the IO thread, in
-                                // order: own events, shared broadcast,
-                                // then this client's view
-                                let mut o = sh.out.lock().unwrap();
-                                if o.bytes > crate::net::MAX_BACKLOG {
-                                    sh.kill.store(true, Ordering::Relaxed);
-                                }
-                                let mut n = view.out.len() as u64;
-                                if !view.events.is_empty() {
-                                    n += view.events.len() as u64;
-                                    let fresh = o.take_spare();
-                                    o.push_own(std::mem::replace(&mut view.events, fresh));
-                                }
-                                if !ctx.bcast.is_empty() {
-                                    n += ctx.bcast.len() as u64;
-                                    o.push_shared(ctx.bcast);
-                                }
-                                let fresh = o.take_spare();
-                                o.push_own(std::mem::replace(&mut view.out, fresh));
-                                n
-                            }
+                            seen += 1;
                         }
+                        sink.deliver(v, view, &p.shared, &ctx, tl, &bchunks)
                     });
                 }
             }
             total.fetch_add(local, Ordering::Relaxed);
         });
-        if self.udp {
-            crate::udp::flush_workers(stats);
-        }
         total.into_inner()
+    }
+
+    /// Bench hook (B1): run the shared schedule with a caller-provided sink on
+    /// a benchmark world. `B2`/`B4` build pack/full-send sinks on it.
+    #[cfg(feature = "bench")]
+    pub fn bench_fanout_with_sink<S: FanSink>(&mut self, sink: &S) -> u64 {
+        self.fanout_with_sink(sink)
     }
 }
