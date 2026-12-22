@@ -165,8 +165,9 @@ header/migration policy (B11 updates parser/CSV mapping).
   applicable), sender threads, main/epoll, total named threads, active compute
   budget, `oversubscribed` boolean; include `--core-budget all|matched|explicit`
   and `--senders N`.
-- `matched` semantics: sender mode uses `workers = max(1, cores - senders)` so
-  workers + senders = cores for compute; inline mode uses `workers = cores`;
+- `matched` semantics: sender mode uses `workers = cores - senders` (reject
+  `senders >= cores`) so workers + senders = cores for compute; inline mode uses
+  `workers = cores`;
   also support explicit `--workers`/`--senders` for sweeps with an
   `oversubscribed` warning. Record the exact formula and values in JSON.
 - Compute and report `work_worker_ms` sum, `parallel_efficiency =

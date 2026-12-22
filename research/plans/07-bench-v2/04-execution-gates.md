@@ -194,7 +194,7 @@ performance gates below.
   sender counts but can land before).
 - **Gate:**
   - unit tests parse core-budget formulas (`cores`, `workers`, `senders`,
-    matched formula workers=max(1,cores-senders), oversubscribed predicate,
+    matched formula workers=cores-senders (senders<cores), oversubscribed predicate,
     efficiency formula fixtures); JSON fixture checks fingerprint/fields;
   - CLI validates impossible budgets/flags; output shows topology and gate
     scope on local 4-core (`topology_limited=true` for sender/topology modes);
