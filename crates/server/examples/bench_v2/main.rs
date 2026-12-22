@@ -111,9 +111,7 @@ fn main() {
         }
         let m_idx = if warm { None } else { Some(iter - a.warmup) };
         let tick_no = world.tick;
-        if iter == a.warmup {
-            wl.reset_stats();
-        }
+        if iter == a.warmup { wl.reset_stats(); }
         let hold = a.scenario == "hold";
         // `hold` owns the hotspot schedule (one jump per period): skip the mirror
         // sync and pin `big_k` so production's 1200-tick schedule cannot add a jump.
@@ -132,25 +130,17 @@ fn main() {
 
         // Timed server tick: input/actions + simulate + grid/encode + production fanout core.
         if hold { world.big_k = production_k(world.tick); }
-        if !legacy {
-            wl.prepare(cur_spot, path.k);
-        }
+        if !legacy { wl.prepare(cur_spot, path.k); }
         let i0 = Instant::now();
-        if !legacy {
-            wl.tick(&mut world, &bots, tick_no, cur_spot, path.k);
-        }
+        if !legacy { wl.tick(&mut world, &bots, tick_no, cur_spot, path.k); }
         let input_ms = ms(i0.elapsed());
         let t0 = Instant::now();
         world.simulate();
         let t1 = Instant::now();
         world.encode_and_grid();
         let t2 = Instant::now();
-        if !legacy {
-            wl.observe(&world, tick_no);
-        }
-        if full && !legacy {
-            wl.ack(&sessions, world.alive.len(), tick_no);
-        }
+        if !legacy { wl.observe(&world, tick_no); }
+        if full && !legacy { wl.ack(&sessions, world.alive.len(), tick_no); }
         let mut pack_tick = None;
         let mut full_tick: Option<FullTick> = None;
         let fan_end;
@@ -163,11 +153,7 @@ fn main() {
             flush_workers(&net);
             let tf2 = Instant::now();
             let b1 = bench_send();
-            let acked: u64 = if legacy {
-                sessions.iter().map(|s| bench_support::ack_all(s) as u64).sum()
-            } else {
-                0
-            };
+            let acked: u64 = if legacy { sessions.iter().map(|s| bench_support::ack_all(s) as u64).sum() } else { 0 };
             fan_end = tf2;
             if !warm {
                 let d = |x: u64, y: u64| y.saturating_sub(x);

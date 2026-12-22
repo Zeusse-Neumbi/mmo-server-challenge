@@ -270,9 +270,6 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     println!("workload {} preset={} ingress actions {} accepted {} rejected {} (move {} use {} cast {} fish {} chat {} interact {}) input p50 {:.3} ms fingerprint {:016x}",
         cfg.workload_version(), cfg.workload_preset(), wl.actions, wl.actions.saturating_sub(wl.rejected), wl.rejected, wl.moves, wl.uses, wl.casts, wl.fishing,
         wl.chats, wl.interacts, stats_ms(d.input).0, wl.fingerprint);
-    let work_worker_ms: f64 = d.scan.iter().chain(d.pack.iter()).sum::<f64>()
-        + d.full.map(|f| f.send.iter().sum::<f64>()).unwrap_or(0.0);
-    let fanout_wall_ms: f64 = d.fan.iter().sum();
     let (work_worker_ms, fanout_wall_ms, norm_wall_ms, efficiency) = efficiency(d, topo.active_threads);
     println!("work_worker_ms {:.3} fanout_wall_ms {:.3} normalized_wall_ms {:.3} parallel_efficiency {:.3} (active threads {})",
         work_worker_ms, fanout_wall_ms, norm_wall_ms, efficiency, topo.active_threads);
@@ -339,7 +336,7 @@ mod tests {
         let d = Data {
             sim: &sim, grid: &grid, fan: &fan, tot: &tot, scan: &scan, pack: &pack,
             payload: &b, wire: &b, dgrams: &b, neigh_avg: &neigh, neigh_max: 3, enters: 4, leaves: 5,
-            truncated: 0, truncated_rel: 0, full: None, periods: 1, period_ticks: 2, converge_window: 2,
+            truncated: 0, truncated_rel: 0, full: None, periods: 1, period_ticks: 2, converge_window: 2, input: &sim, workload: &crate::workload::Stats::default(),
         };
         json(cfg, &d, h)
     }
@@ -360,12 +357,12 @@ mod tests {
             tx_drops: 0, slow_kicks: 0, truncated: 0, neigh: 8, neigh_max: 2, viewers: 2,
             enters: 1, leaves: 1, ports: 16, sndbuf: (1, 2), rcvbuf: (3, 4), sink_rcvbuf: (5, 6),
             sink_dgrams: 7, sink_bytes: 8, sink_missing: 0, delivered: 0.5, sessions: 9, acked: 10,
-            valid, invalid_reason: reason.map(str::to_string),
+            reliable_depth: 2, reliable_resends: 1, reliable_queued: 3, valid, invalid_reason: reason.map(str::to_string),
         };
         let d = Data {
             sim: &sim, grid: &grid, fan: &fan, tot: &tot, scan: &scan, pack: &pack_data,
             payload: &b, wire: &b, dgrams: &b, neigh_avg: &neigh, neigh_max: 3, enters: 4, leaves: 5,
-            truncated: 0, truncated_rel: 0, full: Some(&f), periods: 1, period_ticks: 2, converge_window: 2,
+            truncated: 0, truncated_rel: 0, full: Some(&f), periods: 1, period_ticks: 2, converge_window: 2, input: &sim, workload: &crate::workload::Stats::default(),
         };
         json(cfg, &d, h)
     }
@@ -504,7 +501,7 @@ mod tests {
             let cfg = crate::cli::parse_from(&["bench_v2", "--scenario", "hold", "--periods", "2", "--period-ticks", &pt.to_string(), "--converge-window", "10", "--allow-long"].map(String::from));
             let (v, b) = ((0..2 * pt).map(|i| i as f64).collect::<Vec<_>>(), (0..2 * pt).map(|i| 100 + i as u64).collect::<Vec<_>>());
             let tot = (0..2 * pt).map(|i| if i == pt - 1 || i == 2 * pt - 1 { 600.0 } else { 1.0 }).collect::<Vec<_>>(); // boundary/final ticks are late
-            let d = Data { sim: &v, grid: &v, fan: &v, tot: &tot, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, periods: 2, period_ticks: pt, converge_window: 10 };
+            let d = Data { sim: &v, grid: &v, fan: &v, tot: &tot, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, periods: 2, period_ticks: pt, converge_window: 10, input: &v, workload: &crate::workload::Stats::default() };
             let bps = b.iter().map(|x| *x as f64).collect::<Vec<_>>(); let rows = period_rows(&d, &bps, 50.0); let row = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].0).unwrap();
             assert_eq!((rows.len(), row(0)["index"].as_u64(), row(0)["steady_window"][0].as_u64(), row(1)["start_tick"].as_u64(), row(1)["jump_tick"].as_u64(), row(1)["steady_window"][0].as_u64(), row(1)["steady_window"][1].as_u64()), (2, Some(0), Some(10), Some(pt as u64), Some(pt as u64), Some(10 + pt as u64), Some(2 * pt as u64)));
             assert_eq!((row(0)["fanout_ms_mean"].as_f64(), row(0)["steady_fanout_ms_mean"].as_f64(), row(1)["fanout_ms_mean"].as_f64(), row(0)["late_ticks"].as_u64(), row(1)["late_ticks"].as_u64()), (Some((pt as f64 - 1.0) / 2.0), Some((10.0 + pt as f64 - 1.0) / 2.0), Some((3.0 * pt as f64 - 1.0) / 2.0), Some(1), Some(1)));

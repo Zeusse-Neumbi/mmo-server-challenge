@@ -55,13 +55,8 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn workload_version(&self) -> &'static str {
-        if self.workload == "legacy" { crate::workload::LEGACY_VERSION } else { crate::workload::REALISTIC_VERSION }
-    }
-
-    pub fn workload_preset(&self) -> &'static str {
-        if self.workload == "legacy" { "legacy" } else { crate::workload::DEFAULT_PRESET }
-    }
+    pub fn workload_version(&self) -> &'static str { if self.workload == "legacy" { crate::workload::LEGACY_VERSION } else { crate::workload::REALISTIC_VERSION } }
+    pub fn workload_preset(&self) -> &'static str { if self.workload == "legacy" { "legacy" } else { crate::workload::DEFAULT_PRESET } }
 }
 
 /// Reject bad input: tests catch the panic, the binary exits 64.
