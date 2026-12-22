@@ -79,7 +79,8 @@ fn child_args(raw: &[String], seed: u64, out: &Path) -> Vec<String> {
 
 /// Child envelopes are embedded verbatim; validity/totals are read, not assumed.
 fn aggregate(cfg: &Config, runs: &[serde_json::Value]) -> String {
-    let valid = runs.iter().all(|r| r["valid"] == true);
+    let pace_valid = runs.iter().all(|r| r["paced"] != true || r["pace_valid"] == true);
+    let valid = runs.iter().all(|r| r["valid"] == true && r["full_valid"] != false) && pace_valid;
     let sum = |k: &str| runs.iter().map(|r| r[k].as_u64().unwrap_or(0)).sum::<u64>();
     let seeds = cfg.seeds.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
     let joined = runs.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(",");
@@ -88,8 +89,8 @@ fn aggregate(cfg: &Config, runs: &[serde_json::Value]) -> String {
         Some((Some(first), rest)) if rest.iter().all(|f| *f == Some(first)) => format!("\"{first}\""),
         _ => "null".into(),
     };
-    format!("{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"screening\":{},\"workload_version\":\"{}\",\"workload_preset\":\"{}\",\"workload_fingerprint\":{},\"seed\":{},\"seeds\":[{}],\"seed_manifest\":{},\"periods\":{},\"run_count\":{},\"drops\":{},\"send_errors\":{},\"runs\":[{}]}}",
-        cfg.args.mode, cfg.profile, if valid { "ok" } else { "invalid" }, valid, cfg.screening, cfg.workload_version(), cfg.workload_preset(), fp, cfg.seeds[0], seeds, manifest_json(cfg), cfg.periods, runs.len(), sum("drops"), sum("send_errors"), joined)
+    format!("{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"pace_valid\":{},\"screening\":{},\"workload_version\":\"{}\",\"workload_preset\":\"{}\",\"workload_fingerprint\":{},\"seed\":{},\"seeds\":[{}],\"seed_manifest\":{},\"periods\":{},\"run_count\":{},\"drops\":{},\"send_errors\":{},\"runs\":[{}]}}",
+        cfg.args.mode, cfg.profile, if valid { "ok" } else { "invalid" }, valid, pace_valid, cfg.screening, cfg.workload_version(), cfg.workload_preset(), fp, cfg.seeds[0], seeds, manifest_json(cfg), cfg.periods, runs.len(), sum("drops"), sum("send_errors"), joined)
 }
 
 fn die(msg: String) -> ! { eprintln!("bench_v2: {msg}"); std::process::exit(1) }
@@ -129,7 +130,7 @@ pub fn run_multi(cfg: &Config) {
     if let Some(p) = &cfg.out { if let Err(e) = fs::write(p, &wrapper) { fail(&dir, format!("write {p}: {e}")); } }
     if !cfg.args.json {
         println!("bench_v2 multi-seed profile={} mode={} seeds={:?} periods={} runs={}", cfg.profile, cfg.args.mode, cfg.seeds, cfg.periods, runs.len());
-        for (i, &s) in cfg.seeds.iter().enumerate() { println!("  run {i} seed={s} valid={}", runs[i]["valid"] == true); }
+        for (i, &s) in cfg.seeds.iter().enumerate() { println!("  run {i} seed={s} valid={}", runs[i]["valid"] == true && runs[i]["full_valid"] != false && (runs[i]["paced"] != true || runs[i]["pace_valid"] == true)); }
         println!("json={}", cfg.out.as_deref().unwrap_or("stdout"));
     }
     if cfg.args.json || cfg.out.is_none() { println!("{wrapper}"); } // never claim an unwritten destination
@@ -180,5 +181,23 @@ mod tests {
         assert!(w.contains("\"workload_preset\":\"synthetic-v2-default\""));
         assert!(w.contains("\"workload_fingerprint\":\"0000000000000007\""));
         assert!(aggregate(&cfg, &[serde_json::json!({})]).contains("\"workload_fingerprint\":null"));
+    }
+
+    #[test]
+    fn wrapper_propagates_paced_child_validity() {
+        let w = aggregate(&crate::cli::parse_from(&["bench_v2", "--seeds", "42,43"].map(String::from)), &[serde_json::json!({"valid":true,"paced":true,"pace_valid":false}), serde_json::json!({"valid":true,"paced":true,"pace_valid":true})]);
+        assert!(w.contains("\"valid\":false") && w.contains("\"pace_valid\":false"), "{w}");
+    }
+
+    #[test]
+    fn token_order_is_set_independent_and_duplicates_collapse() {
+        let a = resolve("42+official-v3+42", 3, None).unwrap();
+        let b = resolve("official-v3,42", 3, None).unwrap();
+        let (mut sa, mut sb) = (a.seeds.clone(), b.seeds.clone());
+        sa.sort_unstable(); sb.sort_unstable();
+        assert_eq!(sa, sb);
+        assert_eq!(a.seeds.len(), 2);
+        assert!(resolve("official-v3+nope", 3, None).is_err());
+        assert!(resolve("", 3, None).is_err());
     }
 }
