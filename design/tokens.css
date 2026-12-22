@@ -1,0 +1,198 @@
+/* ==========================================================================
+   Bureau of Titanology — design tokens & base utilities
+   Openwater: Tides of Titans · v1 · Dec 2026
+   Base: Open Design `kami` (paper, ink, night) + `emil-design-eng` (motion).
+   Imported by design/prototype/* as ../tokens.css. No CDN, no external fetch.
+   The two @import lines below are the prototype's local font wiring; they resolve
+   when this file is inlined/copied beside index.html under design/prototype/
+   (see DESIGN_SYSTEM §11). The shipped build bundles fonts as preloaded <link>s
+   and drops unused faces (UX_MOBILE §5).
+   Layers: @import fonts → :root raw tokens → scales → night theme (default)
+           → .almanac theme → base elements & utilities → reduced motion.
+   ========================================================================== */
+@import url("../prototype/fonts/fonts.css");
+@import url("../prototype/fonts/publicsans.css");
+
+:root {
+  /* 1 · Palette — paper / almanac (kami + project extensions) */
+  --paper: #F5F4ED;          /* page / sheet */
+  --paper-ivory: #FAF9F5;    /* cards, lifted forms */
+  --paper-manila: #E9E0CC;   /* ledger bands, form fields, index tabs */
+  --paper-sand: #E8E6DC;     /* secondary buttons, pressed chips */
+  --paper-edge: #D8D0BD;     /* decorative hairline only (1.39:1 on paper) */
+  --ink: #141413;            /* primary text */
+  --ink-2: #3D3D3A;          /* secondary text */
+  --ink-muted: #504E49;      /* captions, ledes, helpers */
+  --ink-meta: #6B6A64;       /* paper + ivory only; 4.13:1 on manila */
+  --sea-ink: #1B365D;        /* single paper accent */
+  --sea-ink-active: #142A48; /* pressed accent */
+  --stamp-red: #B23A2B;      /* seals, stamps, urgent text, errors */
+  --kelp: #4A6B3A;           /* success, settled, logged */
+  --amber: #8A6B1F;          /* warning text and icons */
+  --brass: #A97A1F;          /* non-text / ≥24px graphics only on paper */
+  --brass-deep: #8A6214;     /* brass text on paper + ivory only */
+  --tag-bg: #E4ECF5;         /* solid chip fill (never rgba) */
+  --tag-bg-soft: #EEF2F7;    --tag-bg-base: #D6E1EE;    --tag-bg-strong: #D0DCE9;
+
+  /* 2 · Palette — night / HUD over live sea */
+  --night: #141413;          /* HUD base, not pure black */
+  --night-raised: #1F1E1B;   /* wells, dispatch strips, dial face */
+  --night-panel: #30302E;    /* raised panels, pressed HUD button, Cast fill */
+  --night-rule: #3D3B35;     /* decorative HUD hairline only */
+  --foam: #F5F4ED;           /* primary HUD text */
+  --foam-2: #C9C5B8;         /* secondary HUD text, labels */
+  --foam-muted: #9A968A;     /* night + raised only; 4.47:1 on panel */
+  --hud-sea: #8FC1DD;        /* HUD accent: nav, route, progress, focus */
+  --hud-brass: #E7B85C;      /* HUD accent: dial, selection, titan tier */
+  --hud-stamp: #F07A62;      /* urgent, Hush lock, errors; never a button fill */
+  --hud-kelp: #8FC9A4;       /* success, settled, bite confirmed */
+  --scrim: rgba(20, 20, 19, 0.62); /* no blur; text never sits on it */
+
+  /* 3 · Typography */
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-ui: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-display: clamp(2rem, 1.4rem + 2.2vw, 3rem);       /* 32 → 48 */
+  --text-h1: clamp(1.5rem, 1.25rem + 0.8vw, 2rem);         /* 24 → 32 */
+  --text-h2: clamp(1.25rem, 1.15rem + 0.35vw, 1.5rem);     /* 20 → 24 */
+  --text-h3: 1.125rem; --text-body: 1rem; --text-sm: 0.875rem;   /* 18 / 16 / 14 */
+  --text-mono: 0.8125rem; --text-label: 0.75rem; --text-xs: 0.6875rem; /* 13 / 12 / 11 */
+  --leading-display: 1.08; --leading-heading: 1.18; --leading-body: 1.5; --leading-dense: 1.4; --leading-label: 1.3;
+  --tracking-display: -0.02em; --tracking-heading: -0.01em; --tracking-label: 0.06em; --tracking-mono: 0.08em;
+  --weight-regular: 400; --weight-ui: 500; --weight-strong: 600; --weight-display: 700;
+
+  /* 4 · Space, layout, shape */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px;
+  --space-6: 24px; --space-8: 32px; --space-10: 40px; --space-12: 48px; --space-16: 64px;
+  --gutter-phone: 16px; --gutter-desktop: 24px; --pad-sheet-phone: 16px; --pad-sheet-desktop: 24px;
+  --tap-min: 44px; --tap-hud: 48px; /* 44 = desktop-inline floor; 48 = HUD + all touch controls */
+  --cast-size: 64px; --hud-nav-h: 56px; --rail-w: 420px; --measure: 65ch;
+  --radius-xs: 2px; --radius-sm: 4px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 16px;
+  --radius-round: 9999px; /* Tide Dial, Cast button, medallions only — never pills */
+  --elev-flat: none; --elev-ring: 0 0 0 1px var(--paper-edge);
+  --elev-whisper: 0 4px 24px rgba(20, 20, 19, 0.06); --elev-sheet: 0 8px 24px rgba(20, 20, 19, 0.32);
+  --grain-opacity: 0.05; --stamp-tilt: -2deg; /* per-stamp override: -3deg … +2deg */
+
+  /* 5 · Motion (emil: interruptible transitions, never scale(0)) */
+  --motion-press: 100ms; --motion-fast: 150ms; --motion-enter: 240ms; --motion-exit: 180ms;
+  --motion-world: 450ms; --motion-dial: 1000ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1); --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1); --ease-exit: cubic-bezier(0.4, 0, 1, 1); --ease-linear: linear;
+
+  /* 6 · Layers */
+  --z-world: 0; --z-hud: 100; --z-raised: 200; --z-dialog: 300; --z-dispatch: 400; --z-toast: 500;
+}
+
+/* Night / HUD theme — default. Semantic aliases re-skin inside .almanac. */
+:root, [data-theme="night"] {
+  color-scheme: dark;
+  --bg: var(--night); --surface: var(--night-raised); --surface-2: var(--night-panel);
+  --fg: var(--foam); --fg-2: var(--foam-2); --fg-muted: var(--foam-muted); --fg-meta: var(--foam-muted);
+  --rule: var(--night-rule); --rule-strong: var(--foam-muted);
+  --accent: var(--hud-sea); --accent-on: var(--night); --accent-soft: var(--night-panel);
+  --accent-press: var(--hud-sea); /* paper-only component; press = scale(.97) in HUD */
+  --success: var(--hud-kelp); --warn: var(--hud-brass); --danger: var(--hud-stamp); --info: var(--hud-sea);
+  --tier-common: var(--foam-2); --tier-rare: var(--hud-kelp); --tier-epic: var(--hud-sea); --tier-legendary: var(--hud-brass);
+  --focus: var(--hud-sea); --elev-ring: 0 0 0 1px var(--night-rule);
+}
+
+/* Paper / almanac theme — every sheet, drawer, dialog and Log page. */
+.almanac, [data-theme="almanac"] {
+  color-scheme: light;
+  --bg: var(--paper); --surface: var(--paper-ivory); --surface-2: var(--paper-manila);
+  --fg: var(--ink); --fg-2: var(--ink-2); --fg-muted: var(--ink-muted); --fg-meta: var(--ink-meta);
+  --rule: var(--paper-edge); --rule-strong: var(--ink-meta);
+  --accent: var(--sea-ink); --accent-on: var(--paper-ivory); --accent-press: var(--sea-ink-active); --accent-soft: var(--tag-bg);
+  --success: var(--kelp); --warn: var(--amber); --danger: var(--stamp-red); --info: var(--sea-ink);
+  --tier-common: var(--ink-muted); --tier-rare: var(--kelp); --tier-epic: var(--sea-ink); --tier-legendary: var(--brass-deep);
+  --focus: var(--sea-ink); --elev-ring: 0 0 0 1px var(--paper-edge);
+  background: var(--bg); color: var(--fg);
+}
+.almanac { font-family: var(--font-ui); font-size: var(--text-body); line-height: var(--leading-body); -webkit-font-smoothing: antialiased; }
+.almanac :where(h1, h2) { margin: 0; font-family: var(--font-display); font-weight: var(--weight-display); letter-spacing: var(--tracking-heading); color: var(--fg); text-wrap: balance; }
+.almanac :where(h1) { font-size: var(--text-h1); line-height: var(--leading-display); }
+.almanac :where(h2) { font-size: var(--text-h2); line-height: var(--leading-heading); }
+.almanac :where(h3) { margin: 0; font-family: var(--font-display); font-size: var(--text-h3); font-weight: var(--weight-ui); line-height: var(--leading-heading); letter-spacing: var(--tracking-heading); }
+.almanac :where(p) { max-width: var(--measure); }
+
+/* Base elements — minimal reset only (box-sizing, media, form inheritance). */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+:where(button, input, select, textarea) { font: inherit; color: inherit; }
+:where(img, svg, canvas) { display: block; max-width: 100%; }
+:focus-visible { outline: 2px solid var(--focus, var(--hud-sea)); outline-offset: 2px; }
+
+/* Utility · display title (joins, mastheads, sheet covers — one per screen) */
+.display { font-family: var(--font-display); font-weight: var(--weight-display); font-size: var(--text-display); line-height: var(--leading-display); letter-spacing: var(--tracking-display); color: var(--fg); text-wrap: balance; }
+
+/* Utility · monospace bureau label / docket reference */
+.mono-label { font-family: var(--font-mono); font-size: var(--text-label); font-weight: var(--weight-ui); line-height: var(--leading-label); letter-spacing: var(--tracking-mono); text-transform: uppercase; font-variant-numeric: tabular-nums; color: var(--fg-2); }
+.mono-label--meta { font-size: var(--text-xs); color: var(--fg-meta); } /* paper/ivory + night/raised only */
+
+/* Utility · buttons. Press = scale(.97); all variants live outside hover media queries. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  min-height: var(--tap-hud); padding: 0 var(--space-5);
+  border: 1px solid transparent; border-radius: var(--radius-md);
+  font-family: var(--font-ui); font-size: 0.9375rem; font-weight: var(--weight-strong); line-height: 1.2; letter-spacing: 0.02em;
+  text-decoration: none; white-space: nowrap; cursor: pointer; user-select: none; touch-action: manipulation;
+  transition: transform var(--motion-press) var(--ease-out), background-color var(--motion-fast) var(--ease-standard),
+              border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard),
+              box-shadow var(--motion-fast) var(--ease-standard), opacity var(--motion-fast) var(--ease-standard);
+}
+.btn:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(0.97); }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; transform: none; }
+.btn--primary { background: var(--accent); border-color: var(--accent); color: var(--accent-on); }
+.btn--primary:active:not(:disabled) { background: var(--accent-press); border-color: var(--accent-press); }
+.btn--secondary { background: var(--paper-sand); border-color: var(--rule-strong); color: var(--ink); }
+.btn--ghost { background: transparent; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.btn--hud { background: var(--night-raised); border-color: var(--rule-strong); color: var(--foam); }
+.btn--hud:active:not(:disabled), .btn--hud[aria-pressed="true"] { background: var(--night-panel); border-color: var(--hud-brass); box-shadow: 0 0 0 1px var(--hud-brass); }
+@media (hover: hover) and (pointer: fine) {
+  .btn--primary:hover { box-shadow: var(--elev-whisper); }
+  .btn--ghost:hover { text-decoration-thickness: 2px; }
+  .btn--hud:hover { border-color: var(--hud-brass); }
+}
+
+/* Utility · stamp seal. One primary stamp per sheet; never the sole signal. */
+.stamp {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  border: 2px solid currentColor; border-radius: var(--radius-xs); outline: 1px solid currentColor; outline-offset: 2px;
+  color: var(--danger, var(--stamp-red));
+  font-family: var(--font-mono); font-size: var(--text-label); font-weight: var(--weight-strong);
+  line-height: var(--leading-label); letter-spacing: var(--tracking-mono); text-transform: uppercase;
+  white-space: nowrap; transform: rotate(var(--stamp-tilt));
+}
+
+/* Utility · paper sheet / dialog / rail surface. Pair with .almanac. */
+.sheet-surface { background: var(--bg); color: var(--fg); border: 1px solid var(--rule); border-radius: var(--radius-lg); box-shadow: var(--elev-sheet); padding: var(--pad-sheet-phone); }
+@media (min-width: 768px) { .sheet-surface { padding: var(--pad-sheet-desktop); } }
+
+/* Utility · safe areas (apply to fixed chrome; env() resolves to 0px on desktop). */
+.safe-area {
+  padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px);
+}
+
+/* Utility · visually hidden, still announced by assistive tech. */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Reduced motion: strip axis motion, keep opacity/colour crossfades at 150ms.
+   OS setting is a floor; Settings "Reduce motion" sets data-motion="reduce" on <html>. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-press: 1ms; --motion-enter: 1ms; --motion-exit: 1ms; --motion-world: 1ms; --motion-dial: 1ms; }
+  *, *::before, *::after {
+    animation-duration: 1ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important;
+    transition-property: opacity, color, background-color, border-color, box-shadow !important;
+    transition-duration: var(--motion-fast) !important;
+  }
+  .btn:active:not(:disabled) { transform: none; }
+}
+html[data-motion="reduce"] { --motion-press: 1ms; --motion-enter: 1ms; --motion-exit: 1ms; --motion-world: 1ms; --motion-dial: 1ms; }
+html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-motion="reduce"] *::after {
+  animation-duration: 1ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important;
+  transition-property: opacity, color, background-color, border-color, box-shadow !important;
+  transition-duration: var(--motion-fast) !important;
+}
+html[data-motion="reduce"] .btn:active:not(:disabled) { transform: none; }

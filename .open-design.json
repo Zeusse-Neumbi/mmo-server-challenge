@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "designSystem": {
+    "slug": "kami",
+    "path": "design-systems/kami"
+  },
+  "skill": {
+    "slug": "emil-design-eng",
+    "path": "skills/emil-design-eng",
+    "kind": "skill",
+    "mode": "prototype"
+  },
+  "boundAt": "2026-12-22T03:24:16Z"
+}

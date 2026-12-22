@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="data:,">
+  <title>Openwater: Tides of Titans — Design prototype v0.1b</title>
+  <link rel="stylesheet" href="../tokens.css">
+  <link rel="stylesheet" href="css/shell.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/hud.css">
+  <link rel="stylesheet" href="css/paper.css">
+  <link rel="stylesheet" href="css/qm-log.css">
+  <link rel="stylesheet" href="css/tidebook.css">
+  <link rel="stylesheet" href="css/tools.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+<body>
+  <a class="skip-link" href="#stage">Skip to prototype</a>
+
+  <div id="shell">
+    <header class="topbar" id="topbar">
+      <div class="brand">
+        <span class="brand-mark" id="brand-seal" aria-hidden="true"></span>
+        <div class="brand-text">
+          <div class="brand-kicker">Openwater presents</div>
+          <div class="brand-name">Tides of Titans <span class="brand-dash">—</span> <span class="brand-sub">Bureau of Titanology · Design prototype v0.1b</span></div>
+        </div>
+      </div>
+
+      <div class="viewswitch" role="group" aria-label="Device view">
+        <button type="button" class="seg-btn" data-set-view="phone" aria-pressed="false">Phone <span class="seg-dim">390×844</span></button>
+        <button type="button" class="seg-btn" data-set-view="desktop" aria-pressed="false">Desktop <span class="seg-dim">1440×900</span></button>
+        <button type="button" class="seg-btn" data-set-view="both" aria-pressed="false">Both</button>
+      </div>
+
+      <div class="guide" role="group" aria-label="Guided watch">
+        <button type="button" class="shell-btn guide-prev" data-guide="prev" aria-label="Previous guided step">Back</button>
+        <div class="guide-readout">
+          <span class="guide-kicker">Guided watch</span>
+          <span class="guide-label" id="guide-label">Step 1 of 16 · Join</span>
+        </div>
+        <button type="button" class="shell-btn shell-btn--brass guide-next" data-guide="next">Next</button>
+      </div>
+
+      <div class="shell-tools">
+        <button type="button" class="shell-btn" id="motion-toggle" data-shell="motion" aria-pressed="false" title="Toggle reduced motion for CSS and canvas">Reduce motion</button>
+        <button type="button" class="shell-btn" id="notes-toggle" data-shell="notes" aria-pressed="false" aria-controls="notes">Notes</button>
+        <details class="docs-menu" id="docs-menu">
+          <summary class="shell-btn">Docs</summary>
+          <div class="docs-menu-panel" id="docs-menu-panel"></div>
+        </details>
+      </div>
+    </header>
+
+    <div class="shell-body">
+      <aside class="sidenav" id="sidenav" aria-label="Screen navigator">
+        <div class="nav-head">
+          <span class="nav-head-kicker">Bureau Docket</span>
+          <span class="nav-head-sub">S0–S15 · 16 screens</span>
+        </div>
+        <nav id="nav-list" aria-label="Screens"></nav>
+        <div class="nav-foot" id="nav-foot"></div>
+      </aside>
+
+      <main class="stage-wrap">
+        <div class="stage-bar" id="stage-bar"></div>
+        <div class="stage" id="stage" tabindex="-1" aria-label="Prototype viewport"></div>
+      </main>
+    </div>
+  </div>
+
+  <aside class="notes" id="notes" aria-label="Design notes" hidden>
+    <div class="notes-head">
+      <div>
+        <div class="kicker">Design annotation</div>
+        <h2 class="h2" id="notes-title">World / HUD</h2>
+      </div>
+      <button type="button" class="icon-btn" data-shell="notes-close" aria-label="Close design notes">×</button>
+    </div>
+    <p class="notes-body" id="notes-body"></p>
+    <div class="notes-block">
+      <div class="kicker">States in this prototype</div>
+      <div class="notes-states" id="notes-states"></div>
+    </div>
+    <div class="notes-block">
+      <div class="kicker">Design docs</div>
+      <ul class="notes-docs" id="notes-docs"></ul>
+    </div>
+    <div class="notes-block">
+      <div class="kicker">Copy &amp; canon notes</div>
+      <ul class="notes-canon">
+        <li>Copy follows the mid-build review corrections: S1 promise “One shared sea. A Titan every 60 seconds. Cast, tag it, call the next tide.”; S8 empty hold “Your hold is empty. The Quartermaster is not offended.”; S13 “This watch has ended.” / “Start a fresh watch”; rule line uses “where the Wake surfaces”; metres as m; tenth-chit Tidebook ledger.</li>
+        <li>No chits chip in the HUD: chits appear only on the ticket/slip surfaces, never beside cash. Aria summary: “Cash $128. Tidebook: 20 chits of play money, no cash value.”</li>
+        <li>Titan dialog, atoll names and dispatch lines are verbatim from <code>STORY_BIBLE.md</code>; timings (Hush at 0:50, no slips during the Hush, crates paused 0:45–1:00) follow <code>GAME_DESIGN.md</code>.</li>
+        <li>Dredge is the core USE action: its award and cooldown come from the core USE reply; find names (Brass Button … Gilt Sounding Lead) are cosmetic labels for the six core outcome tiers. Set course auto-sails at cruising speed (cancel with the stick, a new pin, arrival or opening a sheet). Tidebook tenths use one decimal only when needed; a balance under one chit receives a courtesy +1.0 chit at settlement.</li>
+      </ul>
+    </div>
+  </aside>
+
+  <div id="sr-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="sr-alert" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+  <noscript><p style="padding:24px;color:#f5f4ed;font-family:sans-serif">This prototype needs JavaScript. Serve the design/ folder and open prototype/index.html.</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

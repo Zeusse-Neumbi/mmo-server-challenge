@@ -1,0 +1,156 @@
+/* Compact-phone (≤359 px), landscape-phone (H < 560, W > H) and shared small-component rules.
+   Classes are set on each .screen by initResponsiveFrames() so they work in bare captures and inside device frames. */
+
+.zone-stamp { padding: 2px 6px; font-size: 11px; line-height: 1.25; box-shadow: none; }
+
+/* ── 320 px portrait (screen--narrow) ─────────────────────────────────── */
+.screen--narrow .hud--phone { --sat: 16px; --sab: 10px; --g: 10px; --navh: 52px; --dial: 64px; }
+.screen--narrow .hud-top { top: 24px; }
+.screen--narrow .hud-left { width: 96px; gap: 4px; }
+.screen--narrow .wallet-chip, .screen--narrow .hold-chip { width: 96px; padding: 4px 6px; }
+.screen--narrow .wallet-l2 { font-size: 15px; }
+.screen--narrow .hold-chip { gap: 4px; }
+.screen--narrow .hold-bar { min-width: 12px; }
+.screen--narrow .hold-val { font-size: 13px; }
+.screen--narrow .mini-chart-chip { width: 52px; height: 52px; }
+.screen--narrow .hud-center { top: -2px; width: 176px; }
+.screen--narrow .dial { --dial: 64px; }
+.screen--narrow .dial-time { font-size: 14px; }
+.screen--narrow .dial-phase { padding: 2px 8px; margin-top: 3px; font-size: 12px; }
+.screen--narrow .ticket-chip { margin-top: 4px; font-size: 12px; padding: 0 9px; max-width: 186px; }
+.screen--narrow .hud-right { gap: 4px; }
+.screen--narrow .hint-pill, .screen--narrow .radio-strip, .screen--narrow .stick-label { display: none; }
+.screen--narrow .orient-card { top: 176px; width: 288px; }
+.screen--narrow .turn-banner { top: 176px; max-width: 292px; font-size: 12.5px; }
+.screen--narrow .wake-tag { top: calc(44% + 24px); padding: 3px 7px 4px; }
+.screen--narrow .nameplate { left: calc(46% - 44px); top: calc(65.5% + 18px); }
+.screen--narrow .action-cluster { gap: 8px; bottom: calc(var(--sab) + var(--navh) + 8px); }
+.screen--narrow .dredge-btn { width: 52px; height: 52px; }
+.screen--narrow .dredge-btn span { font-size: 12px; letter-spacing: 0; }
+.screen--narrow .tension-arc { width: 96px; height: 96px; margin: -48px 0 0 -48px; }
+.screen--narrow .action-caption { max-width: 162px; font-size: 12px; }
+.screen--narrow .stick-zone { bottom: calc(var(--sab) + var(--navh) + 18px); height: 132px; width: 46%; }
+.screen--narrow .stick-base { width: 88px; height: 88px; left: 10px; bottom: 4px; }
+.screen--narrow .stick-knob { width: 40px; height: 40px; }
+.screen--narrow .bottom-nav { height: calc(var(--navh) + var(--sab)); padding-bottom: var(--sab); }
+.screen--narrow .nav-dest { min-height: 48px; font-size: 12px; gap: 1px; }
+.screen--narrow .nav-dest .ic { width: 20px; height: 20px; }
+.screen--narrow .phase-ribbon { top: 172px; width: 300px; padding: 8px 10px 9px; }
+.screen--narrow .ribbon-name { font-size: 16px; }
+.screen--narrow .ribbon-phase { font-size: 11px; letter-spacing: 0.01em; }
+.screen--narrow .forecast-pop--phone { top: 180px; width: calc(100% - 16px); }
+.screen--narrow .crowd-badge { display: none; }
+.screen--narrow .scene[data-fight="1"] .action-cluster { bottom: 8px; }
+.screen--narrow .s6-progress { left: 10px; right: 102px; bottom: 16px; }
+.screen--narrow .tag-card { top: 44px; width: 300px; }
+.screen--narrow .tag-card-body h3 { font-size: 20px; }
+.screen--narrow .tag-card-top { padding: 9px 12px 7px; gap: 4px; }
+.screen--narrow .tag-stamp { font-size: 24px; }
+.screen--narrow .tag-card-body { gap: 6px; padding: 9px 12px 9px; }
+.screen--narrow .tag-note p { font-size: 13px; }
+.screen--narrow .tag-next { display: none; }
+.screen--narrow .tag-actions { padding: 0 12px 11px; }
+.screen--narrow .tag-receipt { left: 10px; bottom: 70px; font-size: 12px; padding: 7px 10px; }
+.screen--narrow .catch-ribbon { width: calc(100% - 20px); bottom: 236px; }
+
+/* compact sheets + screens at 320 px */
+.screen--narrow .sheet--tall { top: 12px; }
+.screen--narrow .sheet--page { top: 14px; }
+.screen--narrow .sheet-head, .screen--narrow .rail-head { padding: 4px 12px 7px; }
+.screen--narrow .sheet-body { padding: 9px 12px 44px; }
+.screen--narrow .sheet-foot { padding: 7px 12px 16px; }
+.screen--narrow .sh-title { font-size: 21px; }
+.screen--narrow .sh-kicker { font-size: 11px; }
+.screen--narrow .tb-q { font-size: 19px; }
+.screen--narrow .tb-sub { font-size: 12px; margin-bottom: 6px !important; }
+.screen--narrow .cand { padding: 7px 8px; }
+.screen--narrow .step-val { min-width: 80px; }
+.screen--narrow .tb-rule { font-size: 11.5px; }
+.screen--narrow .sheet-foot .btn { min-height: 52px; }
+.screen--narrow .chart-head { padding: 10px 10px 6px; }
+.screen--narrow .chart-page-body { padding: 6px 10px 14px; gap: 6px; }
+.screen--narrow .chart-page .chart-map-col { gap: 4px; }
+.screen--narrow .chart-selected { padding: 6px 8px; }
+.screen--narrow .chart-selected .btn { width: 100%; }
+.screen--narrow .pick-modal--phone { padding-top: 12px; }
+.screen--narrow .pick-head { padding: 12px 14px 10px; }
+.screen--narrow .pick-head .h1 { font-size: 24px; }
+.screen--narrow .pick-body { padding: 10px 12px 8px; gap: 8px; }
+.screen--narrow .pick-card { min-height: 76px; padding: 8px 10px; gap: 8px; }
+.screen--narrow .pick-name { font-size: 18px; }
+.screen--narrow .pick-mark { width: 36px; height: 36px; }
+.screen--narrow .pick-foot { padding: 8px 12px 14px; }
+.screen--narrow .pick-foot .btn { min-height: 52px; }
+.screen--narrow .join-wrap { padding: 0 12px 14px !important; }
+.screen--narrow .join-card { padding: 14px 14px 12px; }
+.screen--narrow .join-word { font-size: 32px !important; }
+.screen--narrow .join-promise { font-size: 16px !important; margin: 10px 0 10px !important; padding-top: 9px; }
+.screen--narrow .join-cta { min-height: 52px; font-size: 16px; }
+.screen--narrow .cc-head { padding: 10px 12px 4px; }
+.screen--narrow .cc-meta { padding: 0 12px 9px; }
+.screen--narrow .cc-body { padding: 10px 12px 12px; }
+.screen--narrow .date-none { display: none; }
+
+/* ── 844×388 landscape phone HUD (screen--landscape) ──────────────────── */
+.screen--landscape .hud--phone { --sat: 8px; --sab: 6px; --g: 12px; --navh: 48px; --dial: 56px; }
+.screen--landscape .hud-top { top: 8px; left: 12px; right: 12px; align-items: flex-start; }
+.screen--landscape .hud-left { flex-direction: row; width: auto; align-items: center; gap: 6px; }
+.screen--landscape .wallet-chip, .screen--landscape .hold-chip { width: auto; min-width: 104px; padding: 4px 8px; }
+.screen--landscape .mini-chart-chip { width: 48px; height: 48px; }
+.screen--landscape .mini-chart-chip .chip-dist { font-size: 11px; padding: 2px 0; }
+.screen--landscape .hud-center { top: 0; width: 200px; }
+.screen--landscape .dial { --dial: 56px; }
+.screen--landscape .dial-time { font-size: 13px; }
+.screen--landscape .dial-phase { margin-top: 2px; padding: 2px 8px; font-size: 12px; min-height: 20px; }
+.screen--landscape .ticket-chip { margin-top: 3px; min-height: 48px; font-size: 12px; padding: 0 10px; max-width: 196px; }
+.screen--landscape .hud-right { gap: 6px; }
+.screen--landscape .hud-icon { width: 48px; height: 48px; }
+.screen--landscape .hint-pill, .screen--landscape .radio-strip, .screen--landscape .stick-label { display: none; }
+.screen--landscape .orient-card { top: 62px; left: 12px; transform: none; width: 256px; }
+.screen--landscape .turn-banner { top: 138px; }
+.screen--landscape .wake-tag { top: calc(44% + 20px); padding: 3px 8px 4px; }
+.screen--landscape .nameplate { top: calc(65.5% + 8px); }
+.screen--landscape .action-cluster { right: 12px; bottom: calc(var(--sab) + var(--navh) + 6px); gap: 6px; }
+.screen--landscape .primary-btn { width: 80px; height: 80px; }
+.screen--landscape .primary-btn .ic { width: 22px; height: 22px; }
+.screen--landscape .primary-label { font-size: 12px; max-width: 70px; }
+.screen--landscape .dredge-btn { width: 48px; height: 48px; }
+.screen--landscape .dredge-btn .ic { width: 22px; height: 22px; }
+.screen--landscape .dredge-btn span { display: none; }
+.screen--landscape .tension-arc { width: 96px; height: 96px; margin: -48px 0 0 -48px; }
+.screen--landscape .action-caption { max-width: 190px; font-size: 12px; padding: 3px 7px; }
+.screen--landscape .bottom-nav { height: calc(var(--navh) + var(--sab)); padding-bottom: var(--sab); }
+.screen--landscape .nav-dest { min-height: 48px; flex-direction: row; gap: 5px; font-size: 12px; }
+.screen--landscape .nav-dest .ic { width: 18px; height: 18px; }
+.screen--landscape .nav-dest.is-open::before { display: none; }
+.screen--landscape .stick-zone { bottom: calc(var(--sab) + var(--navh) + 6px); height: 128px; width: 38%; }
+.screen--landscape .stick-base { width: 84px; height: 84px; left: 14px; bottom: 2px; }
+.screen--landscape .stick-knob { width: 38px; height: 38px; }
+.screen--landscape .phase-ribbon { top: 138px; width: 360px; padding: 7px 10px 8px; }
+.screen--landscape .ribbon-call { display: none; }
+.screen--landscape .s6-progress { left: 12px; right: 108px; bottom: 10px; }
+.screen--landscape .scene[data-fight="1"] .action-cluster { bottom: 8px; }
+.screen--landscape .sheet--tall, .screen--landscape .sheet--page { top: 8px; }
+.screen--landscape .sheet-foot { padding-bottom: 12px; }
+.screen--landscape .pick-modal--phone { padding-top: 8px; overflow-y: auto; }
+.screen--landscape .pick-body { flex-direction: row; padding: 10px 16px; overflow: visible; }
+.screen--landscape .pick-card { flex: 1; flex-direction: column; align-items: stretch; text-align: left; min-height: 150px; }
+.screen--landscape .pick-mark { width: 36px; height: 36px; }
+.screen--landscape .pick-check { position: absolute; top: 10px; right: 10px; }
+.screen--landscape .scene--join[data-device="phone"] .join-wrap { overflow-y: auto; align-items: flex-start; padding: 10px 16px 24px; }
+.screen--landscape .scene--join[data-device="phone"] .join-card { padding: 14px 16px; max-width: 420px; }
+.screen--landscape .scene--join[data-device="phone"] .join-word { font-size: 34px; }
+.screen--landscape .scene--join[data-device="phone"] .join-promise { font-size: 16px; margin: 8px 0 10px !important; padding-top: 8px; }
+.screen--landscape .scene--join[data-device="phone"] .join-wrap { justify-content: flex-start; }
+.screen--landscape .scene--join[data-device="phone"] .join-shade { background: rgba(7, 20, 28, 0.62); }
+
+/* landscape Join: compact card fits 844×390 without scrolling */
+.screen--landscape .scene--join[data-device="phone"] .join-card { padding: 10px 16px 10px; }
+.screen--landscape .scene--join[data-device="phone"] .join-bureau, .screen--landscape .scene--join[data-device="phone"] .join-credits { display: none; }
+.screen--landscape .scene--join[data-device="phone"] .join-word { font-size: 28px !important; margin: 4px 0 6px; }
+.screen--landscape .scene--join[data-device="phone"] .join-promise { font-size: 15px !important; margin: 0 0 8px !important; padding-top: 7px; }
+.screen--landscape .scene--join[data-device="phone"] .join-call { margin-bottom: 8px; padding: 6px 10px; }
+.screen--landscape .scene--join[data-device="phone"] .join-cta { min-height: 48px; margin-bottom: 6px; }
+.screen--landscape .scene--join[data-device="phone"] .join-prefs { margin-bottom: 2px; }
+.screen--landscape .scene--join[data-device="phone"] .join-links { padding: 0 0 2px; margin-bottom: 4px; }
+.screen--landscape .scene--join[data-device="phone"] .join-memory { font-size: 11.5px; }
