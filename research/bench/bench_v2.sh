@@ -410,8 +410,9 @@ cmd_ab() {
   local abargs rc
   if [ -n "$BASE_ARG" ] && [ -n "$CAND_ARG" ] && is_run_set "$BASE_ARG" && is_run_set "$CAND_ARG"; then
     log "ab: file mode baseline=$BASE_ARG candidate=$CAND_ARG"
-    if [ -n "$TERRAIN$SEED$PLAYERS$TICKS$BASE_CMD$CAND_CMD$BASE_BIN$CAND_BIN" ] || [ ${#EXTRA[@]} -gt 0 ] || [ "$MODE_SET" = 1 ] || [ "$PAIRS_SET" = 1 ]; then
-      die 64 "ab file mode runs no benchmark: --mode/--terrain/--seed/--players/--ticks/--pairs/EXTRA/--*-cmd/--*-bin need exec mode"
+    if [ -n "$TERRAIN$SEED$PLAYERS$TICKS$BASE_CMD$CAND_CMD$BASE_BIN$CAND_BIN" ] || [ ${#EXTRA[@]} -gt 0 ] \
+       || [ "$MODE_SET$PAIRS_SET$CAP_SET$NO_LOCK$WAIT_LOCK" != 00000 ]; then
+      die 64 "ab file mode runs no benchmark: --mode/--terrain/--seed/--players/--ticks/--pairs/--cap/--no-lock/--wait/EXTRA/--*-cmd/--*-bin need exec mode"
     fi
     abargs=(--baseline "$BASE_ARG" --candidate "$CAND_ARG" "${vargs[@]}")
   else

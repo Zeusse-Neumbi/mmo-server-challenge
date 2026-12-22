@@ -190,9 +190,10 @@ reuses a fresh binary (`SKIP_BUILD=1`; stale sources refuse unless
 `/tmp/opencode/mmo-cpu-bench.lock`) and refuse a concurrent benchmark, print
 preflight and progress/ETA on stderr (TTY, or `--progress`), and write gitignored
 raw artifacts under `research/runs-cpu/bench-v2/<exp>/...`. `ab` exec mode holds
-the same lock and runs the build check but has no preflight/ETA loop; `ab` file
-mode takes no lock. Exit codes: 0 ok/PASS, 1 NO-WIN/gate or
-bench error, 2 INCONCLUSIVE/cap/noisy host, 64 usage, 130 interrupted.
+the same lock and runs the build/staleness check only when a side uses this
+worktree's binary, but has no preflight/ETA loop; `ab` file mode takes no lock.
+Exit codes: 0 ok/PASS, 1 NO-WIN/gate or bench error, 2 INCONCLUSIVE/cap/noisy
+host, 64 usage, 130 interrupted.
 
 Gate tiers (`07-bench-v2/README.md` §6, `04-execution-gates.md`):
 
