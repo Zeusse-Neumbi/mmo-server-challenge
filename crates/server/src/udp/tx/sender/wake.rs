@@ -24,9 +24,9 @@ pub(super) struct Wake {
     /// Work may be queued. Producers only notify on the false->true edge;
     /// a sender clears it after a full drain and re-checks before sleeping.
     pending: AtomicBool,
-    /// Coalesced wakeups actually signalled (test/bench evidence; not a spin:
-    /// an idle sender never increments this).
-    notifies: AtomicU64,
+    /// Producer-edge wakeups actually signalled (test/bench evidence; not a
+    /// spin: an idle sender never increments this).
+    producer_wakeups: AtomicU64,
 }
 
 impl Wake {
@@ -42,7 +42,7 @@ impl Wake {
         if self.pending.load(Ordering::Relaxed) || self.pending.swap(true, Ordering::AcqRel) {
             return;
         }
-        self.notifies.fetch_add(1, Ordering::Relaxed);
+        self.producer_wakeups.fetch_add(1, Ordering::Relaxed);
         self.notify();
     }
 
@@ -55,8 +55,8 @@ impl Wake {
         self.pending.store(false, Ordering::Release);
     }
 
-    pub(super) fn notifies(&self) -> u64 {
-        self.notifies.load(Ordering::Relaxed)
+    pub(super) fn producer_wakeups(&self) -> u64 {
+        self.producer_wakeups.load(Ordering::Relaxed)
     }
 
     /// Block until the generation moves past `seen`, work is pending, or
@@ -96,11 +96,11 @@ mod tests {
         for _ in 0..100 {
             w.notify_work();
         }
-        assert_eq!(w.notifies(), 1);
+        assert_eq!(w.producer_wakeups(), 1);
         assert!(w.pending.load(Ordering::Relaxed));
         w.clear_pending();
         w.notify_work();
-        assert_eq!(w.notifies(), 2);
+        assert_eq!(w.producer_wakeups(), 2);
     }
 
     /// No busy spin: an untouched wake has no notifications and `wait` blocks
@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn idle_wake_does_not_spin() {
         let w = Wake::default();
-        assert_eq!(w.notifies(), 0);
+        assert_eq!(w.producer_wakeups(), 0);
         let g = w.generation();
         w.notify();
         assert_eq!(w.wait(g), Some(g + 1));

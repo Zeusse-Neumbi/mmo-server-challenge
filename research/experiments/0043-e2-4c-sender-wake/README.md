@@ -1,7 +1,8 @@
 # 0043 — E2.4c concurrent sender wake & bounded queue sizing (#78)
 
 **Status:** PRE-REGISTERED (hypothesis/thresholds/commands below written before
-the official ABBA set) — results/verdict appended after the runs.
+the official ABBA set) — results/verdict appended below; **not promoted**
+(primary missed, CV invalid), sender stays opt-in.
 **Source:** leaf issue #78 (E2.4c), epic #23 (E2 TX pipeline); plan
 `research/plans/06-v4-scale/02-tx-pipeline.md` §E2.4 + master §2/§4. Stacked on
 `#75`/E2.4b (`feat/e2-4b-sender-bench`), itself on `#74`/E2.4a and `#71`/E2.3.
@@ -126,17 +127,26 @@ for block in 1 2 3; do
 done'
 ```
 
-Verdict from the saved JSONs:
+Runner verdict from the saved JSONs (guard only; see the note below):
 
 ```bash
 bash research/bench/cpu_ab.sh \
   --baseline 'research/runs-cpu/0043/*0043-ab-a*.json' \
   --candidate 'research/runs-cpu/0043/*0043-ab-b*.json' \
-  --primary total_tick_ms_p50 --direction lower --min-improvement-pct 5 \
+  --primary total_tick_ms_p50 --direction lower --min-improvement-pct 0 \
   --guard-metric total_tick_ms_p50 --guard-max-regression-pct 2 \
   --drift-metrics avg_bytes_per_player_s,avg_neighbors \
   --governor powersave --out research/runs-cpu/0043-verdict.json
 ```
+
+**Note (corrected in preflight):** `total_tick_ms_p50` is only the **2% guard**
+here, not a 5% primary win; `--min-improvement-pct 0` keeps the runner from
+claiming a total-tick improvement that the gate does not require. The
+pre-registered primary metrics are the closed-window **peak mean fan-out** and
+**late ticks** (criteria 1–2), which `cpu_ab.sh` cannot read because they live
+in the `window5s_*` arrays; they are computed per rep by the Python snippet
+below. The earlier draft wrongly listed `total_tick_ms_p50` as both the 5%
+primary and the 2% guard.
 
 Peak-window mean anchor per rep (closed windows only):
 
@@ -169,8 +179,37 @@ only; the committed defaults are the ones measured below.
 
 ## Results
 
-_pending official runs_
+**Pack-mode ABBA gate set** (3 blocks = 6 matched pairs, current reworked
+branch, `bench_fanout` with the legacy flags `--mode pack`, 20,000 players ×
+700 ticks, warmup 40, `converge`, seed 42, archipelago terrain, 4 workers,
+native release, powersave, locked host). Raw runs:
+`/tmp/opencode/rebench/runs-cpu/e2-4c-gate/20261222-210440-1725852/`; runner
+output: `/tmp/opencode/rebench/e2-4c-verdict.json`.
+
+| Metric | Inline (A) | Sender (B) | Outcome |
+|---|---|---|---|
+| `total_tick_ms_p50` median | 30.354 ms | 30.876 ms | +1.717% → **guard pass** (≤2%) |
+| Peak-window mean fan-out, closed windows (median) | 39.30 ms | 40.94 ms | **worse**; M0 anchor 38.84 ms → sender target ≤33.02 ms **not met** |
+| Closed-window late ticks (median) | 0 | 6 | at target ≤6, not better |
+| CV on `total_tick_ms_p50` | — | 5.63% | **> 5% → INCONCLUSIVE** |
+| `avg_bytes_per_player_s`, `avg_neighbors` | — | — | identical |
+| Queue drops | — | 3,201–9,013 of ~15.01 M enqueued | 0.021–0.060% → **pass** (≤0.1%) |
+| RSS | 642.2 MiB | 146.7 MiB | sender bounded (≤632 MiB criterion) |
+
+The E2.4c drop defect is fixed (from ~14.6 M blocks to ≤0.06% of enqueued),
+but the promotion gate is not met and the A/B is CV-invalid.
+
+**Disclosed send-null pilot** (20k × 120 ticks, *not* a gate rep): sender
+total 65.3 ms vs inline 128.7 ms, but sender dropped **467,269 blocks**
+(~20% of 2.33 M enqueued) with backpressure/pool exhaustion. The target-load
+real-kernel check therefore fails; this is **not** a win.
 
 ## Verdict
 
-_pending_
+**Not promoted: the default stays `inline`; `--tx-mode sender` remains
+opt-in.** Drops are fixed and sender RSS is bounded, but the peak-window
+fan-out primary missed (40.94 ms vs ≤33.02 ms), late ticks only reached the
+target (6), `total_tick_ms_p50` was +1.72% inside the 2% guard, and the sender
+CV of 5.63% > 5% makes the runner verdict **INCONCLUSIVE**. The disclosed
+send-null pilot also fails the target-load real-kernel check (~20% drops).
+Re-run the gate on a quieter host before considering any default change.

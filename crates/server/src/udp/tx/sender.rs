@@ -283,9 +283,9 @@ pub fn sender_busy_ns() -> u64 {
     POOL.get().map(|p| p.counters.busy_ns.load(Ordering::Relaxed)).unwrap_or(0)
 }
 
-/// Coalesced wakeups actually signalled (0 before start / while idle).
-pub fn sender_wakeups() -> u64 {
-    POOL.get().map(|p| p.wake.notifies()).unwrap_or(0)
+/// Producer-edge wakeups actually signalled (0 before start / while idle).
+pub fn producer_wakeups() -> u64 {
+    POOL.get().map(|p| p.wake.producer_wakeups()).unwrap_or(0)
 }
 
 /// Wake, drain every port to empty and join the sender threads. Idempotent;
@@ -424,7 +424,7 @@ mod tests {
         let p = pool(vec![SenderPort { q, sock: None }], 1);
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(p.counters.passes.load(Ordering::Relaxed), 0, "idle sender must not spin");
-        assert_eq!(p.wake.notifies(), 0, "idle sender must not be woken");
+        assert_eq!(p.wake.producer_wakeups(), 0, "idle sender must not be woken");
         (0..6).for_each(|_| push(q, addr, b"x"));
         p.wake();
         p.wake(); // coalesced: generations collapse into one drain

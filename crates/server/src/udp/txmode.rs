@@ -94,9 +94,9 @@ pub(crate) fn queues() -> &'static [TxQueue] {
 /// block is recycled; reliable frames retry from the session queue).
 static DROPPED_BLOCKS: AtomicU64 = AtomicU64::new(0);
 static DROPPED_BYTES: AtomicU64 = AtomicU64::new(0);
-/// Blocks that hit a full queue / empty pool and were retried instead of
-/// dropped (explicit backpressure evidence).
-static RETRIED_BLOCKS: AtomicU64 = AtomicU64::new(0);
+/// Bounded retry attempts after a full queue / empty pool, before a block
+/// is counted dropped (explicit backpressure evidence).
+static RETRY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 
 /// Bounded producer retries before giving up: the sender is draining
 /// concurrently, so a full queue is short-lived; yielding also hands the CPU
@@ -104,7 +104,7 @@ static RETRIED_BLOCKS: AtomicU64 = AtomicU64::new(0);
 const ENQ_RETRIES: usize = 64;
 
 fn backoff(tries: usize) {
-    RETRIED_BLOCKS.fetch_add(1, Ordering::Relaxed);
+    RETRY_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
     if tries < 8 {
         std::hint::spin_loop();
     } else {
@@ -290,7 +290,7 @@ pub struct TxqSnapshot {
     pub dequeued_blocks: u64,
     pub backpressure_blocks: u64,
     pub pool_exhausted: u64,
-    pub retried_blocks: u64,
+    pub retry_attempts: u64,
     pub dropped_blocks: u64,
     pub dropped_bytes: u64,
 }
@@ -309,7 +309,7 @@ pub fn txq_snapshot() -> TxqSnapshot {
     }
     s.dropped_blocks = DROPPED_BLOCKS.load(Ordering::Relaxed);
     s.dropped_bytes = DROPPED_BYTES.load(Ordering::Relaxed);
-    s.retried_blocks = RETRIED_BLOCKS.load(Ordering::Relaxed);
+    s.retry_attempts = RETRY_ATTEMPTS.load(Ordering::Relaxed);
     s
 }
 

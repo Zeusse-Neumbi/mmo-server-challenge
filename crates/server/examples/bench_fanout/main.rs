@@ -24,7 +24,7 @@ use tide::rng::SplitMix64;
 use tide::udp::{split_frames, DATA_HDR, DGRAM_MAX};
 use tide_server::game::{build_view, FanCtx, Tl, World};
 use tide_server::net::NetStats;
-use tide_server::udp::{chunk_broadcast, enqueue, init_tx_queues, sender_wakeups, set_tx_mode, txq_snapshot, Packer, StateOut, TxMode};
+use tide_server::udp::{chunk_broadcast, enqueue, init_tx_queues, producer_wakeups, set_tx_mode, txq_snapshot, Packer, StateOut, TxMode};
 
 use cli::parse_args;
 use metrics::build_report;
@@ -460,6 +460,6 @@ fn main() {
         report.print_human(&args);
     }
     if sender {
-        eprintln!("txq: {:?} wakeups: {}", txq_snapshot(), sender_wakeups());
+        eprintln!("txq: {:?} producer wakeups: {}", txq_snapshot(), producer_wakeups());
     }
 }
