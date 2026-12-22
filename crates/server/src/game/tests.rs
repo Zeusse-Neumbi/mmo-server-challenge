@@ -124,6 +124,114 @@ fn chat_speaker_delivered_on_near_tick() {
     }
 }
 
+/// The per-viewer chat window is exact: a speaker counts only when it was
+/// inside that viewer's AOI at the window tick, and a false window really
+/// implies no candidate could have been chat-introduced (the invariant the
+/// survey fast paths rely on to treat `known` as `in_prev`).
+#[test]
+fn chat_window_is_exact_per_viewer() {
+    let (mut w, s) = world_with(3);
+    let (v, q, f) = (s[0], s[1], s[2]);
+    for m in 0..HIST_LEN {
+        w.hist_x[m][v] = 5000.0; w.hist_y[m][v] = 5000.0;
+        w.hist_x[m][q] = 5100.0; w.hist_y[m][q] = 5000.0; // inside v's AOI
+        w.hist_x[m][f] = 8000.0; w.hist_y[m][f] = 8000.0;
+    }
+    w.chat_ring[1].push((w.ids[q], 5100.0, 5000.0));
+    w.chat_ring[2].push((w.ids[q], 8000.0, 8000.0)); // near f, not v
+    let bcast = Arc::new(Vec::new());
+    let ctx = ctx_of(&w, &bcast);
+    let win = |vv: usize, prev_t: u32, upto: u32| super::history::chat_in_view_window(&ctx, vv, prev_t, upto);
+    assert!(win(v, 0, 4), "row 1 speaker is inside v's AOI");
+    assert!(win(f, 0, 4), "row 2 speaker is inside f's AOI");
+    assert!(win(v, 0, 2), "window (0,2) still covers row 1");
+    assert!(!win(f, 0, 2), "row 2 is outside the (0,2) window");
+    assert!(!win(v, 0, 1), "empty window has no chat");
+    for upto in 1..=4u32 {
+        for vv in [v, f] {
+            if win(vv, 0, upto) {
+                continue;
+            }
+            for qq in [v, q, f] {
+                assert!(
+                    !super::history::chat_introduced(&ctx, vv, w.ids[qq], 0, upto),
+                    "chat_introduced({}) must be false when viewer {vv}'s window is empty",
+                    w.ids[qq]
+                );
+            }
+        }
+    }
+}
+
+/// One `build_view` run, returning everything that can reach the wire.
+fn scan_view(w: &World, v: usize, view: &mut View, tl: &mut Tl, bcast: &Arc<Vec<u8>>) -> (Vec<u32>, Vec<u32>, Vec<u32>, Vec<(u32, u32)>, Vec<(u32, (i8, i8))>, Vec<u8>) {
+    let ctx = ctx_of(w, bcast);
+    build_view(v, view, &ctx, tl);
+    (tl.enters.clone(), tl.leaves.clone(), tl.chat_from.clone(), tl.state_spans.clone(), tl.bobs.clone(), view.out.clone())
+}
+
+/// A chat far from the viewer flips the old global window (disabling the
+/// survey fast paths) but not the exact per-viewer window. Forcing the
+/// per-viewer window true with a self chat (which can never introduce a real
+/// candidate: ids are unique and self is excluded everywhere) must not change
+/// a single emitted byte. This is the differential proof that the narrowed
+/// window is behavior-preserving on the survey scan.
+#[test]
+fn exact_chat_window_matches_conservative_scan() {
+    let (mut w, s) = world_with(3);
+    let (v, near, far) = (s[0], s[1], s[2]);
+    for slot in &s {
+        w.xs[*slot] = 5000.0;
+        w.ys[*slot] = 5000.0;
+    }
+    w.xs[near] = 5100.0; // inside v's AOI
+    w.xs[far] = 8000.0; // chats from far away
+    w.ys[far] = 8000.0;
+    let bcast = Arc::new(Vec::new());
+    let mut tl = Tl::default();
+    // Ticks 0..=3: v surveys at tick 0 (phase 0), then near ticks; the far
+    // player chats on ticks 1..=3 so the global window is non-empty.
+    for t in 0..4u32 {
+        assert_eq!(w.tick, t);
+        if t >= 1 {
+            w.chats.push("far".into());
+            w.chat_idx[far] = 0;
+        }
+        w.encode_and_grid();
+        if t == 0 {
+            let mut view = std::mem::take(&mut w.views[v]);
+            let ctx = ctx_of(&w, &bcast);
+            build_view(v, &mut view, &ctx, &mut tl);
+            w.views[v] = view;
+        }
+        w.end_tick();
+    }
+    assert_eq!(w.tick, 4);
+    w.encode_and_grid();
+    assert!(w.chat_ring[1..4].iter().any(|b| !b.is_empty()), "global window non-empty");
+    {
+        let ctx = ctx_of(&w, &bcast);
+        assert!(!super::history::chat_in_view_window(&ctx, v, 0, 4), "far chat is outside v's exact window");
+    }
+    let mut view = std::mem::take(&mut w.views[v]);
+    let saved = (view.phase, view.last_survey_tick, view.last_survey_x, view.last_survey_y);
+    let mut tl1 = Tl::default();
+    let narrow = scan_view(&w, v, &mut view, &mut tl1, &bcast);
+    // Force the exact window true for v only (self id never matches a candidate).
+    w.chat_ring[1].push((w.ids[v], w.xs[v], w.ys[v]));
+    {
+        let ctx = ctx_of(&w, &bcast);
+        assert!(super::history::chat_in_view_window(&ctx, v, 0, 4), "self chat forces the window true");
+    }
+    view = View { phase: saved.0, last_survey_tick: saved.1, last_survey_x: saved.2, last_survey_y: saved.3, out: Vec::new(), events: Vec::new() };
+    let mut tl2 = Tl::default();
+    let conservative = scan_view(&w, v, &mut view, &mut tl2, &bcast);
+    w.chat_ring[1].pop();
+    w.views[v] = view;
+    assert_eq!(narrow, conservative, "narrowed chat window changed the scan output");
+    assert!(!narrow.3.is_empty() || !narrow.0.is_empty() || !narrow.1.is_empty(), "scan exercised something");
+}
+
 fn ops_in(buf: &[u8]) -> Vec<u8> {
     let mut ops = Vec::new();
     let _ = for_each_frame(buf, |op, _| {
