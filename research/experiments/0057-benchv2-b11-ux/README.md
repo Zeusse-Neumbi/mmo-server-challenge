@@ -36,7 +36,7 @@ official) a result can support.
 
 ## Design
 
-- `research/bench/bench_v2.sh` (new, 443 lines) maps commands to the existing
+- `research/bench/bench_v2.sh` (new, 454 lines) maps commands to the existing
   binary profiles: `smoke`, `quick`, `paced`, `standard`; `full` adds
   `--seeds official-v3+42 --scenario hold --periods 2` and requires
   `--allow-long`; `ab` drives `cpu_ab.sh`.
@@ -77,8 +77,12 @@ official) a result can support.
   resolved workload flags, and `ab --brief` captures `cpu_ab` output and prints
   only the verdict line (or tails `ab.log` when no verdict exists, never naming
   a missing verdict path). Generated binary paths are `%q`-quoted for
-  `bash -c`, and the self-test resets output flags so it stays hermetic under
-  `--json`/`--allow-long`.
+  `bash -c`, and build provenance is resolved from every command token (bare,
+  `taskset`-prefixed, `~`/`$HOME`/PATH forms) so only a side that really uses
+  this worktree binary triggers the local build/staleness check. `--exp` must be
+  a simple name (no slash) so raw artifacts stay under the gitignored tree, and
+  `--pairs` is rejected in AB file mode instead of being silently ignored. The
+  self-test resets output flags so it stays hermetic under `--json`/`--allow-long`.
 
 ## Commands (host lock held for timed runs)
 
@@ -139,7 +143,7 @@ signs 6/6 (need 4), guard PASS, **CV baseline 5.00% / candidate 6.23% > 5%
 (powersave limit)**. The verdict is honest host-noise rejection, not a fake
 PASS/NO-WIN. Dry-run order: `A B B A A B B A A B B A` for 3 blocks.
 
-Schema-v3 fixtures through `cpu_verdict.py` (`--self-test`):
+Schema-v3 file fixtures through `bench_v2.sh --self-test`:
 
 | Case | Verdict | Exit |
 |---|---|---:|
@@ -147,8 +151,13 @@ Schema-v3 fixtures through `cpu_verdict.py` (`--self-test`):
 | no-win | NO-WIN | 1 |
 | cv | INCONCLUSIVE | 2 |
 | byte-drift | NO-WIN | 1 |
-| inconclusive (malformed/short set) | INCONCLUSIVE | 2 |
-| full_valid=false (top-level valid true) | INCONCLUSIVE | 2 |
+| inconclusive (malformed file) | INCONCLUSIVE | 2 |
+
+Synthetic validity checks in `cpu_verdict.py --self-test` (one field mutated per case):
+
+| Case | Verdict | Exit |
+|---|---|---:|
+| full_valid=false | INCONCLUSIVE | 2 |
 | pace_valid=false (paced run) | INCONCLUSIVE | 2 |
 | pace_invalid_reason set | INCONCLUSIVE | 2 |
 | drops > 0 | INCONCLUSIVE | 2 |
@@ -178,10 +187,11 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 - `cpu_verdict.py --self-test`: 26/26 green (adds full-send-invalid, drops,
   status, invalid-reason, paced-validity, slow-kicks and the other validity fields).
 - `bench_v2.sh --self-test` (also with `--json` and `--allow-long`): green
-  (5 schema-v3 fixtures + 16 wrapper checks: allow-stale existing/missing,
+  (5 schema-v3 fixtures + 20 wrapper checks: allow-stale existing/missing,
   137 cap mapping, AB classification, workload forwarding, binary-path
-  quoting, quoted-form build matching, `$HOME` build provenance, `--out
-  "$CPU_AB_OUT"`, CSV mapping, brief gate label).
+  quoting, external vs local build provenance, bare/taskset/`~`/PATH command
+  forms, quoted-argument round-trip, `--out "$CPU_AB_OUT"`, CSV mapping,
+  brief gate label).
 - `cargo test --release`: all green (lib + bench_fanout 10 + docs; bench_tx/
   bench_v2 need `--features bench`).
 - `cargo test --release --features bench`: all green (bench_v2 36, bench_tx 3,
@@ -190,8 +200,8 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
   pre-existing escaped-newline warning in `metrics.rs`; **no new warnings**
   (this leaf changes no Rust).
 - `bash scripts/check_file_limits.sh`: OK (all tracked source files ≤500 lines).
-- Changed code LOC: **485** vs `origin/main`
-  (`bench_v2.sh` 443 + `cpu_verdict.py` 42; limit 500). Files are 443 and 426
+- Changed code LOC: **496** vs `origin/main`
+  (`bench_v2.sh` 454 + `cpu_verdict.py` 42; limit 500). Files are 454 and 426
   lines (both <= 500).
 - `research/cpu_results.csv`: schema-v3 rows are mapped by `append_cpu_csv` in
   `bench_v2.sh` onto the existing header owned by `cpu_bench.sh` (shared cells:

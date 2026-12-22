@@ -17,7 +17,7 @@
 - [ ] `bash -n` on touched `*.sh`; `node --check` on touched `web/*.js`; `py_compile` on touched `*.py`
 - [ ] `cargo test --release` passes
 - [ ] Benchmark/experiment evidence recorded (`research/results.csv`, `INDEX.md`, `SESSION.md`) or N/A — explain:
-- [ ] CPU-bench-first evidence/verdict recorded with `gate_scope` (`pack-local` hard gate / `full-send-local`; `topology_limited` is a separate flag, not a scope), pre-registration, baseline/candidate runs + CV/governor note, `research/cpu_results.csv`/`results_v2.csv` rows, verdict `kept`/`rejected` (`PASS`/`NO-WIN`/`INCONCLUSIVE`) in experiment README + `INDEX.md`/`SESSION.md`) or N/A (docs/tooling) — explain:
+- [ ] CPU-bench-first evidence/verdict recorded with `gate_scope` (`pack-local` hard gate / `full-send-local`; `topology_limited` is a separate flag, not a scope), pre-registration, baseline/candidate runs + CV/governor note, `research/cpu_results.csv`/`results_v2.csv` rows, verdict `kept`/`rejected` (`PASS`/`NO-WIN`/`INCONCLUSIVE`) in experiment README + `INDEX.md`/`SESSION.md` or N/A (docs/tooling) — explain:
 - [ ] CodeRabbit reviewed (max 3 rounds): all major/critical/blocking findings resolved — zero unresolved major threads — or fix/waiver explicitly justified above; any deferred minor/nitpicks linked to a `coderabbit-minor` follow-up issue + `research/CODE_REVIEW_FOLLOWUPS.md` row (if any):
 - [ ] Fair-play intact: frozen v1 core, no bot special-casing, action-reply extensions only, kernel networking only — or N/A
 

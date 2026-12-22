@@ -180,15 +180,18 @@ legacy `bench_fanout`/`bench_tx` gates. Plan and gate tiers:
 | `bench_v2.sh full` | 2 seeds x 2 periods (requires `--allow-long`) | 3600 s |
 | `bench_v2.sh paced` | 20k x 120 paced full-send ticks | 90 s |
 
-All commands accept `--json`, `--brief`, `--explain`, `--dry-run-order`,
-`--mode pack|inline-send`, `--terrain`, `--seed`, `--players`, `--ticks` and
-`-- <bench_v2 args>`. The wrapper builds once
+All run profiles (and `ab` exec mode) accept `--json`, `--brief`, `--explain`,
+`--dry-run-order`, `--mode pack|inline-send`, `--terrain`, `--seed`, `--players`,
+`--ticks` and `-- <bench_v2 args>`; `ab` file mode (saved JSON sets) rejects the
+run-only flags with exit 64 because it runs no benchmark. Run profiles build once
 (`cargo build --release -p tide-server --example bench_v2 --features bench`),
 reuses a fresh binary (`SKIP_BUILD=1`; stale sources refuse unless
-`--allow-stale`, which never permits a missing binary), holds the host-wide `flock` (`BENCH_LOCK`, default
-`/tmp/opencode/mmo-cpu-bench.lock`) and refuses a concurrent benchmark, prints
-progress/ETA on stderr (TTY, or `--progress`), and writes gitignored raw artifacts under
-`research/runs-cpu/bench-v2/<exp>/...`. Exit codes: 0 ok/PASS, 1 NO-WIN/gate or
+`--allow-stale`, which never permits a missing binary), hold the host-wide `flock` (`BENCH_LOCK`, default
+`/tmp/opencode/mmo-cpu-bench.lock`) and refuse a concurrent benchmark, print
+preflight and progress/ETA on stderr (TTY, or `--progress`), and write gitignored
+raw artifacts under `research/runs-cpu/bench-v2/<exp>/...`. `ab` exec mode holds
+the same lock and runs the build check but has no preflight/ETA loop; `ab` file
+mode takes no lock. Exit codes: 0 ok/PASS, 1 NO-WIN/gate or
 bench error, 2 INCONCLUSIVE/cap/noisy host, 64 usage, 130 interrupted.
 
 Gate tiers (`07-bench-v2/README.md` §6, `04-execution-gates.md`):
