@@ -56,7 +56,7 @@ pub fn bench_send() -> BenchSend {
 }
 
 thread_local! {
-    static TX: RefCell<Tx> = RefCell::new(Tx::default());
+    pub(super) static TX: RefCell<Tx> = RefCell::new(Tx::default());
 }
 /// One client's tick: `segs` datagrams of DGRAM_MAX bytes (the last may be shorter).
 struct Out {
@@ -66,18 +66,18 @@ struct Out {
     segs: usize,
 }
 #[derive(Default)]
-struct Tx {
+pub(super) struct Tx {
     queues: Vec<Vec<Out>>,
     pool: Vec<Vec<u8>>,
     #[cfg(feature = "bench")] send_ns: u64,
     #[cfg(target_os = "linux")]
-    scratch: SendScratch,
+    pub(super) scratch: SendScratch,
 }
 /// Reusable `sendmmsg` staging buffers, preallocated to batch capacity
 /// and cleared per call: `send_batch` performs zero heap allocations.
 #[cfg(target_os = "linux")]
 #[derive(Default)]
-struct SendScratch {
+pub(super) struct SendScratch {
     /// `sockaddr_storage` holds either `sockaddr_in` or `sockaddr_in6`;
     /// `namelens[i]` is the matching `msg_namelen` for `addrs[i]`.
     addrs: Vec<libc::sockaddr_storage>,
@@ -149,7 +149,7 @@ fn flush_batch() -> usize {
     *V.get_or_init(|| std::env::var("TIDE_FLUSH_BATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(32).clamp(1, 256))
 }
 /// UDP GSO allows at most 64 segments (and 64 KB) per message.
-const MAX_SEGS: usize = 40;
+pub(super) const MAX_SEGS: usize = 40;
 impl Tx {
     fn buf(&mut self) -> Vec<u8> {
         let mut b = self.pool.pop().unwrap_or_else(|| Vec::with_capacity(4 * DGRAM_MAX));
@@ -157,17 +157,17 @@ impl Tx {
         b
     }
     fn push(&mut self, sock: usize, out: Out) {
-        if self.queues.len() <= sock {
-            self.queues.resize_with(sock + 1, Vec::new);
+        if self.queues.len() <= sock { self.queues.resize_with(sock + 1, Vec::new); }
+        if let Some((addr, buf, segs)) = super::txmode::handoff(sock, out.addr, out.buf, out.segs, &mut self.pool) {
+            self.queues[sock].push(Out { addr, buf, segs });
         }
-        self.queues[sock].push(out);
     }
     fn flush_if_full(&mut self, sock: usize, stats: &NetStats) {
-        if self.queues[sock].len() >= flush_batch() {
+        if self.queues.get(sock).is_some_and(|q| q.len() >= flush_batch()) {
             self.flush_one(sock, stats);
         }
     }
-    fn flush_one(&mut self, sock: usize, stats: &NetStats) {
+    pub(super) fn flush_one(&mut self, sock: usize, stats: &NetStats) {
         if self.queues[sock].is_empty() {
             return;
         }
@@ -240,7 +240,7 @@ pub fn flush_workers(stats: &NetStats) {
 /// staging vectors live in the caller's thread-local `SendScratch` — zero
 /// allocations per call after warmup.
 #[cfg(target_os = "linux")]
-fn send_batch<'a, I>(sock: &UdpSocket, batch: I, sc: &mut SendScratch) -> (usize, usize, usize)
+pub(super) fn send_batch<'a, I>(sock: &UdpSocket, batch: I, sc: &mut SendScratch) -> (usize, usize, usize)
 where
     I: IntoIterator<Item = (SocketAddr, &'a [u8], usize)>,
 {
@@ -312,7 +312,7 @@ where
 }
 
 #[cfg(not(target_os = "linux"))]
-fn send_batch<'a, I>(sock: &UdpSocket, batch: I) -> (usize, usize, usize)
+pub(super) fn send_batch<'a, I>(sock: &UdpSocket, batch: I) -> (usize, usize, usize)
 where
     I: IntoIterator<Item = (SocketAddr, &'a [u8], usize)>,
 {
