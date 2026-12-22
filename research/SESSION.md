@@ -46,8 +46,8 @@ topology/official evidence and mark legacy pack conclusions historical. PR
 held until predecessors merge. Details:
 `research/experiments/0057-benchv2-b11-ux/README.md`.
 
-## Bench v2 B5 (0053, issue #84) — topology/core-budget + host fingerprint: KEPT (stacked)
-Branch `feat/benchv2-b5-topology` off the B4c integration stack (`5be0665`).
+## Bench v2 B5 (0053, issue #84) — topology/core-budget + host fingerprint: KEPT (rebuilt on main)
+Branch `feat/benchv2-b5-topology` rebased onto main after B1–B4c merged.
 `bench_v2` now resolves `--core-budget all|matched|explicit` + `--senders` into a
 `Topology` (workers/senders/rx/active/total, `oversubscribed`,
 `topology_limited`), records an expanded host fingerprint (physical cores/SMT/

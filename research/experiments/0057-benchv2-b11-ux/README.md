@@ -35,7 +35,7 @@ official) a result can support.
 
 ## Design
 
-- `research/bench/bench_v2.sh` (new, 460 lines) maps commands to the existing
+- `research/bench/bench_v2.sh` (new, 457 lines) maps commands to the existing
   binary profiles: `smoke`, `quick`, `paced`, `standard`; `full` adds
   `--seeds official-v3+42 --scenario hold --periods 2` and requires
   `--allow-long`; `ab` drives `cpu_ab.sh`.
@@ -62,9 +62,10 @@ official) a result can support.
   mapping).
 - `cpu_ab.sh` is unchanged; `cpu_verdict.py` now rejects invalid runs before
   pairing (`status`, `valid=false`, non-null `invalid_reason`/`full_invalid_reason`,
-  `full_valid=false`, drops/send errors/tx drops/truncation). The binary's
-  top-level `valid` stays true in full-send mode where real validity lives in
-  `full_valid`, so the verdict must not trust it alone.
+  legacy `full_valid=false`, separate `pace_valid=false`/`pace_invalid_reason`,
+  drops/send errors/tx drops/truncation/slow kicks). Current emitters fold
+  full-send validity into the top-level fields; paced validity is never folded,
+  so the verdict must not trust top-level `valid` alone.
 - AB exec mode routes `--baseline`/`--candidate` as JSON set, executable or
   command (never silently substituting `$BIN`), forwards `--terrain`, `--seed`,
   `--players`, `--ticks` and `-- <args>` (each `printf %q`-quoted for `bash -c`),
@@ -92,6 +93,10 @@ bash research/bench/bench_v2.sh ab --baseline research/bench/testdata/bench-v2/b
   --candidate research/bench/testdata/bench-v2/pass --json
 bash research/bench/bench_v2.sh --self-test
 ```
+
+The commands are generic: the raw artifacts below were produced with
+`--exp 0057-b11-ux` (or `BENCH_EXP=0057-b11-ux`), which is why they live under
+that directory instead of the default `wrapper/`.
 
 Host: 11th Gen Intel i7-1165G7, 4 cores/4 logical, **powersave**, kernel
 6.14.0-37-generic, load1 ~1.7–6.0 during runs (shared host). Local numbers are
@@ -169,8 +174,8 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 - `bash -n research/bench/bench_v2.sh`: OK.
 - `shellcheck -S warning research/bench/bench_v2.sh`: clean (rc 0).
 - `python3 -m py_compile research/bench/cpu_verdict.py`: OK.
-- `cpu_verdict.py --self-test`: 20/20 green (adds full-send-invalid, drops,
-  status, invalid-reason, paced-validity and slow-kicks cases).
+- `cpu_verdict.py --self-test`: 25/25 green (adds full-send-invalid, drops,
+  status, invalid-reason, paced-validity, slow-kicks and the other validity fields).
 - `bench_v2.sh --self-test` (also with `--json` and `--allow-long`): green
   (5 schema-v3 fixtures + 14 wrapper checks: allow-stale existing/missing,
   137 cap mapping, AB classification, workload forwarding, binary-path
@@ -182,8 +187,8 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
   pre-existing escaped-newline warning in `metrics.rs`; **no new warnings**
   (this leaf changes no Rust).
 - `bash scripts/check_file_limits.sh`: OK (all tracked source files ≤500 lines).
-- Changed code LOC: **492** vs `origin/feat/benchv2-b10-paced`
-  (`bench_v2.sh` 459 + `cpu_verdict.py` 33; limit 500). Files are 459 and 429
+- Changed code LOC: **491** vs `origin/feat/benchv2-b10-paced`
+  (`bench_v2.sh` 457 + `cpu_verdict.py` 34; limit 500). Files are 457 and 430
   lines (both <= 500).
 - `research/cpu_results.csv`: schema-v3 rows are mapped by `append_cpu_csv` in
   `bench_v2.sh` onto the existing header owned by `cpu_bench.sh` (shared cells:
@@ -192,7 +197,9 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
   `avg_payload_bytes_per_player_s` -> `avg_bytes_per_player_s`,
   `peak_payload_bytes_per_player_s` -> `peak_bytes_per_player_s`). The wrapper
   no longer copies the schema or migrates the header, so the two writers cannot
-  drift; `--list-metrics` prints the CSV columns. Rows are appended only for
+  drift; `--list-metrics` prints the CSV columns. An empty/missing CSV is
+  refused (cpu_bench.sh owns the header) and `rep` is 1 because one wrapper
+  invocation is one repetition. Rows are appended only for
   rc=0 evidence runs (not screening, aggregate multi-seed or invalid runs);
   wrapper metadata (truncated `git_sha`, timestamp, exp/label) wins over JSON
   fields, and the self-test asserts avg/peak/shared cells; no timing row is

@@ -77,8 +77,8 @@ def load_runs(paths, errors):
             runs.append(d)
     return runs, sources
 def invalid_run(r):
-    """A run is unusable evidence if any validity field says so (top-level
-    `valid` is not enough: full-send validity lives in `full_valid`)."""
+    """A run is unusable evidence if any validity field says so: status/valid/
+    invalid_reason (full-send folded), legacy full_valid*, and separate pace_valid."""
     why = []
     st = r.get("status")
     if st is not None and st != "ok": why.append(f"status={st}")
@@ -392,8 +392,9 @@ def self_test():
         def with_field(rows, key, val):
             rows = [dict(r) for r in rows]; rows[1][key] = val; return rows
         for name, key, val in (("full-invalid", "full_valid", False), ("drops", "drops", 2), ("status", "status", "error"),
-                               ("invalid-reason", "invalid_reason", "tx_drops"), ("pace-valid", "pace_valid", False),
-                               ("pace-reason", "pace_invalid_reason", "late"), ("slow-kicks", "slow_kicks", 3)):
+                               ("invalid-reason", "invalid_reason", "tx_drops"), ("pace-valid", "pace_valid", False), ("pace-reason", "pace_invalid_reason", "late"),
+                               ("slow-kicks", "slow_kicks", 3), ("valid", "valid", False), ("full-invalid-reason", "full_invalid_reason", "x"),
+                               ("send-errors", "send_errors", 1), ("tx-drops", "tx_drops", 1), ("pack-truncated", "pack_truncated", 1)):
             v, c = _run_case(td, name, _fixture("total_tick_ms_p50", [100, 102, 101]), with_field(_fixture("total_tick_ms_p50", [90, 91, 92]), key, val), cfg); check(name, v["verdict"], "INCONCLUSIVE", c, 2)
         # ABBA exec order via cpu_ab.sh with trivial printf commands.
         order = Path(td) / "order.log"; order.write_text("")

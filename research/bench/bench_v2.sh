@@ -27,6 +27,7 @@ cap_exit() { # rc cmd cap raw
   [ "$code" = "$1" ] && [ "$1" != 130 ] && return "$1"
   if [ "$code" = 2 ]; then printf 'bench_v2.sh: %s runtime cap %ss exceeded (raw: %s)\n' "$2" "$3" "$4" >&2
   else printf 'bench_v2.sh: %s interrupted; partial artifacts kept in %s\n' "$2" "$4" >&2; fi
+  [ "$JSON" = 1 ] && printf '{"error":"cap_or_interrupt","exit":%s,"cap_s":%s,"raw":"%s"}\n' "$code" "$3" "$4"
   exit "$code"
 }
 usage() {
@@ -50,7 +51,7 @@ options:
   --quiet          suppress wrapper banners/progress (bench output stays)
   --progress       force progress lines even when stderr is not a TTY
   --explain        show what the selected command includes/excludes, run nothing
-  --list-metrics   print the cpu_results.csv columns (schema v3), run nothing
+  --list-metrics   print the cpu_results.csv columns, run nothing
   --dry-run-order  print the resolved bench command or ABBA plan, run nothing
   --allow-long     lift the 15 min ceiling (full requires this)
   --allow-stale    run an old binary when SKIP_BUILD=1 and sources changed
@@ -131,7 +132,7 @@ self_test() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    smoke|quick|ab|standard|full|paced|help) [ -z "$CMD" ] && CMD=$1 || EXTRA+=("$1"); shift ;;
+    smoke|quick|ab|standard|full|paced|help) [ -z "$CMD" ] || die 64 "unexpected argument $1 (use -- to pass bench_v2 args)"; CMD=$1; shift ;;
     -h|--help) CMD=help; shift ;;
     --mode) need "$@"; MODE=$2; MODE_SET=1; shift 2 ;;
     --terrain) need "$@"; TERRAIN=$2; shift 2 ;;
@@ -170,7 +171,7 @@ while [ $# -gt 0 ]; do
     *) die 64 "unexpected argument $1 (use -- to pass bench_v2 args)" ;;
   esac
 done
-case "$PAIRS" in (*[!0-9]*|'') die 64 "--pairs must be a positive integer";; esac; [ "$PAIRS" -ge 1 ] || die 64 "--pairs must be >= 1"
+case "$PAIRS" in (*[!0-9]*|'') die 64 "--pairs must be a positive integer";; esac; [ "$PAIRS" -ge 1 ] || die 64 "--pairs must be >= 1"; PAIRS=$((10#$PAIRS))
 [ -z "$CMD" ] && [ "$SELF_TEST" = 0 ] && CMD=help
 
 new_raw() {
@@ -246,7 +247,7 @@ case "$MODE" in
   *) die 64 "--mode must be pack|inline-send|auto (got $MODE)" ;;
 esac
 case "$CAP" in (*[!0-9]*|'') die 64 "--cap must be a positive integer";; esac
-[ "$CAP" -ge 1 ] || die 64 "--cap must be >= 1"
+[ "$CAP" -ge 1 ] || die 64 "--cap must be >= 1"; CAP=$((10#$CAP))
 if [ "$CAP" -gt "$DEF_CAP" ] && [ "$ALLOW_LONG" = 0 ]; then
   die 64 "cap ${CAP}s exceeds the ${CMD} profile cap ${DEF_CAP}s; pass --allow-long"
 fi
@@ -271,30 +272,31 @@ is_run_set() {
 classify_arg() { # run | exe | cmd | missing (executables are never JSON run sets)
   if [ -f "$1" ] && [ -x "$1" ]; then echo exe
   elif is_run_set "$1"; then echo run
-  elif [ ! -e "$1" ] && { [ "${1##*/}" != "$1" ] || [ "${1##*.}" = json ]; }; then echo missing
+  elif [ "$1" = "${1%%[[:space:]]*}" ] && ! command -v -- "$1" >/dev/null 2>&1; then echo missing
   else echo cmd; fi
 }
 needs_build() { case "$1 $2" in *"$BIN"*|*"$(printf %q "$BIN")"*) return 0 ;; esac
   local w; for w in $1 $2; do [ -e "$w" ] && [ "$(realpath -m -- "$w")" = "$(realpath -m -- "$BIN")" ] && return 0; done; return 1; }
-exec_wargs() { # quick workload + forwarded wrapper flags
-  local a=(--profile "${PROFILE:-quick}" --mode "$MODE")
-  [ -n "$TERRAIN" ] && a+=(--terrain "$TERRAIN")
-  [ -n "$SEED" ] && a+=(--seed "$SEED")
-  [ -n "$PLAYERS" ] && a+=(--players "$PLAYERS")
-  [ -n "$TICKS" ] && a+=(--ticks "$TICKS")
-  [ ${#EXTRA[@]} -gt 0 ] && a+=("${EXTRA[@]}")
-  [ "$ALLOW_LONG" = 1 ] && a+=(--allow-long)
-  [ "$JSON" = 1 ] && a+=(--json)
-  local s; s=$(printf '%q ' "${a[@]}")
-  printf '%s' "${s% }"
+workload_args() { # sets WL: quick workload + forwarded wrapper flags (single source)
+  WL=(--profile "${PROFILE:-quick}" --mode "$MODE")
+  [ -n "$TERRAIN" ] && WL+=(--terrain "$TERRAIN")
+  [ -n "$SEED" ] && WL+=(--seed "$SEED")
+  [ -n "$PLAYERS" ] && WL+=(--players "$PLAYERS")
+  [ -n "$TICKS" ] && WL+=(--ticks "$TICKS")
+  [ "$ALLOW_LONG" = 1 ] && WL+=(--allow-long)
+  [ ${#EXTRA[@]} -gt 0 ] && WL+=("${EXTRA[@]}")
+  [ "$JSON" = 1 ] && WL+=(--json)
 }
+exec_wargs() { workload_args; local s; s=$(printf '%q ' "${WL[@]}"); printf '%s' "${s% }"; }
 bench_cmd() { printf '%q %s --out "$CPU_AB_OUT"' "$1" "$(exec_wargs)"; }
 side_cmd() { # value explicit-cmd explicit-bin default -> command
   if [ -n "$2" ]; then echo "$2"
-  elif [ -n "$3" ]; then bench_cmd "$3"
+  elif [ -n "$3" ]; then [ -f "$3" ] && [ -x "$3" ] || die 64 "ab: executable not found: $3"; bench_cmd "$3"
   elif [ -z "$1" ]; then echo "$4"
-  elif [ "$(classify_arg "$1")" = exe ]; then bench_cmd "$1"
-  else echo "$1"; fi
+  else case "$(classify_arg "$1")" in
+    exe) bench_cmd "$1" ;;
+    missing) die 64 "ab: no such run set/executable: $1" ;;
+    *) echo "$1" ;; esac; fi
 }
 
 # Durable cpu_results.csv row (schema-v3 -> existing header; B11 mapping).
@@ -313,6 +315,7 @@ meta = {"timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%
         "governor": (d.get("host") or {}).get("governor", "")}
 row = {f: "" for f in fields}
 row.update({k: v for k, v in meta.items() if k in row})
+if "zeroset" in row: row["zeroset"] = 0
 for f in fields:
     if f in meta: continue
     v = d.get(alias.get(f, f))
@@ -327,26 +330,20 @@ run_state() { # ok | screening | aggregate | invalid
 
 cmd_run() {
   new_raw "$CMD"
-  local args=(--profile "$PROFILE" --mode "$MODE")
-  [ -n "$TERRAIN" ] && args+=(--terrain "$TERRAIN")
-  [ -n "$SEED" ] && args+=(--seed "$SEED")
-  [ -n "$PLAYERS" ] && args+=(--players "$PLAYERS")
-  [ -n "$TICKS" ] && args+=(--ticks "$TICKS")
-  [ "$ALLOW_LONG" = 1 ] && args+=(--allow-long)
-  args+=("${EXTRA[@]}")
-  local outjson="$RAW/run.json"
-  args+=(--out "$outjson")
-  [ "$JSON" = 1 ] && args+=(--json)
+  local outjson="$RAW/run.json" args=()
+  workload_args
+  args=("${WL[@]}" --out "$outjson")
   { printf '%q ' "$BIN" "${args[@]}"; echo; } > "$RAW/cmd.txt"
-  preflight > "$RAW/meta.txt" 2>&1 || true
   acquire_lock
   check_build
-  [ "$QUIET" = 1 ] || preflight >&2
+  preflight > "$RAW/meta.txt" 2>&1 || true
+  [ "$QUIET" = 1 ] || cat "$RAW/meta.txt" >&2
   log "[$CMD] profile=$PROFILE mode=$MODE cap=${CAP}s raw=$RAW"
   local start pid rc el
   start=$(date +%s)
   timeout --signal=INT --kill-after=5 "$CAP" "$BIN" "${args[@]}" >"$RAW/stdout.log" 2>"$RAW/stderr.log" &
   pid=$!
+  trap 'kill "$pid" 2>/dev/null' INT TERM
   while kill -0 "$pid" 2>/dev/null; do
     sleep 1
     if [ "$QUIET" != 1 ] && { [ "$PROGRESS" = 1 ] || [ -t 2 ]; }; then
@@ -354,7 +351,7 @@ cmd_run() {
       printf '\r[%s] elapsed %ss / cap %ss (eta <=%ss)' "$CMD" "$el" "$CAP" "$(( CAP > el ? CAP - el : 0 ))" >&2
     fi
   done
-  wait "$pid"; rc=$?
+  wait "$pid"; rc=$?; trap - INT TERM
   [ "$QUIET" != 1 ] && { [ "$PROGRESS" = 1 ] || [ -t 2 ]; } && printf '\n' >&2
   [ -s "$RAW/stderr.log" ] && cat "$RAW/stderr.log" >&2
   cap_exit "$rc" "$CMD" "$CAP" "$RAW"
@@ -393,6 +390,9 @@ PY
 cmd_ab() {
   log "ab: primary=$PRIMARY direction=$DIRECTION min-improvement=${MIN_IMPROV}% blocks=$PAIRS drift=$DRIFT"
   if [ "$DRY" = 1 ]; then
+    local b c; b=$(side_cmd "$BASE_ARG" "$BASE_CMD" "$BASE_BIN" "$(bench_cmd "$BIN")"); c=$(side_cmd "$CAND_ARG" "$CAND_CMD" "$CAND_BIN" "")
+    [ -n "$c" ] || die 64 "ab dry-run needs --candidate (JSON set, executable or command)"
+    log "ab: dry baseline=[$b] candidate=[$c] cap=${CAP}s pairs=$PAIRS"
     bash "$HERE/cpu_ab.sh" --pairs "$PAIRS" --dry-run-order || return $?
     log "ab: plan is A B B A per block; pair i = i-th A vs i-th B in run order"
     return 0
@@ -418,8 +418,6 @@ cmd_ab() {
     if { [ -n "$BASE_ARG" ] && is_run_set "$BASE_ARG"; } || { [ -n "$CAND_ARG" ] && is_run_set "$CAND_ARG"; }; then
       die 64 "ab: JSON run sets cannot mix with executables/commands (give both or neither)"
     fi
-    [ -n "$BASE_ARG" ] && [ "$(classify_arg "$BASE_ARG")" = missing ] && die 64 "ab: no such run set/executable: $BASE_ARG"
-    [ -n "$CAND_ARG" ] && [ "$(classify_arg "$CAND_ARG")" = missing ] && die 64 "ab: no such run set/executable: $CAND_ARG"
     bcmd=$(side_cmd "$BASE_ARG" "$BASE_CMD" "$BASE_BIN" "$(bench_cmd "$BIN")")
     ccmd=$(side_cmd "$CAND_ARG" "$CAND_CMD" "$CAND_BIN" "")
     [ -n "$ccmd" ] || die 64 "ab needs --candidate (JSON set, executable or command) or --candidate-cmd/--candidate-bin"
@@ -440,7 +438,7 @@ cmd_ab() {
     if [ -f "$RAW/verdict.json" ]; then
       python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])),separators=(",",":")))' "$RAW/verdict.json"
     else
-      tail -n 20 "$RAW/ab.log" >&2
+      tail -n 20 "$RAW/ab.log" >&2; printf '{"error":"no verdict","raw":"%s"}\n' "$RAW"
     fi
   elif [ "$BRIEF" = 1 ]; then if [ -f "$RAW/verdict.json" ]; then python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));c=d.get("cv") or {};print("ab verdict=%s exit=%s primary=%s improvement=%s%% cv_pass=%s json=%s"%(d.get("verdict"),d.get("exit_code"),d.get("primary_metric"),d.get("improvement_pct"),c.get("pass"),sys.argv[1]))' "$RAW/verdict.json"; else tail -n 20 "$RAW/ab.log" >&2; fi
   else
