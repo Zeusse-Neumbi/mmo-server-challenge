@@ -35,7 +35,7 @@ official) a result can support.
 
 ## Design
 
-- `research/bench/bench_v2.sh` (new, ~360 lines) maps commands to the existing
+- `research/bench/bench_v2.sh` (new, 460 lines) maps commands to the existing
   binary profiles: `smoke`, `quick`, `paced`, `standard`; `full` adds
   `--seeds official-v3+42 --scenario hold --periods 2` and requires
   `--allow-long`; `ab` drives `cpu_ab.sh`.
@@ -104,7 +104,7 @@ screening, not official.
 | `smoke` (pack) | **1.2 s** | 5 s | ok, schema-v3 JSON last line |
 | `smoke --mode inline-send` | **1.1–2.5 s** | 5 s | ok |
 | `quick` (pack, 20k×120) | **8.1 s** | 60 s | ok, `screening` seed 42 |
-| `paced` (10k×120 inline) | **7.1 s** | 90 s | ok |
+| `paced` (10k×120 inline, `--players 10000` override) | **7.1 s** | 90 s | ok (shipped default is 20k×120) |
 | `standard` (20k×700) | **45.3 s** | 600 s | ok |
 | `ab` default (3 blocks, 6 pairs) | **122 s** | 300 s | INCONCLUSIVE (see below) |
 
@@ -169,10 +169,10 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 - `bash -n research/bench/bench_v2.sh`: OK.
 - `shellcheck -S warning research/bench/bench_v2.sh`: clean (rc 0).
 - `python3 -m py_compile research/bench/cpu_verdict.py`: OK.
-- `cpu_verdict.py --self-test`: 19/19 green (adds full-send-invalid, drops,
-  status, invalid-reason and paced-validity cases).
+- `cpu_verdict.py --self-test`: 20/20 green (adds full-send-invalid, drops,
+  status, invalid-reason, paced-validity and slow-kicks cases).
 - `bench_v2.sh --self-test` (also with `--json` and `--allow-long`): green
-  (5 schema-v3 fixtures + 15 wrapper checks: allow-stale existing/missing,
+  (5 schema-v3 fixtures + 14 wrapper checks: allow-stale existing/missing,
   137 cap mapping, AB classification, workload forwarding, binary-path
   quoting, quoted-form build matching, `--out "$CPU_AB_OUT"`, CSV mapping,
   brief gate label).
@@ -182,19 +182,21 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
   pre-existing escaped-newline warning in `metrics.rs`; **no new warnings**
   (this leaf changes no Rust).
 - `bash scripts/check_file_limits.sh`: OK (all tracked source files ≤500 lines).
-- Changed code LOC: **499** vs `origin/feat/benchv2-b10-paced`
-  (`bench_v2.sh` 460 + `cpu_verdict.py` 39; limit 500). Files are 460 and 435
+- Changed code LOC: **492** vs `origin/feat/benchv2-b10-paced`
+  (`bench_v2.sh` 459 + `cpu_verdict.py` 33; limit 500). Files are 459 and 429
   lines (both <= 500).
-- `research/cpu_results.csv`: schema-v3 rows are now mapped by
-  `append_cpu_csv` in `bench_v2.sh` onto the existing header/migration policy
-  (shared cells: `total_tick_ms_p50`, `avg_neighbors`, scan/pack/send worker
-  percentiles, `rss_mib`, `rusage_*`, window scalars;
+- `research/cpu_results.csv`: schema-v3 rows are mapped by `append_cpu_csv` in
+  `bench_v2.sh` onto the existing header owned by `cpu_bench.sh` (shared cells:
+  `total_tick_ms_p50`, `avg_neighbors`, scan/pack/send worker percentiles,
+  `rss_mib`, `rusage_*`, window scalars;
   `avg_payload_bytes_per_player_s` -> `avg_bytes_per_player_s`,
-  `peak_payload_bytes_per_player_s` -> `peak_bytes_per_player_s`, `zeroset=0`).
-  An empty existing CSV gets its header before the first row, wrapper metadata
-  (truncated `git_sha`, timestamp, exp/label) wins over JSON fields, and the
-  self-test asserts avg/peak/shared cells; no timing row is claimed for this
-  leaf's AB verdict.
+  `peak_payload_bytes_per_player_s` -> `peak_bytes_per_player_s`). The wrapper
+  no longer copies the schema or migrates the header, so the two writers cannot
+  drift; `--list-metrics` prints the CSV columns. Rows are appended only for
+  rc=0 evidence runs (not screening, aggregate multi-seed or invalid runs);
+  wrapper metadata (truncated `git_sha`, timestamp, exp/label) wins over JSON
+  fields, and the self-test asserts avg/peak/shared cells; no timing row is
+  claimed for this leaf's AB verdict.
 
 ## Server-affecting gate
 

@@ -87,7 +87,7 @@ def invalid_run(r):
         if r.get(k) not in (None, ""): why.append(f"{k}={r[k]}")
     if r.get("full_valid") is False: why.append("full_valid=false")
     if r.get("pace_valid") is False: why.append("pace_valid=false")
-    for k in ("drops", "send_errors", "tx_drops", "pack_truncated"):
+    for k in ("drops", "send_errors", "tx_drops", "pack_truncated", "pack_truncated_rel", "slow_kicks"):
         v = num(r.get(k))
         if v is not None and v > 0: why.append(f"{k}={v:g}")
     return why
@@ -95,11 +95,8 @@ def split_invalid(side, runs, errors):
     good, bad = [], []
     for i, r in enumerate(runs, 1):
         why = invalid_run(r)
-        if why:
-            bad.append({"side": side, "run": i, "reasons": why})
-            errors.append(f"invalid {side} run {i}: {', '.join(why)}")
-        else:
-            good.append(r)
+        if why: bad.append({"side": side, "run": i, "reasons": why}); errors.append(f"invalid {side} run {i}: {', '.join(why)}")
+        else: good.append(r)
     return good, bad
 def stats(vals):
     xs = [x for x in vals if x is not None]
@@ -394,12 +391,9 @@ def self_test():
         # Run validity is guarded independently of the hardcoded top-level `valid`.
         def with_field(rows, key, val):
             rows = [dict(r) for r in rows]; rows[1][key] = val; return rows
-        for name, key, val in (("full-invalid", "full_valid", False), ("drops", "drops", 2),
-                               ("status", "status", "error"), ("invalid-reason", "invalid_reason", "tx_drops")):
-            v, c = _run_case(td, name, _fixture("total_tick_ms_p50", [100, 102, 101]),
-                             with_field(_fixture("total_tick_ms_p50", [90, 91, 92]), key, val), cfg)
-            check(name, v["verdict"], "INCONCLUSIVE", c, 2)
-        for name, key, val in (("pace-valid", "pace_valid", False), ("pace-reason", "pace_invalid_reason", "late")):
+        for name, key, val in (("full-invalid", "full_valid", False), ("drops", "drops", 2), ("status", "status", "error"),
+                               ("invalid-reason", "invalid_reason", "tx_drops"), ("pace-valid", "pace_valid", False),
+                               ("pace-reason", "pace_invalid_reason", "late"), ("slow-kicks", "slow_kicks", 3)):
             v, c = _run_case(td, name, _fixture("total_tick_ms_p50", [100, 102, 101]), with_field(_fixture("total_tick_ms_p50", [90, 91, 92]), key, val), cfg); check(name, v["verdict"], "INCONCLUSIVE", c, 2)
         # ABBA exec order via cpu_ab.sh with trivial printf commands.
         order = Path(td) / "order.log"; order.write_text("")

@@ -27,11 +27,9 @@ fresh boxes, seed random, check→ramp→holds stepping down 1,000. Details: ups
   counting-sort grid, recvmmsg RX, uniform spawns, openwest terrain, native build,
   sysctl setup.sh. Local conformance 25/25 PASS.
 
-## Bench v2 B5 (0053, issue #84) — topology/core-budget + host fingerprint: KEPT (rebuilt on main)
-Branch `feat/benchv2-b5-topology` rebased onto main after B1–B4c merged.
 ## Bench v2 B11 (0057, issue #90) — fast UX wrapper/profiles/caps/verdict/docs: KEPT (stacked)
 
-Branch `feat/benchv2-b11-ux` off the B10 stack (`96e7509`). New
+Branch `feat/benchv2-b11-ux` off the B10 stack (`1a9fcb17`). New
 `research/bench/bench_v2.sh` wraps the `bench_v2` example with
 `smoke`/`quick`/`ab`/`standard`/`full`/`paced` profiles, hard caps
 (5/60/300/600/3600/90 s) enforced by `timeout`, `--allow-long` for long runs
@@ -40,7 +38,8 @@ reuse/staleness (`SKIP_BUILD`, `--allow-stale`), stderr progress/ETA,
 gitignored raw artifacts, JSON as the last stdout line and exit codes
 0/1/2/64/130. `ab` maps schema-v3 JSON to `cpu_ab.sh`/`cpu_verdict.py`
 (`total_tick_ms_p50`; drift `avg_payload_bytes_per_player_s,avg_neighbors`).
-Measured: smoke 1.2 s, quick 8.1 s, paced 7.1 s, standard 45.3 s, default AB
+Measured: smoke 1.2 s, quick 8.1 s, paced 7.1 s (10k `--players` override;
+shipped default 20k), standard 45.3 s, default AB
 122 s (INCONCLUSIVE on CV 6.2%>5%); cap/stale/lock refusals verified.
 METHOD/v4 addendum/PR template now separate hard pack gates from full-send/
 topology/official evidence and mark legacy pack conclusions historical. PR

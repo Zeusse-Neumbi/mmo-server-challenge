@@ -174,11 +174,11 @@ legacy `bench_fanout`/`bench_tx` gates. Plan and gate tiers:
 | Command | Default work | Hard cap |
 |---|---|---:|
 | `bench_v2.sh smoke` | 2k players, 100 pack ticks (30 inline-send) | 5 s |
-| `bench_v2.sh quick` | 20k, 120 converge ticks, screening seed 42 | 60 s |
+| `bench_v2.sh quick` | 20k, 120 converge ticks (60 inline-send), screening seed 42 | 60 s |
 | `bench_v2.sh ab` | 3 ABBA blocks over the quick workload | 300 s (360 inline) |
 | `bench_v2.sh standard` | 20k x 700 converge, official-v3 seed | 600 s |
 | `bench_v2.sh full` | 2 seeds x 2 periods (requires `--allow-long`) | 3600 s |
-| `bench_v2.sh paced` | 10k x 120 paced full-send ticks | 90 s |
+| `bench_v2.sh paced` | 20k x 120 paced full-send ticks | 90 s |
 
 All commands accept `--json`, `--brief`, `--explain`, `--dry-run-order`,
 `--mode pack|inline-send`, `--terrain`, `--seed`, `--players`, `--ticks` and
@@ -195,11 +195,12 @@ Gate tiers (`07-bench-v2/README.md` §6, `04-execution-gates.md`):
 
 - **Hard local gate** — pack mode over the production fanout core and Packer
   for shared hot-path CPU (AOI/scan, cells/grid, Packer/serialization,
-  `simulate`) and deterministic invariants. Requires paired ABBA >=3 blocks, a
-  pre-registered primary metric/threshold, CV gate, consistent pair signs, and
-  unchanged bytes/neighbors/records. `ab` maps schema-v3 JSON through
-  `cpu_ab.sh`/`cpu_verdict.py` (primary `total_tick_ms_p50`; drift
-  `avg_payload_bytes_per_player_s,avg_neighbors`).
+  `simulate`) and deterministic invariants. Requires paired runs
+  (`cpu_verdict.py` enforces >=3 pairs; the `ab` exec default is 3 ABBA
+  blocks = 6 pairs), a pre-registered primary metric/threshold, CV gate,
+  consistent pair signs, and unchanged bytes/neighbors/records. `ab` maps
+  schema-v3 JSON through `cpu_ab.sh`/`cpu_verdict.py` (primary
+  `total_tick_ms_p50`; drift `avg_payload_bytes_per_player_s,avg_neighbors`).
 - **Full-send local gate** — inline-send mode for TX/session/queue/flush/barrier
   changes. On a 4-core host it is `topology_limited=true` and cannot
   hard-promote sender/threading/topology decisions.
