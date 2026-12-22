@@ -50,6 +50,13 @@ pub struct Config {
     pub periods: usize,
     pub period_ticks: usize,
     pub converge_window: usize,
+    /// `realistic` (B8 default) or `legacy` (pre-B8 workload for comparisons).
+    pub workload: String,
+}
+
+impl Config {
+    pub fn workload_version(&self) -> &'static str { if self.workload == "legacy" { crate::workload::LEGACY_VERSION } else { crate::workload::REALISTIC_VERSION } }
+    pub fn workload_preset(&self) -> &'static str { if self.workload == "legacy" { "legacy" } else { crate::workload::DEFAULT_PRESET } }
 }
 
 /// Reject bad input: tests catch the panic, the binary exits 64.
@@ -178,6 +185,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     let mut period_ticks_set = false;
     let mut converge_window = 300usize;
     let mut converge_window_set = false;
+    let mut workload = String::from("realistic");
     let mut ticks_explicit = false;
     let mut scenario_explicit = false;
     let mut i = 1;
@@ -199,6 +207,7 @@ pub fn parse_from(raw: &[String]) -> Config {
             "--periods" => { periods_flag = Some(val(raw, i).parse().unwrap_or_else(|_| bad("bad --periods"))); i += 2; }
             "--period-ticks" => { period_ticks = val(raw, i).parse().unwrap_or_else(|_| bad("bad --period-ticks")); period_ticks_set = true; i += 2; }
             "--converge-window" => { converge_window = val(raw, i).parse().unwrap_or_else(|_| bad("bad --converge-window")); converge_window_set = true; i += 2; }
+            "--workload" => { workload = val(raw, i); i += 2; }
             "--ticks" => { ticks = val(raw, i).parse().unwrap_or_else(|_| bad("bad --ticks")); ticks_explicit = true; i += 2; }
             "--warmup" => { warmup = val(raw, i).parse().unwrap_or_else(|_| bad("bad --warmup")); i += 2; }
             "--scenario" => { args.scenario = val(raw, i); scenario_explicit = true; i += 2; }
@@ -211,7 +220,7 @@ pub fn parse_from(raw: &[String]) -> Config {
             "--explain" => { explain_run = true; i += 1; }
             "--profile" => i += 2,
             "--help" | "-h" => {
-                println!("usage: bench_v2 [--profile smoke|quick|standard|custom] [--players N] [--workers W] [--senders N] [--core-budget all|matched|explicit] [--terrain PATH] [--seed U64 | --seeds SET] [--seed-count N] [--random-root U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge|hold] [--periods P] [--period-ticks T] [--converge-window C] [--mode pack|inline-send] [--ports P] [--allow-long] [--explain] [--out PATH] [--compare LEGACY_JSON] [--json]");
+                println!("usage: bench_v2 [--profile smoke|quick|standard|custom] [--players N] [--workers W] [--senders N] [--core-budget all|matched|explicit] [--terrain PATH] [--seed U64 | --seeds SET] [--seed-count N] [--random-root U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge|hold] [--periods P] [--period-ticks T] [--converge-window C] [--mode pack|inline-send] [--ports P] [--allow-long] [--explain] [--out PATH] [--compare LEGACY_JSON] [--json] [--workload realistic|legacy]");
                 println!("pack        production fanout core + production Packer, no sockets (default); inline-send adds send_tick/Tx + flush_workers barrier + real loopback UDP/GSO over --ports (default 16) sockets and a discard sink.");
                 println!("topology    --core-budget all keeps defaults; matched sets inline/pack workers=cores and sender workers=cores-senders (requires senders<cores); explicit keeps flags and labels oversubscription.");
                 println!("            --senders is recorded for a future sender backend (0/inline today); --explain prints what the mode includes/excludes and its gate scope.");
@@ -220,6 +229,8 @@ pub fn parse_from(raw: &[String]) -> Config {
                 println!("periods     --scenario hold (alias multi) runs --periods P (2..8) x --period-ticks");
                 println!("            (default 1200 = 60 s at 20 Hz), a converge jump per period; --converge-window");
                 println!("            C (default 300, clamped; 0 = none); quick/smoke and >2 periods/multi-seed need --allow-long.");
+                println!("workload    realistic (default, B8: timed User actions through the production handler");
+                println!("            + session ack/reliable policy) or legacy (pre-B8 synthetic workload).");
                 println!("Profiles are screening defaults (smoke/quick), not official evidence. quick = 20k x 120 converge-mix transit window");
                 println!("(jump at tick 0, not settled convergence); use --profile custom --ticks 700 for a convergence window; inline-send");
                 println!("quick/smoke cap at 120/100 ticks unless --allow-long.");
@@ -256,6 +267,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     if args.warmup >= 1200 { bad("--warmup must be < 1200 (hotspot period boundary)"); }
     if !matches!(args.scenario.as_str(), "steady" | "transit" | "mixed" | "converge" | "hold") { bad("--scenario must be steady|transit|mixed|converge|hold"); }
     if !matches!(args.mode.as_str(), "pack" | "inline-send") { bad("--mode must be pack|inline-send (no silent fallback)"); }
+    if !matches!(workload.as_str(), "realistic" | "legacy") { bad("--workload must be realistic|legacy"); }
     if single_seed.is_some() && seed_spec.is_some() { bad("--seed and --seeds/--seed-set are mutually exclusive"); }
     if seed_count_set && !seed_spec.as_deref().unwrap_or("").contains("random") { bad("--seed-count requires --seeds random"); }
     if random_root.is_some() && !seed_spec.as_deref().unwrap_or("").contains("random") { bad("--random-root requires --seeds random"); }
@@ -296,7 +308,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     Config {
         args, profile, out, compare, ports, topo, raw: raw.to_vec(),
         seeds: resolved.seeds, seed_source, seed_tags: resolved.tags, screening, random_root: resolved.random_root,
-        periods, period_ticks, converge_window,
+        periods, period_ticks, converge_window, workload,
     }
 }
 

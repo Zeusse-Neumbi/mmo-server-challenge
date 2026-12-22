@@ -331,6 +331,8 @@ pub fn churn_step(
 }
 
 /// Bot think: directions/actions for every alive slot (untimed server work).
+/// `actions` gates the legacy USE/LAYER mutation; B8 realistic runs pass
+/// `false` and drive actions through the timed production handler instead.
 #[allow(clippy::too_many_arguments)]
 pub fn think_step(
     world: &mut World,
@@ -342,6 +344,7 @@ pub fn think_step(
     jump: bool,
     converge: bool,
     tick_no: u32,
+    actions: bool,
 ) {
     let hotspot_r = core().hotspot.radius as f32;
     for slot in 0..world.alive.len() {
@@ -413,13 +416,13 @@ pub fn think_step(
         }
         b.last_pos = (cx, cy);
         world.dirs[slot] = dir;
-        if b.role == Role::Camper && tick_no >= b.next_use {
+        if actions && b.role == Role::Camper && tick_no >= b.next_use {
             b.use_seq += 1;
             let s = b.use_seq;
             world.on_use(slot, s);
             b.next_use = tick_no + 40 + rng.below(40);
         }
-        if b.role == Role::Tester {
+        if actions && b.role == Role::Tester {
             if tick_no >= b.next_use {
                 b.use_seq += 1;
                 let s = b.use_seq;

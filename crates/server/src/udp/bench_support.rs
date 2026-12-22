@@ -86,6 +86,26 @@ pub fn ack_all(s: &Session) -> usize {
     before - st.out.len()
 }
 
+/// Cumulative client ACK (B8): pop `seq < ack` via the production prune path.
+pub fn ack_upto(s: &Session, ack: u32) -> usize {
+    let mut st = s.st.lock().unwrap();
+    let before = st.out.len();
+    st.prune_acked(ack);
+    before - st.out.len()
+}
+
+/// Current next outgoing sequence: the source of a delayed cumulative ACK.
+pub fn next_seq(s: &Session) -> u32 { s.st.lock().unwrap().next_seq }
+
+/// Messages due for a RESEND at `tick` (before pack-cap/slow-kick filtering);
+/// sampled after the ack, so chunks this tick's ack drained are excluded.
+pub fn due_resends(s: &Session, tick: u32) -> usize {
+    let st = s.st.lock().unwrap();
+    st.out.iter()
+        .filter(|m| m.sent_tick != super::session::NEVER && tick.wrapping_sub(m.sent_tick) >= super::session::RESEND_TICKS)
+        .count()
+}
+
 /// `(queued reliable messages, queued bytes)` for the fixture assertions.
 pub fn out_len(s: &Session) -> (usize, usize) {
     let st = s.st.lock().unwrap();
@@ -101,6 +121,8 @@ pub fn spare_rel(s: &Session) -> usize {
 mod tests {
     use super::*;
     use crate::net::NetStats;
+    use crate::udp::{send_tick, StateOut};
+    use tide::proto::STATE_RECORD;
 
     /// The production ack path in `IoThread::on_datagram`: `seq < ack` is
     /// pruned, owned bodies are recycled (cap 8), in-order reliable input
@@ -138,5 +160,28 @@ mod tests {
         assert_eq!(out_len(&s), (0, 0), "seq < ack pruned by on_datagram");
         assert_eq!(spare_rel(&s), 1, "acked owned buffer recycled");
         assert_eq!(s.st.lock().unwrap().recv_next, 2, "in-order rel advanced recv_next");
+    }
+
+    /// Deterministic session/reliable/ack fixture: real `send_tick` lock,
+    /// RESEND window and ack path, no false slow-kick. Socket-free so it cannot
+    /// race the fanout UDP parity test; tests/bench_support.rs owns loopback.
+    #[test]
+    fn send_tick_lock_resend_ack_branch() {
+        let s = new_session(7, "127.0.0.1:9".parse().unwrap(), 0);
+        let net = NetStats::default();
+        let rec = vec![[0u8; STATE_RECORD]; 8];
+        let spans = [(0u32, 4u32)];
+        let out = StateOut { spans: &spans, rec: &rec, bob_frames: &[], tick: 10, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };
+        let rel = [1u8, 0, 0xA0]; // one reliable Ext frame
+        let n1 = send_tick(&s, &[], &[], &rel, 10, &net, &out);
+        assert_eq!(out_len(&s).0, 1, "reliable frame queued under the session lock");
+        let n2 = send_tick(&s, &[], &[], &[], 11, &net, &out);
+        assert!(n2 < n1, "within RESEND_TICKS the frame is not repacked: {n2} < {n1}");
+        let n3 = send_tick(&s, &[], &[], &[], 15, &net, &out);
+        assert_eq!(n3, n1, "5 ticks later the unacked frame is resent");
+        assert_eq!(ack_all(&s), 1);
+        assert_eq!(out_len(&s), (0, 0));
+        let n4 = send_tick(&s, &[], &[], &[], 16, &net, &out);
+        assert_eq!(n4, n2, "acked frame is not packed again");
     }
 }

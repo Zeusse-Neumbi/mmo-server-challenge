@@ -83,8 +83,10 @@ fn aggregate(cfg: &Config, runs: &[serde_json::Value]) -> String {
     let sum = |k: &str| runs.iter().map(|r| r[k].as_u64().unwrap_or(0)).sum::<u64>();
     let seeds = cfg.seeds.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
     let joined = runs.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(",");
-    format!("{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"screening\":{},\"seed\":{},\"seeds\":[{}],\"seed_manifest\":{},\"periods\":{},\"run_count\":{},\"drops\":{},\"send_errors\":{},\"runs\":[{}]}}",
-        cfg.args.mode, cfg.profile, if valid { "ok" } else { "invalid" }, valid, cfg.screening, cfg.seeds[0], seeds, manifest_json(cfg), cfg.periods, runs.len(), sum("drops"), sum("send_errors"), joined)
+    let fps = runs.iter().filter_map(|r| r["workload_fingerprint"].as_str()).collect::<Vec<_>>();
+    let fp = if !fps.is_empty() && fps.windows(2).all(|w| w[0] == w[1]) { format!("\"{}\"", fps[0]) } else { "null".into() };
+    format!("{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"screening\":{},\"workload_version\":\"{}\",\"workload_preset\":\"{}\",\"workload_fingerprint\":{},\"seed\":{},\"seeds\":[{}],\"seed_manifest\":{},\"periods\":{},\"run_count\":{},\"drops\":{},\"send_errors\":{},\"runs\":[{}]}}",
+        cfg.args.mode, cfg.profile, if valid { "ok" } else { "invalid" }, valid, cfg.screening, cfg.workload_version(), cfg.workload_preset(), fp, cfg.seeds[0], seeds, manifest_json(cfg), cfg.periods, runs.len(), sum("drops"), sum("send_errors"), joined)
 }
 
 fn die(msg: String) -> ! { eprintln!("bench_v2: {msg}"); std::process::exit(1) }
@@ -164,5 +166,16 @@ mod tests {
         let (a, b) = (temp_dir().unwrap(), temp_dir().unwrap()); assert_ne!(a, b);
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; assert_eq!(fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700); }
         for d in [a, b] { fs::remove_dir_all(d).unwrap(); }
+    }
+
+    #[test]
+    fn aggregate_carries_workload_metadata() {
+        let cfg = crate::cli::parse_from(&["bench_v2", "--profile", "smoke", "--ticks", "2"].map(String::from));
+        let run = serde_json::json!({"valid": true, "workload_fingerprint": "0000000000000007"});
+        let w = aggregate(&cfg, &[run.clone(), run]);
+        assert!(w.contains(&format!("\"workload_version\":\"{}\"", cfg.workload_version())));
+        assert!(w.contains("\"workload_preset\":\"synthetic-v2-default\""));
+        assert!(w.contains("\"workload_fingerprint\":\"0000000000000007\""));
+        assert!(aggregate(&cfg, &[serde_json::json!({})]).contains("\"workload_fingerprint\":null"));
     }
 }

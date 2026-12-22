@@ -10,6 +10,7 @@ mod metrics;
 mod seeds;
 mod sender_bench;
 mod sink;
+mod workload;
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity, clippy::ptr_arg)]
 #[path = "../bench_fanout/scenario.rs"]
@@ -29,6 +30,7 @@ use cli::parse_args;
 use metrics::{host, Data, Full};
 use scenario::{apply_converge_jump, apply_jump, churn_step, seed_population, should_jump, think_step};
 use sink::{FullSendSink, FullStats, PackSink};
+use workload::{Rates, Workload};
 
 fn ms(d: std::time::Duration) -> f64 { d.as_secs_f64() * 1000.0 }
 
@@ -71,6 +73,9 @@ fn main() {
     let mut rng = SplitMix64(a.seed ^ 0xB34D_C0DE_1234_5678);
     let mut path = HotspotPath::new(a.seed, &bench_map);
     let (mut bots, mut churn_slots, mut spots, mut conn) = seed_population(a, &mut world, &bench_map, &legal_cells, &mut rng, &path);
+    let legacy = cfg.workload == "legacy";
+    let rates = Rates::default();
+    let mut wl = Workload::new(a.seed, rates, &bots, bench_map.clone());
     let mut seqs: Vec<AtomicU32> = (0..world.alive.len()).map(|_| AtomicU32::new(1)).collect();
     let mut churn_cursor = 0usize;
     let run_start = Instant::now(); let mut progress_at = run_start;
@@ -91,6 +96,7 @@ fn main() {
     let (mut sim_ms, mut grid_ms, mut fan_ms, mut tot_ms) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut scan_worker_ms, mut pack_worker_ms) = (Vec::new(), Vec::new());
     let (mut tick_payload, mut tick_wire, mut tick_dgrams, mut tick_neigh_avg) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut input_series: Vec<f64> = Vec::new();
     let (mut max_neigh, mut enters, mut leaves, mut truncated, mut truncated_rel) = (0u32, 0u64, 0u64, 0u64, 0u64);
     // Full-send series and totals.
     let (mut f_full, mut f_fanout, mut f_flush, mut f_barrier, mut f_send_max, mut f_session, mut f_pack, mut f_queue, mut f_send) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -105,6 +111,7 @@ fn main() {
         }
         let m_idx = if warm { None } else { Some(iter - a.warmup) };
         let tick_no = world.tick;
+        if iter == a.warmup { wl.reset_stats(); }
         let hold = a.scenario == "hold";
         // `hold` owns the hotspot schedule (one jump per period): skip the mirror
         // sync and pin `big_k` so production's 1200-tick schedule cannot add a jump.
@@ -119,15 +126,25 @@ fn main() {
         let cur_spot = spots[path.k as usize];
         churn_step(&mut world, &mut bots, &mut churn_slots, &mut churn_cursor, &bench_map, &legal_cells, &mut rng, &mut conn, tick_no);
         if seqs.len() < world.alive.len() { seqs.resize_with(world.alive.len(), || AtomicU32::new(1)); }
-        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, converge, tick_no);
+        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, converge, tick_no, legacy);
 
-        // Timed server tick: simulate + grid/encode + production fanout core.
+        // Timed server tick: input/actions + simulate + grid/encode + production fanout core.
         if hold { world.big_k = production_k(world.tick); }
+        if !legacy { wl.prepare(cur_spot, path.k); }
+        let i0 = Instant::now();
+        let msgs = if legacy { Vec::new() } else { wl.generate(&mut world, &bots, tick_no, cur_spot, path.k) };
+        let d0 = Instant::now();
+        if !msgs.is_empty() { world.bench_drain_msgs(msgs); }
+        let drain_ms = ms(d0.elapsed());
+        let input_ms = ms(d0 - i0) + drain_ms; // generation + the production handler drain
         let t0 = Instant::now();
         world.simulate();
         let t1 = Instant::now();
         world.encode_and_grid();
         let t2 = Instant::now();
+        if !legacy { wl.observe(&world, tick_no); }
+        if full && !legacy { wl.ack(&sessions, world.alive.len(), tick_no); }
+        let t3 = Instant::now(); // fanout start: observe/ack are loadgen bookkeeping, not fanout
         let mut pack_tick = None;
         let mut full_tick: Option<FullTick> = None;
         let fan_end;
@@ -140,7 +157,7 @@ fn main() {
             flush_workers(&net);
             let tf2 = Instant::now();
             let b1 = bench_send();
-            let acked: u64 = sessions.iter().map(|s| bench_support::ack_all(s) as u64).sum();
+            let acked: u64 = if legacy { sessions.iter().map(|s| bench_support::ack_all(s) as u64).sum() } else { 0 };
             fan_end = tf2;
             if !warm {
                 let d = |x: u64, y: u64| y.saturating_sub(x);
@@ -172,7 +189,7 @@ fn main() {
             fan_end = Instant::now();
             if !warm {
                 pack_tick = Some((
-                    ms(fan_end - t2), sk.st.payload.load(Ordering::Relaxed), sk.st.wire.load(Ordering::Relaxed), sk.st.segs.load(Ordering::Relaxed),
+                    ms(fan_end - t3), sk.st.payload.load(Ordering::Relaxed), sk.st.wire.load(Ordering::Relaxed), sk.st.segs.load(Ordering::Relaxed),
                     sk.st.neigh.load(Ordering::Relaxed), sk.st.neigh_max.load(Ordering::Relaxed), sk.st.viewers.load(Ordering::Relaxed),
                     sk.st.enters.load(Ordering::Relaxed), sk.st.leaves.load(Ordering::Relaxed), sk.st.scan_ns.load(Ordering::Relaxed),
                     sk.st.scan_n.load(Ordering::Relaxed), sk.st.pack_ns.load(Ordering::Relaxed), sk.st.pack_n.load(Ordering::Relaxed),
@@ -183,9 +200,10 @@ fn main() {
         world.end_tick();
 
         if !warm {
+            input_series.push(if legacy { 0.0 } else { input_ms });
             sim_ms.push(ms(t1 - t0));
             grid_ms.push(ms(t2 - t1));
-            tot_ms.push(ms(fan_end - t0));
+            tot_ms.push(ms(fan_end - t0) + drain_ms - ms(t3 - t2)); // production drain+sim+grid+fanout; excludes loadgen observe/ack
             let viewers = |n: u64| n.max(1) as f64;
             if let Some(p) = pack_tick {
                 let (fan, payload, wire, segs, neigh, nmax, nv, en, lv, scan_ns, scan_n, pack_ns, pack_n, trunc, trunc_rel) = p;
@@ -208,6 +226,7 @@ fn main() {
         }
         if progress_at.elapsed().as_millis() >= 1000 { eprintln!("[{}] {}/{} ticks {:.1}s", cfg.profile, iter + 1, a.warmup + a.ticks, run_start.elapsed().as_secs_f64()); progress_at = Instant::now(); }
     }
+    if full && !legacy { for s in sessions.iter().take(world.alive.len()) { let (d, b) = bench_support::out_len(s); wl.stats.depth_max = wl.stats.depth_max.max(d as u64); wl.stats.queued_max = wl.stats.queued_max.max(b as u64); } } // final post-send peak
 
     let full_data = if full {
         let (mut sink_dgrams, mut sink_bytes) = (0u64, 0u64);
@@ -234,7 +253,8 @@ fn main() {
             truncated: t_trunc, neigh: t_neigh, neigh_max: t_neigh_max, viewers: t_viewers,
             enters: t_enters, leaves: t_leaves, ports: cfg.ports,
             sndbuf: p.sndbuf(), rcvbuf: p.rcvbuf(), sink_rcvbuf, sink_dgrams, sink_bytes,
-            sink_missing, delivered, sessions: sessions.len(), acked: t_acked,
+            sink_missing, delivered, sessions: sessions.len(), acked: if legacy { t_acked } else { wl.stats.acked },
+            reliable: (!legacy).then_some((wl.stats.depth_max, wl.stats.resends, wl.stats.queued_max)),
             valid, invalid_reason: if valid { None } else { Some(invalid.join("; ")) },
         })
     } else { None };
@@ -244,6 +264,7 @@ fn main() {
         payload: &tick_payload, wire: &tick_wire, dgrams: &tick_dgrams, neigh_avg: &tick_neigh_avg,
         neigh_max: max_neigh, enters, leaves, truncated, truncated_rel, full: full_data.as_ref(),
         periods: cfg.periods, period_ticks: cfg.period_ticks, converge_window: cfg.converge_window,
+        input: &input_series, workload: &wl.stats,
     };
     metrics::emit(&cfg, &data, &host());
 }
