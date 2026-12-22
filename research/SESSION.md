@@ -946,3 +946,24 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   `research/experiments/0056-benchv2-b10-paced/`. After B9 merged, #113 auto-closed
   and the replacement PR is rebased on `main` (`38c235e`): **482 code LOC**,
   bench_v2 52 tests, file limits OK.
+
+## 2026-12-22 — E3.5 exact per-viewer chat window (exp 0058): PASS locally (pack gate; not merged)
+- Branch `feat/e3-5-chat-window-v2` (`3b058bd`, base `d226914`). Survey
+  `window_chat` is now exact per-viewer `chat_in_view_window` (same ring rows,
+  window and AOI predicate as `chat_introduced`), so a false value proves no
+  candidate can be introduced and the LEAVE/PARTIAL/prev fast paths stay exact;
+  the conservative path is kept when true. Unit + differential scan tests pin
+  the invariant; oracle 0 violations. Earlier E3.5 grid-metadata try was a dead
+  end (no code); this was a new hypothesis.
+- Screening (20k×120 quick pack, 3 alternating reps, not a gate): total
+  41.51→22.49 ms, scan 135.53→61.46 ms, deterministic output identical.
+- ABBA gate (20k×700 converge pack realistic, seed 42, Archipelago, taskset
+  0-3, powersave, 3 blocks/6 pairs vs `d226914`): total 47.09→26.05 ms
+  (**−44.69%**), scan 153.66→72.88 (−52.57%), fanout 45.30→24.27 (−46.42%),
+  peak-window mean fanout 46.93→25.67 (−45.30%), max 144.98→79.70 (−45.03%),
+  late ticks 367.5→38.5 (−89.52%), pack flat (−0.33%), bytes/neighbours exact,
+  RSS 57.6 MiB flat, CV 1.76/3.95% PASS, guard PASS, verdict PASS (exit 0).
+  First attempt was INCONCLUSIVE (candidate CV 11.48% > 5%, short warmups).
+- Caveats: local 4-core powersave, pack mode only, **not proven on official
+  8-vCPU AWS**; conformance CI required before merge. 139 code LOC. Evidence:
+  `research/experiments/0058-e3-5-chat-window/`.
