@@ -163,6 +163,60 @@ too few pairs, or CV gate failed) **→ not kept, rerun**; usage errors 64.
 `ab_compare.py` remains the loopback/bot-latency comparator; `cpu_ab.sh`
 is the CPU-bench comparator and does not replace it.
 
+### Bench v2 fast benchmark (`bench_v2.sh`, B11)
+
+Bench v2 (`crates/server/examples/bench_v2`, wrapper
+`research/bench/bench_v2.sh`) is the production-faithful replacement for the
+legacy `bench_fanout`/`bench_tx` gates. Plan and gate tiers:
+`research/plans/07-bench-v2/` (CLI/UX details:
+`03-cli-ux-and-profiles.md`).
+
+| Command | Default work | Hard cap |
+|---|---|---:|
+| `bench_v2.sh smoke` | 2k players, 100 pack ticks (30 inline-send) | 5 s |
+| `bench_v2.sh quick` | 20k, 120 converge ticks (60 inline-send), screening seed 42 | 60 s |
+| `bench_v2.sh ab` | 3 ABBA blocks over the quick workload | 300 s (360 inline) |
+| `bench_v2.sh standard` | 20k x 700 converge, official-v3 seed | 600 s |
+| `bench_v2.sh full` | 2 seeds x 2 periods (requires `--allow-long`) | 3600 s |
+| `bench_v2.sh paced` | 20k x 120 paced full-send ticks | 90 s |
+
+All commands accept `--json`, `--brief`, `--explain`, `--dry-run-order`,
+`--mode pack|inline-send`, `--terrain`, `--seed`, `--players`, `--ticks` and
+`-- <bench_v2 args>`. The wrapper builds once
+(`cargo build --release -p tide-server --example bench_v2 --features bench`),
+reuses a fresh binary (`SKIP_BUILD=1`; stale sources refuse unless
+`--allow-stale`, which never permits a missing binary), holds the host-wide `flock` (`BENCH_LOCK`, default
+`/tmp/opencode/mmo-cpu-bench.lock`) and refuses a concurrent benchmark, prints
+progress/ETA on stderr (TTY, or `--progress`), and writes gitignored raw artifacts under
+`research/runs-cpu/bench-v2/<exp>/...`. Exit codes: 0 ok/PASS, 1 NO-WIN/gate or
+bench error, 2 INCONCLUSIVE/cap/noisy host, 64 usage, 130 interrupted.
+
+Gate tiers (`07-bench-v2/README.md` §6, `04-execution-gates.md`):
+
+- **Hard local gate** — pack mode over the production fanout core and Packer
+  for shared hot-path CPU (AOI/scan, cells/grid, Packer/serialization,
+  `simulate`) and deterministic invariants. Requires paired runs
+  (`cpu_verdict.py` enforces >=3 pairs; the `ab` exec default is 3 ABBA
+  blocks = 6 pairs), a pre-registered primary metric/threshold, CV gate,
+  consistent pair signs, and unchanged bytes/neighbors/records. `ab` maps
+  schema-v3 JSON through `cpu_ab.sh`/`cpu_verdict.py` (primary
+  `total_tick_ms_p50`; drift `avg_payload_bytes_per_player_s,avg_neighbors`).
+- **Full-send local gate** — inline-send mode for TX/session/queue/flush/barrier
+  changes. On a 4-core host it is `topology_limited=true` and cannot
+  hard-promote sender/threading/topology decisions.
+- **Official/target confirmation** — ENA/NIC behavior, 8-vCPU topology and any
+  absolute-score claim need a target-like 8-vCPU run or the official benchmark.
+  Local absolutes are never official forecasts.
+
+Legacy status: `bench_fanout` and `bench_tx` remain readable historical
+harness/M0 evidence (the `37d1723` baseline stays reproducible) but are **not
+new gates**. Their pack mode omits production work-units, session/TX, kernel
+send and `flush_workers`, so old pack-mode E2/E3.2 conclusions are
+**provisional** and must be re-gated with Bench v2 full-send + matched budget
+(note: on a 4-core host full-send stays `topology_limited`, so it cannot
+hard-promote sender/threading/topology claims) or official evidence. Never mix
+legacy pack numbers with Bench v2 schema-v3 rows.
+
 ## v4 workflow: leaf / CPU-bench-first / CodeRabbit / rollback
 
 Authoritative text: `research/plans/06-v4-scale/README.md` (§2 rules, §4

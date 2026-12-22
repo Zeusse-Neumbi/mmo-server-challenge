@@ -11,8 +11,11 @@ Fallback/best-proven snapshot: v3 `37d1723` (19,000); v1 `3db025b` (11,500); v2
 > Its gate assumptions are superseded by `research/plans/07-bench-v2/` (Epic
 > #79): only shared hot-path CPU and deterministic invariants are hard-gated
 > locally; TX/sender/topology changes require full-send + matched budget or
-> official evidence. Old pack-mode E2/E3.2 conclusions are provisional and will
-> be re-gated after Bench v2 foundation lands.
+> official evidence. Old pack-mode E2/E3.2 conclusions are **superseded for
+> gating** (kept as historical evidence): re-gate them with Bench v2
+> `inline-send` + matched core budget (still `topology_limited` on <8 cores) or
+> an official milestone. Bench v2 is now implemented; exact commands, profiles, caps and the hard/full-send/topology/
+> official tiers are in `research/METHOD.md` ("Bench v2 fast benchmark").
 
 This plan replaces the ad-hoc experiment queue with **6 epics → 27 leaf issues**.
 Each phase is an epic issue; each leaf is one small, benchmark-first PR. A leaf

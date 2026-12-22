@@ -76,6 +76,20 @@ def load_runs(paths, errors):
         if d is not None:
             runs.append(d)
     return runs, sources
+def invalid_run(r):
+    """Unusable evidence if status/valid/invalid_reason, legacy full_valid*, or pace_valid says so."""
+    why = [f"status={r['status']}"] if r.get("status") not in (None, "ok") else []
+    why += [f"{k}=false" for k in ("valid", "full_valid", "pace_valid") if r.get(k) is False]
+    why += [f"{k}={r[k]}" for k in ("invalid_reason", "full_invalid_reason", "pace_invalid_reason") if r.get(k) not in (None, "")]
+    why += [f"{k}={num(r.get(k)):g}" for k in ("drops", "send_errors", "tx_drops", "pack_truncated", "pack_truncated_rel", "slow_kicks") if num(r.get(k)) and num(r.get(k)) > 0]
+    return why
+def split_invalid(side, runs, errors):
+    good, bad = [], {}
+    for i, r in enumerate(runs):
+        why = invalid_run(r)
+        if why: bad[i] = why; errors.append(f"invalid {side} run {i + 1}: {', '.join(why)}")
+        else: good.append(r)
+    return good, bad
 def stats(vals):
     xs = [x for x in vals if x is not None]
     return None if not xs else {"n": len(xs), "median": statistics.median(xs), "min": min(xs), "max": max(xs)}
@@ -98,12 +112,17 @@ def detect_governor(cfg):
     return ("performance", "sysfs") if "performance" in g else ("powersave", "default powersave (sysfs governor not performance)")
 def evaluate(base_paths, cand_paths, cfg):
     errors, warnings = [], []
-    base, src_a = load_runs(base_paths, errors)
-    cand, src_b = load_runs(cand_paths, errors)
+    base_all, src_a = load_runs(base_paths, errors)
+    cand_all, src_b = load_runs(cand_paths, errors)
+    base, bad_a = split_invalid("baseline", base_all, errors)
+    cand, bad_b = split_invalid("candidate", cand_all, errors)
+    pair_idx = [i for i in range(min(len(base_all), len(cand_all))) if i not in bad_a and i not in bad_b]
+    invalid_runs = [{"side": s, "run": i + 1, "reasons": w} for s, bad in (("baseline", bad_a), ("candidate", bad_b)) for i, w in bad.items()]
+    base, cand = [base_all[i] for i in pair_idx], [cand_all[i] for i in pair_idx]
     if not base or not cand:
         errors.append("no baseline/candidate runs loaded")
-    if len(base) != len(cand):
-        errors.append(f"baseline/candidate run counts differ ({len(base)} vs {len(cand)}); pairing ambiguous")
+    if len(base_all) != len(cand_all):
+        errors.append(f"baseline/candidate run counts differ ({len(base_all)} vs {len(cand_all)}); pairing ambiguous")
     primary, direction = cfg["primary"], cfg["direction"]
     pairs = list(zip(base, cand))
     if len(pairs) < cfg["min_pairs"] and not errors:
@@ -128,12 +147,12 @@ def evaluate(base_paths, cand_paths, cfg):
             return None
         return 100.0 * (a - b) / a if d == "lower" else 100.0 * (b - a) / a
     pair_rows, n_improved = [], 0
-    for i, (ra, rb) in enumerate(pairs, 1):
+    for i, (ra, rb) in zip(pair_idx, pairs):
         av, bv = num(ra.get(primary)), num(rb.get(primary))
         d = (100.0 * (bv - av) / av) if (av not in (None, 0) and bv is not None) else None
         ok = bool(av is not None and bv is not None and ((bv < av) if direction == "lower" else (bv > av)))
         n_improved += ok
-        pair_rows.append({"pair": i, "baseline": av, "candidate": bv, "delta_pct": d, "improved": ok})
+        pair_rows.append({"pair": i + 1, "baseline": av, "candidate": bv, "delta_pct": d, "improved": ok})
     pa = metrics.get(primary, {}).get("baseline_median")
     pb = metrics.get(primary, {}).get("candidate_median")
     if primary not in metrics:
@@ -233,6 +252,7 @@ def evaluate(base_paths, cand_paths, cfg):
                   "max_pct": cv_max, "governor": governor, "governor_source": gov_src, "pass": cv_pass},
            "drift": drift, "metrics": metrics, "skipped_metrics": sorted(keys - set(complete)),
            "counts": {"baseline": len(base), "candidate": len(cand), "pairs": len(pairs)},
+           "invalid_runs": invalid_runs,
            "sources": {"baseline": src_a, "candidate": src_b}, "warnings": warnings,
            "errors": errors, "config": {k: cfg[k] for k in sorted(cfg)}}
     return rnd(out), code
@@ -362,6 +382,16 @@ def self_test():
             f = Path(td) / f"mal-a{i}.json"; f.write_text(json.dumps(r)); gp.append(str(f))
         v, c = evaluate(gp, gp[:2] + [str(bad)], cfg)
         check("malformed", v["verdict"], "INCONCLUSIVE", c, 2)
+        # Run validity is guarded independently of the hardcoded top-level `valid`.
+        def with_field(rows, key, val):
+            rows = [dict(r) for r in rows]; rows[1][key] = val; return rows
+        for name, key, val in (("full-invalid", "full_valid", False), ("drops", "drops", 2), ("status", "status", "error"),
+                               ("invalid-reason", "invalid_reason", "tx_drops"), ("pace-valid", "pace_valid", False),
+                               ("pace-reason", "pace_invalid_reason", "late"), ("slow-kicks", "slow_kicks", 3),
+                               ("valid", "valid", False), ("full-invalid-reason", "full_invalid_reason", "x"),
+                               ("send-errors", "send_errors", 1), ("tx-drops", "tx_drops", 1),
+                               ("pack-truncated", "pack_truncated", 1), ("pack-truncated-rel", "pack_truncated_rel", 1)):
+            v, c = _run_case(td, name, _fixture("total_tick_ms_p50", [100, 102, 101]), with_field(_fixture("total_tick_ms_p50", [90, 91, 92]), key, val), cfg); check(name, v["verdict"], "INCONCLUSIVE", c, 2)
         # ABBA exec order via cpu_ab.sh with trivial printf commands.
         order = Path(td) / "order.log"; order.write_text("")
         outdir = Path(td) / "runs"
