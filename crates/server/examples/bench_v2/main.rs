@@ -74,7 +74,7 @@ fn main() {
     let mut path = HotspotPath::new(a.seed, &bench_map);
     let (mut bots, mut churn_slots, mut spots, mut conn) = seed_population(a, &mut world, &bench_map, &legal_cells, &mut rng, &path);
     let legacy = cfg.workload == "legacy";
-    let rates = if legacy { Rates::default() } else { Rates::preset(cfg.workload_preset()).unwrap_or_default() };
+    let rates = Rates::default();
     let mut wl = Workload::new(a.seed, rates, &bots, bench_map.clone());
     let mut seqs: Vec<AtomicU32> = (0..world.alive.len()).map(|_| AtomicU32::new(1)).collect();
     let mut churn_cursor = 0usize;
@@ -132,8 +132,11 @@ fn main() {
         if hold { world.big_k = production_k(world.tick); }
         if !legacy { wl.prepare(cur_spot, path.k); }
         let i0 = Instant::now();
-        if !legacy { wl.tick(&mut world, &bots, tick_no, cur_spot, path.k); }
-        let input_ms = ms(i0.elapsed());
+        let msgs = if legacy { Vec::new() } else { wl.generate(&mut world, &bots, tick_no, cur_spot, path.k) };
+        let d0 = Instant::now();
+        if !msgs.is_empty() { world.bench_drain_msgs(msgs); }
+        let drain_ms = ms(d0.elapsed());
+        let input_ms = ms(d0 - i0) + drain_ms; // generation + the production handler drain
         let t0 = Instant::now();
         world.simulate();
         let t1 = Instant::now();
@@ -141,6 +144,7 @@ fn main() {
         let t2 = Instant::now();
         if !legacy { wl.observe(&world, tick_no); }
         if full && !legacy { wl.ack(&sessions, world.alive.len(), tick_no); }
+        let t3 = Instant::now(); // fanout start: observe/ack are loadgen bookkeeping, not fanout
         let mut pack_tick = None;
         let mut full_tick: Option<FullTick> = None;
         let fan_end;
@@ -185,7 +189,7 @@ fn main() {
             fan_end = Instant::now();
             if !warm {
                 pack_tick = Some((
-                    ms(fan_end - t2), sk.st.payload.load(Ordering::Relaxed), sk.st.wire.load(Ordering::Relaxed), sk.st.segs.load(Ordering::Relaxed),
+                    ms(fan_end - t3), sk.st.payload.load(Ordering::Relaxed), sk.st.wire.load(Ordering::Relaxed), sk.st.segs.load(Ordering::Relaxed),
                     sk.st.neigh.load(Ordering::Relaxed), sk.st.neigh_max.load(Ordering::Relaxed), sk.st.viewers.load(Ordering::Relaxed),
                     sk.st.enters.load(Ordering::Relaxed), sk.st.leaves.load(Ordering::Relaxed), sk.st.scan_ns.load(Ordering::Relaxed),
                     sk.st.scan_n.load(Ordering::Relaxed), sk.st.pack_ns.load(Ordering::Relaxed), sk.st.pack_n.load(Ordering::Relaxed),
@@ -199,7 +203,7 @@ fn main() {
             input_series.push(if legacy { 0.0 } else { input_ms });
             sim_ms.push(ms(t1 - t0));
             grid_ms.push(ms(t2 - t1));
-            tot_ms.push(ms(fan_end - t0));
+            tot_ms.push(ms(fan_end - t0) + drain_ms - ms(t3 - t2)); // production drain+sim+grid+fanout; excludes loadgen observe/ack
             let viewers = |n: u64| n.max(1) as f64;
             if let Some(p) = pack_tick {
                 let (fan, payload, wire, segs, neigh, nmax, nv, en, lv, scan_ns, scan_n, pack_ns, pack_n, trunc, trunc_rel) = p;
@@ -222,6 +226,7 @@ fn main() {
         }
         if progress_at.elapsed().as_millis() >= 1000 { eprintln!("[{}] {}/{} ticks {:.1}s", cfg.profile, iter + 1, a.warmup + a.ticks, run_start.elapsed().as_secs_f64()); progress_at = Instant::now(); }
     }
+    if full && !legacy { for s in sessions.iter().take(world.alive.len()) { let (d, b) = bench_support::out_len(s); wl.stats.depth_max = wl.stats.depth_max.max(d as u64); wl.stats.queued_max = wl.stats.queued_max.max(b as u64); } } // final post-send peak
 
     let full_data = if full {
         let (mut sink_dgrams, mut sink_bytes) = (0u64, 0u64);
@@ -249,7 +254,7 @@ fn main() {
             enters: t_enters, leaves: t_leaves, ports: cfg.ports,
             sndbuf: p.sndbuf(), rcvbuf: p.rcvbuf(), sink_rcvbuf, sink_dgrams, sink_bytes,
             sink_missing, delivered, sessions: sessions.len(), acked: if legacy { t_acked } else { wl.stats.acked },
-            reliable_depth: wl.stats.depth_max, reliable_resends: wl.stats.resends, reliable_queued: wl.stats.queued_max,
+            reliable: (!legacy).then_some((wl.stats.depth_max, wl.stats.resends, wl.stats.queued_max)),
             valid, invalid_reason: if valid { None } else { Some(invalid.join("; ")) },
         })
     } else { None };

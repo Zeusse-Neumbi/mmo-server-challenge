@@ -171,11 +171,11 @@ mod tests {
     #[test]
     fn aggregate_carries_workload_metadata() {
         let cfg = crate::cli::parse_from(&["bench_v2", "--profile", "smoke", "--ticks", "2"].map(String::from));
-        let run = "{\"valid\":true,\"workload_fingerprint\":\"0000000000000007\"}".to_string();
+        let run = serde_json::json!({"valid": true, "workload_fingerprint": "0000000000000007"});
         let w = aggregate(&cfg, &[run.clone(), run]);
         assert!(w.contains(&format!("\"workload_version\":\"{}\"", cfg.workload_version())));
         assert!(w.contains("\"workload_preset\":\"synthetic-v2-default\""));
         assert!(w.contains("\"workload_fingerprint\":\"0000000000000007\""));
-        assert!(aggregate(&cfg, &["{}".to_string()]).contains("\"workload_fingerprint\":null"));
+        assert!(aggregate(&cfg, &[serde_json::json!({})]).contains("\"workload_fingerprint\":null"));
     }
 }

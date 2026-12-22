@@ -32,7 +32,7 @@ versioned (`workload_version`) and inside the smoke/quick caps.
 
 ## Implementation
 
-- `bench_v2/workload.rs` (new, 321 lines): versioned workload (`b2-legacy-workload-v1`
+- `bench_v2/workload.rs` (new, 272 lines): versioned workload (`b2-legacy-workload-v1`
   vs `b8-realistic-v1`), one documented `Rates` table, per-slot deterministic
   plans, User action schedule, Swarmer BFS `Field` gradient for the converge
   approach, and the session ack/depth/bytes/resend bookkeeping. `Stats` carries
@@ -52,9 +52,10 @@ versioned (`workload_version`) and inside the smoke/quick caps.
   dispatches through the exact `handle` arm `drain` uses then runs
   `sweep_pending`; `bench_conn` maps a slot to its live connection id).
 - `server/src/udp/bench_support.rs`: `ack_upto` (cumulative `seq < ack` pruning
-  exactly like the RX `data.ack` path, with spare-buffer recycling), `next_seq`
-  and `reliable_stats` (depth/queued bytes/due resends, sampled before ack so
-  the post-send peak is not hidden).
+  through the production `prune_acked`, so spare-buffer recycling cannot drift),
+  `next_seq` and `due_resends`; depth/queued bytes are sampled before the ack
+  (the post-send peak is not hidden), due resends after it (only chunks the
+  fanout will actually resend are counted).
 - `bench_fanout/scenario.rs`: `think_step` gains an `actions` flag so realistic
   runs drive actions through the timed handler instead of the untimed mutation
   (bench_fanout passes `true`, preserving its behaviour).
@@ -84,10 +85,12 @@ roaming/pauses are unchanged from the shared `scenario` kinematics. The
 `synthetic-v2-default` and `legacy` are implemented, and no uncalibrated rate is
 presented as official.
 
-Casting happens at the User's position + 40 u, so on land or in a locked zone the
-server rejects the cast (accounted as `ingress_rejected`); a rejected cast never
-advances to bite/fight. On shore water the event-driven bite/fight path runs, as
-the `realistic_ingress_is_deterministic` test asserts.
+Casting targets the nearest open shore water within `cast_range - 1` (`cast_point`,
+zone 0 is castable by every level); when no such water is in range no cast is
+emitted and the plan retries in 40 ticks. On shore water the event-driven
+bite/fight path runs, as the `realistic_ingress_is_deterministic` test asserts
+(its fixture places users at coast + 40 u). Town interactions, not casts, are
+the remaining `ingress_rejected` source.
 
 ## Commands (host lock held)
 
@@ -116,26 +119,26 @@ Runtime (host locked):
 
 | Run | Wall | Cap | Notes |
 |---|---:|---:|---|
-| smoke pack 2k×100 realistic | **0.19 s** | 5 s | 6,209 ingress actions (5,675 accepted, 534 rejected) |
-| quick pack 20k×120 realistic | **6.00 s** | 45–60 s | 50,821 actions (46,498 accepted, 4,323 rejected) |
-| quick pack 20k×120 legacy | **3.21 s** | 45–60 s | pre-B8 workload; content identical to prior evidence |
-| smoke inline 2k×30 realistic | **0.25 s** | 5 s | depth 5, queued 2,483 B, resends 6,239, slow-kicks 0 |
-| quick inline 20k×60 realistic | **9.34 s** | 60 s | depth 18, queued 21,162 B, resends 169,228, slow-kicks 0; **screening-only**, fanout p50 CV ≈11% over 2 reps (133.5/166.4 ms) > 5% powersave bar |
+| smoke pack 2k×100 realistic | **0.2 s** | 5 s | 5,754 ingress actions (5,700 accepted, 54 rejected) |
+| quick pack 20k×120 realistic | **9.3 s** | 45–60 s | 47,100 actions (46,679 accepted, 421 rejected); host load ~5, timing CV 26% |
+| quick pack 20k×120 legacy | **4.0 s** | 45–60 s | pre-B8 workload; content identical to prior evidence |
+| smoke inline 2k×30 realistic | **0.3 s** | 5 s | depth 5, queued 2,483 B, resends 3,097, slow-kicks 0 |
+| quick inline 20k×60 realistic | **12.2 s** | 60 s | depth 18, queued 21,162 B, resends 84,019, slow-kicks 0; **screening-only**, timing CV ≈13% > 5% powersave bar |
 
 Pre/post content on `quick` (20k×120 converge, seed 42, pack):
 
 | Field | Legacy | Realistic | Delta |
 |---|---:|---:|---:|
-| payload bytes | 13,784,483,813 | 19,022,252,444 | +38.0% |
-| wire bytes | 14,103,874,689 | 19,447,620,016 | +37.9% |
-| segments | 11,406,817 | 15,191,699 | +33.2% |
+| payload bytes | 13,784,483,813 | 19,023,553,621 | +38.0% |
+| wire bytes | 14,103,874,689 | 19,448,943,621 | +37.9% |
+| segments | 11,406,817 | 15,192,500 | +33.2% |
 | avg / max neighbours | 415.33 / 5,481 | 573.44 / 5,935 | +38.1% / +8.3% |
-| enters / leaves per tick | 149,667.8 / 76,845.5 | 230,257.5 / 83,359.6 | +53.8% / +8.5% |
-| avg payload B/player/s | 114,870.7 | 158,518.8 | +38.0% |
+| enters / leaves per tick | 149,667.8 / 76,845.5 | 230,201.3 / 83,303.5 | +53.8% / +8.4% |
+| avg payload B/player/s | 114,870.7 | 158,529.6 | +38.0% |
 
-Realistic ingress per measured tick: 423.5 actions = 303.3 moves, 65.8 uses,
-33.9 casts, 0.2 fishing events, 16.8 chats, 3.5 town interactions; 36.0 rejected
-per tick (mostly casts from land or a locked zone). Moves dominate because each
+Realistic ingress per measured tick: 392.5 actions = 303.2 moves, 65.8 uses,
+2.8 casts, 0.35 fishing events, 16.8 chats, 3.5 town interactions; 3.5 rejected
+per tick (town actions, not casts). Moves dominate because each
 walking User sends one MOVE per tick, like a real client; actions are the
 documented schedules above.
 
@@ -143,10 +146,11 @@ documented schedules above.
 
 - Two realistic smoke pack runs: `payload_bytes`, `segments`, `avg_neighbors`,
   `enters_per_tick`, `ingress_actions` and `workload_fingerprint`
-  (`e387de971e702cc5`) **identical**.
-- Two realistic quick inline runs: `reliable_depth` 18, `reliable_resends`
-  169,228, `reliable_queued_bytes` 21,162, `reliable_acked` 424,822 and
-  `workload_fingerprint` (`4dc926cd75dd79eb`) identical; only wall timings differ.
+  (`f42f171c80e5596e`) **identical**.
+- Realistic quick inline: `reliable_depth` 18, `reliable_resends` 84,019,
+  `reliable_queued_bytes` 21,162, `reliable_acked` 421,406, `workload_fingerprint`
+  (`8565947f545a4824`). Resends are counted after the ack, so only chunks the
+  fanout actually resends are included (the pre-fix count was roughly double).
 - Unit test `workload::realistic_ingress_is_deterministic`: two fresh worlds,
   same seed → identical `Stats` (counts + fingerprint), with casts on shore water
   so the event-driven bite/fight path actually runs.
@@ -158,7 +162,7 @@ documented schedules above.
 `next_seq` as sampled `age` ticks earlier (default ages 1..5 ≤ RESEND_TICKS), so
 an ack delayed past the 5-tick resend window still prunes: resends refresh
 `sent_tick`, but the sequence threshold does not move backwards. The fixture
-models age 8 explicitly: frames are resent at ticks 21 and 26, then the delayed
+models age 8 explicitly: the chunk is resent at tick 21, then the delayed
 cumulative ack drains the queue at tick 25 with `kill == false`. Peak queued
 reliable bytes are recorded (`reliable_queued_bytes`) and sampled **before** the
 ack, so the backlog fanout just queued is not hidden: smoke 2,483 B and quick
@@ -169,15 +173,14 @@ ack, so the backlog fanout just queued is not hidden: smoke 2,483 B and quick
 
 - `cargo test --release`: all green (tide 28, tide-bot 2, tide-server lib 32
   including oracle 0 violations, bench_fanout 10, bench_tx 3).
-- `cargo test --release --features bench`: all green (server lib 33, bench_v2 28
+- `cargo test --release --features bench`: all green (server lib 35, bench_v2 42
   including workload determinism, late-ack drain, seed-aggregate metadata, and
   reliable/ack fixtures, others unchanged).
 - `cargo clippy --release --features bench --example bench_v2`: no bench_v2
   warning; the server lib keeps its 24 pre-existing warnings.
-- `scripts/check_file_limits.sh`: OK (workload.rs 321 lines, all ≤500).
+- `scripts/check_file_limits.sh`: OK (workload.rs 272 lines, all ≤500).
 - `scripts/check_pr_size.sh --base origin/feat/benchv2-b7-seeds`:
-  **499 changed code LOC** (≤500); B5/B7 schema fields preserved. This is one
-  line under the limit, so any further code change must be offset.
+  **500 changed code LOC** vs main (≤500, at the limit); B5/B7 schema fields preserved.
 - Multi-seed wrapper (smoke, seeds 42+1337): the aggregate envelope now carries
   `workload_version`/`workload_preset` and `workload_fingerprint` (the common
   child fingerprint, or `null` when seeds differ).

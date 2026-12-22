@@ -600,7 +600,7 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   datagrams, queued frames, stats, return total, events clear) and TCP outbox/
   slow-kick/segments/return/residual vs the sequential/old hand-off. `cargo test
   --release` all green (server lib 33), oracle 0 violations, clippy no new
-  warnings, file limits OK, PR 497 code LOC.
+  warnings, file limits OK, PR 492 code LOC.
 - Correction (round-1 review): B1 tests now live in `game/fanout_tests.rs`
   (tests.rs 267, fanout_tests 270); the UDP parity test drives real `Peer::Udp`
   sessions through `ProdSink`, and the TCP test pre-seeds the backlog boundary.
@@ -787,22 +787,25 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   p50 and an order-sensitive `workload_fingerprint`; `workload_version` is no
   longer hardcoded and the multi-seed aggregate carries the workload metadata.
   `--workload realistic|legacy` selects the path.
-- Ingress runs before the timer and `sim_ms` starts after it; `observe` runs
-  after `t2`, so grid/encode timing excludes workload bookkeeping. Fishing
+- Ingress generation is timed separately from the production handler drain,
+  which is folded into `total_tick_ms`; `observe`/ack run after `t2` and are
+  excluded from both fanout and total. Fishing
   phases follow server `F_CAST_OK`/`F_BITE`/`F_FIGHT`/outcome events instead of
   open-loop timers; Tester USE/LAYER probes are routed through the same
   production handler as User actions. Reliable stats are sampled before the
-  ack so the post-send peak is recorded. Runs (host locked, powersave): smoke
-  pack 0.19 s; quick pack 6.00 s (cap 45–60 s) vs legacy 3.21 s; smoke inline
-  0.25 s (depth 5, resends 6,239); quick inline 9.34 s (cap 60 s) with depth 18,
-  21,162 queued B, 169,228 resend events, 0 slow-kicks/0 tx drops. Content is
-  deterministic: smoke payload/segments/neighbours/fingerprint
-  (`e387de971e702cc5`) identical across repeats (realistic quick payload
-  19.02 GB vs legacy 13.78 GB, +38%). Inline quick is **screening-only**: its
-  fanout p50 CV ≈11% is above the 5% powersave bar.
-- cargo tests default and `--features bench` green (bench_v2 28, server lib 33,
-  oracle 0); clippy no bench_v2 warning; file limits OK; **499 changed code
-  LOC** vs the B7 base (≤500, one line of slack); CONFORMANT both terrains. No
+  ack so the post-send peak is recorded, while due resends are counted after
+  the ack (only what fanout will actually resend). Runs (host locked,
+  powersave, load ~5): smoke pack 0.2 s; quick pack 9.3 s (cap 45–60 s) vs
+  legacy 4.0 s; smoke inline 0.3 s (depth 5, resends 3,097); quick inline
+  12.2 s (cap 60 s) with depth 18, 21,162 queued B, 84,019 resend events, 0
+  slow-kicks/0 tx drops. Content is deterministic: smoke
+  payload/segments/neighbours/fingerprint (`f42f171c80e5596e`) identical
+  across repeats (realistic quick payload 19.02 GB vs legacy 13.78 GB, +38%).
+  Inline quick is **screening-only**: its timing CV ≈13% is above the 5%
+  powersave bar.
+- cargo tests default and `--features bench` green (bench_v2 42, server lib 35,
+  oracle 0); clippy no bench_v2 warning; file limits OK; **500 changed code
+  LOC** vs main (≤500, at the limit); CONFORMANT both terrains. No
   production rule change (hook is bench-only). Evidence:
   `research/experiments/0055-benchv2-b8-workload/`. PR held until B1–B7
   predecessors merge.

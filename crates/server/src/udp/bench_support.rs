@@ -86,32 +86,24 @@ pub fn ack_all(s: &Session) -> usize {
     before - st.out.len()
 }
 
-/// Cumulative client ACK (B8): pop `seq < ack`, exactly like the RX
-/// `data.ack` path, recycling spare buffers. Returns messages popped.
+/// Cumulative client ACK (B8): pop `seq < ack` via the production prune path.
 pub fn ack_upto(s: &Session, ack: u32) -> usize {
     let mut st = s.st.lock().unwrap();
-    let mut n = 0;
-    while st.out.front().is_some_and(|m| m.seq < ack) {
-        let m = st.out.pop_front().unwrap();
-        st.out_bytes -= m.body.bytes().len();
-        if let super::session::Body::Own(mut v) = m.body {
-            if st.spare_rel.len() < 8 { v.clear(); st.spare_rel.push(v); }
-        }
-        n += 1;
-    }
-    n
+    let before = st.out.len();
+    st.prune_acked(ack);
+    before - st.out.len()
 }
 
 /// Current next outgoing sequence: the source of a delayed cumulative ACK.
 pub fn next_seq(s: &Session) -> u32 { s.st.lock().unwrap().next_seq }
 
-/// `(depth, queued bytes, messages due for a RESEND at `tick`)`.
-pub fn reliable_stats(s: &Session, tick: u32) -> (usize, usize, usize) {
+/// Messages due for a RESEND at `tick` (before pack-cap/slow-kick filtering);
+/// sampled after the ack, so chunks this tick's ack drained are excluded.
+pub fn due_resends(s: &Session, tick: u32) -> usize {
     let st = s.st.lock().unwrap();
-    let due = st.out.iter()
+    st.out.iter()
         .filter(|m| m.sent_tick != super::session::NEVER && tick.wrapping_sub(m.sent_tick) >= super::session::RESEND_TICKS)
-        .count();
-    (st.out.len(), st.out_bytes, due)
+        .count()
 }
 
 /// `(queued reliable messages, queued bytes)` for the fixture assertions.
@@ -129,9 +121,8 @@ pub fn spare_rel(s: &Session) -> usize {
 mod tests {
     use super::*;
     use crate::net::NetStats;
-    use crate::udp::{flush_workers, send_tick, StateOut};
+    use crate::udp::{send_tick, StateOut};
     use std::sync::atomic::Ordering;
-    use std::time::Duration;
     use tide::proto::STATE_RECORD;
 
     /// The production ack path in `IoThread::on_datagram`: `seq < ack` is
@@ -173,17 +164,11 @@ mod tests {
     }
 
     /// Deterministic session/reliable/ack fixture: real `send_tick` lock,
-    /// RESEND window and ack path, no false slow-kick, then a real loopback
-    /// `flush_workers` send. Sockets are installed once per test process.
+    /// RESEND window and ack path, no false slow-kick. Socket-free so it cannot
+    /// race the fanout UDP parity test; tests/bench_support.rs owns loopback.
     #[test]
     fn send_tick_lock_resend_ack_branch() {
-        let port_bufs = install_ports(1).unwrap(); // only SOCKETS user in this test binary
-        let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
-        set_bufs(&sink, SOCK_BUF);
-        let sink_bufs = sock_bufs(&sink);
-        sink.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
-        eprintln!("port socket (SNDBUF, RCVBUF) {port_bufs:?}; sink {sink_bufs:?}");
-        let s = new_session(7, sink.local_addr().unwrap(), 0);
+        let s = new_session(7, "127.0.0.1:9".parse().unwrap(), 0);
         let net = NetStats::default();
         let rec = vec![[0u8; STATE_RECORD]; 8];
         let spans = [(0u32, 4u32)];
@@ -205,25 +190,17 @@ mod tests {
         let rel2 = [1u8, 0, 0xA0, 1, 0, 0xA0];
         send_tick(&s, &[], &[], &rel2, 16, &net, &out);
         assert_eq!(out_len(&s).0, 1, "one reliable chunk holds both small frames");
-        assert_eq!(reliable_stats(&s, 17), (1, 6, 0), "within the window nothing is due");
-        assert_eq!(reliable_stats(&s, 21).2, 1, "at 5 ticks the chunk is due for resend");
+        assert_eq!(due_resends(&s, 17), 0, "within the window nothing is due");
+        assert_eq!(due_resends(&s, 21), 1, "at 5 ticks the chunk is due for resend");
         let (mut ring, mut drain) = (std::collections::VecDeque::new(), None);
         for t in 17..=28 {
-            send_tick(&s, &[], &[], &[], t, &net, &out); // resends at 21 and 26
-            let depth = reliable_stats(&s, t).0; // sampled before ack, as the workload does
+            send_tick(&s, &[], &[], &[], t, &net, &out); // resent at 21
+            let depth = out_len(&s).0; // sampled before ack, as the workload does
             ring.push_back(next_seq(&s));
-            if ring.len() > 8 { drain.get_or_insert(depth); ack_upto(&s, ring.pop_front().unwrap()); }
+            if ring.len() > 8 { drain.get_or_insert((depth, ack_upto(&s, ring.pop_front().unwrap()))); }
         }
-        assert_eq!(drain, Some(1), "drain tick sees the queued frame before ack");
+        assert_eq!(drain, Some((1, 1)), "drain tick sees the queued frame, then acks it (tick 25)");
         assert_eq!(out_len(&s), (0, 0), "queue drained despite resends");
         assert!(!s.kill.load(Ordering::Relaxed), "no false slow-kick/deadlock");
-        flush_workers(&net);
-        let mut got = 0u64;
-        let mut buf = [0u8; 65_536];
-        while sink.recv_from(&mut buf).is_ok() {
-            got += 1;
-        }
-        assert!(got > 0, "real loopback datagrams: {got}");
-        assert_eq!(net.tx_drops.load(Ordering::Relaxed), 0);
     }
 }
