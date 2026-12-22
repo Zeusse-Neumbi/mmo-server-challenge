@@ -967,3 +967,32 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
 - Caveats: local 4-core powersave, pack mode only, **not proven on official
   8-vCPU AWS**; conformance CI required before merge. 139 code LOC. Evidence:
   `research/experiments/0058-e3-5-chat-window/`.
+
+## 0041 — e4-1-terrain-nav (E4.1 #46): terrain-aware converge flow
+
+- New `crates/server/examples/bench_fanout/nav.rs` (200 lines): one
+  `tide::map::Field` BFS per converge hotspot jump, seeded on the hotspot
+  circle over `TerrainMap::restricted()`; per Swarmer deterministic descent
+  (layer switch when strictly shorter, else lowest-distance legal
+  4-neighbour, ties toward the target), 8-cell straight-leg lookahead bounded
+  by `line_clear`, and a direct `unit_dir` fallback when unreachable. Movement
+  stays production `step_terrain` at 5 u/tick.
+- `--converge-nav direct|flow` (default `direct`, so M0 stays reproducible);
+  `direct` keeps the old branch and RNG draws exactly. `steady`/`transit`/
+  `mixed` untouched.
+- Gate (20k converge, 700 ticks, warmup 40, seed 42, archipelago, pack,
+  native, cores 0-3, powersave, interleaved under the host-wide flock):
+  p50 CV **0.46% direct / 0.35% flow**; closed-window median ratios (M0
+  definition) direct **1.9068x bytes / 1.4542x fanout**, flow **1.5101x /
+  1.4486x**; runtime ~24-30 s per rep (<45 s); flow p50 25.223 ms = **-30.0%**
+  vs direct 36.014 ms (no regression). Flow spreads arrivals, so its peak
+  bytes anchor ~90.3k vs direct ~189.2k B/p/s.
+- Preservation: direct 20k converge deterministic fields identical to the
+  pre-change binary; `steady`/`transit`/`mixed` deterministic fields identical
+  old vs new (only timing keys differ).
+- Tests/checks: workspace `cargo test --release` 84 pass (14 bench_fanout
+  incl. 4 new nav tests); clippy clean on touched files; file limits OK;
+  PR size **252** code LOC (base `origin/feat/e2-3-enqueue`).
+- Verdict **kept**. Default stays `direct`; E4.2/E4.3 use `flow`. Raw:
+  `research/runs-cpu/0041/`; CSV exp `0041`; README
+  `research/experiments/0041-e4-1-terrain-nav/`.
