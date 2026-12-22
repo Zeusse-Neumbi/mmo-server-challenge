@@ -10,7 +10,9 @@ use tide::core::core;
 mod legacy;
 mod topology;
 
-pub use legacy::{esc, fnum, model_late_windows, rss_mib, rusage, stats_ms, LateWindows, Window5s}; use crate::paced::{self, PacedRun}; pub use topology::{gate_info, git_sha, host, normalized_wall_ms, parallel_efficiency, Host}; pub fn load1() -> f64 { host().load1 }
+pub use legacy::{esc, fnum, model_late_windows, rss_mib, rusage, stats_ms, LateWindows, Window5s};
+pub use topology::{gate_info, git_sha, host, normalized_wall_ms, parallel_efficiency, Host};
+use crate::paced::{self, PacedRun}; pub fn load1() -> f64 { host().load1 }
 
 pub struct Data<'a> {
     pub sim: &'a [f64], pub grid: &'a [f64], pub fan: &'a [f64], pub tot: &'a [f64],
@@ -82,19 +84,21 @@ pub fn emit(cfg: &Config, d: &Data<'_>, h: &Host) {
         println!("json={}", cfg.out.as_deref().unwrap_or("stdout(--json)"));
     }
     let bad = if d.truncated + d.truncated_rel > 0 { 0 } else if let Some(p) = &cfg.compare { compare_legacy(p, cfg, d) } else { 0 };
-    let code = exit_code(d.truncated + d.truncated_rel, bad, d.full.is_some_and(|f| !f.valid));
+    let code = exit_code(d.truncated + d.truncated_rel, bad, d.full.is_some_and(|f| !f.valid) || d.paced.is_some_and(|p| !paced::summarize(p, cfg.args.players, core().world.tick_hz as f64, h.cores).valid));
     if code != 0 { std::process::exit(code); }
 }
 
 pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let a = &cfg.args;
     let trunc = d.truncated + d.truncated_rel;
-    // Run validity combines pack truncation with full-send validity.
+    let paced_summary = d.paced.map(|p| paced::summarize(p, a.players, core().world.tick_hz as f64, h.cores));
+    // Run validity combines pack truncation with full-send and paced validity.
     let mut reasons = Vec::new();
     if trunc > 0 { reasons.push(format!("pack_truncated:{trunc}")); }
     if let Some(f) = d.full.filter(|f| !f.valid) {
         reasons.push(f.invalid_reason.clone().unwrap_or_else(|| "full_send_invalid".into()));
     }
+    if let Some(p) = paced_summary.as_ref().filter(|p| !p.valid) { reasons.push(format!("paced_invalid:{}", p.invalid_reason.as_deref().unwrap_or("paced"))); }
     let (status, valid, reason) = if reasons.is_empty() {
         ("ok", true, "null".to_string())
     } else {
@@ -108,8 +112,6 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
     let tick_ms = if hz > 0.0 { 1000.0 / hz } else { 50.0 };
     let modeled = model_late_windows(d.tot, d.fan, &wire, tick_ms);
-    let paced_summary = d.paced.map(|p| paced::summarize(p, a.players, hz, h.cores));
-    let pace_extra = paced_summary.as_ref().map(paced::json_fields).unwrap_or_default();
     let ticks_reported = d.paced.map(|p| p.ticks.len()).unwrap_or(a.ticks);
     let w = &modeled.windows;
     let worked: Vec<&Window5s> = w.iter().filter(|x| x.ticks > 0).collect();
@@ -165,7 +167,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
         arr(w.iter().map(|x| fnum(x.mean_fanout_ms)).collect()), arr(w.iter().map(|x| fnum(x.peak_bytes_per_player_s)).collect()),
         arr(w.iter().map(|x| fnum(x.mean_bytes_per_player_s)).collect()),
         fnum(work_worker_ms), fnum(fanout_wall_ms), fnum(norm_wall_ms), fnum(efficiency),
-        fnum(rss), fnum(ru.0), fnum(ru.1), ru.2, ru.3, ru.4, pace_extra, period_extra, extra, wl_extra
+        fnum(rss), fnum(ru.0), fnum(ru.1), ru.2, ru.3, ru.4, paced_summary.as_ref().map(paced::json_fields).unwrap_or_default(), period_extra, extra, wl_extra
     )
 }
 
@@ -489,12 +491,10 @@ mod tests {
             if pt == 100 { let w = |ticks, late| Window5s { ticks, late_ticks: late, ..Default::default() }; let rows = period_rows(&d, &[w(60, 1), w(60, 2), w(40, 3)], &bps); let late = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].0).unwrap()["late_ticks"].as_u64(); assert_eq!((late(0), late(1)), (Some(3), Some(3))); }
         }
     }
-
     #[test] fn schema_v3_paced_fixture_has_real_vs_model_fields() {
         use crate::paced::PacedTick; let cfg = crate::cli::parse_from(&["bench_v2", "--profile", "paced"].map(String::from)); let (v, b) = (vec![1.0, 2.0, 3.0], vec![100u64, 200, 300]);
         let ticks: Vec<PacedTick> = (0..3).map(|i| PacedTick { end_ms: (i + 1) as f64 * 50.0, tick_ms: 50.0, work_ms: 40.0, fan_ms: 1.0, wire: 100, late: i == 2, rebased: false }).collect();
         let pr = PacedRun { ticks: &ticks, elapsed_ms: 150.0, planned: 3, rebase_ticks: 2, ..PacedRun::default() }; let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, paced: Some(&pr), periods: 1, period_ticks: 3, converge_window: 2, input: &v, workload: &crate::workload::Stats::default() }; let j = render(&cfg, &d, &host());
-        for k in ["\"paced\":true", "\"pace_mode\":\"real-wall\"", "\"pace_late_ticks\":1", "\"pace_modeled_late_ticks\":", "\"pace_window5s_late_ticks\":[", "\"pace_valid\":", "\"pace_tick_ms_p50\":"] { assert!(j.contains(k), "missing {k}"); }
-        assert!(j.contains("\"pace_valid\":false"), "late_delta must invalidate the fixture: {j}");
+        for k in ["\"paced\":true", "\"pace_mode\":\"real-wall\"", "\"pace_late_ticks\":1", "\"pace_modeled_late_ticks\":", "\"pace_window5s_late_ticks\":[", "\"pace_valid\":", "\"pace_tick_ms_p50\":"] { assert!(j.contains(k), "missing {k}"); } assert!(j.contains("\"pace_valid\":false"), "late_delta must invalidate the fixture: {j}");
     }
 }

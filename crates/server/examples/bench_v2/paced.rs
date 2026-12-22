@@ -35,13 +35,12 @@ pub fn real_windows(ticks: &[PacedTick], players: usize, hz: f64) -> Vec<RealWin
         cur.ticks += 1;
         cur.peak_fanout_ms = cur.peak_fanout_ms.max(t.fan_ms);
         cur.peak_bytes_per_player_s = cur.peak_bytes_per_player_s.max(bps(t, players, hz));
-        if t.end_ms - window_start >= 5000.0 { out.push(std::mem::take(&mut cur)); window_start = t.end_ms; }
+        if t.end_ms - window_start >= 100.0 * (1000.0 / hz) { out.push(std::mem::take(&mut cur)); window_start = t.end_ms; }
         if t.late { cur.late_ticks += 1; }
     }
     if cur.ticks > 0 || cur.late_ticks > 0 { out.push(cur); }
     out
 }
-
 /// Compare real ticks with the model; flag cap-truncated, rebased, mostly-late,
 /// noisy-host and model-mismatch runs.
 pub fn summarize(run: &PacedRun<'_>, players: usize, hz: f64, cores: usize) -> Summary {
@@ -78,7 +77,6 @@ pub fn summarize(run: &PacedRun<'_>, players: usize, hz: f64, cores: usize) -> S
         stopped: run.stopped, executed: ticks.len(), planned: run.planned, rebase_ticks: run.rebase_ticks, load1_start: run.load1_start,
     }
 }
-
 fn join<T: ToString>(v: impl Iterator<Item = T>) -> String { v.map(|x| x.to_string()).collect::<Vec<_>>().join(",") }
 /// Schema-v3 paced field tail (all fields prefixed `pace_`).
 pub fn json_fields(s: &Summary) -> String {

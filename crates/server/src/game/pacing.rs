@@ -52,8 +52,6 @@ impl TickPacer {
 
     /// Rebase threshold in ticks (`TIDE_REBASE_TICKS`, default 2).
     pub fn rebase_ticks(&self) -> u32 { (self.rebase_after.as_nanos() / self.tick.as_nanos().max(1)) as u32 }
-
-    pub fn rebases(&self) -> u64 { self.rebases }
 }
 
 #[cfg(test)]
@@ -74,7 +72,7 @@ mod tests {
             match p.advance(now) { Pace::OnTime { deadline } => now = deadline, Pace::Late { .. } => late_in_window += 1 }
         }
         if late_in_window > 0 { windows.push(late_in_window); }
-        (windows.iter().sum(), p.rebases(), windows)
+        (windows.iter().sum(), p.rebases, windows)
     }
 
     #[test]
@@ -93,10 +91,10 @@ mod tests {
         let start = Instant::now();
         let (mut p, now) = (TickPacer::new(start, Duration::from_millis(50), 2), start + Duration::from_millis(200));
         assert_eq!(p.advance(now), Pace::Late { rebased: true });
-        assert_eq!(p.rebases(), 1);
+        assert_eq!(p.rebases, 1);
         assert_eq!(p.advance(now + Duration::from_millis(10)), Pace::OnTime { deadline: now + Duration::from_millis(50) });
         // A small overrun is late but does not rebase.
         let mut p = TickPacer::new(start, Duration::from_millis(50), 2);
-        assert_eq!((p.advance(start + Duration::from_millis(55)), p.rebases()), (Pace::Late { rebased: false }, 0));
+        assert_eq!((p.advance(start + Duration::from_millis(55)), p.rebases), (Pace::Late { rebased: false }, 0));
     }
 }

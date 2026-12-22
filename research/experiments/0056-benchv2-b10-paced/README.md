@@ -63,11 +63,11 @@ flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && target/release/examp
 flock /tmp/opencode/mmo-cpu-bench.lock -c 'cd <worktree> && target/release/examples/bench_v2 --pace --profile smoke --json --out <raw>'
 flock /tmp/opencode/mmo-cpu-bench.lock -c '<conformance: tide-server + tide-bot --mode check --count 200 --secs 120>'
 cargo test --release && cargo test --release --features bench
-bash scripts/check_file_limits.sh && bash scripts/check_pr_size.sh --base af18b8d
+bash scripts/check_file_limits.sh && bash scripts/check_pr_size.sh --base origin/feat/benchv2-b9-comparator-v3 --head HEAD
 ```
 
 Host: 11th Gen Intel i7-1165G7, 4 cores/4 logical, **powersave**, kernel
-6.14.0-37-generic, load1 ≈ 2.9 during the runs. Local numbers are screening,
+6.14.0-37-generic, load1 ≈ 2.9 for the earlier runs; the final runs recorded 8.95 pre-run / 8.23 post-run. Local numbers are screening,
 not official. Raw JSON/logs are gitignored under
 `research/runs-cpu/bench-v2/0056-b10/`.
 
@@ -122,14 +122,14 @@ final profile. No default command sleeps for minutes.
   Logs in the raw dir.
 - Clippy: no new warnings in touched files (pre-existing warnings elsewhere in
   `tide`/`tide-server` unchanged).
-- File limits OK; changed code LOC **497** vs `origin/feat/benchv2-b8-workload` (≤500).
+- File limits OK; changed code LOC **493** vs `origin/feat/benchv2-b9-comparator-v3` after the restack (≤500).
 - Fair-play audit: no gameplay, bot-special-casing or fair-play code touched;
   the diff is the pacing schedule extraction plus the benchmark example only.
 - `research/cpu_results.csv`: **N/A** — this is a paced validation run, not a
   CPU A/B with schema-matched columns (no `pace_*` columns); raw JSON is kept
   under the gitignored runs dir.
 
-## B8-stacked rerun (parent `origin/feat/benchv2-b8-workload` @ 818273e)
+## B8-stacked rerun (historical parent `origin/feat/benchv2-b8-workload` @ 818273e)
 
 Rebased B10 onto B8. Conflicts were additive only in
 `bench_v2/{cli,main,metrics}.rs`: B8's `workload`/`workload_version`/
@@ -153,7 +153,8 @@ validity uses pre-run `load1 8.95 > 4` cores (post-run host load1 was 8.23).
 A quick pack run keeps B8's content fingerprint `6b298316c25395d9` and emits
 no pace fields (`paced:false`), confirming B8 behavior is preserved.
 Conformance was rerun on the stacked tree: Tidepool 25/25 and Openwater 24/24
-applicable, CONFORMANT. Changed code LOC vs the B8 parent is **497** (≤500).
+applicable, CONFORMANT. Changed code LOC was **497** vs the B8 parent at that rerun;
+after the B9 restack the PR gate is **493** vs `origin/feat/benchv2-b9-comparator-v3`.
 
 Raw: `research/runs-cpu/bench-v2/0056-b10/b8-base/`.
 

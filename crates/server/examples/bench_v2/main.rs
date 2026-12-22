@@ -113,17 +113,16 @@ fn main() {
     #[cfg(target_os = "linux")]
     let mut pace_mono0: Option<libc::timespec> = None;
     let mut pacer: Option<TickPacer> = None;
-    let pace_cap = Duration::from_secs(cfg.pace_cap_s);
     let mut paced_ticks: Vec<paced::PacedTick> = Vec::new();
     let mut paced_origin: Option<Instant> = None;
     let mut pace_stopped: Option<&'static str> = None;
 
     for iter in 0..a.warmup + a.ticks {
-        let iter_start = Instant::now();
         let warm = iter < a.warmup;
         if full && iter == a.warmup {
             warm_sink = Some(sinks.iter().map(|s| s.quiesce()).fold((0, 0), |x, y| (x.0 + y.0, x.1 + y.1)));
         }
+        let iter_start = Instant::now(); // after the one-time sink quiesce: not tick work
         // Sample the monotonic base with the origin so deadlines skip warmup drift.
         if cfg.paced && !warm && pacer.is_none() {
             paced_origin = Some(iter_start);
@@ -264,7 +263,7 @@ fn main() {
                 end_ms: ms(work_end - origin), tick_ms: ms(Instant::now() - iter_start),
                 work_ms: ms(work_end - iter_start), fan_ms: cur_fan, wire: cur_wire, late, rebased,
             });
-            if origin.elapsed() > pace_cap && iter + 1 < a.warmup + a.ticks {
+            if origin.elapsed() > Duration::from_secs(cfg.pace_cap_s) && iter + 1 < a.warmup + a.ticks {
                 pace_stopped = Some("cap");
                 break;
             }
@@ -303,11 +302,8 @@ fn main() {
         })
     } else { None };
 
-    let paced_run = pacer.as_ref().map(|p| paced::PacedRun {
-        ticks: &paced_ticks,
-        elapsed_ms: paced_origin.map(|o| ms(pace_end - o)).unwrap_or(0.0),
-        stopped: pace_stopped, planned: a.ticks, rebase_ticks: p.rebase_ticks(), load1_start,
-    });
+    let paced_run = pacer.as_ref().map(|p| paced::PacedRun { ticks: &paced_ticks, elapsed_ms: paced_origin.map(|o| ms(pace_end - o)).unwrap_or(0.0),
+        stopped: pace_stopped, planned: a.ticks, rebase_ticks: p.rebase_ticks(), load1_start });
     let data = Data {
         sim: &sim_ms, grid: &grid_ms, fan: &fan_ms, tot: &tot_ms, scan: &scan_worker_ms, pack: &pack_worker_ms,
         payload: &tick_payload, wire: &tick_wire, dgrams: &tick_dgrams, neigh_avg: &tick_neigh_avg,

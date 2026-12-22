@@ -132,7 +132,7 @@ pub fn run_multi(cfg: &Config) {
     if let Some(p) = &cfg.out { if let Err(e) = fs::write(p, &wrapper) { fail(&dir, format!("write {p}: {e}")); } }
     if !cfg.args.json {
         println!("bench_v2 multi-seed profile={} mode={} seeds={:?} periods={} runs={}", cfg.profile, cfg.args.mode, cfg.seeds, cfg.periods, runs.len());
-        for (i, &s) in cfg.seeds.iter().enumerate() { println!("  run {i} seed={s} valid={}", field(&runs[i], "valid") == Some("true") && field(&runs[i], "full_valid") != Some("false")); }
+        for (i, &s) in cfg.seeds.iter().enumerate() { println!("  run {i} seed={s} valid={}", field(&runs[i], "valid") == Some("true") && field(&runs[i], "full_valid") != Some("false") && (field(&runs[i], "paced") != Some("true") || field(&runs[i], "pace_valid") == Some("true"))); }
         println!("json={}", cfg.out.as_deref().unwrap_or("stdout"));
     }
     if cfg.args.json || cfg.out.is_none() { println!("{wrapper}"); } // never claim an unwritten destination

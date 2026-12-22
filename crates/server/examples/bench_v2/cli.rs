@@ -140,10 +140,7 @@ fn explain(profile: &str, a: &Args, topo: &Topology, paced: bool) {
         println!("  includes: B1 production fanout core + production Packer (no sockets); gate_scope=pack-local");
         println!("  excludes: send/Tx/flush/barrier, kernel path, official calibration; best for shared CPU/AOI/packing");
     }
-    if paced {
-        println!("  paced: production absolute-deadline TickPacer (50 ms, late/rebase), real wall windows vs model;");
-        println!("          no RX epoll threads (discard-sink thread only); wall guard 90 s (--allow-long raises it); no load shedding modeled.");
-    }
+    if paced { println!("  paced: production absolute-deadline TickPacer (50 ms, late/rebase), real wall windows vs model; no RX epoll threads (discard-sink thread only); wall guard 90 s (--allow-long raises it); no load shedding modeled."); }
     println!("  topology: cores={} workers={} senders={} rx={} active={} total={} oversubscribed={} topology_limited={}",
         topo.cores, topo.workers, topo.senders, topo.rx_threads, topo.active_threads, topo.total_threads,
         topo.oversubscribed, topo.topology_limited);
