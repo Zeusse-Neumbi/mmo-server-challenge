@@ -86,6 +86,26 @@ pub fn ack_all(s: &Session) -> usize {
     before - st.out.len()
 }
 
+/// Cumulative client ACK (B8): pop `seq < ack` via the production prune path.
+pub fn ack_upto(s: &Session, ack: u32) -> usize {
+    let mut st = s.st.lock().unwrap();
+    let before = st.out.len();
+    st.prune_acked(ack);
+    before - st.out.len()
+}
+
+/// Current next outgoing sequence: the source of a delayed cumulative ACK.
+pub fn next_seq(s: &Session) -> u32 { s.st.lock().unwrap().next_seq }
+
+/// Messages due for a RESEND at `tick` (before pack-cap/slow-kick filtering);
+/// sampled after the ack, so chunks this tick's ack drained are excluded.
+pub fn due_resends(s: &Session, tick: u32) -> usize {
+    let st = s.st.lock().unwrap();
+    st.out.iter()
+        .filter(|m| m.sent_tick != super::session::NEVER && tick.wrapping_sub(m.sent_tick) >= super::session::RESEND_TICKS)
+        .count()
+}
+
 /// `(queued reliable messages, queued bytes)` for the fixture assertions.
 pub fn out_len(s: &Session) -> (usize, usize) {
     let st = s.st.lock().unwrap();

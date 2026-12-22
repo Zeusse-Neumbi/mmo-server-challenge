@@ -179,7 +179,7 @@ fn main() {
             seqs.resize(world.alive.len(), 1);
             pack_bufs.resize_with(world.alive.len(), Vec::new);
         }
-        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, args.scenario == "converge", tick_no);
+        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, args.scenario == "converge", tick_no, true);
 
         // ---- timed server tick ----
         #[cfg(feature = "count-allocs")]
