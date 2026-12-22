@@ -33,6 +33,8 @@ use std::net::SocketAddr;
 use std::sync::{Mutex, MutexGuard};
 use tide::udp::DGRAM_MAX;
 
+mod batch;
+
 /// Default total blocks per port (free + queued + checked out).
 pub(crate) const DEFAULT_MAX_BLOCKS_PER_PORT: usize = 12;
 /// Default queued blocks per port.

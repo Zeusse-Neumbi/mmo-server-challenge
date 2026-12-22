@@ -17,7 +17,10 @@ use super::{send_batch, Out};
 use crate::net::NetStats;
 use std::net::UdpSocket;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+
+mod wake;
+use wake::Wake;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -75,47 +78,6 @@ impl SenderCounters {
     }
 }
 
-#[derive(Default)]
-struct WakeState {
-    generation: u64,
-    shutdown: bool,
-}
-
-/// Coalesced wake: one generation bump per tick, broadcast to every sender.
-#[derive(Default)]
-struct Wake {
-    state: Mutex<WakeState>,
-    cv: Condvar,
-}
-
-impl Wake {
-    fn notify(&self) {
-        let mut s = self.state.lock().unwrap();
-        s.generation = s.generation.wrapping_add(1);
-        self.cv.notify_all();
-    }
-
-    fn generation(&self) -> u64 {
-        self.state.lock().unwrap().generation
-    }
-
-    /// Block until the generation moves past `seen` or shutdown. Lost-wake safe:
-    /// the predicate is evaluated under the same mutex `notify` bumps.
-    fn wait(&self, seen: u64) -> Option<u64> {
-        let mut s = self.state.lock().unwrap();
-        while s.generation == seen && !s.shutdown {
-            s = self.cv.wait(s).unwrap();
-        }
-        if s.shutdown { None } else { Some(s.generation) }
-    }
-
-    fn shutdown(&self) {
-        let mut s = self.state.lock().unwrap();
-        s.shutdown = true;
-        self.cv.notify_all();
-    }
-}
-
 struct SenderPort { q: &'static TxQueue, sock: Option<UdpSocket> }
 
 struct SenderPool {
@@ -153,6 +115,10 @@ impl SenderPool {
         self.wake.notify();
     }
 
+    /// Producer-side coalesced wake (enqueue hot path).
+    fn notify_work(&self) {
+        self.wake.notify_work();
+    }
 
 
     /// Stop: wake, drain every owned port to empty, join.
@@ -187,53 +153,44 @@ impl Drain {
     /// On `WouldBlock` the unsent tail is dropped (reliable frames retry from
     /// the session queue after `RESEND_TICKS`); blocks are never requeued.
     fn drain_once(&mut self, q: &TxQueue, sock: Option<&UdpSocket>, stats: &NetStats, batch: usize) -> Option<(usize, usize, usize)> {
+        let Some(sock) = sock else {
+            let n = q.discard_batch(batch);
+            return (n > 0).then_some((n, 0, 0));
+        };
         self.blocks.clear();
-        while self.blocks.len() < batch {
-            match q.try_pop() {
-                Some(b) => self.blocks.push(b),
-                None => break,
-            }
-        }
+        q.try_pop_batch(&mut self.blocks, batch);
         if self.blocks.is_empty() {
             return None;
         }
         let blocks = self.blocks.len();
-        let (mut bytes, mut dropped) = (0, 0);
-        if let Some(sock) = sock {
-            self.outs.clear();
-            self.outs.extend(self.blocks.iter_mut().map(|b| Out {
-                addr: b.addr().expect("queued block has an address"),
-                buf: std::mem::take(b.buf_mut()),
-                segs: b.segs(),
-            }));
-            #[cfg(target_os = "linux")]
-            let (d, b, _calls) = send_batch(sock, self.outs.iter().map(|o| (o.addr, &o.buf[..], o.segs)), &mut self.scratch);
-            #[cfg(not(target_os = "linux"))]
-            let (d, b, _calls) = send_batch(sock, self.outs.iter().map(|o| (o.addr, &o.buf[..], o.segs)));
-            (dropped, bytes) = (d, b);
-            stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
-            if dropped > 0 {
-                stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
-            }
-            for (mut b, o) in self.blocks.drain(..).zip(self.outs.drain(..)) {
-                *b.buf_mut() = o.buf;
-                q.recycle(b);
-            }
-        } else {
-            for b in self.blocks.drain(..) {
-                q.recycle(b);
-            }
+        self.outs.clear();
+        self.outs.extend(self.blocks.iter_mut().map(|b| Out {
+            addr: b.addr().expect("queued block has an address"),
+            buf: std::mem::take(b.buf_mut()),
+            segs: b.segs(),
+        }));
+        #[cfg(target_os = "linux")]
+        let (dropped, bytes, _calls) = send_batch(sock, self.outs.iter().map(|o| (o.addr, &o.buf[..], o.segs)), &mut self.scratch);
+        #[cfg(not(target_os = "linux"))]
+        let (dropped, bytes, _calls) = send_batch(sock, self.outs.iter().map(|o| (o.addr, &o.buf[..], o.segs)));
+        stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
+        if dropped > 0 {
+            stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
         }
+        q.recycle_batch(self.blocks.drain(..).zip(self.outs.drain(..)).map(|(mut b, o)| {
+            *b.buf_mut() = o.buf;
+            b
+        }));
         Some((blocks, bytes, dropped))
     }
 }
 
 fn run(ports: Vec<SenderPort>, wake: Arc<Wake>, counters: Arc<SenderCounters>, stats: Arc<NetStats>, batch: usize) {
     let mut drain = Drain::default();
-    let mut seen;
     let mut next = 0usize;
     loop {
         let mut did_work = false;
+        let seen;
         loop {
             let before = wake.generation();
             let mut worked = false;
@@ -251,14 +208,21 @@ fn run(ports: Vec<SenderPort>, wake: Arc<Wake>, counters: Arc<SenderCounters>, s
             }
             did_work |= worked;
             let after = wake.generation();
-            seen = after;
             // Keep draining while a port still has backlog, or new work arrived.
             if !worked && after == before {
+                seen = after;
                 break;
             }
         }
         if did_work {
             counters.passes.fetch_add(1, Ordering::Relaxed);
+        }
+        // Idle transition: let producers notify again, then re-check every
+        // queue before sleeping. A push that raced with the clear is either
+        // seen here or sets `pending` (wait returns immediately).
+        wake.clear_pending();
+        if ports.iter().any(|p| !p.q.is_empty()) {
+            continue;
         }
         match wake.wait(seen) {
             Some(_) => {}
@@ -319,11 +283,25 @@ pub fn sender_busy_ns() -> u64 {
     POOL.get().map(|p| p.counters.busy_ns.load(Ordering::Relaxed)).unwrap_or(0)
 }
 
+/// Producer-edge wakeups actually signalled (0 before start / while idle).
+pub fn producer_wakeups() -> u64 {
+    POOL.get().map(|p| p.wake.producer_wakeups()).unwrap_or(0)
+}
+
 /// Wake, drain every port to empty and join the sender threads. Idempotent;
 /// used by the bench before reading final queue/busy counters.
 pub fn stop_senders() {
     if let Some(p) = POOL.get() {
         p.shutdown();
+    }
+}
+
+/// Producer-side coalesced wake (sender TX mode): called after a successful
+/// enqueue so senders drain concurrently with fan-out instead of only at tick
+/// end. One wake per outstanding-work burst; no-op when no pool exists.
+pub(crate) fn notify_work_available() {
+    if let Some(p) = POOL.get() {
+        p.notify_work();
     }
 }
 
@@ -335,6 +313,7 @@ pub fn drain_or_wake(stats: &NetStats) {
         None => txmode::drain_local(stats),
     }
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -445,6 +424,7 @@ mod tests {
         let p = pool(vec![SenderPort { q, sock: None }], 1);
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(p.counters.passes.load(Ordering::Relaxed), 0, "idle sender must not spin");
+        assert_eq!(p.wake.producer_wakeups(), 0, "idle sender must not be woken");
         (0..6).for_each(|_| push(q, addr, b"x"));
         p.wake();
         p.wake(); // coalesced: generations collapse into one drain

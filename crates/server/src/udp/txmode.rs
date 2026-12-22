@@ -64,17 +64,19 @@ pub fn tx_mode() -> TxMode {
 }
 
 /// Per-port queues, created once when the port count is known (`main` or the
-/// benchmark). Inline mode never touches them. Default config: 32 queued blocks
-/// and 40 total blocks per port (<=1.71 MiB queued / 2.14 MiB pool each; 16 ports =>
-/// <=27.3 MiB queued, <=34.2 MiB pool, lazily allocated).
+/// benchmark). Inline mode never touches them. Default config: 64 queued blocks
+/// and 72 total blocks per port (<=3.42 MiB queued / 3.85 MiB pool each; 16 ports =>
+/// <=54.7 MiB queued, <=61.5 MiB pool capacity, lazily allocated).
 /// `TIDE_TXQ_DEPTH` overrides the queued depth (clamped 4..=64; the pool keeps
-/// 8 extra checked-out slots per port), so memory stays bounded either way.
+/// 8 extra checked-out slots per port). Producers retry a bounded number of
+/// times on backpressure before counting a drop, so the depth absorbs a
+/// 20k fan-out burst without unbounded memory.
 static QUEUES: OnceLock<Vec<TxQueue>> = OnceLock::new();
 
 /// Queue config from an optional `TIDE_TXQ_DEPTH` value: queued depth clamped
-/// 4..=64 (default 32) plus 8 pool slots for blocks in flight.
+/// 4..=64 (default 64) plus 8 pool slots for blocks in flight.
 fn txq_config_for(depth: Option<usize>) -> TxQueueConfig {
-    let max_queued_blocks = depth.unwrap_or(32).clamp(4, 64);
+    let max_queued_blocks = depth.unwrap_or(64).clamp(4, 64);
     TxQueueConfig { max_blocks: max_queued_blocks + 8, max_queued_blocks, block_bytes: DEFAULT_BLOCK_BYTES }
 }
 
@@ -92,6 +94,23 @@ pub(crate) fn queues() -> &'static [TxQueue] {
 /// block is recycled; reliable frames retry from the session queue).
 static DROPPED_BLOCKS: AtomicU64 = AtomicU64::new(0);
 static DROPPED_BYTES: AtomicU64 = AtomicU64::new(0);
+/// Bounded retry attempts after a full queue / empty pool, before a block
+/// is counted dropped (explicit backpressure evidence).
+static RETRY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+
+/// Bounded producer retries before giving up: the sender is draining
+/// concurrently, so a full queue is short-lived; yielding also hands the CPU
+/// to the sender. Never unbounded (a stopped sender must not wedge fan-out).
+const ENQ_RETRIES: usize = 64;
+
+fn backoff(tries: usize) {
+    RETRY_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+    if tries < 8 {
+        std::hint::spin_loop();
+    } else {
+        std::thread::yield_now();
+    }
+}
 
 fn count_drop(bytes: usize) {
     DROPPED_BLOCKS.fetch_add(1, Ordering::Relaxed);
@@ -103,20 +122,50 @@ enum Enq {
     Dropped(usize),
 }
 
+/// Wake senders once a quarter of a port's queue has built up: one wake per
+/// threshold batch (coalesced across ports), not one per block. Keeps the
+/// sender from ping-ponging to sleep on every block when it outruns producers.
+fn wake_if_needed(q: &TxQueue) {
+    let threshold = (q.config().max_queued_blocks / 4).max(1);
+    if q.queued_depth() >= threshold {
+        super::tx::notify_work_available();
+    }
+}
+
 /// Copy one <=`MAX_SEGS`-segment slice into a pooled block and enqueue it.
 fn enqueue_copy(q: &TxQueue, addr: SocketAddr, data: &[u8]) -> Enq {
-    let Some(mut b) = q.acquire() else {
-        return Enq::Dropped(data.len());
+    let mut tries = 0;
+    let mut b = loop {
+        match q.acquire() {
+            Some(mut b) => {
+                b.buf_mut().extend_from_slice(data);
+                b.set_addr(addr);
+                break b;
+            }
+            None if tries < ENQ_RETRIES => {
+                tries += 1;
+                backoff(tries);
+            }
+            None => return Enq::Dropped(data.len()),
+        }
     };
-    b.buf_mut().extend_from_slice(data);
-    b.set_addr(addr);
-    match q.try_push(b) {
-        Ok(()) => Enq::Pushed,
-        Err(e) => {
-            let b = e.into_block();
-            let n = b.len();
-            q.recycle(b);
-            Enq::Dropped(n)
+    loop {
+        match q.try_push(b) {
+            Ok(()) => {
+                wake_if_needed(q);
+                return Enq::Pushed;
+            }
+            Err(e) if e.is_full() && tries < ENQ_RETRIES => {
+                b = e.into_block();
+                tries += 1;
+                backoff(tries);
+            }
+            Err(e) => {
+                let b = e.into_block();
+                let n = b.len();
+                q.recycle(b);
+                return Enq::Dropped(n);
+            }
         }
     }
 }
@@ -124,18 +173,38 @@ fn enqueue_copy(q: &TxQueue, addr: SocketAddr, data: &[u8]) -> Enq {
 /// Move the packed buffer into a pooled block (the block's previous buffer is
 /// left in `buf` for the caller to reuse) and enqueue it.
 fn enqueue_move(q: &TxQueue, addr: SocketAddr, buf: &mut Vec<u8>) -> Enq {
-    let Some(mut b) = q.acquire() else {
-        return Enq::Dropped(buf.len());
+    let mut tries = 0;
+    let mut b = loop {
+        match q.acquire() {
+            Some(mut b) => {
+                std::mem::swap(b.buf_mut(), buf);
+                b.set_addr(addr);
+                break b;
+            }
+            None if tries < ENQ_RETRIES => {
+                tries += 1;
+                backoff(tries);
+            }
+            None => return Enq::Dropped(buf.len()),
+        }
     };
-    std::mem::swap(b.buf_mut(), buf);
-    b.set_addr(addr);
-    match q.try_push(b) {
-        Ok(()) => Enq::Pushed,
-        Err(e) => {
-            let b = e.into_block();
-            let n = b.len();
-            q.recycle(b);
-            Enq::Dropped(n)
+    loop {
+        match q.try_push(b) {
+            Ok(()) => {
+                wake_if_needed(q);
+                return Enq::Pushed;
+            }
+            Err(e) if e.is_full() && tries < ENQ_RETRIES => {
+                b = e.into_block();
+                tries += 1;
+                backoff(tries);
+            }
+            Err(e) => {
+                let b = e.into_block();
+                let n = b.len();
+                q.recycle(b);
+                return Enq::Dropped(n);
+            }
         }
     }
 }
@@ -221,6 +290,7 @@ pub struct TxqSnapshot {
     pub dequeued_blocks: u64,
     pub backpressure_blocks: u64,
     pub pool_exhausted: u64,
+    pub retry_attempts: u64,
     pub dropped_blocks: u64,
     pub dropped_bytes: u64,
 }
@@ -239,6 +309,7 @@ pub fn txq_snapshot() -> TxqSnapshot {
     }
     s.dropped_blocks = DROPPED_BLOCKS.load(Ordering::Relaxed);
     s.dropped_bytes = DROPPED_BYTES.load(Ordering::Relaxed);
+    s.retry_attempts = RETRY_ATTEMPTS.load(Ordering::Relaxed);
     s
 }
 
@@ -269,8 +340,8 @@ mod tests {
 
     #[test]
     fn txq_depth_env_config_clamps() {
-        assert_eq!(txq_config_for(None).max_queued_blocks, 32);
-        assert_eq!(txq_config_for(None).max_blocks, 40);
+        assert_eq!(txq_config_for(None).max_queued_blocks, 64);
+        assert_eq!(txq_config_for(None).max_blocks, 72);
         assert_eq!(txq_config_for(Some(1)).max_queued_blocks, 4);
         assert_eq!(txq_config_for(Some(1000)).max_queued_blocks, 64);
         assert_eq!(txq_config_for(Some(16)).max_blocks, 24);
@@ -293,7 +364,9 @@ mod tests {
         assert!(matches!(enqueue_move(&q, addr(), &mut a1), Enq::Pushed));
         assert!(matches!(enqueue_move(&q, addr(), &mut b1), Enq::Pushed));
         assert!(matches!(enqueue_move(&q, addr(), &mut a2), Enq::Dropped(2)));
-        assert_eq!((q.stats().backpressure_blocks, q.stats().free_blocks), (1, 1));
+        // Bounded producer retries (ENQ_RETRIES) then one final rejected push.
+        assert_eq!(q.stats().backpressure_blocks as usize, ENQ_RETRIES + 1);
+        assert_eq!(q.stats().free_blocks, 1);
         assert_eq!(q.try_pop().unwrap().buf(), b"a1");
         // Next "tick": a client's new block queues behind others and drains after
         // them, while its own blocks stay in order (one FIFO per port).
