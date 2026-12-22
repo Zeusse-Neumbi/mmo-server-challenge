@@ -340,18 +340,18 @@ the local i7-1165G7/powersave laptop, but no timing is claimed). The one
 `bench_v2 --profile smoke` artifact is a schema-shape check, not a performance
 measurement. `cargo test --release`/clippy/oracle/`tide-bot check`: N/A (no
 Rust, server or production behavior changed by this PR). Verification is
-`py_compile`, the 48-case self-test, file limits and PR size.
+`py_compile`, the 50-case self-test, file limits and PR size.
 
 ## Verdict
 
-**kept as tooling evidence, #88 not closed** (`Refs #88`) — the tool records the
-M0-vs-official baseline honestly: ratios roughly match, absolutes do not,
+**kept as tooling evidence; #88 gate satisfied** (`Closes #88`) — the tool records
+the M0-vs-official baseline honestly: ratios roughly match, absolutes do not,
 pack-only fanout is explicitly unsupported, and tolerance scoring is
-deterministic and skip-safe. B2 (#81) is now merged, and the comparator has been
-re-verified against a real schema-v3 artifact emitted by `bench_v2` built from
-`origin/main` @ 4c83733. It is not yet the B9 gate: B7 (#86) is still unmerged
-and the official log fixture is synthetic rather than the real 19k artifact, so
-do not cite tolerance PASS downstream as an official forecast.
+deterministic and skip-safe. B2 (#81), B7 (#86) and B8 (#87) are now merged, and
+the comparator has been re-verified against a real schema-v3 artifact emitted by
+`bench_v2` built from `origin/main`. The official log fixture is still synthetic
+rather than the real 19k artifact, so do not cite tolerance PASS downstream as
+an official forecast.
 
 **Rollback:** revert this PR — removes `compare_bench_log.py`, its self-test
 runner, fixtures and this evidence; bench schema v3 JSON stays valid and no

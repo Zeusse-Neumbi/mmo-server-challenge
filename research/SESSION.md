@@ -810,9 +810,9 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   production rule change (hook is bench-only). Evidence:
   `research/experiments/0055-benchv2-b8-workload/`. Rebased on main 45fab63
   (B7 merged as #110); replacement PR for closed #111, base main.
-## 2026-12-21 — Bench v2 B9 comparator v3 (#88, exp 0048): KEPT tooling, #88 still open
+## 2026-12-21 — Bench v2 B9 comparator v3 (#88, exp 0048): KEPT tooling, Closes #88 (B7/B8 merged)
 - New `research/bench/compare_bench_log.py` (461 lines) + fixture runner
-  `research/bench/compare_bench_log_selftest.py` (38 lines), 500 code LOC
+  `research/bench/compare_bench_log_selftest.py` (38 lines), 499 code LOC
   total: stdlib parser/comparator for official 5 s server lines and bench
   schema v3 JSON (seeds/periods, closed `window5s_*` arrays, multi-file/dir/
   glob, every JSON-object log line), normalized table/JSON with support flags
@@ -843,13 +843,15 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   artifact is pretty-printed.
 - Real B2 artifact: merged main `4c83733` `bench_v2` smoke (2000 players, 100
   ticks, pack, 4 cores) committed as
-  `research/bench/testdata/bench/b2-real-smoke.json`; B7 (#86) still unmerged,
-  so full-send/real-bot fields remain unverified and the PR is `Refs #88`.
+  `research/bench/testdata/bench/b2-real-smoke.json`; B7 (#86) was unmerged at
+  review time, but B7/B8 are now merged on main, so this PR closes #88
+  (full-send/real-bot fields still need a real artifact).
 - Round-3 v3 fixes (this branch): server float tokens go through `num` (no
   `inf`), int counters are capped at u64 (no median overflow), and `json.loads`
   `ValueError` (>4300-digit ints) fails closed; phase shares use positive
-  values only; payload/late scalars are not used when a closed-window array
-  exists but is empty; existing inputs dedup by canonical path; the runner
+  values only; payload uses the run avg/peak scalars (window bytes feed wire
+  only) and late scalars are not used when a closed-window array exists but is
+  empty; existing inputs dedup by canonical path; the runner
   fails one case on a missing JSON output. New fixtures pin a 400-digit fanout
   token, an over-long tick, a 5000-digit JSON int, bad closed-window metadata,
   mixed-sign phases, schema-v3 no-warning and canonical dedup.
