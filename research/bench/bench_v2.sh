@@ -112,7 +112,8 @@ self_test() {
   side_cmd "$fake" "" "" ""; chk side-exe "$SIDE_CMD" "$fake --profile quick --mode pack --terrain t --seed 7 --players 9 --ticks 3 --foo bar --out \"\$CPU_AB_OUT\""
   side_cmd 'echo hi' "" "" ""; chk side-cmd "$SIDE_CMD" "echo hi"
   case "$(bench_cmd '/tmp/a$X')" in *'/tmp/a\$X '*) chk bench-quote yes yes ;; *) chk bench-quote no yes ;; esac
-  BIN="$fake"; HOME="$td"; cp "$fake" "$td/ext"
+  BIN="$fake"; HOME="$td"; cp "$fake" "$td/ext"; mkdir -p "$td/a b"; cp "$fake" "$td/a b/bench_v2"
+  BIN="$td/a b/bench_v2"; side_cmd "$BIN" "" "" ""; chk prov-spaced "$SIDE_BUILD" 1; BIN="$fake"
   side_cmd "$td/ext" "" "" ""; chk prov-external-exe "$SIDE_BUILD" 0; side_cmd "" "" "$td/ext"; chk prov-external-bin "$SIDE_BUILD" 0
   side_cmd "$BIN --x" "" "" ""; chk prov-bare "$SIDE_BUILD" 1; side_cmd "taskset -c 0-3 $BIN --x" "" "" ""; chk prov-taskset "$SIDE_BUILD" 1
   tilde='~'; side_cmd "$tilde/bench_v2 --x" "" "" ""; chk prov-home "$SIDE_BUILD" 1; PATH="$td:$PATH" side_cmd "bench_v2 --x" "" "" ""; chk prov-path "$SIDE_BUILD" 1
@@ -276,6 +277,7 @@ classify_arg() { # run | exe | cmd | missing (executables are never JSON run set
 }
 cmd_uses_bin() { # 0 if any command token resolves to this worktree $BIN
   local w t b; b=$(realpath -m -- "$BIN")
+  case "$1" in *"$BIN"*|*"$(printf '%q' "$BIN")"*) return 0 ;; esac
   for w in $1; do
     t=${w//[\"\']/}; t=${t/#\~/$HOME}; t=${t/#\$HOME/$HOME}; t=${t/#\$\{HOME\}/$HOME}; t=${t/\$BIN/$BIN}; t=$(command -v -- "$t" 2>/dev/null || printf %s "$t")
     [ "$(realpath -m -- "$t" 2>/dev/null)" = "$b" ] && return 0
@@ -336,7 +338,7 @@ with open(path, "a", newline="") as fh:
 PY
 }
 run_state() { # ok | screening | aggregate | invalid
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("aggregate" if d.get("runs") is not None else "invalid" if d.get("status") not in (None,"ok") or any(d.get(k) is False for k in ("valid","full_valid","pace_valid")) or any(d.get(k) not in (None,"") for k in ("invalid_reason","full_invalid_reason","pace_invalid_reason")) or any(d.get(k) for k in ("drops","send_errors","tx_drops","pack_truncated","pack_truncated_rel","slow_kicks")) else "screening" if d.get("screening") else "ok")' "$1"
+  python3 -B -c 'import json,sys; sys.path.insert(0,sys.argv[2]); from cpu_verdict import invalid_run; d=json.load(open(sys.argv[1])); print("aggregate" if d.get("runs") is not None else "invalid" if invalid_run(d) else "screening" if d.get("screening") else "ok")' "$1" "$HERE"
 }
 
 cmd_run() {
@@ -387,7 +389,8 @@ PY
     cat "$RAW/stdout.log"
   fi
   [ -z "$OUT" ] || cp "$outjson" "$OUT" 2>/dev/null || { [ -f "$outjson" ] && die 1 "out: copy failed: $OUT"; log "out: copy failed: $OUT"; }
-  local state=ok; [ -f "$outjson" ] && { state=$(run_state "$outjson" 2>/dev/null || echo invalid); [ "$state" = invalid ] && [ "$rc" = 0 ] && rc=2; }
+  local state=invalid; [ -s "$outjson" ] && state=$(run_state "$outjson" 2>/dev/null || echo invalid)
+  [ "$state" = invalid ] && [ "$rc" = 0 ] && rc=2
   if [ "$state" = ok ] && [ "$rc" = 0 ]; then
     append_cpu_csv "$outjson" "$ROOT/research/cpu_results.csv" "$EXP" "$CMD-$MODE" \
       || printf 'bench_v2.sh: csv append failed (raw JSON kept at %s)\n' "$outjson" >&2
@@ -407,7 +410,7 @@ cmd_ab() {
   new_raw ab
   local vargs=(--primary "$PRIMARY" --direction "$DIRECTION" --min-improvement-pct "$MIN_IMPROV"
                --drift-metrics "$DRIFT" --out "$RAW/verdict.json")
-  local abargs rc
+  local abargs rc abpid
   if [ -n "$BASE_ARG" ] && [ -n "$CAND_ARG" ] && is_run_set "$BASE_ARG" && is_run_set "$CAND_ARG"; then
     log "ab: file mode baseline=$BASE_ARG candidate=$CAND_ARG"
     if [ -n "$TERRAIN$SEED$PLAYERS$TICKS$BASE_CMD$CAND_CMD$BASE_BIN$CAND_BIN" ] || [ ${#EXTRA[@]} -gt 0 ] \
@@ -425,11 +428,9 @@ cmd_ab() {
     log "ab: exec baseline=[$BCMD] candidate=[$CCMD]"
     abargs=(--pairs "$PAIRS" --out-dir "$RAW/ab-runs" --baseline-cmd "$BCMD" --candidate-cmd "$CCMD" "${vargs[@]}")
   fi
-  if [ "$JSON" = 1 ] || [ "$BRIEF" = 1 ]; then
-    timeout --signal=INT --kill-after=5 "$CAP" bash "$HERE/cpu_ab.sh" "${abargs[@]}" >"$RAW/ab.log" 2>&1; rc=$?
-  else
-    timeout --signal=INT --kill-after=5 "$CAP" bash "$HERE/cpu_ab.sh" "${abargs[@]}"; rc=$?
-  fi
+  if [ "$JSON" = 1 ] || [ "$BRIEF" = 1 ]; then timeout --signal=INT --kill-after=5 "$CAP" bash "$HERE/cpu_ab.sh" "${abargs[@]}" >"$RAW/ab.log" 2>&1 &
+  else timeout --signal=INT --kill-after=5 "$CAP" bash "$HERE/cpu_ab.sh" "${abargs[@]}" & fi
+  abpid=$!; trap 'kill "$abpid" 2>/dev/null' INT TERM; wait "$abpid"; rc=$?; trap - INT TERM; [ "$rc" = 143 ] && rc=130
   cap_exit "$rc" ab "$CAP" "$RAW"
   [ -n "$OUT" ] && [ -f "$RAW/verdict.json" ] && { cp "$RAW/verdict.json" "$OUT" 2>/dev/null || log "out: copy failed: $OUT"; }
   if [ "$JSON" = 1 ]; then

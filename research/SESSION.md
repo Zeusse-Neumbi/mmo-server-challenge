@@ -40,8 +40,9 @@ reuse/staleness (`SKIP_BUILD`, `--allow-stale`), stderr progress/ETA,
 gitignored raw artifacts, JSON as the last stdout line and exit codes
 0/1/2/64/130. `ab` maps schema-v3 JSON to `cpu_ab.sh`/`cpu_verdict.py`
 (`total_tick_ms_p50`; drift `avg_payload_bytes_per_player_s,avg_neighbors`).
-Measured: smoke 1.2 s, quick 8.1 s, paced 24.2 s (shipped 20k default;
-7.1 s at a 10k `--players` override), standard 45.3 s, default AB
+Measured: smoke 1.2 s, quick 8.1 s, paced 24.2 s cited from the B10
+binary-direct run (not re-measured through `bench_v2.sh paced`; shipped 20k
+default, 7.1 s at a 10k `--players` override), standard 45.3 s, default AB
 122 s (INCONCLUSIVE on CV 6.2%>5%); cap/stale/lock refusals verified.
 METHOD/v4 addendum/PR template now separate hard pack gates from full-send/
 topology/official evidence and mark legacy pack conclusions historical.

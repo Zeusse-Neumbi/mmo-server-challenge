@@ -84,12 +84,11 @@ def invalid_run(r):
     why += [f"{k}={num(r.get(k)):g}" for k in ("drops", "send_errors", "tx_drops", "pack_truncated", "pack_truncated_rel", "slow_kicks") if num(r.get(k)) and num(r.get(k)) > 0]
     return why
 def split_invalid(side, runs, errors):
-    good, bad = [], {}
+    bad = {}
     for i, r in enumerate(runs):
         why = invalid_run(r)
         if why: bad[i] = why; errors.append(f"invalid {side} run {i + 1}: {', '.join(why)}")
-        else: good.append(r)
-    return good, bad
+    return bad
 def stats(vals):
     xs = [x for x in vals if x is not None]
     return None if not xs else {"n": len(xs), "median": statistics.median(xs), "min": min(xs), "max": max(xs)}
@@ -114,8 +113,8 @@ def evaluate(base_paths, cand_paths, cfg):
     errors, warnings = [], []
     base_all, src_a = load_runs(base_paths, errors)
     cand_all, src_b = load_runs(cand_paths, errors)
-    base, bad_a = split_invalid("baseline", base_all, errors)
-    cand, bad_b = split_invalid("candidate", cand_all, errors)
+    bad_a = split_invalid("baseline", base_all, errors)
+    bad_b = split_invalid("candidate", cand_all, errors)
     pair_idx = [i for i in range(min(len(base_all), len(cand_all))) if i not in bad_a and i not in bad_b]
     invalid_runs = [{"side": s, "run": i + 1, "reasons": w} for s, bad in (("baseline", bad_a), ("candidate", bad_b)) for i, w in bad.items()]
     base, cand = [base_all[i] for i in pair_idx], [cand_all[i] for i in pair_idx]

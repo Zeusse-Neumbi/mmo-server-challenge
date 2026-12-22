@@ -36,7 +36,7 @@ official) a result can support.
 
 ## Design
 
-- `research/bench/bench_v2.sh` (new, 454 lines) maps commands to the existing
+- `research/bench/bench_v2.sh` (new, 456 lines) maps commands to the existing
   binary profiles: `smoke`, `quick`, `paced`, `standard`; `full` adds
   `--seeds official-v3+42 --scenario hold --periods 2` and requires
   `--allow-long`; `ab` drives `cpu_ab.sh`.
@@ -187,7 +187,7 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
 - `cpu_verdict.py --self-test`: 26/26 green (adds full-send-invalid, drops,
   status, invalid-reason, paced-validity, slow-kicks and the other validity fields).
 - `bench_v2.sh --self-test` (also with `--json` and `--allow-long`): green
-  (5 schema-v3 fixtures + 20 wrapper checks: allow-stale existing/missing,
+  (5 schema-v3 fixtures + 21 wrapper checks: allow-stale existing/missing,
   137 cap mapping, AB classification, workload forwarding, binary-path
   quoting, external vs local build provenance, bare/taskset/`~`/PATH command
   forms, quoted-argument round-trip, `--out "$CPU_AB_OUT"`, CSV mapping,
@@ -200,8 +200,8 @@ Wrapper file-mode fixtures: PASS (exit 0, +9.90%) and NO-WIN (exit 1, −0.99%).
   pre-existing escaped-newline warning in `metrics.rs`; **no new warnings**
   (this leaf changes no Rust).
 - `bash scripts/check_file_limits.sh`: OK (all tracked source files ≤500 lines).
-- Changed code LOC: **496** vs `origin/main`
-  (`bench_v2.sh` 454 + `cpu_verdict.py` 42; limit 500). Files are 454 and 426
+- Changed code LOC: **497** vs `origin/main`
+  (`bench_v2.sh` 456 + `cpu_verdict.py` 41; limit 500). Files are 456 and 425
   lines (both <= 500).
 - `research/cpu_results.csv`: schema-v3 rows are mapped by `append_cpu_csv` in
   `bench_v2.sh` onto the existing header owned by `cpu_bench.sh` (shared cells:
@@ -249,7 +249,9 @@ full-send/topology and official evidence.
 
 ## Rollback
 
-Revert this leaf PR: remove `bench_v2.sh`, its fixtures and the METHOD/addendum/
-template edits. The schema-v3 `bench_v2` binary remains usable directly
-(`--json`), and all historical `bench_fanout`/`bench_tx`/M0 evidence stays
-readable and unchanged.
+Revert the merge commit, or revert this leaf PR's files: remove `bench_v2.sh`,
+its fixtures and the METHOD/addendum/template edits; restore the pre-B11
+`cpu_verdict.py` (this PR adds invalid-run guards before pairing); and revert
+the SESSION/INDEX/this README edits. The schema-v3 `bench_v2` binary remains
+usable directly (`--json`), and all historical `bench_fanout`/`bench_tx`/M0
+evidence stays readable and unchanged.

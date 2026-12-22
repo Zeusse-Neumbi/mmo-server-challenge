@@ -14,7 +14,7 @@ Fallback/best-proven snapshot: v3 `37d1723` (19,000); v1 `3db025b` (11,500); v2
 > official evidence. Old pack-mode E2/E3.2 conclusions are **superseded for
 > gating** (kept as historical evidence): re-gate them with Bench v2
 > `inline-send` + matched core budget (still `topology_limited` on <8 cores) or
-> an official milestone. Bench v2 is implemented through B10 (B6 sender mode
+> an official milestone. Bench v2 is implemented through B11 (B6 sender mode
 > remains conditional); exact commands, profiles, caps and the hard/full-send/topology/
 > official tiers are in `research/METHOD.md` ("Bench v2 fast benchmark").
 
