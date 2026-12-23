@@ -12,7 +12,7 @@
 //!   --senders N   sender threads for --tx-mode sender (default 2 on 4 cores, clamped 2-8; TIDE_SENDERS)
 //!   --tx-mode M   inline (default) or sender: enqueue per-port TxBlocks; sender threads drain
 //!                 (the bench still drains locally)
-//!   TIDE_TX_BATCH / TIDE_TXQ_DEPTH  sender batch (64-128) / queued blocks per port (4-64)
+//!   TIDE_TX_BATCH / TIDE_TXQ_DEPTH  sender batch (64-128) / queued blocks per port (4-512)
 //!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default data/tidepool_terrain.txt;
 //!                 `none` = the open map. Pass the same file to tide-bot --terrain.
 
