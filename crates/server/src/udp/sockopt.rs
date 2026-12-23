@@ -3,8 +3,9 @@
 //! refused `setsockopt`/`connect` keeps the previous behaviour, and the
 //! caller falls back to the per-message cmsg. Non-Linux is a no-op.
 //!
-//! `TIDE_TXHASH=0` and `TIDE_SOCK_GSO=0` roll back the two tuning knobs
-//! (both default on); the env is read once per process.
+//! `TIDE_TXHASH=1` and `TIDE_SOCK_GSO=1` opt in to the two tuning knobs
+//! (both default off so production defaults are unchanged until an official
+//! A/B proves them); the env is read once per process.
 
 use std::net::UdpSocket;
 use std::sync::OnceLock;
@@ -17,17 +18,17 @@ const SOL_UDP: libc::c_int = 17;
 const UDP_SEGMENT: libc::c_int = 103;
 
 fn env_flag(name: &str) -> bool {
-    std::env::var(name).ok().is_none_or(|v| v != "0")
+    std::env::var(name).ok().is_some_and(|v| v == "1")
 }
 
-/// `TIDE_TXHASH=0` rolls back the fixed-`sk_txhash` tuning.
+/// `TIDE_TXHASH=1` opts in to the fixed-`sk_txhash` tuning (default off).
 pub(super) fn txhash_enabled() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
     *V.get_or_init(|| env_flag("TIDE_TXHASH"))
 }
 
-/// `TIDE_SOCK_GSO=0` rolls back socket-level `UDP_SEGMENT`; `send_batch`
-/// then keeps building the per-message cmsg exactly as before.
+/// `TIDE_SOCK_GSO=1` opts in to socket-level `UDP_SEGMENT`; otherwise
+/// `send_batch` keeps building the per-message cmsg exactly as before.
 pub(super) fn socket_gso_enabled() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
     *V.get_or_init(|| env_flag("TIDE_SOCK_GSO"))
