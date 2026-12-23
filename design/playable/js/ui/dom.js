@@ -67,8 +67,8 @@ export function focusInitial(host, preferred = '[data-autofocus]') {
 
 export function focusables(root) {
   if (!root) return [];
-  const sel = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
-  return Array.from(root.querySelectorAll(sel)).filter((el) => el.offsetParent !== null || el.getClientRects().length > 0);
+  const sel = 'a[href], button:not([disabled]):not(.overlay-scrim):not(.dialog-scrim), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+  return Array.from(root.querySelectorAll(sel)).filter((el) => el.getAttribute('tabindex') !== '-1' && (el.offsetParent !== null || el.getClientRects().length > 0));
 }
 
 /** Tab trap for L3/L4 surfaces. Returns true when the key was consumed. */

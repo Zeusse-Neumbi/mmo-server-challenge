@@ -93,6 +93,7 @@ function makeMethods() {
       this.openCatchCard(r.data, r.special);
     },
     openCatchCard(data, special = false) {
+      this.ribbon = null;
       this.openDialog('catch', { data, special });
     },
     flushPendingCards() {
@@ -319,12 +320,12 @@ function makeMethods() {
         case 'tag': if (c.tagReady) c.tag(); break;
         case 'dock': this.openSheet('quartermaster', { tab: 'sell' }); break;
         case 'course': {
-          const pin = c.pin;
+          const pin = pi.dest ? null : c.pin;
           if (pin) {
             c.setCoursePoint(pin.x, pin.y); c.clearPin();
             this.toast('Course set — sailing to pinned water.');
           } else {
-            const near = hud.nearestStation(v, this.data.atolls);
+            const near = pi.dest || hud.nearestStation(v, this.data.atolls);
             c.setCourseAtoll(near.index);
             this.toast(`Course set — sailing to ${near.atoll.name}.`);
           }
@@ -436,11 +437,11 @@ function makeMethods() {
         }
         return;
       }
-      if (this.dialog || this.sheet) return;
-      // Enter in radio input or callsign input
+      // Enter in radio input (a sheet) or callsign input must work before modal guards.
       const t = e.target;
       if (t && t.dataset && t.dataset.field === 'callsign' && e.key === 'Enter') { e.preventDefault(); this.runAction('join-use', t, e); return; }
       if (t && t.dataset && t.dataset.field === 'radio' && e.key === 'Enter') { e.preventDefault(); this.runAction('radio-send', t, e); return; }
+      if (this.dialog || this.sheet) return;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
       if (this.input) this.input.onKeyDown(e);
     },

@@ -80,6 +80,10 @@ export function handleSimEvent(app, ev) {
     case 'S_CAST_OK':
       app.markStep(0); app.sfx('cast'); app.haptic('tick');
       break;
+    case 'S_REEL_IN':
+      if (ev.reason === 'hush' && ev.isTitan) app.toast('The Titan dived before it bit.');
+      app.sfx('soft');
+      break;
     case 'S_NIBBLE':
       app.sfx('nibble');
       if (app.view.cast) app.addFx('ripple', app.view.cast.x, app.view.cast.y, 0.5);

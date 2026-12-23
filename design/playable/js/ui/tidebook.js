@@ -14,11 +14,12 @@ function draft(app) { if (!app.ui.tbDraft) app.ui.tbDraft = { atoll: null, stake
 function glanceSeconds(app) { const g = app.glance; if (!g) return 0; return Math.max(0, Math.ceil((app.data.gameplay.world.periodTicks - (g.asOfTick % app.data.gameplay.world.periodTicks)) / app.data.gameplay.world.tickHz)); }
 
 function poolBlock(app) {
-  const g = app.glance, v = app.view;
-  const showSplit = g && g.period === v.period && g.totalSlips > 0;
-  if (showSplit) {
-    const parts = g.split.map((s) => `${s.percent}% ${atollName(app, s.atoll)}`).join(' · ');
-    return `<p class="pool-line"><b>Wardens’ split:</b> ${esc(parts)} · as of ${fmtClock(glanceSeconds(app))}</p>
+  const g = app.glance, v = app.view, tb = v.tidebook;
+  const signed = tb.slip && tb.slip.period === v.period ? tb.slip : null;
+  const glanceSome = g && g.period === v.period && g.totalSlips > 0;
+  if (glanceSome || signed) {
+    const parts = glanceSome ? g.split.map((s) => `${s.percent}% ${atollName(app, s.atoll)}`).join(' · ') : `100% ${esc(signed.atollName || atollName(app, signed.atoll))}`;
+    return `<p class="pool-line"><b>Wardens’ split:</b> ${parts} · as of ${fmtClock(glanceSeconds(app))}</p>
       <p class="pool-note">Only slips signed in this watch appear here. Crowd picks only — the reef’s geometry sets the odds.</p>`;
   }
   return `<p class="pool-line"><b>Wardens’ split:</b> No slips posted yet.</p>

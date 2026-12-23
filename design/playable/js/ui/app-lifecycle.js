@@ -143,6 +143,7 @@ async init() {
       this.root.classList.toggle('screen--landscape', W > H && H < 560);
       this.root.classList.toggle('screen--short', H < 640 && W <= H);
       if (force || changed) {
+        if (changed && this.screen === 'world' && this.client && this.input) this.closeTransientInput();
         if (this.screen === 'world' && this.client) this.mountHud();
         if (this.screen === 'join') { const html = join.render(this); if (this.joinLayer.__html !== html) { this.joinLayer.innerHTML = html; this.joinLayer.__html = html; } }
       }

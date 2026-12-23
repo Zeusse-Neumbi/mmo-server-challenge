@@ -88,11 +88,11 @@ export function primaryInfo(app) {
   if (cast) return { label: 'Reel in', icon: 'reel', act: 'reel-in', caption: cast.kind === 'titan' ? 'Titan on the line — wait for the bite.' : 'Line out — wait for the bite.', cls: 'is-wait', disabled: false };
   const near = nearestStation(v, app.data.atolls);
   const holdFull = p.holdCount >= p.holdCap;
-  if (app.client && app.client.pin) return { label: 'Set course', icon: 'arrow-ne', act: 'course', caption: 'Course pin set', disabled: false };
   if (near.dist <= app.data.gameplay.world.dockRadius) {
     return { label: p.holdCount > 0 ? 'Dock & sell' : 'Dock', icon: 'dock', act: 'dock', caption: `In range · ${near.atoll.name}`, disabled: false };
   }
-  if (holdFull) return { label: 'Set course', icon: 'arrow-ne', act: 'course', caption: `Hold full — set course to ${near.atoll.name} to sell`, disabled: false, dest: near.atoll };
+  if (holdFull) return { label: 'Set course', icon: 'arrow-ne', act: 'course', caption: `Hold full — set course to ${near.atoll.name} to sell`, disabled: false, dest: near };
+  if (app.client && app.client.pin) return { label: 'Set course', icon: 'arrow-ne', act: 'course', caption: 'Course pin set', disabled: false };
   if (p.moving) return { label: 'Cast', icon: 'rod', act: 'cast', caption: 'Stop to cast', cls: 'is-wait', disabled: true };
   return { label: 'Cast', icon: 'rod', act: 'cast', caption: '', disabled: false };
 }
@@ -134,6 +134,8 @@ function phoneHtml(app) {
       <div class="hud-right">
         <button type="button" class="hud-icon" data-act="open" data-sheet="settings" data-help="1" aria-label="How to play">?</button>
         <button type="button" class="hud-icon" data-act="open" data-sheet="settings" aria-label="Settings and Help">${icon('settings')}</button>
+        <button type="button" class="hud-icon" data-act="toggle-sound" data-hud="sound" aria-label="Sound: on" aria-pressed="true">${icon('sound')}</button>
+        <button type="button" class="hud-icon" data-act="describe" aria-label="Hear surroundings" aria-keyshortcuts="I">${icon('ear')}</button>
       </div>
     </div>
     <div class="hud-overlays" data-hud="overlays"></div>
@@ -301,10 +303,10 @@ export function updateHud(app) {
   if (nextEl) {
     const nextT = app.data.titans[(v.period + 1) % app.data.titans.length];
     const nextSec = Math.max(0, Math.ceil((60 - v.t) / 10) * 10);
-    setText(nextEl, `Now: ${v.titan.name} · Next: ${nextT.name} in ${fmtClock(Math.round(v.t) >= 50 ? sec : Math.min(60, Math.round(v.t) + sec))}`);
+    setText(nextEl, `Now: ${v.titan.name} · Next: ${nextT.name} in ${clockLabel(sec)}`);
   }
   const soundBtn = el(app, 'sound');
-  if (soundBtn) { soundBtn.setAttribute('aria-pressed', String(!!app.prefs.sound)); soundBtn.setAttribute('aria-label', `Sound: ${app.prefs.sound ? 'on' : 'off'}`); }
+  if (soundBtn) { soundBtn.setAttribute('aria-pressed', String(!!app.prefs.sound)); soundBtn.setAttribute('aria-label', `Sound: ${app.prefs.sound ? 'on' : 'off'}`); soundBtn.classList.toggle('is-active', !!app.prefs.sound); }
 
   // ticket
   const ti = ticketInfo(app);
@@ -319,6 +321,7 @@ export function updateHud(app) {
     setHTML(ticket, html);
     ticket.setAttribute('aria-label', ti.label);
     ticket.setAttribute('aria-disabled', dis ? 'true' : 'false');
+    ticket.classList.toggle('is-calling', !!(app.hint && app.hint.step === 4 && v.phase !== 'hush'));
   }
 
   // wake chip / minimap distance

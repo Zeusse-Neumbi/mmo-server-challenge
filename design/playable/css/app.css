@@ -176,3 +176,14 @@ html[data-motion="reduce"] .cue-out, html[data-motion="reduce"] .toast-layer .to
 .tag-receipt .ic { flex: none; }
 
 @media (max-width: 359px) { .orient-card:not(.orient-card--desktop) { top: 202px; } }
+
+/* Bottom sheets can be dragged down by the grabber/header. */
+.sheet { transition: transform 180ms var(--ease-out); }
+.sheet.is-dragging { transition: none; }
+html[data-motion="reduce"] .sheet { transition: none; }
+
+.s6-progress { bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 12px) !important; }
+
+.hud--phone .hud-right { display: grid; grid-template-columns: repeat(2, 48px); gap: 6px; align-content: start; }
+.hud--phone .hud-right .hud-icon { width: 48px; height: 48px; }
+.screen[data-hand="left"] .stick-zone .stick-base { left: auto; right: 64px; }

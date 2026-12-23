@@ -17,6 +17,7 @@ export function createInput(app) {
   let worldTap = null; // {id, x, y, t, moved}
   const worldPtrs = new Map();
   let pinch = null;
+  let sheetDrag = null;
   let lastPrimaryAt = 0;
 
   const world = () => document.getElementById('world');
@@ -69,7 +70,7 @@ export function createInput(app) {
     const fixed = app.prefs.stick === 'fixed';
     let originX, originY;
     if (fixed) {
-      originX = 64; originY = rect.height - 72;
+      originX = app.prefs.leftHanded ? rect.width - 64 : 64; originY = rect.height - 72;
       const px = e.clientX - rect.left, py = e.clientY - rect.top;
       if (Math.hypot(px - originX, py - originY) > 86) return false;
     } else {
@@ -114,6 +115,20 @@ export function createInput(app) {
   }
 
   function onPointerDown(e) {
+    // Sheet handle / header drag (pointer capture on the header, dismiss at 30% or a quick flick).
+    if (app.sheet && !app.dialog) {
+      const grab = e.target && e.target.closest ? e.target.closest('.sheet-grab, .sheet-head') : null;
+      if (grab && !(e.target.closest('button, input, select, textarea, a, summary')) && e.button === 0) {
+        const sheet = grab.closest('.sheet');
+        if (sheet) {
+          sheetDrag = { id: e.pointerId, startY: e.clientY, t0: performance.now(), dy: 0, sheet, el: grab };
+          try { grab.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+          sheet.classList.add('is-dragging');
+          e.preventDefault();
+          return;
+        }
+      }
+    }
     if (blocked()) return;
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
     const target = e.target;
@@ -194,6 +209,12 @@ export function createInput(app) {
   }
 
   function onPointerMove(e) {
+    if (sheetDrag && e.pointerId === sheetDrag.id) {
+      sheetDrag.dy = Math.max(0, e.clientY - sheetDrag.startY);
+      sheetDrag.sheet.style.transform = `translateY(${sheetDrag.dy}px)`;
+      e.preventDefault();
+      return;
+    }
     if (stick && e.pointerId === stick.pointerId) { stickMove(e); return; }
     if (worldTap && e.pointerId === worldTap.id) {
       if (Math.hypot(e.clientX - worldTap.x, e.clientY - worldTap.y) > 10) worldTap.moved = true;
@@ -220,11 +241,20 @@ export function createInput(app) {
     }
     if (!commit) return;
     const moved = Math.hypot((e ? e.clientX : pr.x) - pr.x, (e ? e.clientY : pr.y) - pr.y);
-    const dt = performance.now() - pr.t;
-    if (moved <= 10 && dt < 600) app.primaryTap();
+    if (moved <= 10) app.primaryTap();
   }
 
   function onPointerUp(e) {
+    if (sheetDrag && e.pointerId === sheetDrag.id) {
+      const d = sheetDrag; sheetDrag = null;
+      d.sheet.classList.remove('is-dragging');
+      const dt = Math.max(1, performance.now() - d.t0), v = d.dy / dt;
+      const dismiss = e.type === 'pointerup' && (d.dy >= d.sheet.offsetHeight * 0.3 || (d.dy > 44 && v > 0.55));
+      if (dismiss) { app.closeSheet(); return; }
+      d.sheet.style.transform = '';
+      if (d.dy > 0) app.invalidate('sheet-snap');
+      return;
+    }
     if (stick && stick.pointerId === e.pointerId) { stickEnd(e); return; }
     if (primary && primary.pointerId === e.pointerId) { releasePrimary(e.type === 'pointerup', e); return; }
     if (reelPointer === e.pointerId) {
@@ -241,13 +271,18 @@ export function createInput(app) {
     if (worldTap && e.pointerId === worldTap.id) {
       const tap = worldTap; worldTap = null;
       if (e.type !== 'pointerup' || tap.moved) return;
-      if (performance.now() - tap.t > 350) return;
       const w = toWorld(e.clientX, e.clientY);
       app.tapWater(w.x, w.y);
     }
   }
 
   function onPointerCancel(e) {
+    if (sheetDrag && e.pointerId === sheetDrag.id) {
+      const d = sheetDrag; sheetDrag = null;
+      d.sheet.classList.remove('is-dragging'); d.sheet.style.transform = '';
+      app.invalidate('sheet-snap');
+      return;
+    }
     if (stick && stick.pointerId === e.pointerId) stickEnd(e);
     if (primary && primary.pointerId === e.pointerId) {
       const pr = primary; primary = null;
@@ -358,6 +393,7 @@ export function createInput(app) {
     if (primary) { if (primary.held && app.client) app.client.setReelDown(false); const el = primary.el; if (el) el.classList.remove('is-down'); primary = null; }
     reelPointer = null;
     worldTap = null; worldPtrs.clear(); pinch = null;
+    if (sheetDrag) { sheetDrag.sheet.classList.remove('is-dragging'); sheetDrag.sheet.style.transform = ''; sheetDrag = null; }
     if (app.client) { app.client.setReelDown(false); if (had && app.screen === 'world' && !app.sheet && !app.dialog) { try { app.client.setMove(0, 0); } catch (e) { /* noop */ } } }
   }
 

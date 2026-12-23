@@ -128,7 +128,7 @@ export class GameClient {
   // ── commands ─────────────────────────────────────────────────────────
   join() { this.send({ type: 'C_HELLO', callSign: this.callSign }); }
   sync() { this.send({ type: 'C_SYNC', callSign: this.callSign }); }
-  castAt(x, y) { this.send({ type: 'C_CAST', x, y }); }
+  castAt(x, y) { this.pin = null; this.send({ type: 'C_CAST', x, y }); }
   reelIn() { this.send({ type: 'C_REEL_IN' }); }
   hook() { this.send({ type: 'C_HOOK' }); }
   tag() { this.send({ type: 'C_TAG' }); }
@@ -153,7 +153,10 @@ export class GameClient {
     let x = Number(dx) || 0, y = Number(dy) || 0;
     const len = Math.hypot(x, y);
     if (len > 1e-6) { x /= len; y /= len; } else { x = 0; y = 0; }
-    if (len > 1e-6 && this.course) this.cancelCourse(true);
+    if (len > 1e-6) {
+      if (this.course) this.cancelCourse(true);
+      if (this.pin) this.pin = null;
+    }
     this.sendMove(x, y);
   }
   setCoursePoint(x, y) {
@@ -166,7 +169,7 @@ export class GameClient {
     this.course = { x: a.cx, y: a.cy, atollIndex: index, stop: 70, label: a.name };
     this.pin = null;
   }
-  setPin(x, y) { this.pin = { x, y }; this.cancelCourse(true); this.sendMove(0, 0); }
+  setPin(x, y) { this.pin = { x, y }; if (this.course) this.cancelCourse(true); }
   clearPin() { this.pin = null; }
   cancelCourse(silent = false) {
     if (!this.course) return;

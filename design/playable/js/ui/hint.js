@@ -45,7 +45,7 @@ export function computeHint(app) {
   if (step === 2) {
     if (nearWake) return { step, title: 'Read the tide', text: hush ? `The Hush — the tide turns in ${clock}.` : `You’re at the Wake. The tide turns in ${clock}.` };
     if (hush) return { step, title: 'Read the tide', text: `The Hush — the tide turns in ${clock}. The next Wake opens after the Turn.` };
-    return { step, title: 'Read the tide', text: `The tide turns in ${clock}. A Titan is up at ${atoll} — follow the gold wake, ${Math.round(dist)} m ${comp}.` };
+    return { step, title: 'Read the tide', text: `The tide turns in ${clock}. A Titan is up at ${atoll}, ${Math.round(dist)} m ${comp}. Open Chart and Set course, or follow the gold wake.` };
   }
   if (step === 3) {
     if (hush) return { step, title: 'Titan', text: `The Hush — the tide turns in ${clock}. The Titan dives until the Turn.` };
