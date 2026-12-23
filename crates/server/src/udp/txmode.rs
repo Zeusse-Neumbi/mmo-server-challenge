@@ -63,20 +63,29 @@ pub fn tx_mode() -> TxMode {
     }
 }
 
+/// Highest accepted `TIDE_TXQ_DEPTH`. Each queued block can hold one 40-segment
+/// GSO slice (`DEFAULT_BLOCK_BYTES` = 56,000 B), so the worst-case pool is
+/// (512 + 8) x 56,000 B ~= 27.8 MiB/port, ~= 444 MiB across 16 ports. Blocks
+/// (and their full 56,000 B buffers) are allocated lazily on first `acquire`
+/// and then reused from the pool, so real use tracks peak concurrency rather
+/// than this cap; the cap keeps it finite.
+const MAX_TXQ_DEPTH: usize = 512;
+
 /// Per-port queues, created once when the port count is known (`main` or the
 /// benchmark). Inline mode never touches them. Default config: 64 queued blocks
 /// and 72 total blocks per port (<=3.42 MiB queued / 3.85 MiB pool each; 16 ports =>
 /// <=54.7 MiB queued, <=61.5 MiB pool capacity, lazily allocated).
-/// `TIDE_TXQ_DEPTH` overrides the queued depth (clamped 4..=64; the pool keeps
-/// 8 extra checked-out slots per port). Producers retry a bounded number of
-/// times on backpressure before counting a drop, so the depth absorbs a
-/// 20k fan-out burst without unbounded memory.
+/// `TIDE_TXQ_DEPTH` overrides the queued depth (clamped 4..=512; the pool keeps
+/// 8 extra checked-out slots per port, so at 512 the 16-port pool is bounded at
+/// ~444 MiB worst case). Producers retry a bounded number of times on
+/// backpressure before counting a drop, so the depth absorbs a 20k fan-out
+/// burst without unbounded memory.
 static QUEUES: OnceLock<Vec<TxQueue>> = OnceLock::new();
 
 /// Queue config from an optional `TIDE_TXQ_DEPTH` value: queued depth clamped
-/// 4..=64 (default 64) plus 8 pool slots for blocks in flight.
+/// 4..=512 (default 64) plus 8 pool slots for blocks in flight.
 fn txq_config_for(depth: Option<usize>) -> TxQueueConfig {
-    let max_queued_blocks = depth.unwrap_or(64).clamp(4, 64);
+    let max_queued_blocks = depth.unwrap_or(64).clamp(4, MAX_TXQ_DEPTH);
     TxQueueConfig { max_blocks: max_queued_blocks + 8, max_queued_blocks, block_bytes: DEFAULT_BLOCK_BYTES }
 }
 
@@ -343,8 +352,14 @@ mod tests {
         assert_eq!(txq_config_for(None).max_queued_blocks, 64);
         assert_eq!(txq_config_for(None).max_blocks, 72);
         assert_eq!(txq_config_for(Some(1)).max_queued_blocks, 4);
-        assert_eq!(txq_config_for(Some(1000)).max_queued_blocks, 64);
+        assert_eq!(txq_config_for(Some(1000)).max_queued_blocks, MAX_TXQ_DEPTH);
+        assert_eq!(txq_config_for(Some(usize::MAX)).max_queued_blocks, MAX_TXQ_DEPTH, "no overflow at extreme input");
         assert_eq!(txq_config_for(Some(16)).max_blocks, 24);
+        assert_eq!(txq_config_for(Some(128)).max_blocks, 136);
+        assert_eq!(txq_config_for(Some(512)).max_blocks, 520);
+        // Worst case is finite: 512 x 56,000 B queued, (512 + 8) x 56,000 B pool per port.
+        assert_eq!(txq_config_for(Some(512)).max_queued_bytes(), 28_672_000);
+        assert_eq!(txq_config_for(Some(512)).max_blocks * DEFAULT_BLOCK_BYTES * 16, 465_920_000);
     }
 
     #[test]
