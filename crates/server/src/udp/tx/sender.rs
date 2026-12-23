@@ -197,7 +197,7 @@ impl Drain {
         {
             let attempted_segs: usize = self.outs.iter().map(|o| o.segs).sum();
             let attempted_bytes: usize = self.outs.iter().map(|o| o.buf.len()).sum();
-            counters.record_send(_calls, blocks, attempted_segs, attempted_bytes, bytes, dropped);
+            counters.record_send(_calls, blocks, attempted_segs, attempted_bytes, bytes);
         }
         q.recycle_batch(self.blocks.drain(..).zip(self.outs.drain(..)).map(|(mut b, o)| {
             *b.buf_mut() = o.buf;

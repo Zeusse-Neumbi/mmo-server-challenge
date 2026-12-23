@@ -36,13 +36,12 @@ impl SenderSend {
 }
 
 impl SenderCounters {
-    pub(super) fn record_send(&self, calls: usize, messages: usize, segments: usize, attempted: usize, sent: usize, dropped: usize) {
+    pub(super) fn record_send(&self, calls: usize, messages: usize, segments: usize, attempted: usize, sent: usize) {
         self.calls.fetch_add(calls as u64, Ordering::Relaxed);
         self.messages.fetch_add(messages as u64, Ordering::Relaxed);
         self.segments.fetch_add(segments as u64, Ordering::Relaxed);
         self.attempted.fetch_add(attempted as u64, Ordering::Relaxed);
         self.sent.fetch_add(sent as u64, Ordering::Relaxed);
-        self.dropped.fetch_add(dropped as u64, Ordering::Relaxed);
     }
 }
 
