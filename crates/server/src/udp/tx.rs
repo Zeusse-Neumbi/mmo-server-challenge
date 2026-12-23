@@ -5,6 +5,7 @@
 //! per-session `s.st` lock before packing unreliable frames / sending.
 use super::pack::{Packer, StateOut};
 use super::session::{Body, RelOut, Session, SessState, NEVER, RESEND_TICKS};
+use super::sockopt;
 use crate::net::{NetStats, MAX_BACKLOG};
 use std::cell::RefCell;
 #[cfg(target_os = "linux")]
@@ -185,12 +186,13 @@ impl Tx {
         let (att, segs) = q.iter().fold((0u64, 0u64), |(a, s), o| (a + o.buf.len() as u64, s + o.segs as u64));
         #[cfg(feature = "bench")]
         let t0 = std::time::Instant::now();
+        let gso = sockopt::socket_gso(sock);
         #[cfg(target_os = "linux")]
         let (dropped, bytes, _calls) =
-            send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)), &mut self.scratch);
+            send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)), &mut self.scratch, gso);
         #[cfg(not(target_os = "linux"))]
         let (dropped, bytes, _calls) =
-            send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)));
+            send_batch(&super::session::sockets()[sock], q.iter().map(|o| (o.addr, &o.buf[..], o.segs)), gso);
         #[cfg(feature = "bench")]
         {
             let (ns, c) = (t0.elapsed().as_nanos() as u64, &COUNTERS);
@@ -241,13 +243,11 @@ pub fn flush_workers(stats: &NetStats) {
 /// staging vectors live in the caller's thread-local `SendScratch` — zero
 /// allocations per call after warmup.
 #[cfg(target_os = "linux")]
-pub(super) fn send_batch<'a, I>(sock: &UdpSocket, batch: I, sc: &mut SendScratch) -> (usize, usize, usize)
+pub(super) fn send_batch<'a, I>(sock: &UdpSocket, batch: I, sc: &mut SendScratch, gso: bool) -> (usize, usize, usize)
 where
     I: IntoIterator<Item = (SocketAddr, &'a [u8], usize)>,
 {
     use std::os::fd::AsRawFd;
-    const SOL_UDP: libc::c_int = 17;
-    const UDP_SEGMENT: libc::c_int = 103;
     let mut batch = batch.into_iter();
     sc.clear();
     sc.reserve(batch.size_hint().0);
@@ -269,16 +269,10 @@ where
         h.msg_namelen = sc.namelens[i];
         h.msg_iov = &mut sc.iovs[i];
         h.msg_iovlen = 1;
-        if sc.segs[i] > 1 {
-            unsafe {
-                h.msg_control = sc.cmsgs[i].as_mut_ptr() as *mut _;
-                h.msg_controllen = libc::CMSG_SPACE(2) as _;
-                let c = libc::CMSG_FIRSTHDR(&h);
-                (*c).cmsg_level = SOL_UDP;
-                (*c).cmsg_type = UDP_SEGMENT;
-                (*c).cmsg_len = libc::CMSG_LEN(2) as _;
-                std::ptr::write_unaligned(libc::CMSG_DATA(c) as *mut u16, DGRAM_MAX as u16);
-            }
+        // Socket-level GSO (set once per socket) already segments at
+        // DGRAM_MAX; only the fallback builds a per-message cmsg.
+        if sc.segs[i] > 1 && !gso {
+            sockopt::stage_segment_cmsg(&mut h, &mut sc.cmsgs[i], DGRAM_MAX as u16);
         }
         sc.msgs.push(libc::mmsghdr { msg_hdr: h, msg_len: 0 });
     }
@@ -313,7 +307,7 @@ where
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn send_batch<'a, I>(sock: &UdpSocket, batch: I) -> (usize, usize, usize)
+pub(super) fn send_batch<'a, I>(sock: &UdpSocket, batch: I, _gso: bool) -> (usize, usize, usize)
 where
     I: IntoIterator<Item = (SocketAddr, &'a [u8], usize)>,
 {
@@ -334,13 +328,13 @@ where
 /// segments, bytes, `sendmmsg` calls). Production `flush_one` discards the
 /// call count.
 #[cfg(all(feature = "bench", target_os = "linux"))]
-pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)]) -> (usize, usize, usize) {
-    TX.with(|tx| send_batch(sock, batch.iter().map(|(a, b, s)| (*a, &b[..], *s)), &mut tx.borrow_mut().scratch))
+pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)], gso: bool) -> (usize, usize, usize) {
+    TX.with(|tx| send_batch(sock, batch.iter().map(|(a, b, s)| (*a, &b[..], *s)), &mut tx.borrow_mut().scratch, gso))
 }
 
 #[cfg(all(feature = "bench", not(target_os = "linux")))]
-pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)]) -> (usize, usize, usize) {
-    send_batch(sock, batch.iter().map(|(a, b, s)| (*a, &b[..], *s)))
+pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)], gso: bool) -> (usize, usize, usize) {
+    send_batch(sock, batch.iter().map(|(a, b, s)| (*a, &b[..], *s)), gso)
 }
 /// Take a recycled staging buffer from the session pool (Phase 2.4):
 /// acked reliable chunks return their allocations here, so steady

@@ -272,7 +272,7 @@ pub fn drain_local(stats: &NetStats) {
         let tx = &mut *tx.borrow_mut();
         for (i, q) in queues().iter().enumerate() {
             match socks.get(i) {
-                Some(sock) => drain_port(q, sock, tx, stats),
+                Some(sock) => drain_port(q, sock, tx, stats, super::sockopt::socket_gso(i)),
                 None => while let Some(b) = q.try_pop() {
                     q.recycle(b);
                 },
@@ -282,14 +282,14 @@ pub fn drain_local(stats: &NetStats) {
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-fn drain_port(q: &TxQueue, sock: &UdpSocket, tx: &mut Tx, stats: &NetStats) {
+fn drain_port(q: &TxQueue, sock: &UdpSocket, tx: &mut Tx, stats: &NetStats, gso: bool) {
     while let Some(mut b) = q.try_pop() {
         let (addr, segs) = (b.addr().expect("queued block has an address"), b.segs());
         let buf = std::mem::take(b.buf_mut());
         #[cfg(target_os = "linux")]
-        let (dropped, bytes, _calls) = tx::send_batch(sock, std::iter::once((addr, &buf[..], segs)), &mut tx.scratch);
+        let (dropped, bytes, _calls) = tx::send_batch(sock, std::iter::once((addr, &buf[..], segs)), &mut tx.scratch, gso);
         #[cfg(not(target_os = "linux"))]
-        let (dropped, bytes, _calls) = tx::send_batch(sock, std::iter::once((addr, &buf[..], segs)));
+        let (dropped, bytes, _calls) = tx::send_batch(sock, std::iter::once((addr, &buf[..], segs)), gso);
         stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
         stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
         *b.buf_mut() = buf;

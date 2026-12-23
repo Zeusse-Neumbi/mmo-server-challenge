@@ -29,6 +29,7 @@ pub mod bench_support;
 mod pack;
 mod rx;
 mod session;
+mod sockopt;
 mod tx;
 // E2.2 (#35): bounded per-port TxBlock queue/pool, default unused.
 #[allow(dead_code)]
@@ -41,6 +42,8 @@ pub use pack::{chunk_broadcast, Packer, StateOut};
 pub use session::{start, Session, SessState};
 pub use tx::sender::{drain_or_wake, sender_busy_ns, producer_wakeups, start_senders, start_senders_on, stop_senders};
 pub use tx::{flush_workers, send_tick};
+#[cfg(feature = "bench")]
+pub use sockopt::bench_enable_socket_gso;
 #[cfg(feature = "bench")]
 pub use tx::{bench_send, send_packed_batch, BenchSend};
 #[cfg(test)]
