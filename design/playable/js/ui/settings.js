@@ -48,7 +48,8 @@ export function render(app, sheet) {
     </div></section>
     <section class="set-sec" aria-labelledby="set-help"><h3 class="set-title" id="set-help">Help</h3><div class="set-card">
       <details class="howto" ${sheet.help ? 'open' : ''}><summary>How to play</summary><dl class="howto-list">${HOWTO.map(([k, txt]) => `<div><dt>${esc(k)}</dt><dd>${esc(txt)}</dd></div>`).join('')}</dl></details>
-      <div class="howto-foot"><button type="button" class="btn btn--secondary btn--block" data-act="replay-tips" data-fkey="replay-tips">${icon('refresh', 'ic ic--sm')} Replay tips</button><p class="helper">Closes this sheet and shows the first hint again.</p></div>
+      <div class="howto-foot"><button type="button" class="btn btn--secondary btn--block" data-act="replay-tips" data-fkey="replay-tips">${icon('refresh', 'ic ic--sm')} Replay tips</button><p class="helper">Closes this sheet and shows the first hint again.</p>
+      <button type="button" class="btn btn--secondary btn--block" style="margin-top:6px" data-act="describe" data-fkey="describe-btn">${icon('ear', 'ic ic--sm')} Hear surroundings</button><p class="helper">Reads the tide, Wake, hold and your place aloud.</p></div>
     </div></section>
     <section class="set-sec" aria-labelledby="set-about"><h3 class="set-title" id="set-about">About</h3><div class="set-card set-about">
       <div class="about-row"><span>Call sign</span><b>${esc(app.callSign)}</b></div>

@@ -80,6 +80,7 @@ export function handleSimEvent(app, ev) {
       break;
     }
     case 'S_TURN': {
+      app.ui.tbDraft = { atoll: null, stake: 0 }; app.ui.tbReview = false; app.ui.tbEdit = false; app.ui.tbResult = null;
       const titan = app.data.titans[ev.titanId] || app.data.titans[0];
       const a = app.data.atolls[ev.atollIndex] || app.data.atolls[0];
       app.turnBanner = { text: `${titan.name} at ${a.name}`, until: performance.now() + 2800 };

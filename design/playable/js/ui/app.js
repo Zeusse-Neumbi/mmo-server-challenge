@@ -38,10 +38,7 @@ function makeMethods() {
   return {
     // ── boot & watch lifecycle ─────────────────────────────────────────
     // ── transient UI helpers ───────────────────────────────────────────
-    sfx(name) {
-      this.sound.play(name);
-      if (this.prefs.captions && name !== 'soft') { const txt = captionText(name); if (txt) this.caption = { text: txt, until: performance.now() + 1900 }; }
-    },
+    sfx(name) { this.sound.play(name); if (this.prefs.captions && name !== 'soft') { const txt = captionText(name); if (txt) this.caption = { text: txt, until: performance.now() + 1900 }; } },
     haptic(name) { this.sound.haptic(name); },
     addFx(kind, x, y, scale = 1) {
       this.fx.push({ kind, x, y, scale, at: performance.now() });
@@ -233,10 +230,7 @@ function makeMethods() {
         if (el) { try { el.focus({ preventScroll: true }); } catch (e) { /* noop */ } }
       } else if (token) restoreFocus(host, token);
     },
-    updateHudOverlays() {
-      if (this.screen !== 'world' || !this.hudEls) return;
-      hud.setHudOverlays(this, renderHudOverlays(this, performance.now()));
-    },
+    updateHudOverlays() { if (this.screen !== 'world' || !this.hudEls) return; hud.setHudOverlays(this, renderHudOverlays(this, performance.now())); },
     applyInert() {
       const modalSheet = !!(this.sheet || this.dialog);
       if (this.hudRoot) this.hudRoot.inert = modalSheet;
@@ -310,9 +304,14 @@ function makeMethods() {
       const c = this.client, v = this.view, p = v.player;
       switch (pi.act) {
         case 'cast': {
+          const hs = v.hotspot;
+          const toX = hs.x - p.x, toY = hs.y - p.y, toL = Math.hypot(toX, toY);
+          const wakeLive = v.phase !== 'hush' && !p.taggedThisPeriod && toL <= hs.radius + this.data.gameplay.world.castRange;
           const len = Math.hypot(this.aimX || 0, this.aimY || 0);
-          const dx = len > 0.01 ? this.aimX / len : (p.dirX || 1), dy = len > 0.01 ? this.aimY / len : (p.dirY || 0);
-          c.castAt(p.x + dx * 70, p.y + dy * 70);
+          const dx = wakeLive ? (toL > 0.01 ? toX / toL : (p.dirX || 1)) : (len > 0.01 ? this.aimX / len : (p.dirX || 1));
+          const dy = wakeLive ? (toL > 0.01 ? toY / toL : (p.dirY || 0)) : (len > 0.01 ? this.aimY / len : (p.dirY || 0));
+          const step = wakeLive ? Math.max(24, Math.min(72, toL || 60)) : 70;
+          c.castAt(p.x + dx * step, p.y + dy * step);
           break;
         }
         case 'reel-in': c.reelIn(); break;
