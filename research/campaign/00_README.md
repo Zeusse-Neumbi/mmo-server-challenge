@@ -14,7 +14,8 @@ not in `/tmp` or a chat transcript.
 | [`04_IMPLEMENTATION_IDEAS.md`](04_IMPLEMENTATION_IDEAS.md) | Hypothesis-first implementation ideas ranked by impact/confidence/effort/risk, with the experiment that would decide each one. |
 | [`05_BRANCH_AND_FEATURE_INVENTORY.md`](05_BRANCH_AND_FEATURE_INVENTORY.md) | Read-only inventory of branches, worktrees, PRs and issues, with evidence and deletion guidance. |
 | [`06_FOLLOWUP_EXPERIMENTS_2026-12-22.md`](06_FOLLOWUP_EXPERIMENTS_2026-12-22.md) | Follow-up A/B results (chat single-range, survey balance, cell bitset, timer slack), the archive of rejected candidates, and the merged/submission state. All four candidates were not kept. |
-| [`archive/`](archive/) | Archived rejected/reopened candidate READMEs and the durable rebench verdict JSONs (`archive/verdicts/`). Evidence is kept here before a branch is deleted. |
+| [`07_OFFICIAL_5FA7A37_AUTOPSY_AND_FINAL_PROBES.md`](07_OFFICIAL_5FA7A37_AUTOPSY_AND_FINAL_PROBES.md) | Official run `51194736325` on `5fa7a37`: score 19,000, conformance PASS, hold p95/p99 26/54 ms; server-log autopsy of the convergence peak; v3 `37d1723` comparison; and the final local probes (microbundle, Morton cell order), both NO-WIN and not kept. |
+| [`archive/`](archive/) | Archived rejected/reopened candidate READMEs, the durable rebench verdict JSONs (`archive/verdicts/`), and the official `5fa7a37` artifact copy (`archive/official-51194736325/`). Evidence is kept here before a branch is deleted. |
 
 ## Reading order
 

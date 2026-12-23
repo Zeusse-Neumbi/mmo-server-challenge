@@ -1,0 +1,26 @@
+terrain: /root/bench/terrain.txt (2 layers, 0.0% blocked, connected)
+tide-bot: 32 shards -> 172.31.13.231:7000..7015 | mode ramp | seed 562176535
+   1000 players | PASS | tick jitter p50 1 p95 1 p99 1 ms | input p95 45 ms | vis 100.000% (110167 checks) | moves 901083 uses 6471 | chasers at the hotspot 30% | 
+   2000 players | PASS | tick jitter p50 1 p95 2 p99 2 ms | input p95 45 ms | vis 100.000% (472275 checks) | moves 1801081 uses 12854 | chasers at the hotspot 34% | 
+   3000 players | PASS | tick jitter p50 2 p95 3 p99 3 ms | input p95 45 ms | vis 100.000% (1155569 checks) | moves 2701616 uses 19212 | chasers at the hotspot 42% | 
+   4000 players | PASS | tick jitter p50 2 p95 4 p99 4 ms | input p95 52 ms | vis 100.000% (1817965 checks) | moves 3601075 uses 25715 | chasers at the hotspot 39% | 
+   5000 players | PASS | tick jitter p50 2 p95 4 p99 5 ms | input p95 52 ms | vis 100.000% (2619379 checks) | moves 4501132 uses 32594 | chasers at the hotspot 42% | 
+   6000 players | PASS | tick jitter p50 3 p95 5 p99 6 ms | input p95 52 ms | vis 100.000% (3377389 checks) | moves 5401330 uses 38936 | chasers at the hotspot 41% | 
+   7000 players | PASS | tick jitter p50 4 p95 8 p99 9 ms | input p95 55 ms | vis 100.000% (4343052 checks) | moves 6301371 uses 46010 | chasers at the hotspot 42% | 
+   8000 players | PASS | tick jitter p50 5 p95 9 p99 10 ms | input p95 55 ms | vis 100.000% (4755066 checks) | moves 7201955 uses 51951 | chasers at the hotspot 43% | 
+   9000 players | PASS | tick jitter p50 6 p95 10 p99 12 ms | input p95 58 ms | vis 100.000% (6044974 checks) | moves 8100999 uses 58513 | chasers at the hotspot 44% | 
+  10000 players | PASS | tick jitter p50 6 p95 10 p99 11 ms | input p95 59 ms | vis 100.000% (6586232 checks) | moves 9002144 uses 64992 | chasers at the hotspot 43% | 
+  11000 players | PASS | tick jitter p50 6 p95 11 p99 13 ms | input p95 60 ms | vis 100.000% (7599605 checks) | moves 9901668 uses 70792 | chasers at the hotspot 45% | 
+  12000 players | PASS | tick jitter p50 6 p95 12 p99 14 ms | input p95 62 ms | vis 100.000% (8289568 checks) | moves 10801632 uses 76720 | chasers at the hotspot 43% | 
+  13000 players | PASS | tick jitter p50 8 p95 13 p99 16 ms | input p95 65 ms | vis 100.000% (9135151 checks) | moves 11701825 uses 83082 | chasers at the hotspot 44% | 
+  14000 players | PASS | tick jitter p50 8 p95 16 p99 19 ms | input p95 69 ms | vis 100.000% (10432398 checks) | moves 12603965 uses 89370 | chasers at the hotspot 44% | 
+  15000 players | PASS | tick jitter p50 9 p95 17 p99 20 ms | input p95 71 ms | vis 100.000% (11149257 checks) | moves 13503895 uses 95676 | chasers at the hotspot 44% | 
+  16000 players | PASS | tick jitter p50 9 p95 18 p99 22 ms | input p95 73 ms | vis 100.000% (11632086 checks) | moves 14402716 uses 101702 | chasers at the hotspot 43% | 
+  17000 players | PASS | tick jitter p50 10 p95 19 p99 24 ms | input p95 76 ms | vis 100.000% (12186229 checks) | moves 15302320 uses 108468 | chasers at the hotspot 46% | 
+  18000 players | PASS | tick jitter p50 11 p95 21 p99 26 ms | input p95 79 ms | vis 100.000% (13382417 checks) | moves 16203388 uses 114714 | chasers at the hotspot 45% | 
+  19000 players | PASS | tick jitter p50 12 p95 25 p99 31 ms | input p95 84 ms | vis 100.000% (14392737 checks) | moves 17104083 uses 121313 | chasers at the hotspot 44% | 
+  20000 players | FAIL | tick jitter p50 106 p95 122 p99 134 ms | input p95 87 ms | vis 100.000% (15122567 checks) | moves 17965658 uses 127834 | chasers at the hotspot 45% | tick p95 122ms; tick p99 134ms
+  19500 players | FAIL | tick jitter p50 105 p95 158 p99 215 ms | input p95 88 ms | vis 100.000% (16194052 checks) | moves 17515205 uses 124433 | chasers at the hotspot 43% | tick p95 158ms; tick p99 215ms
+odds over the whole run: PASS 
+SCORE (highest passing step): 19000 players | tie-break: 48974 bytes/player/s
+report written to /root/bench/out/ramp.json
