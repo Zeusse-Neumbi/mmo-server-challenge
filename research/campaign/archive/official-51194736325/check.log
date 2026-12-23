@@ -1,0 +1,37 @@
+terrain: /root/bench/terrain.txt (2 layers, 0.0% blocked, connected)
+tide-bot: 32 shards -> 172.31.13.231:7000..7015 | mode check | seed 562176535
+  .. PASS so far: 
+  hotspot period: 28 of 85 chasers inside the radius (33%), 63 within 1.5 radii where they aim (74%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 44 of 85 chasers inside the radius (52%), 84 within 1.5 radii where they aim (99%)
+  .. PASS so far: 
+    200 players | PASS | tick jitter p50 1 p95 1 p99 1 ms | input p95 45 ms | vis 100.000% (54143 checks) | moves 481062 uses 3690 | chasers at the hotspot 42% | 
+odds over the whole run: PASS 
+
+CONFORMANCE CHECK: 200 players for 120 s
+  PASS     terrain map valid          /root/bench/terrain.txt (2 layers, 0.0% blocked, connected)
+  PASS     players connected          199 of 200 (need 99%)
+  PASS     tick timing                jitter p95 1 ms, p99 1 ms (limits 50 / 100)
+  PASS     20 ticks a second          100% of expected tick slots
+  PASS     missed ticks + drops       0.00% + 0.00%
+  PASS     input latency              p95 45 ms, p99 45 ms (6250 samples)
+  PASS     visibility                 near 0/9928 missed, far 0/44215 missed
+  PASS     nobody beyond 155 units    0 of 2895 records too far
+  PASS     positions exact            0 wrong of 2895
+  PASS     movement exact             0 wrong of 481062
+  PASS     move acks                  0 wrong of 481062
+  PASS     hotspot position           0 wrong of 403
+  PASS     hotspot announced          0 wrong of 400
+  PASS     USE balances exact         0 wrong of 3690
+  PASS     USE answered in 2 ticks    0 wrong of 3690
+  PASS     USE answered within 2 s    0 wrong of 3690
+  PASS     too-early USE rejected     0 wrong of 334
+  PASS     layer switches exact       0 wrong of 481065
+  PASS     terrain respected          0 wrong of 481068
+  PASS     illegal LAYER rejected     0 wrong of 324
+  PASS     LAYER reject reasons       0 wrong of 324
+  PASS     legal actions accepted     0 wrongly rejected
+  PASS     valid frames and datagrams 0 violations
+  PASS     USE odds within 5 sigma    matches data/core.json
+CONFORMANT: every core check passed. Next step: a ramp on the official box.
