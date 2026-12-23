@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
-use tide::udp::split_frames;
+use tide::udp::{split_frames, DGRAM_MAX};
 use tide_server::game::{FanCtx, FanSink, Tl, View};
 use tide_server::net::{NetStats, Peer};
 use tide_server::udp::{Packer, Session, StateOut};
@@ -95,7 +95,7 @@ impl FanSink for PackSink<'_> {
 /// compared field by field; `deliver_*` is the sampled per-viewer wall.
 #[derive(Default)]
 pub struct FullStats {
-    pub queued: AtomicU64, pub neigh: AtomicU64, pub neigh_max: AtomicU32,
+    pub queued: AtomicU64, pub segments: AtomicU64, pub neigh: AtomicU64, pub neigh_max: AtomicU32,
     pub viewers: AtomicU64, pub enters: AtomicU64, pub leaves: AtomicU64,
     pub deliver_ns: AtomicU64, pub deliver_n: AtomicU64,
     pub scan_ns: AtomicU64, pub scan_n: AtomicU64,
@@ -123,6 +123,10 @@ impl FanSink for FullSendSink<'_> {
         let n = tide_server::udp::send_tick(&self.sessions[v], &view.events, bchunks, &tl.rel_buf, ctx.tick, self.net, &out);
         view.events.clear();
         self.st.queued.fetch_add(n, Ordering::Relaxed);
+        // One GSO message carries `ceil(buf.len()/DGRAM_MAX)` datagrams, so the
+        // content segment count is exact without kernel counters and is the
+        // same in inline and sender mode.
+        self.st.segments.fetch_add(n.div_ceil(DGRAM_MAX as u64), Ordering::Relaxed);
         let nsent: u32 = tl.state_spans.iter().map(|&(a, b)| b - a).sum();
         self.st.neigh.fetch_add(nsent as u64, Ordering::Relaxed);
         self.st.neigh_max.fetch_max(nsent, Ordering::Relaxed);

@@ -23,7 +23,7 @@ mod scenario;
 #[path = "../bench_fanout/nav.rs"]
 mod nav;
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{atomic::{AtomicU32, Ordering}, Arc};
 use std::time::{Duration, Instant};
 
 use tide::core::HotspotPath;
@@ -70,7 +70,8 @@ fn main() {
         return;
     }
     let a = &cfg.args;
-    let full = a.mode == "inline-send";
+    let sender_mode = a.mode == "sender-send";
+    let full = sender_mode || a.mode == "inline-send";
     // Topology is the single resolved budget: the same value metrics reports.
     rayon::ThreadPoolBuilder::new().num_threads(cfg.topo.workers).thread_name(|i| format!("bench-{i}")).build_global().expect("rayon pool");
 
@@ -95,7 +96,7 @@ fn main() {
     // discard sink per port, and a production Session per viewer slot. Slots
     // are reused by churn, so `players + churn headroom` covers every slot
     // `fanout` can hand us.
-    let net = NetStats::default();
+    let net = Arc::new(NetStats::default());
     let (mut ports, mut sinks, mut sessions) = (None, Vec::new(), Vec::new());
     if full {
         ports = Some(sender_bench::Ports::install(cfg.ports).unwrap_or_else(|e| { eprintln!("loopback ports: {e}"); std::process::exit(1) }));
@@ -103,6 +104,9 @@ fn main() {
         let n = world.alive.len() + a.players / 5 + 64;
         sessions = (0..n).map(|v| bench_support::new_session(v as u32 + 1, sinks[v % sinks.len()].addr(), v % cfg.ports)).collect();
     }
+    let mut sender = if sender_mode {
+        Some(sender_bench::SenderRun::start(cfg.ports, cfg.topo.senders, Arc::clone(&net)).unwrap_or_else(|e| { eprintln!("sender pool: {e}"); std::process::exit(1) }))
+    } else { None };
 
     let (mut sim_ms, mut grid_ms, mut fan_ms, mut tot_ms) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut scan_worker_ms, mut pack_worker_ms) = (Vec::new(), Vec::new());
@@ -114,6 +118,7 @@ fn main() {
     let (mut t_calls, mut t_messages, mut t_segments, mut t_attempted, mut t_sent, mut t_dropped, mut t_neigh_max) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u32);
     let (mut t_tx_drops, mut t_slow, mut t_trunc, mut t_acked, mut t_errors) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut t_neigh, mut t_viewers, mut t_enters, mut t_leaves, mut warm_sink): (u64, u64, u64, u64, Option<(u64, u64)>) = (0, 0, 0, 0, None); // measured-tick sink scope
+    let (mut errors0, mut tx_drops0) = (0u64, 0u64); // warmup-boundary baselines for the final sender drain
 
     // Real-wall pacing (B10): start at the first measured tick; warmup is unpaced.
     #[cfg(target_os = "linux")]
@@ -126,7 +131,9 @@ fn main() {
     for iter in 0..a.warmup + a.ticks {
         let warm = iter < a.warmup;
         if full && iter == a.warmup {
+            if let Some(s) = sender.as_mut() { s.wake(&net); s.drain_wait(Duration::from_millis(500)); s.mark(); }
             warm_sink = Some(sinks.iter().map(|s| s.quiesce()).fold((0, 0), |x, y| (x.0 + y.0, x.1 + y.1)));
+            errors0 = bench_send().errors; tx_drops0 = net.tx_drops.load(Ordering::Relaxed);
         }
         let iter_start = Instant::now(); // after the one-time sink quiesce: not tick work
         // Sample the monotonic base with the origin so deadlines skip warmup drift.
@@ -179,7 +186,7 @@ fn main() {
             let (sk, tf0) = (FullSendSink { sessions: &sessions, net: &net, st: FullStats::default() }, Instant::now());
             world.bench_fanout_with_sink(&sk);
             let tf1 = Instant::now();
-            flush_workers(&net);
+            let sample = match sender.as_mut() { Some(s) => { s.wake(&net); Some(s.sample()) } None => { flush_workers(&net); None } };
             let tf2 = Instant::now();
             let b1 = bench_send();
             let acked: u64 = if legacy { sessions.iter().map(|s| bench_support::ack_all(s) as u64).sum() } else { 0 };
@@ -187,7 +194,11 @@ fn main() {
             if !warm {
                 let d = |x: u64, y: u64| y.saturating_sub(x);
                 let flush_ms = ms(tf2 - tf1);
-                let send_max_ms = b1.flush_send_max_ns as f64 / 1e6;
+                let send_max_ms = if sender_mode { 0.0 } else { b1.flush_send_max_ns as f64 / 1e6 };
+                let (calls, messages, segments, attempted, sent, dropped, send_ms) = match sample {
+                    Some((s, busy)) => (s.calls, s.messages, s.segments, s.attempted, s.sent, s.dropped, busy),
+                    None => (d(b0.calls, b1.calls), d(b0.messages, b1.messages), d(b0.segments, b1.segments), d(b0.attempted, b1.attempted), d(b0.sent, b1.sent), d(b0.dropped, b1.dropped), d(b0.send_ns, b1.send_ns) as f64 / 1e6),
+                };
                 let nv = sk.st.viewers.load(Ordering::Relaxed);
                 let scan_ms = {
                     let ns = sk.st.scan_ns.load(Ordering::Relaxed);
@@ -195,11 +206,10 @@ fn main() {
                     ns as f64 / 1e6 * nv.max(1) as f64 / n.max(1) as f64
                 };
                 let f = FullTick {
-                    full: ms(tf2 - tf0), fanout: ms(tf1 - tf0), flush: flush_ms, barrier: (flush_ms - send_max_ms).max(0.0), send_max: send_max_ms, scan: scan_ms,
+                    full: ms(tf2 - tf0), fanout: ms(tf1 - tf0), flush: flush_ms, barrier: if sender_mode { 0.0 } else { (flush_ms - send_max_ms).max(0.0) }, send_max: send_max_ms, scan: scan_ms,
                     session: d(b0.session_ns, b1.session_ns) as f64 / 1e6, pack: d(b0.pack_ns, b1.pack_ns) as f64 / 1e6,
-                    queue: d(b0.queue_ns, b1.queue_ns) as f64 / 1e6, send: d(b0.send_ns, b1.send_ns) as f64 / 1e6,
-                    calls: d(b0.calls, b1.calls), messages: d(b0.messages, b1.messages), segments: d(b0.segments, b1.segments),
-                    attempted: d(b0.attempted, b1.attempted), sent: d(b0.sent, b1.sent), dropped: d(b0.dropped, b1.dropped), errors: d(b0.errors, b1.errors),
+                    queue: d(b0.queue_ns, b1.queue_ns) as f64 / 1e6, send: send_ms,
+                    calls, messages, segments, attempted, sent, dropped, errors: d(b0.errors, b1.errors),
                     tx_drops: d(d0, net.tx_drops.load(Ordering::Relaxed)), slow_kicks: d(k0, net.slow_kicks.load(Ordering::Relaxed)),
                     truncated: d(tr0, net.pack_truncated.load(Ordering::Relaxed)), queued: sk.st.queued.load(Ordering::Relaxed),
                     neigh: sk.st.neigh.load(Ordering::Relaxed), neigh_max: sk.st.neigh_max.load(Ordering::Relaxed), viewers: sk.st.viewers.load(Ordering::Relaxed),
@@ -280,8 +290,17 @@ fn main() {
     if full && !legacy { for s in sessions.iter().take(world.alive.len()) { let (d, b) = bench_support::out_len(s); wl.stats.depth_max = wl.stats.depth_max.max(d as u64); wl.stats.queued_max = wl.stats.queued_max.max(b as u64); } } // final post-send peak
 
     let pace_end = Instant::now();
+    let sender_final = sender.take().map(|s| s.finish());
+    let sender_summary = sender_final.as_ref().map(|f| f.summary());
+    if let Some(fin) = &sender_final {
+        let s = fin.send;
+        (t_calls, t_messages, t_segments, t_attempted, t_sent, t_dropped) = (s.calls, s.messages, s.segments, s.attempted, s.sent, s.dropped);
+        t_tx_drops = net.tx_drops.load(Ordering::Relaxed).saturating_sub(tx_drops0);
+        t_errors = bench_send().errors.saturating_sub(errors0);
+    }
     let full_data = if full {
         let (mut sink_dgrams, mut sink_bytes) = (0u64, 0u64);
+        if sender_mode { std::thread::sleep(Duration::from_millis(30)); } // sender sends are async: let the sinks empty the kernel queue
         for s in &mut sinks { let (d, b) = s.finish(); sink_dgrams += d; sink_bytes += b; }
         if let Some((wd, wb)) = warm_sink {
             sink_dgrams -= wd;
@@ -295,6 +314,10 @@ fn main() {
         if t_slow > 0 { invalid.push(format!("slow_kicks {}", t_slow)); }
         if t_trunc > 0 { invalid.push(format!("pack_truncated {}", t_trunc)); }
         if t_errors > 0 { invalid.push(format!("send errors {}", t_errors)); }
+        if let Some(s) = &sender_summary {
+            if s.dropped_blocks > 0 { invalid.push(format!("txq dropped {} blocks/{} B", s.dropped_blocks, s.dropped_bytes)); }
+            if s.queued_depth > 0 { invalid.push(format!("txq not drained: {} blocks", s.queued_depth)); }
+        }
         if !receiver_ok(t_segments, sink_dgrams, SINK_LOSS_MAX) { invalid.push(format!("receiver untrusted: sent {t_segments} recv {sink_dgrams}")); }
         let valid = invalid.is_empty();
         Some(Full {
@@ -307,7 +330,7 @@ fn main() {
             sndbuf: p.sndbuf(), rcvbuf: p.rcvbuf(), sink_rcvbuf, sink_dgrams, sink_bytes,
             sink_missing, delivered, sessions: sessions.len(), acked: if legacy { t_acked } else { wl.stats.acked },
             reliable: (!legacy).then_some((wl.stats.depth_max, wl.stats.resends, wl.stats.queued_max)),
-            valid, invalid_reason: if valid { None } else { Some(invalid.join("; ")) },
+            sender: sender_summary.as_ref(), valid, invalid_reason: if valid { None } else { Some(invalid.join("; ")) },
         })
     } else { None };
 
@@ -346,18 +369,26 @@ mod tests {
         w
     }
 
-    /// Run pack and inline-send in lockstep on two identical worlds, one row
+    /// Install the one loopback port socket shared by every TX test.
+    fn ports_once() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| { sender_bench::Ports::install(1).unwrap(); });
+    }
+
+    /// Run pack and full-send in lockstep on two identical worlds, one row
     /// per tick, plus `(fanout, flush, full, max worker send)` per full tick.
+    /// `sender` selects the production sender pool over the inline flush.
     /// Counter-level parity only: packed DATA headers are not compared.
     /// `PackSink` now stamps the post-queue `rel_next` like `send_tick` (fixed
     /// on core main); a byte-level header assertion remains follow-up.
     #[allow(clippy::type_complexity)]
-    fn rows(n: usize) -> (Vec<Row>, Vec<Row>, Vec<(f64, f64, f64, f64)>) {
+    fn rows(n: usize, sender: bool) -> (Vec<Row>, Vec<Row>, Vec<(f64, f64, f64, f64)>, Option<sender_bench::SenderFinal>) {
         let (mut a, mut b) = (world(n), world(n));
         let sink = sender_bench::DiscardSink::bind(1 << 20).unwrap();
         let ss: Vec<_> = (0..n).map(|v| bench_support::new_session(b.ids[v], sink.addr(), 0)).collect();
         let seqs: Vec<AtomicU32> = (0..n).map(|_| AtomicU32::new(1)).collect();
-        let net = NetStats::default();
+        let net = Arc::new(NetStats::default());
+        let mut run = sender.then(|| sender_bench::SenderRun::start(1, 2, Arc::clone(&net)).unwrap());
         let (mut p, mut f, mut ph) = (Vec::new(), Vec::new(), Vec::new());
         // 8 ticks advance world ticks through two full survey rounds (every 4).
         for t in 0..8 {
@@ -370,28 +401,32 @@ mod tests {
             a.bench_fanout_with_sink(&ps);
             p.push(Row { payload: ps.st.payload.load(Ordering::Relaxed), segments: ps.st.segs.load(Ordering::Relaxed),
                 neighbors: ps.st.neigh.load(Ordering::Relaxed), enters: ps.st.enters.load(Ordering::Relaxed), leaves: ps.st.leaves.load(Ordering::Relaxed) });
-            let b0 = bench_send();
             let fs = FullSendSink { sessions: &ss, net: &net, st: FullStats::default() };
             let t0 = Instant::now();
             b.bench_fanout_with_sink(&fs);
             let t1 = Instant::now();
-            flush_workers(&net);
+            if let Some(r) = run.as_mut() { r.wake(&net); r.sample(); } else { flush_workers(&net); }
             let t2 = Instant::now();
             let b1 = bench_send();
-            f.push(Row { payload: fs.st.queued.load(Ordering::Relaxed), segments: b1.segments - b0.segments,
+            f.push(Row { payload: fs.st.queued.load(Ordering::Relaxed), segments: fs.st.segments.load(Ordering::Relaxed),
                 neighbors: fs.st.neigh.load(Ordering::Relaxed), enters: fs.st.enters.load(Ordering::Relaxed), leaves: fs.st.leaves.load(Ordering::Relaxed) });
             ph.push((ms(t1 - t0), ms(t2 - t1), ms(t2 - t0), b1.flush_send_max_ns as f64 / 1e6));
             ss.iter().for_each(|s| { bench_support::ack_all(s); });
             a.end_tick(); b.end_tick();
         }
-        (p, f, ph)
+        (p, f, ph, run.map(|r| r.finish()))
     }
+
+    /// One TX test at a time: sender mode sets a process-global TX mode.
+    static BENCH_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn pack_and_full_send_parity_determinism_and_phase_identity() {
-        sender_bench::Ports::install(1).unwrap();
-        let (p1, f1, ph) = rows(32);
-        let (p2, f2, _) = rows(32);
+        let _g = BENCH_LOCK.lock().unwrap();
+        tide_server::udp::set_tx_mode(tide_server::udp::TxMode::Inline);
+        ports_once();
+        let (p1, f1, ph, _) = rows(32, false);
+        let (p2, f2, _, _) = rows(32, false);
         assert_eq!(p1, f1, "pack vs full-send per-tick content series");
         assert_eq!((&p1, &f1), (&p2, &f2), "repeat runs are deterministic");
         let sum = |r: &[Row], f: fn(&Row) -> u64| r.iter().map(f).sum::<u64>();
@@ -401,6 +436,19 @@ mod tests {
             assert!((full - fan - flush).abs() <= 1e-6 * full.max(1.0), "full = fanout + flush: {full} vs {fan}+{flush}");
             assert!(flush - send_max >= -1e-6, "join wait is nonnegative: flush {flush} max send {send_max}");
         }
+    }
+
+    #[test]
+    fn sender_send_parity_and_production_counters() {
+        let _g = BENCH_LOCK.lock().unwrap();
+        ports_once();
+        let (p, f, _, fin) = rows(32, true);
+        let fin = fin.unwrap();
+        assert_eq!(p, f, "pack vs sender-send per-tick content series");
+        assert_eq!(fin.send.segments, f.iter().map(|r| r.segments).sum::<u64>(), "sender sent every enqueued segment");
+        assert_eq!((fin.send.dropped, fin.txq.dropped_blocks, fin.txq.queued_depth), (0, 0, 0), "no drops and fully drained");
+        assert_eq!(fin.txq.dequeued_blocks, fin.txq.enqueued_blocks, "every block recycled");
+        tide_server::udp::set_tx_mode(tide_server::udp::TxMode::Inline);
     }
 
     #[test]

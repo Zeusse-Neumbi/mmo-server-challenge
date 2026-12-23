@@ -63,6 +63,12 @@ pub fn install_ports(n: usize) -> std::io::Result<Vec<(usize, usize)>> {
     Ok(bufs)
 }
 
+/// Clone the installed port sockets (one per port) for the sender pool, which
+/// `try_clone`s each again for its owning thread. Empty before `install_ports`.
+pub fn port_sockets() -> std::io::Result<Vec<UdpSocket>> {
+    super::session::sockets().iter().map(UdpSocket::try_clone).collect()
+}
+
 /// Synthetic production-style UDP session for one benchmark viewer slot.
 pub fn new_session(id: u32, addr: SocketAddr, sock: usize) -> Session {
     Session {

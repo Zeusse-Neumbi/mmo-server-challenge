@@ -21,6 +21,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 mod wake;
 use wake::Wake;
+#[cfg(feature = "bench")]
+mod bench;
+#[cfg(feature = "bench")]
+pub use bench::{sender_send, SenderSend};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -66,6 +70,18 @@ struct SenderCounters {
     /// Wall time spent inside successful `drain_once` calls, across all sender
     /// threads. Reported by the bench as the documented sender-busy metric.
     busy_ns: AtomicU64,
+    /// Kernel-send totals for the bench (the inline path reports the same
+    /// through `tx`'s `BenchSend`); production never reads them.
+    #[cfg(feature = "bench")]
+    calls: AtomicU64,
+    #[cfg(feature = "bench")]
+    messages: AtomicU64,
+    #[cfg(feature = "bench")]
+    segments: AtomicU64,
+    #[cfg(feature = "bench")]
+    attempted: AtomicU64,
+    #[cfg(feature = "bench")]
+    sent: AtomicU64,
 }
 
 impl SenderCounters {
@@ -152,7 +168,7 @@ impl Drain {
     /// recycle without a socket), and recycle every block. `None` = empty.
     /// On `WouldBlock` the unsent tail is dropped (reliable frames retry from
     /// the session queue after `RESEND_TICKS`); blocks are never requeued.
-    fn drain_once(&mut self, q: &TxQueue, sock: Option<&UdpSocket>, stats: &NetStats, batch: usize) -> Option<(usize, usize, usize)> {
+    fn drain_once(&mut self, q: &TxQueue, sock: Option<&UdpSocket>, stats: &NetStats, batch: usize, counters: &SenderCounters) -> Option<(usize, usize, usize)> {
         let Some(sock) = sock else {
             let n = q.discard_batch(batch);
             return (n > 0).then_some((n, 0, 0));
@@ -177,6 +193,12 @@ impl Drain {
         if dropped > 0 {
             stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
         }
+        #[cfg(feature = "bench")]
+        {
+            let attempted_segs: usize = self.outs.iter().map(|o| o.segs).sum();
+            let attempted_bytes: usize = self.outs.iter().map(|o| o.buf.len()).sum();
+            counters.record_send(_calls, blocks, attempted_segs, attempted_bytes, bytes, dropped);
+        }
         q.recycle_batch(self.blocks.drain(..).zip(self.outs.drain(..)).map(|(mut b, o)| {
             *b.buf_mut() = o.buf;
             b
@@ -198,7 +220,7 @@ fn run(ports: Vec<SenderPort>, wake: Arc<Wake>, counters: Arc<SenderCounters>, s
                 for k in 0..ports.len() {
                     let p = &ports[(next + k) % ports.len()];
                     let t = Instant::now();
-                    if let Some((blocks, bytes, dropped)) = drain.drain_once(p.q, p.sock.as_ref(), &stats, batch) {
+                    if let Some((blocks, bytes, dropped)) = drain.drain_once(p.q, p.sock.as_ref(), &stats, batch, &counters) {
                         counters.record(blocks, bytes, dropped);
                         counters.busy_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                         worked = true;
@@ -230,7 +252,7 @@ fn run(ports: Vec<SenderPort>, wake: Arc<Wake>, counters: Arc<SenderCounters>, s
                 for p in &ports {
                     loop {
                         let t = Instant::now();
-                        match drain.drain_once(p.q, p.sock.as_ref(), &stats, batch) {
+                        match drain.drain_once(p.q, p.sock.as_ref(), &stats, batch, &counters) {
                             Some((blocks, bytes, dropped)) => {
                                 counters.record(blocks, bytes, dropped);
                                 counters.busy_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);

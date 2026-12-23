@@ -8,6 +8,7 @@ use tide::core::core;
 #[allow(dead_code, clippy::too_many_arguments)]
 #[path = "../bench_fanout/metrics.rs"]
 mod legacy;
+mod sender;
 mod topology;
 
 pub use legacy::{esc, fnum, model_late_windows, rss_mib, rusage, stats_ms, LateWindows, Window5s};
@@ -34,6 +35,7 @@ pub struct Full<'a> {
     pub ports: usize, pub sndbuf: (usize, usize), pub rcvbuf: (usize, usize), pub sink_rcvbuf: (usize, usize), pub sink_dgrams: u64, pub sink_bytes: u64,
     pub sink_missing: u64, pub delivered: f64, pub sessions: usize, pub acked: u64,
     pub reliable: Option<(u64, u64, u64)>, // depth, resends, queued bytes; None when legacy/unmeasured
+    pub sender: Option<&'a crate::sender_bench::SenderSummary>,
     pub valid: bool, pub invalid_reason: Option<String>,
 }
 
@@ -132,7 +134,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
         Some(f) => (f.sent, f.messages, f.calls, f.dropped, f.errors, f.slow_kicks),
     };
     let drops = trunc + dropped;
-    let extra = d.full.map(full_extra).unwrap_or_default();
+    let extra = d.full.map(|f| full_extra(f) + &sender::extra(f.sender)).unwrap_or_default();
     format!(
         "{{\"schema\":3,\"bench\":\"bench_v2\",\"mode\":\"{}\",\"paced\":{},\"profile\":\"{}\",\"status\":\"{}\",\"valid\":{},\"invalid_reason\":{},\"gate_scope\":\"{}\",\"screening\":{},\"screening_window\":\"{}\",\"workload_version\":\"{}\",\"workload_preset\":\"{}\",\"calibration\":\"{}\",\"host\":{},\"workers\":{},\"senders\":{},\"rx_threads\":{},\"active_threads\":{},\"total_threads\":{},\"core_budget\":\"{}\",\"oversubscribed\":{},\"topology_limited\":{},\"next_step\":{},\"players\":{},\"ticks\":{},\"warmup\":{},\"scenario\":\"{}\",\"seed\":{},\"seeds\":[{}],\"periods\":{},\"terrain\":\"{}\",\"git_sha\":\"{}\",\"build_flags\":\"{}\",\
 \"sim_ms_p50\":{},\"sim_ms_p95\":{},\"sim_ms_p99\":{},\"sim_ms_max\":{},\"grid_ms_p50\":{},\"grid_ms_p95\":{},\"grid_ms_p99\":{},\"grid_ms_max\":{},\"fanout_pack_ms_p50\":{},\"fanout_pack_ms_p95\":{},\"fanout_pack_ms_p99\":{},\"fanout_pack_ms_max\":{},\"fanout_full_ms_p50\":{},\"fanout_full_ms_p95\":{},\"fanout_full_ms_p99\":{},\"fanout_full_ms_max\":{},\"timing_cv\":{},\"timing_valid\":{},\"flush_worker_ms_p50\":{},\"flush_worker_ms_p95\":{},\"flush_worker_ms_p99\":{},\"flush_worker_ms_max\":{},\"total_tick_ms_p50\":{},\"total_tick_ms_p95\":{},\"total_tick_ms_p99\":{},\"total_tick_ms_max\":{},\"scan_worker_ms_p50\":{},\"scan_worker_ms_p95\":{},\"scan_worker_ms_p99\":{},\"scan_worker_ms_max\":{},\"pack_worker_ms_p50\":{},\"pack_worker_ms_p95\":{},\"pack_worker_ms_p99\":{},\"pack_worker_ms_max\":{},\"send_worker_ms_p50\":{},\"send_worker_ms_p95\":{},\"send_worker_ms_p99\":{},\"send_worker_ms_max\":{},\"phase_sample_every\":{},\
@@ -166,7 +168,6 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
         fnum(rss), fnum(ru.0), fnum(ru.1), ru.2, ru.3, ru.4, paced_summary.as_ref().map(paced::json_fields).unwrap_or_default(), period_extra, extra, wl_extra
     )
 }
-
 
 /// Mode-specific schema-v3 tail for full-send runs. Validity is propagated to
 /// the top-level `status`/`valid`/`invalid_reason`, not duplicated here.
@@ -208,7 +209,6 @@ fn full_extra(f: &Full<'_>) -> String {
     }
     e
 }
-
 fn slice(v: &[f64], a: usize, b: usize) -> &[f64] { if b <= a || v.len() < b { &[] } else { &v[a..b] } }
 fn cell(v: &[f64], f: fn(&[f64]) -> f64) -> String { if v.is_empty() { "null".into() } else { fnum(f(v)) } }
 fn late_flags(durations: &[f64], tick_ms: f64) -> Vec<bool> { let (mut now, mut next) = (0.0, 0.0);
@@ -227,7 +227,6 @@ fn period_rows(d: &Data<'_>, bps: &[f64], tick_ms: f64) -> Vec<(String, String)>
     }).collect()
 }
 fn hold_rows(cfg: &Config, d: &Data<'_>, bps: &[f64], tick_ms: f64) -> Vec<(String, String)> { if cfg.args.scenario == "hold" { period_rows(d, bps, tick_ms) } else { Vec::new() } }
-
 fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let a = &cfg.args;
     let topo = &cfg.topo;
@@ -266,6 +265,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
         println!("loopback ports {} sndbuf {:?} rcvbuf {:?} sink_rcvbuf {:?} sink recv dgrams {} B {} missing_est {} surplus_est {} delivered {:.5}\nsessions {} reliable_acked {} reliable {} valid {} {}",
             f.ports, f.sndbuf, f.rcvbuf, f.sink_rcvbuf, f.sink_dgrams, f.sink_bytes, f.sink_missing,
             f.sink_dgrams.saturating_sub(f.segments), f.delivered, f.sessions, f.acked, rel, f.valid, f.invalid_reason.as_deref().unwrap_or(""));
+        if let Some(line) = sender::human(f.sender) { println!("{line}"); }
     }
     if let Some(p) = d.paced.map(|p| paced::summarize(p, a.players, hz, h.cores)) { paced::human(&p); }
     let (work_worker_ms, fanout_wall_ms, norm_wall_ms, efficiency) = efficiency(d, topo.active_threads);
@@ -354,7 +354,7 @@ mod tests {
             tx_drops: 0, slow_kicks: 0, truncated: 0, neigh: 8, neigh_max: 2, viewers: 2,
             enters: 1, leaves: 1, ports: 16, sndbuf: (1, 2), rcvbuf: (3, 4), sink_rcvbuf: (5, 6),
             sink_dgrams: 7, sink_bytes: 8, sink_missing: 0, delivered: 0.5, sessions: 9, acked: 10,
-            reliable: Some((2, 1, 3)), valid, invalid_reason: reason.map(str::to_string),
+            reliable: Some((2, 1, 3)), sender: None, valid, invalid_reason: reason.map(str::to_string),
         };
         let d = Data {
             sim: &sim, grid: &grid, fan: &fan, tot: &tot, scan: &scan, pack: &pack_data,

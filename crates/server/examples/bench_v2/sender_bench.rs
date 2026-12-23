@@ -9,9 +9,9 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-#[cfg(not(target_os = "linux"))]
-use std::time::Duration;
-use tide_server::udp::bench_support;
+use std::time::{Duration, Instant};
+use tide_server::net::NetStats;
+use tide_server::udp::{bench_support, drain_or_wake, init_tx_queues, producer_wakeups, sender_busy_ns, sender_send, set_tx_mode, start_senders_on, stop_senders, txq_snapshot, SenderSend, TxMode, TxqSnapshot};
 
 /// Bound production port sockets and their actual `(SO_SNDBUF, SO_RCVBUF)`.
 pub struct Ports {
@@ -26,6 +26,107 @@ impl Ports {
     pub fn sndbuf(&self) -> (usize, usize) { (self.bufs.iter().map(|b| b.0).min().unwrap_or(0), self.bufs.iter().map(|b| b.0).max().unwrap_or(0)) }
 
     pub fn rcvbuf(&self) -> (usize, usize) { (self.bufs.iter().map(|b| b.1).min().unwrap_or(0), self.bufs.iter().map(|b| b.1).max().unwrap_or(0)) }
+}
+
+/// Production sender pool for one `bench_v2` run (B6): the real per-port
+/// bounded queues and sender threads from `udp::tx::sender`, attached to the
+/// same loopback port sockets as the inline path. Enqueueing happens in
+/// `send_tick`; the tick-end handoff is a coalesced wake, not a flush barrier.
+pub struct SenderRun {
+    last_busy_ns: u64,
+    mark_busy_ns: u64,
+    last_send: SenderSend,
+    mark_send: SenderSend,
+}
+
+/// Final sender totals after the stop-and-join drain. `send`/`busy_ms` cover
+/// the measured window (since `mark`) and are exact: per-tick samples plus the
+/// final drain.
+pub struct SenderFinal {
+    pub busy_ms: f64,
+    pub send: SenderSend,
+    pub wakeups: u64,
+    pub txq: TxqSnapshot,
+}
+
+/// Compact queue/wake/busy report for schema v3 (no borrowed state).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SenderSummary {
+    pub busy_ms: f64,
+    pub wakeups: u64,
+    pub queued_depth: u64,
+    pub queued_bytes_high_water: u64,
+    pub backpressure: u64,
+    pub dropped_blocks: u64,
+    pub dropped_bytes: u64,
+    pub enqueued: u64,
+    pub dequeued: u64,
+}
+
+impl SenderRun {
+    /// Install sender TX mode and start the production sender threads.
+    pub fn start(nports: usize, senders: usize, stats: Arc<NetStats>) -> std::io::Result<Self> {
+        init_tx_queues(nports);
+        set_tx_mode(TxMode::Sender);
+        let sockets = bench_support::port_sockets()?;
+        if sockets.len() < nports {
+            return Err(std::io::Error::other("loopback port sockets not installed"));
+        }
+        if !start_senders_on(nports, &sockets, senders, stats) {
+            return Err(std::io::Error::other("sender pool already started or no ports"));
+        }
+        let (send, busy) = (sender_send(), sender_busy_ns());
+        Ok(Self { last_busy_ns: busy, mark_busy_ns: busy, last_send: send, mark_send: send })
+    }
+
+    /// Tick-end handoff: wake the sender threads.
+    pub fn wake(&self, stats: &NetStats) {
+        drain_or_wake(stats);
+    }
+
+    /// Reset the measured window (warmup boundary, after a drain).
+    pub fn mark(&mut self) {
+        let (send, busy) = (sender_send(), sender_busy_ns());
+        self.last_send = send; self.mark_send = send; self.last_busy_ns = busy; self.mark_busy_ns = busy;
+    }
+
+    /// Send totals and sender-busy ms accumulated since the previous sample.
+    pub fn sample(&mut self) -> (SenderSend, f64) {
+        let (send, busy) = (sender_send(), sender_busy_ns());
+        let d = (send.delta(self.last_send), busy.saturating_sub(self.last_busy_ns) as f64 / 1e6);
+        self.last_send = send; self.last_busy_ns = busy;
+        d
+    }
+
+    /// Wait (bounded) until the queues are empty so a warmup snapshot does not
+    /// include warmup backlog. One-time boundary wait, not per tick.
+    pub fn drain_wait(&self, timeout: Duration) {
+        let t = Instant::now();
+        while t.elapsed() < timeout && txq_snapshot().queued_depth > 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Stop (wake, final drain, join), then read the final production counters.
+    pub fn finish(self) -> SenderFinal {
+        stop_senders();
+        let (send, busy) = (sender_send(), sender_busy_ns());
+        SenderFinal {
+            busy_ms: busy.saturating_sub(self.mark_busy_ns) as f64 / 1e6,
+            send: send.delta(self.mark_send), wakeups: producer_wakeups(), txq: txq_snapshot(),
+        }
+    }
+}
+
+impl SenderFinal {
+    pub fn summary(&self) -> SenderSummary {
+        SenderSummary {
+            busy_ms: self.busy_ms, wakeups: self.wakeups, queued_depth: self.txq.queued_depth as u64,
+            queued_bytes_high_water: self.txq.high_water_bytes as u64, backpressure: self.txq.backpressure_blocks,
+            dropped_blocks: self.txq.dropped_blocks, dropped_bytes: self.txq.dropped_bytes,
+            enqueued: self.txq.enqueued_blocks, dequeued: self.txq.dequeued_blocks,
+        }
+    }
 }
 
 /// One local discard sink: a bound loopback UDP socket with a large receive

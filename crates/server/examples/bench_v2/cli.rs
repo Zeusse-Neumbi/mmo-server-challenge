@@ -100,8 +100,10 @@ pub fn resolve_topology(cores: usize, mode: &str, budget: &str, workers: Option<
         return Err(format!("--core-budget must be all|matched|explicit (got {budget})"));
     }
     let inline = mode == "inline-send";
-    let sender_mode = mode == "sender-send"; // modeled budget only; runnable sender mode is B6
-    let senders = if sender_mode { senders.unwrap_or(2) } else { 0 };
+    let sender_mode = mode == "sender-send";
+    // Production sender bounds are 2..=8 and one owner per port (E2.4a); the
+    // reported budget must be the one the sender pool actually runs.
+    let senders = if sender_mode { senders.filter(|n| *n > 0).unwrap_or(2).clamp(2, 8).min(sink_threads.max(1)) } else { 0 };
     let workers = match budget {
         "matched" => {
             if workers.is_some() {
@@ -147,6 +149,12 @@ fn explain(profile: &str, a: &Args, topo: &Topology, paced: bool) {
         println!("  includes: B1 production fanout core, production send_tick/Tx inline queue, flush_workers barrier,");
         println!("            real loopback UDP/GSO over --ports sockets, drained discard sink; gate_scope=full-send-local");
         println!("  excludes: sender threads/queues (B6), real ENA/loadgen, official calibration; not a hard threading gate");
+    } else if a.mode == "sender-send" {
+        println!("  includes: B1 production fanout core, production send_tick + bounded per-port Tx queues,");
+        println!("            production sender threads (sendmmsg/GSO batches, recycling), real loopback UDP over");
+        println!("            --ports sockets and a drained discard sink; gate_scope=full-send-local");
+        println!("  excludes: inline flush barrier (tick-end sender wake instead), real ENA/loadgen, official calibration");
+        println!("  matched budget is workers+senders=cores; <8 cores is topology-limited, not a hard promotion gate");
     } else {
         println!("  includes: B1 production fanout core + production Packer (no sockets); gate_scope=pack-local");
         println!("  excludes: send/Tx/flush/barrier, kernel path, official calibration; best for shared CPU/AOI/packing");
@@ -172,7 +180,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     }
     let paced = pace_flag || profile == "paced";
     if paced && !mode_explicit { mode_sel = "inline-send".into(); }
-    let inline = mode_sel == "inline-send";
+    let inline = matches!(mode_sel.as_str(), "inline-send" | "sender-send");
     let (mut players, mut ticks, mut warmup, scenario) = match profile.as_str() {
         "smoke" => (2_000, if inline { 30 } else { 100 }, 10, "mixed"),
         // 120 ticks after the converge jump is a transit window, not settled convergence (needs ~600+); labelled as such. A 700-tick run exceeds the 60 s quick cap on the 4-core host.
@@ -242,10 +250,11 @@ pub fn parse_from(raw: &[String]) -> Config {
             "--explain" => { explain_run = true; i += 1; }
             "--profile" => i += 2,
             "--help" | "-h" => {
-                println!("usage: bench_v2 [--profile smoke|quick|paced|standard|custom] [--players N] [--workers W] [--senders N] [--core-budget all|matched|explicit] [--terrain PATH] [--seed U64 | --seeds SET] [--seed-count N] [--random-root U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge|hold] [--periods P] [--period-ticks T] [--converge-window C] [--mode pack|inline-send] [--ports P] [--pace] [--allow-long] [--explain] [--out PATH] [--compare LEGACY_JSON] [--json] [--workload realistic|legacy]");
+                println!("usage: bench_v2 [--profile smoke|quick|paced|standard|custom] [--players N] [--workers W] [--senders N] [--core-budget all|matched|explicit] [--terrain PATH] [--seed U64 | --seeds SET] [--seed-count N] [--random-root U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge|hold] [--periods P] [--period-ticks T] [--converge-window C] [--mode pack|inline-send|sender-send] [--ports P] [--pace] [--allow-long] [--explain] [--out PATH] [--compare LEGACY_JSON] [--json] [--workload realistic|legacy]");
                 println!("pack        production fanout core + production Packer, no sockets (default); inline-send adds send_tick/Tx + flush_workers barrier + real loopback UDP/GSO over --ports (default 16) sockets and a discard sink.");
+                println!("sender-send same sessions/workload/sockets through the production bounded Tx queues + sender threads (no inline flush barrier), with queue/backpressure/wake/busy stats.");
                 println!("topology    --core-budget all keeps defaults; matched sets inline/pack workers=cores and sender workers=cores-senders (requires senders<cores); explicit keeps flags and labels oversubscription.");
-                println!("            --senders is recorded for a future sender backend (0/inline today); --explain prints what the mode includes/excludes and its gate scope.");
+                println!("            --senders (clamped 2..8, one owner per --ports port) only applies to sender-send; --explain prints what the mode includes/excludes and its gate scope.");
                 println!("seeds       official-v3 (684978865) | regression (42,567781045,1337,987654321) | random | u64, joined by + or ,; --seed stays one run.");
                 println!("            quick/smoke default is the named screening seed 42, standard defaults to official-v3. random draws --seed-count (default 3) from --random-root or the OS and records the list.");
                 println!("periods     --scenario hold (alias multi) runs --periods P (2..8) x --period-ticks");
@@ -290,7 +299,7 @@ pub fn parse_from(raw: &[String]) -> Config {
     if args.players == 0 || args.ticks == 0 || ports == 0 || args.warmup.checked_add(args.ticks).is_none() { bad("--players/--ticks/--ports must be > 0 and warmup+ticks must not overflow"); }
     if args.warmup >= 1200 { bad("--warmup must be < 1200 (hotspot period boundary)"); }
     if !matches!(args.scenario.as_str(), "steady" | "transit" | "mixed" | "converge" | "hold") { bad("--scenario must be steady|transit|mixed|converge|hold"); }
-    if !matches!(args.mode.as_str(), "pack" | "inline-send") { bad("--mode must be pack|inline-send (no silent fallback)"); }
+    if !matches!(args.mode.as_str(), "pack" | "inline-send" | "sender-send") { bad("--mode must be pack|inline-send|sender-send (no silent fallback)"); }
     if !matches!(workload.as_str(), "realistic" | "legacy") { bad("--workload must be realistic|legacy"); }
     if single_seed.is_some() && seed_spec.is_some() { bad("--seed and --seeds/--seed-set are mutually exclusive"); }
     if seed_count_set && !seed_spec.as_deref().unwrap_or("").contains("random") { bad("--seed-count requires --seeds random"); }
@@ -324,8 +333,8 @@ pub fn parse_from(raw: &[String]) -> Config {
             let max = if profile == "standard" { 3 } else { 4 };
             if resolved.seeds.len() > max { bad(&format!("{profile} profile allows at most {max} seeds without --allow-long")); }
         }
-        if args.mode == "inline-send" && matches!(profile.as_str(), "quick" | "paced") && args.ticks > 120 { bad("quick/paced inline-send cap is 120 ticks (--allow-long to override)"); }
-        if args.mode == "inline-send" && profile == "smoke" && args.ticks > 100 { bad("smoke inline-send cap is 100 ticks (--allow-long to override)"); }
+        if matches!(args.mode.as_str(), "inline-send" | "sender-send") && matches!(profile.as_str(), "quick" | "paced") && args.ticks > 120 { bad("quick/paced inline-send cap is 120 ticks (--allow-long to override)"); }
+        if matches!(args.mode.as_str(), "inline-send" | "sender-send") && profile == "smoke" && args.ticks > 100 { bad("smoke inline-send cap is 100 ticks (--allow-long to override)"); }
         if paced && resolved.seeds.len() > 1 { bad("paced multi-seed runs require --allow-long"); }
     } else {
         eprintln!("bench_v2: --allow-long: {} seed(s) x {} ticks x {} players = {} tick-players",
@@ -391,7 +400,15 @@ mod tests {
         assert_eq!(c.args.ticks, 121, "--allow-long overrides");
     }
     #[test]
-    fn matched_budget_formulas() {
+    fn sender_send_profile_defaults_caps_and_topology() {
+        let c = parse_from(&argv(&["--profile", "smoke", "--mode", "sender-send"]));
+        assert_eq!((c.args.ticks, c.args.mode.as_str(), c.topo.senders), (30, "sender-send", 2));
+        let c = parse_from(&argv(&["--mode", "sender-send", "--core-budget", "explicit", "--workers", "2", "--senders", "2"]));
+        assert_eq!((c.args.ticks, c.topo.workers, c.topo.senders, c.topo.active_threads, c.topo.core_budget.as_str(), c.topo.topology_limited), (60, 2, 2, 4, "explicit", true), "<8 cores or <8 active threads is topology-limited");
+        assert_eq!((resolve_topology(16, "sender-send", "matched", None, Some(99), 16).unwrap().senders, resolve_topology(16, "sender-send", "matched", None, Some(2), 1).unwrap().senders), (8, 1), "senders clamp to 2..8 and one owner per port");
+        assert!(rejects(&["--profile", "quick", "--mode", "sender-send", "--ticks", "121"]).contains("120 ticks") && rejects(&["--mode", "sender-send", "--pace"]).contains("--mode inline-send"));
+    }
+    #[test] fn matched_budget_formulas() {
         let c = resolve_topology(4, "inline-send", "matched", None, None, 16).unwrap();
         assert_eq!((c.workers, c.senders, c.rx_threads, c.active_threads, c.oversubscribed, c.topology_limited, c.total_threads), (4, 0, 0, 4, false, true, 21), "4-core inline is topology-limited, not oversubscribed");
         let c = resolve_topology(8, "inline-send", "matched", None, None, 16).unwrap();
