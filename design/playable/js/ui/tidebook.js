@@ -101,7 +101,7 @@ function editor(app, d, closed) {
     ${closed ? '' : stepper(app, d, max, zero)}
     ${why()}`;
   const primary = closed
-    ? `<button type="button" class="btn btn--primary btn--lg btn--block" disabled>Books closed · next slips open in ${fmtClock(v.secondsToTurn)}</button>`
+    ? `<button type="button" class="btn btn--primary btn--lg btn--block" disabled>Books closed · tide turns in ${fmtClock(v.secondsToTurn)}</button>`
     : `<button type="button" class="btn btn--primary btn--lg btn--block" data-act="tb-review" data-fkey="tb-review" ${can ? '' : 'disabled'}>Review slip</button>`;
   return { body, foot: footHtml(app, primary, reason, tb.session.stakedChits) };
 }
@@ -207,7 +207,7 @@ export function render(app) {
   </div>${inner.body}`;
   const overlay = surface(device, {
     label: 'Tidebook', kicker: 'Form T-9 · Tide 4,104', title: 'Tidebook', cls: 'sheet--tall',
-    chip: sheetClock(app), body, foot: inner.foot,
+    body, foot: inner.foot,
   });
   return scrim() + overlay;
 }

@@ -9,6 +9,13 @@ This folder is the first complete experience draft for the Titans + Tidebook
 gameplay direction: story, game design, desktop/phone UX, visual system, copy
 and a clickable prototype. It is design-only — no implementation code.
 
+> **Playable slice:** [`playable/`](playable/README.md) is a standalone, real-time,
+> browser-playable implementation of this draft. It runs a local deterministic
+> simulation behind the engine seam, shares no code or runtime with the Rust
+> engine/server/bridge, and changes nothing outside `design/playable/`. Serve
+> `design/` statically and open `/playable/` (see its README for controls and
+> dev flags).
+
 ---
 
 ## What we are making, in one screen

@@ -1,6 +1,7 @@
 // Sim event → app side effects (toasts, live-region copy, cards, onboarding).
-import { announce, money, fmtChits, fmtLb, esc } from './dom.js';
+import { announce, money, fmtChits, fmtLb, fmtClock, esc } from './dom.js';
 import { settlementSentence } from './hud-overlays.js';
+import { nearestStation } from './hud.js';
 
 export const DREDGE_FINDS = ['Brass Button', 'Cracked Buoy Float', 'Bent Pocket Barometer', 'Warden’s Lost Whistle', 'Drowned Tide Table', 'Gilt Sounding Lead'];
 const STAMP_NAMES = ['Sighted', 'Documented', 'Certified'];
@@ -14,8 +15,17 @@ const REASONS = {
   ALREADY_OWNED: 'You already own that launch.', NEED_BOAT: 'Buy the previous launch first.',
   SOLD_OUT: 'Sold out this watch.', PENDING_BOX: 'Choose one to keep from the open Supply Crate first.',
   LOCKED: 'Closed for this tide.', RATE: 'One moment — try again shortly.', NOT_READY: 'Not ready yet.',
-  NO_SLIP: 'No slip to tear up.', CLOSED: 'Books closed. The tide turns in 0:07.', BAD_LEVEL: 'Buy the launches in order.',
+  NO_SLIP: 'No slip to tear up.', BAD_LEVEL: 'Buy the launches in order.',
 };
+function rejectMessage(app, ev) {
+  const v = app.view, near = nearestStation(v, app.data.atolls).atoll.name;
+  if (ev.reason === 'COOLER_FULL') return `Hold full — dock at ${near} to sell.`;
+  if (ev.reason === 'NOT_AT_TOWN') return `Dock at ${near} to trade.`;
+  if (ev.reason === 'ZONE_LOCKED') return `Needs ${v.player.launchLevel === 0 ? 'Bay Survey Launch' : 'Offshore Cruiser'}.`;
+  if (ev.reason === 'CLOSED') return `Books closed. The tide turns in ${fmtClock(v.secondsToTurn)}.`;
+  if (ev.message) return ev.message;
+  return REASONS[ev.reason] || 'That didn’t go through. Try again.';
+}
 
 function atollName(app, idx) { return (app.data.atolls[idx] || {}).name || 'the Wake'; }
 function titanFor(app, ev) {
@@ -31,7 +41,7 @@ export function turnAnnouncement(app, ev) {
   if (ev.hadSlip) {
     if (ev.outcome === 'win') s += ` Your slip returns ${fmtChits(ev.returnTenths)} chits (+${fmtChits(ev.returnTenths - ev.stakeTenths)}).`;
     else if (ev.outcome === 'void') s += ` Tide called off. ${fmtChits(ev.stakeTenths)} chits returned.`;
-    else s += ` Slip not matched. ${ev.stake} chits staked.`;
+    else s += ' The sea keeps this one.';
     s += ` Balance ${fmtChits(ev.balanceTenths)}.`;
     if (ev.courtesy) s += ' Courtesy chit +1.0.';
   } else if (app.view.tidebook.balanceTenths < app.data.gameplay.tidebook.courtesyBelowTenths && ev.courtesy) {
@@ -187,7 +197,7 @@ export function handleSimEvent(app, ev) {
     case 'S_CHAT':
       break;
     case 'S_REJECT': {
-      const msg = REASONS[ev.reason] || ev.message || 'That didn’t go through. Try again.';
+      const msg = rejectMessage(app, ev);
       app.toast(msg, 'error'); app.sfx('error'); app.haptic('error');
       announce(msg, true);
       break;

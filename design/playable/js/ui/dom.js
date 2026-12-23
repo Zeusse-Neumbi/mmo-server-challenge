@@ -24,7 +24,8 @@ export function fmtLb(weightHundredths) {
 }
 export function fmtClock(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0));
-  return `0:${String(s).padStart(2, '0')}`;
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 export function pct(x) { return Math.round((Number(x) || 0) * 100); }
 export function signed(n) { return (n > 0 ? '+' : '') + n; }

@@ -88,11 +88,14 @@ export function primaryInfo(app) {
   if (cast) return { label: 'Reel in', icon: 'reel', act: 'reel-in', caption: cast.kind === 'titan' ? 'Titan on the line — wait for the bite.' : 'Line out — wait for the bite.', cls: 'is-wait', disabled: false };
   const near = nearestStation(v, app.data.atolls);
   const holdFull = p.holdCount >= p.holdCap;
+  const hs = v.hotspot;
+  const wakeLive = v.phase !== 'hush' && !p.taggedThisPeriod && Math.hypot(p.x - hs.x, p.y - hs.y) <= hs.radius + app.data.gameplay.world.castRange;
+  if (app.client && app.client.pin) return { label: 'Set course', icon: 'arrow-ne', act: 'course', caption: 'Course pin set', disabled: false };
+  if (wakeLive && !p.moving) return { label: 'Cast', icon: 'rod', act: 'cast', caption: `Wake in reach · ${v.titan.name}`, disabled: false };
   if (near.dist <= app.data.gameplay.world.dockRadius) {
     return { label: p.holdCount > 0 ? 'Dock & sell' : 'Dock', icon: 'dock', act: 'dock', caption: `In range · ${near.atoll.name}`, disabled: false };
   }
   if (holdFull) return { label: 'Set course', icon: 'arrow-ne', act: 'course', caption: `Hold full — set course to ${near.atoll.name} to sell`, disabled: false, dest: near };
-  if (app.client && app.client.pin) return { label: 'Set course', icon: 'arrow-ne', act: 'course', caption: 'Course pin set', disabled: false };
   if (p.moving) return { label: 'Cast', icon: 'rod', act: 'cast', caption: 'Stop to cast', cls: 'is-wait', disabled: true };
   return { label: 'Cast', icon: 'rod', act: 'cast', caption: '', disabled: false };
 }
@@ -252,7 +255,7 @@ function el(app, key) { const v = app.hudEls ? app.hudEls[key] : null; return Ar
 
 function setText(node, text) { if (node && node.textContent !== text) node.textContent = text; }
 function setHTML(node, html) { if (node && node.__html !== html) { node.innerHTML = html; node.__html = html; } }
-function toggle(node, on) { if (node && node.hidden === on) node.hidden = !on; }
+function toggle(node, on) { if (node) node.hidden = !on; }
 
 function walletHTML(app) {
   const p = app.view.player;
@@ -332,7 +335,7 @@ export function updateHud(app) {
   const wakeChip = el(app, 'wake-chip');
   if (wakeChip) {
     const show = !fight && dist > 1500 && app.layout !== 'desktop';
-    toggle(wakeChip, !show);
+    toggle(wakeChip, show);
     if (show) { wakeChip.className = 'wake-chip ' + (hush ? 'is-hush' : ''); setHTML(wakeChip, `<b>${hush ? 'TITAN DIVING' : 'THE WAKE · ' + esc(v.hotspot.atollName).toUpperCase()}</b><span>${hush ? `Tide turns in ${clockLabel(sec)}` : `${esc(v.titan.name)} · ${v.wakeCrowd} Wardens · ${distanceText(dist)} ${comp}`}</span>`); wakeChip.setAttribute('aria-label', `Wake at ${v.hotspot.atollName}, ${Math.round(dist)} metres ${comp}. Open Chart.`); }
   }
 
@@ -341,7 +344,7 @@ export function updateHud(app) {
   const nearWake = Math.hypot(p.x - v.hotspot.x, p.y - v.hotspot.y) <= app.data.gameplay.world.wakeCrowdRadius + 120;
   const crowdShow = (fight || nearWake) && v.phase !== 'hush' && v.wakeCrowd >= 10;
   if (crowd) {
-    toggle(crowd, !crowdShow);
+    toggle(crowd, crowdShow);
     if (crowdShow) { const wb = v.wakeCrowd >= 50 ? '+30% · Stampede' : '+15% · Wake'; setHTML(crowd, `${icon('wave', 'ic ic--sm')}<span>${v.wakeCrowd} at the Wake · ${wb}</span>`); }
   }
   const fv = app.client.getFightView ? app.client.getFightView() : null;
@@ -362,7 +365,7 @@ export function updateHud(app) {
   const cap = el(app, 'caption');
   if (cap) {
     const text = pi.caption || '';
-    toggle(cap, !text);
+    toggle(cap, !!text);
     if (text) { if (cap.__html !== text) { cap.innerHTML = text; cap.__html = text; } }
   }
   const dredge = el(app, 'dredge');

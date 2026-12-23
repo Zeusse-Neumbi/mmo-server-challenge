@@ -73,7 +73,7 @@ async init() {
       this.fx = []; this.toasts = []; this.toastCurrent = null; this.pendingCards = []; this.feed = [];
       this.sheet = null; this.dialog = null; this.ribbon = null; this.tagCard = null; this.tagReceipt = null;
       this.turnBanner = null; this.settleRibbon = null; this.pendingTurnAnnounce = null; this.lastFeedLine = null;
-      this.hint = null; this.hintKey = ''; this.lastSlip = null; this.lastSell = null; this.lastBought = null; this.lastKept = null; this.glance = null; this.tideResult = null;
+      this.hint = null; this.hintKey = ''; this.caption = null; this.lastSlip = null; this.lastSell = null; this.lastBought = null; this.lastKept = null; this.glance = null; this.tideResult = null;
       this._lastHudAt = 0; this._lastHintAt = 0; this._sheetFresh = false; this._dialogFresh = false;
     },
     showBoot() {
@@ -159,6 +159,7 @@ async init() {
       this.root.dataset.hand = p.leftHanded ? 'left' : 'right';
       this.root.dataset.contrast = p.highContrast ? 'high' : 'normal';
       this.root.dataset.quality = p.quality;
+      this.root.dataset.captions = p.captions ? 'on' : 'off';
       document.documentElement.dataset.motion = (p.reduceMotion || p.reducedVisuals) ? 'reduce' : 'normal';
       document.documentElement.dataset.hand = p.leftHanded ? 'left' : 'right';
       this.sound.setPrefs(p);

@@ -53,6 +53,9 @@ stored per device. **Skip tips** is always one tap away; `Settings & Help → Re
   **Tag celebration**, **Supply Crate** pick, **Leave watch** → fresh-watch card.
 - **1,000 deterministic Wardens** sail the Nine Reefs and gather at the Wake. They never cast, bet,
   chat, dock or buy.
+- **Polish pass:** pre-rendered illustrated atolls and six distinct Titan silhouettes, layered sea and
+  wakes, captioned sound cues, drag-to-dismiss sheets, 2×2 corner controls, safe-area fight spacing,
+  320 px compact HUD, live Tidebook/Radio clocks and full-screen narrow rules.
 
 ## Architecture — gameplay outside the engine, behind one seam
 
@@ -111,7 +114,7 @@ Default demo seed: **1**, which puts the first Wake at Tidebreaker — one atoll
 ## Tests
 
 ```bash
-node --test design/playable/tests/*.test.mjs        # 113 tests: engine ports, hotspot, fight parity, adapter contract, UI hygiene
+node --test design/playable/tests/*.test.mjs        # 117 tests: engine ports, hotspot, fight parity, adapter contract, first-session E2E, UI hygiene
 ```
 
 Static checks: every `.js`/`.css` file is ≤ 500 lines; `bash scripts/check_file_limits.sh` passes

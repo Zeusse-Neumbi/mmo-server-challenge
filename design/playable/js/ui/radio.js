@@ -47,7 +47,7 @@ export function render(app, sheet) {
         <input id="radio-input" data-field="radio" data-fkey="radio-input" class="field composer-input" type="text" name="message" placeholder="Message nearby Wardens" autocomplete="off" enterkeyhint="send" value="${esc(draft)}" aria-describedby="radio-count radio-err" ${over ? 'aria-invalid="true"' : ''}>
         <button type="button" class="btn btn--primary composer-send" data-act="radio-send" data-fkey="radio-send" ${sendDisabled ? 'disabled' : ''}>${cool > 0 ? `Wait ${cool} s` : 'Send'}</button>
       </div>
-      <div class="composer-help"><span id="radio-count" data-counter="radio" class="mono ${over ? 'is-over' : ''}">${bytes}/120 bytes</span><span>${cool > 0 ? `Send again in ${cool} s.` : 'Enter sends · 120 bytes max'}</span></div>
+      <div class="composer-help"><span id="radio-count" data-counter="radio" class="mono ${over ? 'is-over' : ''}">${bytes}/120 bytes</span><span data-radio-cool>${cool > 0 ? `Send again in ${cool} s.` : 'Enter sends · 120 bytes max'}</span></div>
       ${over || app.ui.radioErr ? `<p class="field-err" id="radio-err" data-err="radio" role="alert">${icon('alert', 'ic ic--sm')}<span>${esc(app.ui.radioErr || 'Too long. Messages can be 120 bytes.')}</span></p>` : ''}
     </div>`;
   return scrim() + surface(device, {
@@ -71,6 +71,6 @@ export const actions = {
     const before = app.client.chat.length;
     app.client.sendChat(text);
     if (app.client.chat.length > before) { app.ui.radioDraft = ''; app.ui.radioErr = ''; app.ui._radioFresh = true; }
-    else app.ui.radioErr = app.client.lastReject === 'RATE' ? 'Send again in 2 seconds.' : 'Message not sent. Try again in a moment.';
+    else app.ui.radioErr = Math.max(0, Math.ceil(((app.view.chatReadyTick || 0) - app.view.tick) / 20)) > 0 ? 'Send again in 2 s.' : 'Message not sent. Try again in a moment.';
   },
 };

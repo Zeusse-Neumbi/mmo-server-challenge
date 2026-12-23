@@ -22,6 +22,20 @@ export function settlementSentence(app, ev) {
   return s;
 }
 
+
+const CAPTIONS = {
+  bell: 'Tide bell — the tide turns', cast: 'Cast — line out', nibble: 'Nibble — watch the bobber',
+  bite: 'Bite — hook now', hook: 'Hooked — hold to reel', land: 'Catch landed', slip: 'Slip stamped',
+  lock: 'Books locked', win: 'Slip settled — right', lose: 'Slip settled — missed',
+  tag: 'Stamp — Titan tagged', tagReady: 'Tag ready — tap to land it', crate: 'Supply Crate opened', error: 'Error',
+};
+export function captionText(name) { return CAPTIONS[name] || ''; }
+function captionHtml(app, now) {
+  const c = app.caption;
+  if (!c || !app.prefs.captions || now >= c.until) return '';
+  return `<div class="caption-line">${icon('sound', 'ic ic--xs')}<span>${esc(c.text)}</span></div>`;
+}
+
 function hintHtml(app, hint) {
   if (!hint) return '';
   const desktop = app.layout === 'desktop';
@@ -41,13 +55,12 @@ function ribbonHtml(app) {
   const d = r.data;
   const sp = d.species ? d.species.name : `species #${d.speciesId + 1}`;
   const wt = (d.weightHundredths / 100).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
-  let line = `Logged: ${sp}, ${wt} lb`;
-  if (d.flags && d.flags.release) line += ` · $${(d.bountyCents / 100).toFixed(2).replace(/\.00$/, '')} release bounty`;
-  else line += ` · $${Math.round((d.valueCents || 0) / 100)}`;
-  const sub = r.deferred ? 'Special catch — tap to open the card' : `Hold ${d.holdCount ?? app.view.player.holdCount} of ${d.holdCap ?? app.view.player.holdCap}${r.special ? ' · New record' : ''}`;
+  const rel = d.flags && d.flags.release;
+  const value = rel ? `+$${(d.bountyCents / 100).toFixed(2).replace(/\.00$/, '')} release bounty` : `$${Math.round((d.valueCents || 0) / 100)}`;
+  const sub = r.deferred ? 'Special catch — tap to open the card' : `${wt} lb · ${value} · hold ${d.holdCount ?? app.view.player.holdCount}/${d.holdCap ?? app.view.player.holdCap}${r.special ? ' · New' : ''}`;
   const cls = `catch-ribbon ${r.deferred ? 'catch-ribbon--deferred' : ''} ${app.layout === 'desktop' ? 'catch-ribbon--desktop' : ''}`;
-  return `<div class="${cls}" role="status">
-    <div class="catch-ribbon-main"><b>${esc(line)}</b><span>${esc(sub)}</span></div>
+  return `<div class="${cls}">
+    <div class="catch-ribbon-main"><b>${esc(sp)}</b><span>${esc(sub)}</span></div>
     <button type="button" class="icon-btn" data-act="ribbon-expand" aria-label="Open Catch Card">${icon('chevron-right')}</button>
   </div>`;
 }
@@ -97,7 +110,7 @@ export function renderHudOverlays(app, now) {
   if (app.settleRibbon && now < app.settleRibbon.until) {
     const ev = app.settleRibbon.data;
     const text = settlementSentence(app, ev);
-    if (text) banner = `<div class="turn-banner settle-ribbon ${app.layout === 'desktop' ? 'turn-banner--desktop' : ''}" role="status">${icon(ev.outcome === 'win' ? 'check' : 'dash')}<span>${esc(text)}</span></div>`;
+    if (text) banner = `<div class="turn-banner settle-ribbon ${app.layout === 'desktop' ? 'turn-banner--desktop' : ''}">${icon(ev.outcome === 'win' ? 'check' : 'dash')}<span>${esc(text)}</span></div>`;
   } else if (app.turnBanner && now < app.turnBanner.until) {
     banner = `<div class="turn-banner ${app.layout === 'desktop' ? 'turn-banner--desktop' : ''}">${icon('bell')}<span><b>The tide turns</b> — ${esc(app.turnBanner.text)}</span></div>`;
   }
@@ -105,6 +118,7 @@ export function renderHudOverlays(app, now) {
     hintHtml(app, app.hint),
     banner,
     ribbonHtml(app),
+    captionHtml(app, now),
     tagLoadingHtml(app),
     tagReceiptHtml(app),
   ].join('');

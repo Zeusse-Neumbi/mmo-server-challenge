@@ -2,9 +2,9 @@
 // toasts and the per-frame pulse. Game truth stays in sim adapter.
 import { loadPrefs, saveOrientation } from '../store.js';
 import { createSound } from '../audio/sound.js';
-import { $, captureFocus, restoreFocus, trapTab, announce, esc } from './dom.js';
+import { $, captureFocus, restoreFocus, trapTab, announce, esc, fmtClock } from './dom.js';
 import * as hud from './hud.js';
-import { renderHudOverlays } from './hud-overlays.js';
+import { renderHudOverlays, captionText } from './hud-overlays.js';
 import * as join from './join.js';
 import * as settings from './settings.js';
 import * as chart from './chart.js';
@@ -18,11 +18,9 @@ import * as catchUI from './catch.js';
 import * as session from './session.js';
 import { computeHint, hintKey, hintStepIndex } from './hint.js';
 import { coreActions, lifecycleMethods } from './app-lifecycle.js';
-
 const SHEET_MODULES = { settings, chart, forecast, quartermaster, log: logbook, tidebook, radio };
 const DIALOG_MODULES = { crate, catch: catchUI, session };
 const PREF_KEYS = ['sound', 'ambient', 'captions', 'haptics', 'reduceMotion', 'reducedVisuals', 'leftHanded', 'reelMode', 'stick', 'textSize', 'highContrast', 'quality', 'onscreen'];
-
 export function createApp({ root, data, seedOverride = null, debug = false }) {
   const app = {
     root, data, debug, seedOverride, layout: 'phone', device: 'phone',
@@ -36,12 +34,14 @@ export function createApp({ root, data, seedOverride = null, debug = false }) {
   app.actions = Object.assign({}, join.actions, settings.actions, chart.actions, forecast.actions || {}, quartermaster.actions, logbook.actions, tidebook.actions, radio.actions, crate.actions, catchUI.actions, session.actions, coreActions());
   return app;
 }
-
 function makeMethods() {
   return {
     // ── boot & watch lifecycle ─────────────────────────────────────────
     // ── transient UI helpers ───────────────────────────────────────────
-    sfx(name) { this.sound.play(name); },
+    sfx(name) {
+      this.sound.play(name);
+      if (this.prefs.captions && name !== 'soft') { const txt = captionText(name); if (txt) this.caption = { text: txt, until: performance.now() + 1900 }; }
+    },
     haptic(name) { this.sound.haptic(name); },
     addFx(kind, x, y, scale = 1) {
       this.fx.push({ kind, x, y, scale, at: performance.now() });
@@ -90,6 +90,7 @@ function makeMethods() {
     expandRibbon() {
       if (!this.ribbon) return;
       const r = this.ribbon; this.ribbon = null;
+      const i = this.pendingCards.indexOf(r.data); if (i >= 0) this.pendingCards.splice(i, 1);
       this.openCatchCard(r.data, r.special);
     },
     openCatchCard(data, special = false) {
@@ -104,7 +105,6 @@ function makeMethods() {
       this.ribbon = null;
       this.openCatchCard(d, true);
     },
-
     // ── overlays (one L3/L4 at a time) ─────────────────────────────────
     openSheet(kind, opts = {}) {
       if (!SHEET_MODULES[kind]) return;
@@ -267,7 +267,7 @@ function makeMethods() {
       const tbc = this.overlayRoot && this.overlayRoot.querySelector('[data-tb-clock]');
       if (tbc) { const left = Math.max(0, Math.min(50, Math.ceil((this.data.gameplay.tidebook.lockTick - v.periodTick) / this.data.gameplay.world.tickHz))); const txt = closed ? `Books closed · ${fmtClock(v.secondsToTurn)}` : `${fmtClock(left)} to close`; if (tbc.__text !== txt) { tbc.__text = txt; tbc.textContent = txt; } const chip = tbc.closest('.tb-topline'); if (chip) chip.classList.toggle('is-closed', closed); }
       const rs = this.overlayRoot && this.overlayRoot.querySelector('[data-act="radio-send"]');
-      if (rs) { const draft = this.ui.radioDraft || ''; const bytes = new TextEncoder().encode(draft).length; const cool = Math.max(0, Math.ceil(((v.chatReadyTick || 0) - v.tick) / 20)); const dis = cool > 0 || !draft.trim() || bytes > 120; const label = cool > 0 ? `Wait ${cool} s` : 'Send'; if (rs.__label !== label) { rs.__label = label; rs.textContent = label; } if (rs.disabled !== dis) rs.disabled = dis; }
+      if (rs) { const draft = this.ui.radioDraft || ''; const bytes = new TextEncoder().encode(draft).length; const cool = Math.max(0, Math.ceil(((v.chatReadyTick || 0) - v.tick) / 20)); const dis = cool > 0 || !draft.trim() || bytes > 120; const label = cool > 0 ? `Wait ${cool} s` : 'Send'; if (rs.__label !== label) { rs.__label = label; rs.textContent = label; } if (rs.disabled !== dis) rs.disabled = dis; const h = this.overlayRoot.querySelector('[data-radio-cool]'); if (h) { const ht = cool > 0 ? `Send again in ${cool} s.` : 'Enter sends · 120 bytes max'; if (h.__text !== ht) { h.__text = ht; h.textContent = ht; } } }
     },
     // ── hint / onboarding ──────────────────────────────────────────────
     refreshHint(now) {
@@ -482,6 +482,7 @@ function makeMethods() {
       if (this.tagCard && now >= this.tagCard.until) { this.tagReceipt = { data: this.tagCard.data, until: now + 4000 }; this.tagCard = null; overlayDirty = true; }
       if (this.tagReceipt && now >= this.tagReceipt.until) { this.tagReceipt = null; overlayDirty = true; }
       if (this.settleRibbon && now >= this.settleRibbon.until) { this.settleRibbon = null; overlayDirty = true; }
+      if (this.caption && now >= this.caption.until) { this.caption = null; overlayDirty = true; }
       if (this.turnBanner && now >= this.turnBanner.until) { this.turnBanner = null; overlayDirty = true; }
       if (this.pendingTurnAnnounce && now >= this.pendingTurnAnnounce.due) { const p = this.pendingTurnAnnounce; this.pendingTurnAnnounce = null; announce(p.text); }
       if (this.toastCurrent || this.toasts.length) this.tickToast(now);
