@@ -115,7 +115,7 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, _senders: usize, stats: Ar
         if port != 0 && sockopt::txhash_enabled() {
             sockopt::fix_txhash(&s)?;
         }
-        gso.push(sockopt::socket_gso_enabled() && sockopt::enable_socket_gso(&s, DGRAM_MAX as u16));
+        gso.push(sockopt::socket_gso_enabled() && sockopt::enable_socket_gso(&s, super::STATE_SEG as u16));
         socks.push(s);
     }
     let clones: Vec<UdpSocket> = socks.iter().map(|s| s.try_clone()).collect::<Result<_, _>>()?;

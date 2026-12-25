@@ -39,7 +39,7 @@ mod txqueue;
 mod txmode;
 
 pub(crate) use session::CURRENT_TICK;
-pub use pack::{chunk_broadcast, Packer, StateOut};
+pub use pack::{chunk_broadcast, Packer, StateOut, STATE_SEG};
 pub use rel_arena::RelArena;
 pub use session::{start, Session};
 pub use tx::sender::{drain_or_wake, sender_busy_ns, producer_wakeups, start_senders, start_senders_on, stop_senders};

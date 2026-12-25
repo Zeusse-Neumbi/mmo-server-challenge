@@ -2,7 +2,7 @@
 //!
 //! Drives the exact production hot path (`World::simulate`,
 //! `World::encode_and_grid`, parallel `game::build_view`, and
-//! `udp::Packer` into `DGRAM_MAX` GSO segments) at official crowd density.
+//! `udp::Packer` into `STATE_SEG` GSO segments) at official crowd density.
 //! No sockets except in `--mode send-null`.
 //!
 //! Modules: `cli` (flags), `scenario` (bots/kinematics), `metrics`
@@ -22,10 +22,10 @@ use std::time::Instant;
 use tide::core::{core, HotspotPath};
 use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
-use tide::udp::{split_frames, DATA_HDR, DGRAM_MAX};
+use tide::udp::{split_frames, DATA_HDR};
 use tide_server::game::{build_view, FanCtx, Tl, World};
 use tide_server::net::NetStats;
-use tide_server::udp::{chunk_broadcast, enqueue, init_tx_queues, producer_wakeups, set_tx_mode, txq_snapshot, Packer, StateOut, TxMode};
+use tide_server::udp::{chunk_broadcast, enqueue, init_tx_queues, producer_wakeups, set_tx_mode, txq_snapshot, Packer, StateOut, TxMode, STATE_SEG};
 
 use cli::parse_args;
 use metrics::build_report;
@@ -318,7 +318,7 @@ fn main() {
                             let payload = view.events.len() + tl.rel_buf.len() + tl.bob_buf.len()
                                 + nsent as usize * tide::proto::STATE_RECORD + 21 + bcast_arc.len()
                                 + rel_frames * 6 + DATA_HDR;
-                            let dg = ((payload + DGRAM_MAX - 1) / DGRAM_MAX).max(1) as u64;
+                            let dg = ((payload + STATE_SEG - 1) / STATE_SEG).max(1) as u64;
                             wl += payload as u64 + dg * 28;
                             dgl += dg;
                             if let Some(t) = t_pack { pack_l += t.elapsed().as_nanos() as u64; }
@@ -364,7 +364,7 @@ fn main() {
                         if let Some(sock) = null_sock_ref {
                             if !sender {
                                 let t_send = sampled.then(Instant::now);
-                                for chunk in buf.chunks(DGRAM_MAX) {
+                                for chunk in buf.chunks(STATE_SEG) {
                                     let _ = sock.send_to(chunk, discard);
                                 }
                                 if let Some(t) = t_send { send_l += t.elapsed().as_nanos() as u64; }

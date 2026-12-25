@@ -11,7 +11,7 @@ use std::net::UdpSocket;
 use std::sync::OnceLock;
 
 #[cfg(any(feature = "bench", test))]
-use tide::udp::DGRAM_MAX;
+use super::STATE_SEG;
 
 #[cfg(target_os = "linux")]
 const SOL_UDP: libc::c_int = 17;
@@ -148,7 +148,7 @@ pub(super) fn enable_socket_gso(_s: &UdpSocket, _mss: u16) -> bool {
 /// Bench-only: enable socket-level GSO on `s` when `TIDE_SOCK_GSO` allows.
 #[cfg(feature = "bench")]
 pub fn bench_enable_socket_gso(s: &UdpSocket) -> bool {
-    socket_gso_enabled() && enable_socket_gso(s, DGRAM_MAX as u16)
+    socket_gso_enabled() && enable_socket_gso(s, STATE_SEG as u16)
 }
 
 /// Per bound-port socket-level GSO state, installed with the port table
@@ -209,7 +209,7 @@ mod tests {
         s.set_nonblocking(true).unwrap();
         set_buffers(&s, sndbuf_bytes()).unwrap();
         fix_txhash(&s).unwrap();
-        let gso = enable_socket_gso(&s, DGRAM_MAX as u16);
+        let gso = enable_socket_gso(&s, STATE_SEG as u16);
         #[cfg(not(target_os = "linux"))]
         assert!(!gso);
         #[cfg(target_os = "linux")]
@@ -261,7 +261,7 @@ mod tests {
         let (dropped, bytes, _) = send_batch(sock, [(recv.local_addr().unwrap(), data, segs)], &mut sc, gso);
         assert_eq!((dropped, bytes), (0, data.len()));
         let mut out = Vec::new();
-        let mut buf = vec![0u8; DGRAM_MAX];
+        let mut buf = vec![0u8; STATE_SEG];
         for _ in 0..segs {
             let (n, _) = recv.recv_from(&mut buf).unwrap();
             out.push(buf[..n].to_vec());
@@ -274,16 +274,16 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn socket_gso_segments_like_cmsg() {
-        let data = vec![7u8; 2 * DGRAM_MAX + 10];
+        let data = vec![7u8; 2 * STATE_SEG + 10];
         let plain = UdpSocket::bind("127.0.0.1:0").unwrap();
         let opt = UdpSocket::bind("127.0.0.1:0").unwrap();
-        if !enable_socket_gso(&opt, DGRAM_MAX as u16) {
+        if !enable_socket_gso(&opt, STATE_SEG as u16) {
             eprintln!("UDP_SEGMENT unsupported here; cmsg fallback stays");
             return;
         }
         let cmsg = sent_segments(&plain, false, &data, 3);
         let socket = sent_segments(&opt, true, &data, 3);
         assert_eq!(socket, cmsg, "socket-level GSO must match cmsg bytes and cuts");
-        assert_eq!(socket.iter().map(Vec::len).collect::<Vec<_>>(), vec![DGRAM_MAX, DGRAM_MAX, 10]);
+        assert_eq!(socket.iter().map(Vec::len).collect::<Vec<_>>(), vec![STATE_SEG, STATE_SEG, 10]);
     }
 }

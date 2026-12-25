@@ -3,18 +3,16 @@
 //! `send_batch` reuses a thread-local `SendScratch` (zero heap
 //! allocations per call in steady state); `send_tick` packs from the
 //! per-client arena (no session lock) before STATE streaming / sending.
-use super::pack::{Packer, StateOut};
+use super::pack::{Packer, StateOut, STATE_SEG};
 use super::{rel_arena::RelArena, session::Session, sockopt};
 use crate::net::{NetStats, MAX_BACKLOG};
 use std::cell::RefCell;
-#[cfg(target_os = "linux")]
-use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
 #[cfg(feature = "bench")]
 use std::sync::atomic::AtomicU64;
 use std::sync::OnceLock;
-use tide::udp::{split_frames, DGRAM_MAX};
+use tide::udp::split_frames;
 pub(super) mod sender;
 pub(crate) use sender::notify_work_available;
 /// Bench-only staging counters (Bench v2 B4/#83). Production runs the exact
@@ -59,7 +57,7 @@ pub fn bench_send() -> BenchSend {
 thread_local! {
     pub(super) static TX: RefCell<Tx> = RefCell::new(Tx::default());
 }
-/// One client's tick: `segs` datagrams of DGRAM_MAX bytes (the last may be shorter).
+/// One client's tick: `segs` datagrams of STATE_SEG bytes (the last may be shorter).
 struct Out {
     addr: SocketAddr,
     buf: Vec<u8>,
@@ -79,10 +77,9 @@ pub(super) struct Tx {
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 pub(super) struct SendScratch {
-    /// `sockaddr_storage` holds either `sockaddr_in` or `sockaddr_in6`;
-    /// `namelens[i]` is the matching `msg_namelen` for `addrs[i]`.
-    addrs: Vec<libc::sockaddr_storage>,
-    namelens: Vec<libc::socklen_t>,
+    addrs_v4: Vec<libc::sockaddr_in>,
+    addrs_v6: Vec<libc::sockaddr_in6>,
+    addr_idx: Vec<(bool, u32)>,
     iovs: Vec<libc::iovec>,
     cmsgs: Vec<[u64; 4]>,
     msgs: Vec<libc::mmsghdr>,
@@ -93,8 +90,9 @@ pub(super) struct SendScratch {
 impl SendScratch {
     #[inline]
     fn clear(&mut self) {
-        self.addrs.clear();
-        self.namelens.clear();
+        self.addrs_v4.clear();
+        self.addrs_v6.clear();
+        self.addr_idx.clear();
         self.iovs.clear();
         self.cmsgs.clear();
         self.msgs.clear();
@@ -102,42 +100,38 @@ impl SendScratch {
     }
     #[inline]
     fn reserve(&mut self, n: usize) {
-        if self.addrs.capacity() < n {
-            self.addrs.reserve(n - self.addrs.len());
-            self.namelens.reserve(n - self.namelens.len());
+        if self.addr_idx.capacity() < n {
+            self.addrs_v4.reserve(n - self.addrs_v4.len());
+            self.addrs_v6.reserve(n - self.addrs_v6.len());
+            self.addr_idx.reserve(n - self.addr_idx.len());
             self.iovs.reserve(n - self.iovs.len());
             self.cmsgs.reserve(n - self.cmsgs.len());
             self.msgs.reserve(n - self.msgs.len());
             self.segs.reserve(n - self.segs.len());
         }
     }
-}
-/// Stage a v4/v6 destination into `sockaddr_storage`; returns the
-/// `msg_namelen` for it. Zeroes the storage first so no stale bytes leak.
-#[cfg(target_os = "linux")]
-fn stage_addr(addr: &SocketAddr, ss: &mut libc::sockaddr_storage) -> libc::socklen_t {
-    *ss = unsafe { std::mem::zeroed() };
-    match addr {
-        SocketAddr::V4(v4) => {
-            let s = unsafe { &mut *(ss as *mut _ as *mut libc::sockaddr_in) };
-            *s = libc::sockaddr_in {
-                sin_family: libc::AF_INET as libc::sa_family_t,
-                sin_port: v4.port().to_be(),
-                sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(v4.ip().octets()) },
-                sin_zero: [0; 8],
-            };
-            std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t
-        }
-        SocketAddr::V6(v6) => {
-            let s = unsafe { &mut *(ss as *mut _ as *mut libc::sockaddr_in6) };
-            *s = libc::sockaddr_in6 {
-                sin6_family: libc::AF_INET6 as libc::sa_family_t,
-                sin6_port: v6.port().to_be(),
-                sin6_flowinfo: v6.flowinfo(),
-                sin6_addr: libc::in6_addr { s6_addr: v6.ip().octets() },
-                sin6_scope_id: v6.scope_id(),
-            };
-            std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t
+    #[inline]
+    fn stage_addr(&mut self, addr: &SocketAddr) -> (bool, u32) {
+        match addr {
+            SocketAddr::V4(v4) => {
+                self.addrs_v4.push(libc::sockaddr_in {
+                    sin_family: libc::AF_INET as libc::sa_family_t,
+                    sin_port: v4.port().to_be(),
+                    sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(v4.ip().octets()) },
+                    sin_zero: [0; 8],
+                });
+                (false, (self.addrs_v4.len() - 1) as u32)
+            }
+            SocketAddr::V6(v6) => {
+                self.addrs_v6.push(libc::sockaddr_in6 {
+                    sin6_family: libc::AF_INET6 as libc::sa_family_t,
+                    sin6_port: v6.port().to_be(),
+                    sin6_flowinfo: v6.flowinfo(),
+                    sin6_addr: libc::in6_addr { s6_addr: v6.ip().octets() },
+                    sin6_scope_id: v6.scope_id(),
+                });
+                (true, (self.addrs_v6.len() - 1) as u32)
+            }
         }
     }
 }
@@ -150,10 +144,11 @@ fn flush_batch() -> usize {
     *V.get_or_init(|| std::env::var("TIDE_FLUSH_BATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(32).clamp(1, 256))
 }
 /// UDP GSO allows at most 64 segments (and 64 KB) per message.
-pub(super) const MAX_SEGS: usize = 40;
+pub(super) const MAX_SEGS: usize = 46;
+const _: () = assert!(MAX_SEGS * STATE_SEG <= 65_507);
 impl Tx {
     fn buf(&mut self) -> Vec<u8> {
-        let mut b = self.pool.pop().unwrap_or_else(|| Vec::with_capacity(4 * DGRAM_MAX));
+        let mut b = self.pool.pop().unwrap_or_else(|| Vec::with_capacity(4 * STATE_SEG));
         b.clear();
         b
     }
@@ -235,6 +230,33 @@ pub fn flush_workers(stats: &NetStats) {
     TX.with(|tx| tx.borrow_mut().flush_all(stats));
     rayon::broadcast(|_| TX.with(|tx| tx.borrow_mut().flush_all(stats)));
 }
+#[cfg(target_os = "linux")]
+fn send_loop(msgs: &mut [libc::mmsghdr], segs: &[usize],
+    mut send_fn: impl FnMut(&mut [libc::mmsghdr]) -> Result<usize, i32>,
+    mut poll_fn: impl FnMut()) -> (usize, usize, usize) {
+    let (mut done, mut bytes, mut skipped, mut calls, mut retries) = (0usize, 0usize, 0usize, 0usize, 0u8);
+    while done < msgs.len() {
+        calls += 1;
+        match send_fn(&mut msgs[done..]) {
+            Ok(0) => break,
+            Ok(r) => { for m in &msgs[done..done + r] { bytes += m.msg_len as usize; } done += r; }
+            Err(libc::EINTR) => {}
+            Err(code) if code == libc::EAGAIN || code == libc::EWOULDBLOCK || code == libc::ENOBUFS => {
+                if retries >= 4 { break; }
+                retries += 1;
+                poll_fn();
+            }
+            Err(_) => {
+                #[cfg(feature = "bench")]
+                COUNTERS.errors.fetch_add(1, Ordering::Relaxed);
+                skipped += segs[done];
+                done += 1;
+            }
+        }
+    }
+    (skipped + segs[done..].iter().sum::<usize>(), bytes, calls)
+}
+
 /// The one production send-staging implementation: also used by `bench_tx`
 /// via the bench-only `send_packed_batch` wrapper. Returns (datagrams dropped, bytes sent,
 /// `sendmmsg` calls). Datagrams the kernel won't take right now are dropped:
@@ -251,58 +273,47 @@ where
     sc.clear();
     sc.reserve(batch.size_hint().0);
     for (addr, buf, segs) in &mut batch {
-        // Both families are staged (IPv6 was previously silently dropped).
-        let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
-        let namelen = stage_addr(&addr, &mut ss);
-        sc.addrs.push(ss);
-        sc.namelens.push(namelen);
+        let idx = sc.stage_addr(&addr);
+        sc.addr_idx.push(idx);
         sc.iovs.push(libc::iovec { iov_base: buf.as_ptr() as *mut _, iov_len: buf.len() });
         sc.segs.push(segs);
         sc.cmsgs.push([0u64; 4]);
     }
     let n = sc.iovs.len();
     sc.msgs.reserve(n - sc.msgs.len());
+    // Second pass after all address vectors stop growing so msg_name pointers stay valid.
     for i in 0..n {
         let mut h: libc::msghdr = unsafe { std::mem::zeroed() };
-        h.msg_name = &mut sc.addrs[i] as *mut _ as *mut _;
-        h.msg_namelen = sc.namelens[i];
+        let (is_v6, idx) = sc.addr_idx[i];
+        if is_v6 {
+            h.msg_name = (&mut sc.addrs_v6[idx as usize] as *mut libc::sockaddr_in6).cast();
+            h.msg_namelen = std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t;
+        } else {
+            h.msg_name = (&mut sc.addrs_v4[idx as usize] as *mut libc::sockaddr_in).cast();
+            h.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+        }
         h.msg_iov = &mut sc.iovs[i];
         h.msg_iovlen = 1;
         // Socket-level GSO (set once per socket) already segments at
-        // DGRAM_MAX; only the fallback builds a per-message cmsg.
+        // STATE_SEG; only the fallback builds a per-message cmsg.
         if sc.segs[i] > 1 && !gso {
-            sockopt::stage_segment_cmsg(&mut h, &mut sc.cmsgs[i], DGRAM_MAX as u16);
+            sockopt::stage_segment_cmsg(&mut h, &mut sc.cmsgs[i], STATE_SEG as u16);
         }
         sc.msgs.push(libc::mmsghdr { msg_hdr: h, msg_len: 0 });
     }
-    let (mut done, mut bytes, mut skipped, mut calls) = (0usize, 0usize, 0usize, 0usize);
-    while done < sc.msgs.len() {
-        calls += 1;
-        let r = unsafe { libc::sendmmsg(sock.as_raw_fd(), sc.msgs[done..].as_mut_ptr(), (sc.msgs.len() - done) as u32, 0) };
-        if r <= 0 {
-            match std::io::Error::last_os_error().kind() {
-                ErrorKind::Interrupted => continue,
-                // Socket-wide backpressure: the rest of the batch waits
-                // for the next flush (reliable frames are resent).
-                ErrorKind::WouldBlock => break,
-                // Destination-specific failure (e.g. EMSGSIZE on a
-                // low-MTU path): drop only this entry and try the next
-                // client instead of discarding the rest of the batch.
-                _ => {
-                    #[cfg(feature = "bench")]
-                    COUNTERS.errors.fetch_add(1, Ordering::Relaxed);
-                    skipped += sc.segs[done];
-                    done += 1;
-                }
-            }
-            continue;
-        }
-        for m in &sc.msgs[done..done + r as usize] {
-            bytes += m.msg_len as usize;
-        }
-        done += r as usize;
-    }
-    (skipped + sc.segs[done..].iter().sum::<usize>(), bytes, calls)
+    let fd = sock.as_raw_fd();
+    send_loop(
+        &mut sc.msgs,
+        &sc.segs,
+        |msgs| {
+            let r = unsafe { libc::sendmmsg(fd, msgs.as_mut_ptr(), msgs.len() as u32, 0) };
+            if r < 0 { Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0)) } else { Ok(r as usize) }
+        },
+        || {
+            let mut pfd = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+            unsafe { libc::poll(&mut pfd, 1, 1) };
+        },
+    )
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -312,7 +323,7 @@ where
 {
     let (mut dropped, mut bytes, mut calls) = (0, 0, 0);
     for (addr, buf, _segs) in batch {
-        for d in buf.chunks(DGRAM_MAX) {
+        for d in buf.chunks(STATE_SEG) {
             calls += 1;
             match sock.send_to(d, addr) {
                 Ok(n) => bytes += n,
@@ -372,8 +383,8 @@ pub fn send_tick(s: &Session, arena: &mut RelArena, events: &[u8], bcast: &[std:
             tx.push(s.sock, Out { addr: s.addr, buf, segs }, stats);
         } else {
             // too many segments for one message: send in slices
-            for chunk in buf.chunks(MAX_SEGS * DGRAM_MAX) {
-                let segs = chunk.len().div_ceil(DGRAM_MAX);
+            for chunk in buf.chunks(MAX_SEGS * STATE_SEG) {
+                let segs = chunk.len().div_ceil(STATE_SEG);
                 let mut b = tx.buf();
                 b.extend_from_slice(chunk);
                 tx.push(s.sock, Out { addr: s.addr, buf: b, segs }, stats);
@@ -414,24 +425,4 @@ pub(crate) fn take_queued() -> Vec<(usize, SocketAddr, Vec<u8>, usize)> {
     all.into_inner().unwrap()
 }
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-    use std::net::{Ipv4Addr, Ipv6Addr};
-
-    #[test]
-    fn stage_addr_handles_ipv4_and_ipv6() {
-        let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
-        let n4 = stage_addr(&SocketAddr::from((Ipv4Addr::new(127, 0, 0, 1), 7100)), &mut ss);
-        assert_eq!(n4 as usize, std::mem::size_of::<libc::sockaddr_in>());
-        assert_eq!(ss.ss_family, libc::AF_INET as u16);
-        let s4 = unsafe { &*(&ss as *const libc::sockaddr_storage as *const libc::sockaddr_in) };
-        assert_eq!(u16::from_be(s4.sin_port), 7100);
-        assert_eq!(Ipv4Addr::from(u32::from_be(s4.sin_addr.s_addr)), Ipv4Addr::new(127, 0, 0, 1));
-        let n6 = stage_addr(&SocketAddr::from((Ipv6Addr::LOCALHOST, 7101)), &mut ss);
-        assert_eq!(n6 as usize, std::mem::size_of::<libc::sockaddr_in6>());
-        assert_eq!(ss.ss_family, libc::AF_INET6 as u16);
-        let s6 = unsafe { &*(&ss as *const libc::sockaddr_storage as *const libc::sockaddr_in6) };
-        assert_eq!(u16::from_be(s6.sin6_port), 7101);
-        assert_eq!(s6.sin6_addr.s6_addr, Ipv6Addr::LOCALHOST.octets());
-    }
-}
+mod tests;
