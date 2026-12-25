@@ -1,7 +1,7 @@
 //! Generates the Openwater v3 Archipelago terrain map and audits it.
 //!
 //!   cargo run -p tide --example gen_archipelago > data/archipelago_terrain.txt
-//!   cargo run -p tide --example gen_archipelago -- --both          (S=5 and S=7 audit)
+//!   cargo run -p tide --example gen_archipelago -- --both          (S=4 and S=5 audit)
 //!   cargo run -p tide --example gen_archipelago -- --s 5 --out /tmp/m.txt
 //!
 //! Map to stdout (or --out); audit always to stderr. The audit runs a
@@ -77,7 +77,7 @@ fn main() {
                 out = args.get(i).cloned();
             }
             other => {
-                eprintln!("gen_archipelago: unknown arg {other:?} (usage: [--s 5|7] [--both] [--out FILE])");
+                eprintln!("gen_archipelago: unknown arg {other:?} (usage: [--s 4|5] [--both] [--out FILE])");
                 std::process::exit(64);
             }
         }
@@ -85,8 +85,8 @@ fn main() {
     }
     let chosen = s.unwrap_or(archipelago::SQUARE_CELLS);
     if both {
+        audit(&archipelago::map_with(4), 4);
         audit(&archipelago::map_with(5), 5);
-        audit(&archipelago::map_with(7), 7);
     } else {
         audit(&archipelago::map_with(chosen), chosen);
     }

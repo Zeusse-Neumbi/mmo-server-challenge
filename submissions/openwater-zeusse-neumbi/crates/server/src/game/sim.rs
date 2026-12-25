@@ -20,6 +20,7 @@ impl super::World {
         let tick = self.tick;
         let p = self.players[slot].as_mut().unwrap();
         if p.last_use.is_some_and(|t| tick.wrapping_sub(t) < c.use_.cooldown_ticks) {
+            self.views[slot].urgent_use = true;
             return self.reject(slot, C_USE, R_TOO_SOON);
         }
         p.last_use = Some(tick);
@@ -31,6 +32,7 @@ impl super::World {
         let a = begin(ev, S_RESULT);
         ev.u32(seq).u16(i as u16).u64(total);
         end(ev, a);
+        self.views[slot].urgent_use = true;
         // Fair-play (Archipelago): NO S_WALLET on USE; the client updates
         // cash from S_RESULT. States are untouched, so no far-ring STATE.
         if !self.archipelago { self.send_wallet(slot, W_UPDATE, |_| {}); }

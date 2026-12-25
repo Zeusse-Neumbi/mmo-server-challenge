@@ -2,14 +2,14 @@
 //! against frozen sequential copies of the pre-refactor delivery paths.
 
 use super::aoi::build_view;
-use super::fanout::{build_work_units, parse_chunks, parse_split_mode, steady_chunks, ProdSink, SplitMode};
+use super::fanout::{build_work_units, exec_steady_chunk, parse_chunks, parse_split_mode, steady_chunks, FanSink, ProdSink, SplitMode};
 use super::tests::{ctx_of, peer};
 use super::types::*;
 use crate::net::{ConnShared, NetStats, Peer, Seg, MAX_BACKLOG};
 use crate::udp::{chunk_broadcast, send_tick, take_queued, Session, StateOut};
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tide::map::TerrainMap;
 use tide::proto::{begin, end, Put, S_CHAT};
 
@@ -151,7 +151,7 @@ fn fanout_udp_prod_sink_matches_sequential_send_tick() {
     // One viewer over its reliable backlog must trip the UDP slow kick.
     for w in [&mut par, &mut seq] { w.views[5].rel.enqueue(&vec![7u8; MAX_BACKLOG + 1]); }
     let par_stats = NetStats::default();
-    let par_total = par.fanout_with_sink(&ProdSink { stats: &par_stats });
+    let par_total = par.fanout_with_sink(&ProdSink { stats: &par_stats, pace: None });
     let par_wire = udp_wire(7000);
     let par_state = udp_state(&par);
     let bcast = Arc::new(std::mem::take(&mut seq.bcast));
@@ -228,7 +228,7 @@ fn fanout_tcp_outbox_matches_sequential_handoff() {
         tcp_shared(w, EDGE).out.lock().unwrap().push_own(vec![0u8; MAX_BACKLOG]);
     }
     let stats = NetStats::default();
-    let par_total = par.fanout_with_sink(&ProdSink { stats: &stats });
+    let par_total = par.fanout_with_sink(&ProdSink { stats: &stats, pace: None });
     let got = tcp_caps(&par);
     let bcast = Arc::new(std::mem::take(&mut seq.bcast));
     let mut total = 0u64;
@@ -368,4 +368,65 @@ fn steady_chunks_socket_exclusive_and_order_stable_across_ticks() {
             assert_eq!(chunk_of(&slots2, &ranges2, slot), Some(sock), "tick 2: slot {slot} kept socket {sock}'s chunk");
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Ev { Deliver(usize), Flush(usize), Pace(u64) }
+struct RecSink { evs: Mutex<Vec<Ev>>, bytes: u64 }
+impl FanSink for RecSink {
+    fn deliver(&self, v: usize, _view: &mut View, _peer: &Peer, _ctx: &FanCtx<'_>, _tl: &mut Tl, _b: &[Arc<Vec<u8>>]) -> u64 {
+        self.evs.lock().unwrap().push(Ev::Deliver(v));
+        self.bytes
+    }
+    fn flush_socket(&self, sock: usize) { self.evs.lock().unwrap().push(Ev::Flush(sock)); }
+    fn pace_bytes(&self, bytes: u64) { self.evs.lock().unwrap().push(Ev::Pace(bytes)); }
+}
+
+#[test]
+fn steady_urgent_use_delivers_and_flushes_first_exact_once() {
+    // Slots 0..4 share sock 0, slots 4..6 share sock 1.
+    let mut w = World::new_seeded(42, TerrainMap::open());
+    for i in 0..6u32 {
+        let s = Session::for_test(i, if i < 4 { 0 } else { 1 });
+        w.add_player(1000 + i, Peer::Udp(Arc::new(s)), &format!("p{i}"));
+        w.xs[i as usize] = 5000.0 + (i % 20) as f32 * 30.0;
+        w.ys[i as usize] = 5000.0 + (i / 20) as f32 * 30.0;
+    }
+    for _ in 0..5 { w.encode_and_grid(); w.end_tick(); }
+    w.encode_and_grid();
+    w.udp = true;
+    w.views[2].urgent_use = true;
+    w.views[5].urgent_use = true;
+    let mut views = std::mem::take(&mut w.views);
+    let bcast = Arc::new(Vec::new());
+    let mut ctx = ctx_of(&w, &bcast);
+    ctx.udp = true;
+    let viewers: Vec<u32> = (0..6).collect();
+    let sink = RecSink { evs: Mutex::new(Vec::new()), bytes: 40_000 };
+    let views_ptr = views.as_mut_ptr() as usize;
+    let mut seen = 0u64;
+    exec_steady_chunk(&sink, &viewers, 0, viewers.len(), views_ptr, &w.players, &ctx, &[], &mut seen, 0);
+    let evs = sink.evs.lock().unwrap().clone();
+    w.views = views;
+    assert_eq!(evs, vec![
+        Ev::Deliver(2), Ev::Flush(0),
+        Ev::Deliver(5), Ev::Flush(1),
+        Ev::Deliver(0), Ev::Deliver(1), Ev::Flush(0), Ev::Pace(80_000),
+        Ev::Deliver(3), Ev::Flush(0), Ev::Pace(40_000),
+        Ev::Deliver(4), Ev::Flush(1), Ev::Pace(40_000),
+    ]);
+    let mut delivered: Vec<usize> = evs.iter().filter_map(|e| match e { Ev::Deliver(v) => Some(*v), _ => None }).collect();
+    delivered.sort_unstable();
+    assert_eq!(delivered, (0..6).collect::<Vec<_>>(), "every alive viewer exactly once");
+    assert!(w.views.iter().all(|v| !v.urgent_use), "urgent flags cleared");
+}
+
+#[test]
+fn lpt_clears_urgent_use() {
+    let mut w = fanout_fixture(8, false, 0);
+    w.views[2].urgent_use = true;
+    w.views[6].urgent_use = true;
+    let stats = NetStats::default();
+    w.fanout_with_sink(&ProdSink { stats: &stats, pace: None });
+    assert!(w.views.iter().all(|v| !v.urgent_use), "LPT clears urgent_use");
 }

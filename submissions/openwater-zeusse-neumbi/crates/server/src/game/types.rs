@@ -45,8 +45,7 @@ pub(super) fn resolve_archipelago(map: &TerrainMap, rules: Option<&str>) -> bool
     }
 }
 pub(super) fn spawn_uniform() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("TIDE_SPAWN").map(|s| s != "beach").unwrap_or(true))
+    super::spawn::spawn_mode() != super::spawn::SpawnMode::Beach
 }
 /// Exp 0010 / Issue #143: rebase the tick schedule when this many ticks
 /// behind. Default 20 (= 1 s, matching stock Tidepool and AGI). `tide-bot`
@@ -148,13 +147,14 @@ pub struct View {
     pub out: Vec<u8>,
     pub events: Vec<u8>, // self events produced during the sim phase
     pub rel: crate::udp::RelArena, // lock-free reliable arena (#147)
+    pub urgent_use: bool,          // USE issued this tick: deliver first, unpaced
 }
 
 impl Default for View {
     fn default() -> Self {
         // `last_survey_tick = NONE` is load-bearing: build_view treats
         // it as "first survey this tick" (full INFO scan, no LEAVE).
-        View { phase: 0, last_survey_tick: NONE, last_survey_x: 0.0, last_survey_y: 0.0, out: Vec::new(), events: Vec::new(), rel: crate::udp::RelArena::default() }
+        View { phase: 0, last_survey_tick: NONE, last_survey_x: 0.0, last_survey_y: 0.0, out: Vec::new(), events: Vec::new(), rel: crate::udp::RelArena::default(), urgent_use: false }
     }
 }
 
@@ -347,6 +347,8 @@ pub struct World {
     pub map: TerrainMap,
     /// cells allowing layer 0 (for guaranteed-legal uniform spawns, exp 0006)
     pub spawn_cells: Vec<u32>,
+    /// Deterministic rotated Halton spawn state for Archipelago mode (Issue #156).
+    pub(crate) spawn: super::spawn::HaltonSpawn,
     pub grid: Grid,
     pub(crate) stock: Vec<f32>,
     pub big: HotspotPath, // the core hotspot; Tidepool's Big Frenzy
@@ -369,6 +371,8 @@ pub struct World {
     /// Exp 0010: set by the tick loop when the previous tick finished late;
     /// simulate() skips cosmetic work (minimap rebuild) while set.
     pub(crate) shed_now: bool,
+    pub(crate) last_tick_bytes: u64,
+    pub(crate) tick_start: std::time::Instant,
 }
 
 thread_local! {
