@@ -121,9 +121,12 @@ fn backoff(tries: usize) {
     }
 }
 
-fn count_drop(bytes: usize) {
+/// Record one rejected block in queue counters and kernel-style `tx_drops`
+/// (one per dropped GSO segment, min 1) so logs never hide sender drops.
+fn count_drop(stats: &NetStats, bytes: usize, segs: usize) {
     DROPPED_BLOCKS.fetch_add(1, Ordering::Relaxed);
     DROPPED_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+    stats.tx_drops.fetch_add(segs.max(1) as u64, Ordering::Relaxed);
 }
 
 enum Enq {
@@ -218,42 +221,48 @@ fn enqueue_move(q: &TxQueue, addr: SocketAddr, buf: &mut Vec<u8>) -> Enq {
     }
 }
 
-/// Enqueue one client's packed tick (the exact bytes inline would hand to
-/// `sendmmsg`), splitting at the 40-segment GSO slice cap exactly like inline
-/// `send_tick`. `buf` is reused: the common single-slice case swaps in a pooled
-/// buffer; the rare split case copies. Never blocks, never grows.
-pub fn enqueue(port: usize, addr: SocketAddr, buf: &mut Vec<u8>, segs: usize) {
-    let Some(q) = queues().get(port) else {
-        count_drop(buf.len());
-        return;
-    };
+/// Enqueue into one port queue, counting rejected blocks in `stats.tx_drops`.
+fn enqueue_to(q: &TxQueue, addr: SocketAddr, buf: &mut Vec<u8>, segs: usize, stats: &NetStats) {
     let r = if segs <= MAX_SEGS {
         enqueue_move(q, addr, buf)
     } else {
         for chunk in buf.chunks(MAX_SEGS * DGRAM_MAX) {
             if let Enq::Dropped(n) = enqueue_copy(q, addr, chunk) {
-                count_drop(n);
+                count_drop(stats, n, chunk.len().div_ceil(DGRAM_MAX));
             }
         }
         Enq::Pushed
     };
     if let Enq::Dropped(n) = r {
-        count_drop(n);
+        count_drop(stats, n, segs);
     }
+}
+
+/// Enqueue one client's packed tick (the exact bytes inline would hand to
+/// `sendmmsg`), splitting at the 40-segment GSO slice cap exactly like inline
+/// `send_tick`. `buf` is reused: the common single-slice case swaps in a pooled
+/// buffer; the rare split case copies. Never blocks, never grows.
+pub fn enqueue(port: usize, addr: SocketAddr, buf: &mut Vec<u8>, segs: usize, stats: &NetStats) {
+    let Some(q) = queues().get(port) else { count_drop(stats, buf.len(), segs); return; };
+    enqueue_to(q, addr, buf, segs, stats);
+}
+
+/// Sender-mode handoff core: global mode/queues injected for unit tests.
+fn handoff_to(q: Option<&TxQueue>, addr: SocketAddr, buf: Vec<u8>, segs: usize, pool: &mut Vec<Vec<u8>>, stats: &NetStats) -> Option<(SocketAddr, Vec<u8>, usize)> {
+    let mut buf = buf;
+    match q {
+        Some(q) => enqueue_to(q, addr, &mut buf, segs, stats),
+        None => count_drop(stats, buf.len(), segs),
+    }
+    if pool.len() < 32 { pool.push(buf); }
+    None
 }
 
 /// Inline `Tx::push` seam: in sender mode move the packed tick into a port
 /// block (one spare buffer per worker) and report `None` (no kernel send).
-pub(super) fn handoff(sock: usize, addr: SocketAddr, buf: Vec<u8>, segs: usize, pool: &mut Vec<Vec<u8>>) -> Option<(SocketAddr, Vec<u8>, usize)> {
-    if tx_mode() != TxMode::Sender {
-        return Some((addr, buf, segs));
-    }
-    let mut buf = buf;
-    enqueue(sock, addr, &mut buf, segs);
-    if pool.len() < 32 {
-        pool.push(buf);
-    }
-    None
+pub(super) fn handoff(sock: usize, addr: SocketAddr, buf: Vec<u8>, segs: usize, pool: &mut Vec<Vec<u8>>, stats: &NetStats) -> Option<(SocketAddr, Vec<u8>, usize)> {
+    if tx_mode() != TxMode::Sender { return Some((addr, buf, segs)); }
+    handoff_to(queues().get(sock), addr, buf, segs, pool, stats)
 }
 /// Drain sender-mode port queues on this thread (E2.3 stub; E2.4: sender
 /// threads). FIFO sent per port; ports without a socket (bench/tests) recycle.
@@ -471,5 +480,19 @@ mod tests {
         assert_eq!(stats.slow_kicks.load(Ordering::Relaxed), 1);
         drain_local(&stats);
         TEST_MODE.with(|c| c.set(None));
+    }
+
+    #[test]
+    fn handoff_drop_counts_in_tx_drops_and_dropped_blocks() {
+        let q = q(4, 2, 4 * DGRAM_MAX);
+        let (mut a, mut b) = (vec![1u8; DGRAM_MAX], vec![2u8; DGRAM_MAX]);
+        assert!(matches!(enqueue_move(&q, addr(), &mut a), Enq::Pushed));
+        assert!(matches!(enqueue_move(&q, addr(), &mut b), Enq::Pushed));
+        let (stats, mut pool) = (NetStats::default(), Vec::new());
+        let before = DROPPED_BLOCKS.load(Ordering::Relaxed);
+        assert!(handoff_to(Some(&q), addr(), vec![3u8; 2 * DGRAM_MAX], 2, &mut pool, &stats).is_none());
+        assert_eq!((DROPPED_BLOCKS.load(Ordering::Relaxed), stats.tx_drops.load(Ordering::Relaxed)), (before + 1, 2));
+        assert!(handoff_to(None, addr(), vec![4u8; DGRAM_MAX], 1, &mut pool, &stats).is_none());
+        assert_eq!((DROPPED_BLOCKS.load(Ordering::Relaxed), stats.tx_drops.load(Ordering::Relaxed)), (before + 2, 3));
     }
 }
