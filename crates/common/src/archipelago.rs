@@ -21,8 +21,11 @@ pub const ZONE0_MAX: f64 = 450.0;
 pub const ZONE1_MAX: f64 = 1150.0;
 /// Shop reach: within this distance of any atoll centre.
 pub const TOWN_RADIUS: f64 = 140.0;
-/// Spawn clearance kept from every atoll centre.
-pub const SPAWN_CLEARANCE: f64 = 500.0;
+/// Spawn clearance kept from every atoll centre and the active hotspot.
+pub const SPAWN_CLEARANCE: f64 = 600.0;
+
+/// Clearance kept from the open-water corridors between adjacent atolls.
+pub const CORRIDOR_CLEARANCE: f64 = 250.0;
 
 pub const ZONE_REEF_SHALLOWS: u8 = 0;
 pub const ZONE_MID_SEA: u8 = 1;
@@ -103,6 +106,16 @@ pub fn zone_at(x: f64, y: f64) -> u8 {
 /// True within 140u of any of the 16 Reef Atoll centres (shop reach).
 pub fn at_town(x: f64, y: f64) -> bool {
     nearest_atoll(x, y).1 <= TOWN_RADIUS
+}
+
+/// True inside the 250u-wide open-water corridor bands running between
+/// adjacent atoll rows/columns, within the `[500, 9500]` atoll span.
+pub fn in_corridor(x: f64, y: f64) -> bool {
+    let min_c = centre_of(ORIGINS[0], SQUARE_CELLS);
+    let max_c = centre_of(ORIGINS[3], SQUARE_CELLS);
+    let near_y = ORIGINS.iter().any(|&oy| (y - centre_of(oy, SQUARE_CELLS)).abs() < CORRIDOR_CLEARANCE);
+    let near_x = ORIGINS.iter().any(|&ox| (x - centre_of(ox, SQUARE_CELLS)).abs() < CORRIDOR_CLEARANCE);
+    (x >= min_c && x <= max_c && near_y) || (y >= min_c && y <= max_c && near_x)
 }
 
 /// Open water: anywhere inside the world bounds.
@@ -192,6 +205,30 @@ mod tests {
         assert!(is_archipelago_map(&map_with(5)));
         assert!(!is_archipelago_map(&tidepool_map()), "stock Tidepool must stay Tidepool mode");
         assert!(!is_archipelago_map(&TerrainMap::open()));
+    }
+
+    #[test]
+    fn corridor_bands_pockets_boundaries_and_ends() {
+        // Horizontal/vertical corridor midpoints between adjacent pads.
+        assert!(in_corridor(2000.0, 500.0));
+        assert!(in_corridor(500.0, 2000.0));
+        assert!(in_corridor(8000.0, 6500.0));
+        assert!(in_corridor(9500.0, 8000.0));
+        // Open pockets between corridor rows/columns.
+        assert!(!in_corridor(2000.0, 2000.0));
+        assert!(!in_corridor(5000.0, 5000.0));
+        // Boundary: 249u inside vs 250u off a corridor.
+        assert!(in_corridor(2000.0, 749.0));
+        assert!(!in_corridor(2000.0, 750.0));
+        assert!(in_corridor(2000.0, 251.0));
+        assert!(!in_corridor(2000.0, 250.0));
+        assert!(in_corridor(749.0, 2000.0));
+        assert!(!in_corridor(750.0, 2000.0));
+        // Outside the [500, 9500] end caps.
+        assert!(!in_corridor(200.0, 500.0));
+        assert!(!in_corridor(9800.0, 500.0));
+        assert!(!in_corridor(500.0, 200.0));
+        assert!(!in_corridor(500.0, 9800.0));
     }
 
     #[test]
