@@ -23,7 +23,7 @@ impl RelArena {
         if self.meta.is_empty() { self.head = 0; self.tail = 0; self.arena.clear(); self.due = NEVER; return; }
         if self.head >= 4096 && self.head * 2 >= self.tail {
             self.arena.copy_within(self.head..self.tail, 0);
-            self.tail -= self.head; self.head = 0;
+            self.tail -= self.head; self.head = 0; self.arena.truncate(self.tail);
         }
     }
     pub fn enqueue(&mut self, bytes: &[u8]) { // callers split via `split_frames` (framing contract)
@@ -37,8 +37,7 @@ impl RelArena {
     pub fn next_seq(&self) -> u32 { self.next_seq }
     pub fn due_resends(&self, tick: u32) -> usize { self.meta.iter().filter(|m| m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) >= RESEND_TICKS).count() }
     pub fn reset(&mut self) { self.arena.clear(); self.meta.clear(); self.head = 0; self.tail = 0; self.next_seq = 1; self.due = NEVER; }
-    fn has_due(&self, tick: u32) -> bool {
-        // `due == 0` (fresh/unsent) is never skipped; NEVER only occurs when empty.
+    fn has_due(&self, tick: u32) -> bool { // `due==0` (fresh/unsent) never skipped; NEVER only when empty
         !self.meta.is_empty() && (self.due == 0 || self.due == NEVER || tick.wrapping_sub(self.due) >= RESEND_TICKS)
     }
     pub fn pack_due(&mut self, tick: u32, pk: &mut Packer) { // due frames in seq order; stamp only on packer accept
@@ -53,8 +52,7 @@ impl RelArena {
         }
         self.due = if self.meta.is_empty() { NEVER } else if self.meta.iter().any(|m| m.sent_tick == NEVER) { 0 } else { self.meta.iter().map(|m| m.sent_tick).max_by_key(|&st| tick.wrapping_sub(st)).unwrap() };
     }
-    #[cfg(test)]
-    pub(crate) fn snapshot(&self) -> Vec<(u32, Vec<u8>, u32)> {
+    #[cfg(test)] pub(crate) fn snapshot(&self) -> Vec<(u32, Vec<u8>, u32)> {
         let mut off = self.head; self.meta.iter().map(|m| { let b = self.arena[off..off + m.len as usize].to_vec(); off += m.len as usize; (m.seq, b, m.sent_tick) }).collect()
     }
 }
@@ -77,15 +75,17 @@ mod tests {
         // Compaction: pruning 149*48B (head>=4096, head*2>=tail) moves suffix to 0.
         let mut c = RelArena::default(); for i in 0..200u32 { c.enqueue(&vec![i as u8; 48]); }
         c.prune_acked(150); assert_eq!((c.head, c.snapshot()[0].clone()), (0, (150, vec![149u8; 48], NEVER)));
+        c.enqueue(&[0xAB; 48]); assert_eq!(c.arena.len(), c.tail, "enqueue appends at tail after compaction");
+        assert_eq!(c.snapshot().last().unwrap(), &(201, vec![0xAB; 48], NEVER));
         // 500 frames over a lossy link: 33% segment drop (LCG), acks delayed 3 ticks.
         let frames: Vec<Vec<u8>> = (0..500u32).map(|i| { let mut f = (i + 1).to_le_bytes().to_vec(); f.resize(48, (i % 251) as u8); f }).collect();
         let mut arena = RelArena::default(); for f in &frames { arena.enqueue(f); } // all queued up front
-        let (mut recv_next, mut delivered, mut ooo, mut ackq, mut peer_ack, mut rng) = (1u32, Vec::new(), BTreeMap::new(), VecDeque::new(), 1u32, 0x1234_5678u32);
+        let (mut recv_next, mut delivered, mut ooo, mut ackq, mut peer_ack, mut rng, mut dropped_segs) = (1u32, Vec::new(), BTreeMap::new(), VecDeque::new(), 1u32, 0x1234_5678u32, 0usize);
         for tick in 10..10000u32 {
             ackq.push_back((tick + 3, recv_next)); while ackq.front().is_some_and(|&(t, _)| t <= tick) { peer_ack = peer_ack.max(ackq.pop_front().unwrap().1); } arena.prune_acked(peer_ack);
             let mut pk = Packer::new(Vec::new(), (7, recv_next, tick, arena.next_seq())); arena.pack_due(tick, &mut pk);
             let (buf, segs) = pk.finish(); for k in 0..segs {
-                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223); if rng >> 16 % 3 == 0 { continue; }
+                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223); if (rng >> 16) % 3 == 0 { dropped_segs += 1; continue; }
                 for (seq, body) in parse_data(&buf[k * DGRAM_MAX..((k + 1) * DGRAM_MAX).min(buf.len())]).unwrap().rel {
                     if seq < recv_next { continue; }
                     if seq > recv_next { ooo.entry(seq).or_insert_with(|| body.to_vec()); continue; }
@@ -93,6 +93,7 @@ mod tests {
                 }
             }
             if delivered.len() == 500 && arena.is_empty() { break; } }
+        assert!(dropped_segs > 0, "lossy link actually dropped segments");
         assert_eq!(delivered, frames, "every frame exactly once, in exact order"); assert_eq!((arena.backlog(), arena.len()), (0, 0), "empty once acked");
     }
 }
