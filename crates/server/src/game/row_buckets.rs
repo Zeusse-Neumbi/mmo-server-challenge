@@ -1,9 +1,7 @@
-//! V5-1.7 adaptive row buckets: crowded rows (`>= 200` entities)
-//! are sub-sorted into `3.125 u` fine buckets; sparse rows are
-//! walked by occupied `100 u` coarse buckets only. Population
-//! lives in `grid.rs` Steps 3b/5b; this file owns the toggle,
-//! the `RowBuckets` scratch, and the chord walk (same decisions
-//! as `cells.rs`).
+//! V5-1.7 adaptive row buckets: crowded rows (`>= 200`) are
+//! sub-sorted into `3.125 u` fine buckets; sparse rows walk
+//! occupied `100 u` coarse buckets only. Population: `grid.rs`
+//! Steps 3b/5b. Shares `aoi::Viewer` helpers; own bucket dispatch.
 
 use super::aoi::{Mode, Viewer};
 use super::history::*;
@@ -46,16 +44,14 @@ pub struct RowBuckets {
     pub(super) coarse_max_join: Vec<u32>, // gy*100+cb, occupied only
     pub(super) coarse_fl: Vec<u8>,
     pub(super) coarse_prev4_aabb: Vec<[f32; 4]>,
-    pub(super) sort_tmp: Vec<u32>, // Step 3b scratch
-    pub(super) sort_out: Vec<u32>,
+    pub(super) sort_tmp: Vec<u32>, pub(super) sort_out: Vec<u32>, // Step 3b scratch
 }
 
 impl RowBuckets {
     pub fn new() -> Self {
         RowBuckets {
-            row_off: vec![0; GRID + 1], row_fine_idx: vec![u16::MAX; GRID], fine_slots: Vec::new(),
-            coarse_mask: vec![[0; 2]; GRID], coarse_off: vec![0; GRID * 101],
-            coarse_max_join: vec![0; GRID * 100], coarse_fl: vec![0; GRID * 100],
+            row_off: vec![0; GRID + 1], row_fine_idx: vec![u16::MAX; GRID], fine_slots: Vec::new(), coarse_mask: vec![[0; 2]; GRID],
+            coarse_off: vec![0; GRID * 101], coarse_max_join: vec![0; GRID * 100], coarse_fl: vec![0; GRID * 100],
             coarse_prev4_aabb: vec![[0.0; 4]; GRID * 100], sort_tmp: Vec::new(), sort_out: Vec::new(),
         }
     }
@@ -190,10 +186,16 @@ impl<'a> Viewer<'a> {
             }
         }
     }
-
-    /// Single-pass chord walk: same Y rows / outer disc bounds
-    /// (one cell padded) as the `cells` loop, over fine buckets
-    /// on crowded rows and occupied coarse buckets on sparse rows.
+    /// One `3.125u` fine bucket of a crowded row (sliver scans).
+    fn fine_bucket(&mut self, fine: &[u32], b: usize, gy: usize, ry0: f32) {
+        let (a, b2) = (fine[b], fine[b + 1]);
+        if a >= b2 { return; }
+        let g = self.c.grid;
+        let (cell, bx0) = (gy * GRID + (b >> 3), b as f32 * (CELL / 8.0));
+        self.bucket(a, b2, bx0, bx0 + CELL / 8.0, ry0, ry0 + CELL, g.cell_max_join[cell], g.cell_fl[cell], g.cell_prev4_aabb[cell]);
+    }
+    /// Single-pass chord walk: same Y rows / outer bounds as
+    /// the `cells` loop, over fine buckets (crowded) / coarse (sparse).
     pub(super) fn scan_rows(&mut self) {
         let g = self.c.grid;
         let rb = &g.row_buckets;
@@ -231,13 +233,46 @@ impl<'a> Viewer<'a> {
             if fine_idx != u16::MAX {
                 let fine = &rb.fine_slots[fine_idx as usize];
                 let (b_lo, b_hi) = ((lo * 8).saturating_sub(1), ((hi + 1) * 8 + 1).min(FINE_LEN - 1));
-                for b in b_lo..b_hi {
-                    let (a, b2) = (fine[b], fine[b + 1]);
-                    if a >= b2 { continue; }
-                    let cell = gy * GRID + (b >> 3);
-                    let bx0 = b as f32 * (CELL / 8.0);
-                    self.bucket(a, b2, bx0, bx0 + CELL / 8.0, ry0, ry0 + CELL, g.cell_max_join[cell], g.cell_fl[cell], g.cell_prev4_aabb[cell]);
+                // Exact wholly-interior 25u range for NOW disc (box_far2-shrunk).
+                let (r_now, r2_now) = match self.mode { Mode::Near => (NEAR, NEAR2), _ => (AOI, AOI2) };
+                let dy = (ry0 - self.vy).max(self.vy - (ry0 + CELL)).max(0.0);
+                let (mut cx_lo, mut cx_hi) = (lo, lo);
+                if dy <= r_now {
+                    let hw = (r_now * r_now - dy * dy).sqrt();
+                    cx_lo = cell_xy((self.vx - hw).max(0.0), 0.0).0;
+                    cx_hi = (cell_xy((self.vx + hw).max(0.0), 0.0).0 + 1).min(GRID);
+                    while cx_lo < cx_hi && box_far2(cx_lo as f32 * CELL, (cx_lo + 1) as f32 * CELL, ry0, ry0 + CELL, self.vx, self.vy) > r2_now { cx_lo += 1; }
+                    while cx_hi > cx_lo && box_far2((cx_hi - 1) as f32 * CELL, cx_hi as f32 * CELL, ry0, ry0 + CELL, self.vx, self.vy) > r2_now { cx_hi -= 1; }
+                    cx_lo = cx_lo.max(lo).max(b_lo.div_ceil(8));
+                    cx_hi = cx_hi.min(hi + 1).min(b_hi / 8);
                 }
+                // Three disjoint ranges: left sliver / interior
+                // 25u cells / right sliver (empty interior = full fine scan).
+                let (in_lo, in_hi) = if cx_lo < cx_hi { (cx_lo * 8, cx_hi * 8) } else { (b_hi, b_hi) };
+                for b in b_lo..in_lo.min(b_hi) { self.fine_bucket(fine, b, gy, ry0); }
+                if cx_lo < cx_hi {
+                    let (mut run_a, mut run_b, mut run_on) = (0u32, 0u32, false);
+                    for cx in cx_lo..cx_hi {
+                        let cell = gy * GRID + cx;
+                        let meta = &g.cells[cell];
+                        if meta.count(g.gen) == 0 { continue; }
+                        let (a, b) = (meta.off, meta.off + meta.len);
+                        let clean = match self.mode {
+                            Mode::First => g.cell_fl[cell] & FL_BOB == 0,
+                            Mode::Near => !spawned_after(g.cell_max_join[cell], self.prev_t, self.delta) && g.cell_fl[cell] & FL_BOBCHANGED == 0 && (!self.bob_always || g.cell_fl[cell] & FL_BOB == 0),
+                            Mode::Survey => self.delta == 4 && self.tick >= 4 && !spawned_after(g.cell_max_join[cell], self.prev_t, self.delta) && g.cell_fl[cell] & FL_BOB == 0 && box_far2(g.cell_prev4_aabb[cell][0], g.cell_prev4_aabb[cell][1], g.cell_prev4_aabb[cell][2], g.cell_prev4_aabb[cell][3], self.pvx, self.pvy) <= AOI2,
+                        };
+                        if clean {
+                            if self.mode == Mode::First { for &q in &g.items[a as usize..b as usize] { if q as usize != self.v { self.tl.enters.push(q); } } }
+                            if run_on && a == run_b { run_b = b; } else { if run_on { self.push_span_cell(run_a, run_b); } run_a = a; run_b = b; run_on = true; }
+                        } else {
+                            if run_on { self.push_span_cell(run_a, run_b); run_on = false; }
+                            self.bucket(a, b, cx as f32 * CELL, (cx + 1) as f32 * CELL, ry0, ry0 + CELL, g.cell_max_join[cell], g.cell_fl[cell], g.cell_prev4_aabb[cell]);
+                        }
+                    }
+                    if run_on { self.push_span_cell(run_a, run_b); }
+                }
+                for b in in_hi..b_hi { self.fine_bucket(fine, b, gy, ry0); }
             } else {
                 let (cb_lo, cb_hi) = ((lo >> 2).saturating_sub(1), ((hi >> 2) + 1).min(99));
                 for cb in cb_lo..=cb_hi {
@@ -271,10 +306,8 @@ mod tests {
         assert_eq!(parse_aoi_mode(Some("  Cells\t")), AoiMode::Cells);
     }
 
-    /// Differential proof vs the `cells` reference: 2,000 uniform
-    /// players + a 400-player single-row hotspot (crowded), exact
-    /// AOI/NEAR boundary placements, joins/disconnects/bobbers/
-    /// chats/>150u teleports over 8 ticks; every viewer, both modes.
+    /// Differential proof vs `cells`: 2,000 uniform + 400-player
+    /// hotspot row, boundaries, joins/chats/bobbers/teleports, 8 ticks.
     #[test]
     fn matches_reference_aoi_exact() {
         let mut w = World::new_seeded(7, TerrainMap::open());
