@@ -323,6 +323,10 @@ fn archipelago_zero_unsolicited_ext_and_action_reply_wallet() {
     assert!(ops.contains(&S_RESULT), "USE replies S_RESULT, got {ops:?}");
     assert!(!ops.contains(&S_WALLET), "USE must not emit S_WALLET, got {ops:?}");
     assert_eq!(w.states[slot], st0, "USE must not toggle state");
+    assert!(w.views[slot].urgent_use, "accepted USE marks urgent_use");
+    w.views[slot].urgent_use = false;
+    w.on_use(slot, 8);
+    assert!(w.views[slot].urgent_use, "cooldown R_TOO_SOON marks urgent_use");
     // Hotspot jump: core S_HOTSPOT only — no S_FEED, no S_WORLD.
     w.views[slot].events.clear();
     w.bcast.clear();
@@ -350,6 +354,11 @@ fn archipelago_zero_unsolicited_ext_and_action_reply_wallet() {
     assert!(ops_in(&w.views[slot].events).contains(&S_WALLET), "auto-sell replies S_WALLET");
     assert!(w.players[slot].as_ref().unwrap().cooler.is_empty());
     assert_eq!(w.players[slot].as_ref().unwrap().cents >= 500, true);
+    w.remove_player(slot);
+    assert!(!w.views[slot].urgent_use, "remove_player clears urgent_use");
+    w.add_player(4001, peer(), "reused");
+    assert_eq!(w.free.len(), 0, "reused slot popped from free list");
+    assert!(!w.views[slot].urgent_use, "add_player clears urgent_use on reused slot");
 }
 
 #[test]

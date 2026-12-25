@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::types::{rebase_ticks, TICK};
 
-pub const DEFAULT_PACE_MS: u32 = 38;
+pub const DEFAULT_PACE_MS: u32 = 0;
 pub const PACE_MIN_BYTES: u64 = 256 * 1024;
 pub const PACE_STEP_BYTES: u64 = 64 * 1024;
 pub const PACE_MAX_WAIT_NS: u64 = 1_500_000;
@@ -51,6 +51,7 @@ impl TxPace {
     }
 
     pub fn on_flush(&self, bytes: u64) {
+        if self.pace_ms == 0 { return; }
         let sent = self.sent_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
         let wait = pace_wait_ns(self.tick_start.elapsed().as_nanos() as u64, sent, self.est_bytes, self.pace_ms);
         if wait > 0 { std::thread::sleep(Duration::from_nanos(wait)); }
@@ -181,8 +182,8 @@ mod tests {
 
     #[test]
     fn tx_pace_parse_and_wait() {
-        assert_eq!(parse_pace_ms(None), 38);
-        assert_eq!(parse_pace_ms(Some("bad")), 38);
+        assert_eq!(parse_pace_ms(None), 0);
+        assert_eq!(parse_pace_ms(Some("bad")), 0);
         assert_eq!(parse_pace_ms(Some("0")), 0);
         assert_eq!(parse_pace_ms(Some("38")), 38);
         assert_eq!(parse_pace_ms(Some("46")), 45);

@@ -384,23 +384,40 @@ impl FanSink for RecSink {
 
 #[test]
 fn steady_urgent_use_delivers_and_flushes_first_exact_once() {
-    let mut w = fanout_fixture(8, true, 7100);
+    // Slots 0..4 share sock 0, slots 4..6 share sock 1.
+    let mut w = World::new_seeded(42, TerrainMap::open());
+    for i in 0..6u32 {
+        let s = Session::for_test(i, if i < 4 { 0 } else { 1 });
+        w.add_player(1000 + i, Peer::Udp(Arc::new(s)), &format!("p{i}"));
+        w.xs[i as usize] = 5000.0 + (i % 20) as f32 * 30.0;
+        w.ys[i as usize] = 5000.0 + (i / 20) as f32 * 30.0;
+    }
+    for _ in 0..5 { w.encode_and_grid(); w.end_tick(); }
+    w.encode_and_grid();
     w.udp = true;
-    for v in [1usize, 5] { w.views[v].urgent_use = true; }
+    w.views[2].urgent_use = true;
+    w.views[5].urgent_use = true;
+    let mut views = std::mem::take(&mut w.views);
     let bcast = Arc::new(Vec::new());
     let mut ctx = ctx_of(&w, &bcast);
     ctx.udp = true;
-    let viewers: Vec<u32> = (0..8).collect();
-    let sink = RecSink { evs: Mutex::new(Vec::new()), bytes: 10 };
-    let views_ptr = w.views.as_ptr() as usize;
+    let viewers: Vec<u32> = (0..6).collect();
+    let sink = RecSink { evs: Mutex::new(Vec::new()), bytes: 40_000 };
+    let views_ptr = views.as_mut_ptr() as usize;
     let mut seen = 0u64;
     exec_steady_chunk(&sink, &viewers, 0, viewers.len(), views_ptr, &w.players, &ctx, &[], &mut seen, 0);
     let evs = sink.evs.lock().unwrap().clone();
-    // Fixture socket of slot i is i: Pass 1 flushes on switch (1) and at pass end (5), no Pace.
-    assert_eq!(&evs[..4], &[Ev::Deliver(1), Ev::Flush(1), Ev::Deliver(5), Ev::Flush(5)], "urgent first, unpaced");
+    w.views = views;
+    assert_eq!(evs, vec![
+        Ev::Deliver(2), Ev::Flush(0),
+        Ev::Deliver(5), Ev::Flush(1),
+        Ev::Deliver(0), Ev::Deliver(1), Ev::Flush(0), Ev::Pace(80_000),
+        Ev::Deliver(3), Ev::Flush(0), Ev::Pace(40_000),
+        Ev::Deliver(4), Ev::Flush(1), Ev::Pace(40_000),
+    ]);
     let mut delivered: Vec<usize> = evs.iter().filter_map(|e| match e { Ev::Deliver(v) => Some(*v), _ => None }).collect();
     delivered.sort_unstable();
-    assert_eq!(delivered, (0..8).collect::<Vec<_>>(), "every alive viewer exactly once");
+    assert_eq!(delivered, (0..6).collect::<Vec<_>>(), "every alive viewer exactly once");
     assert!(w.views.iter().all(|v| !v.urgent_use), "urgent flags cleared");
 }
 
