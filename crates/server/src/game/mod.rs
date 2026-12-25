@@ -450,15 +450,12 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
             let n = prof.ticks.max(1) as u32;
             let secs = last_report.elapsed().as_secs_f64();
             eprintln!(
-                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms | busy max/avg/min {:.2}/{:.2}/{:.2}ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | conns +{} -{} slow-kicks {} udp-tx-drops {}",
+                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | conns +{} -{} slow-kicks {} udp-tx-drops {} | busy max/avg/min {:.2}/{:.2}/{:.2}ms",
                 w.tick,
                 w.online,
                 (prof.sim / n).as_secs_f64() * 1e3,
                 (prof.grid / n).as_secs_f64() * 1e3,
                 (prof.fan / n).as_secs_f64() * 1e3,
-                w.fan_busy.0,
-                w.fan_busy.1,
-                w.fan_busy.2,
                 prof.worst.as_secs_f64() * 1e3,
                 prof.late,
                 prof.bytes as f64 / secs / 1e6,
@@ -467,6 +464,9 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
                 stats.closed.load(Ordering::Relaxed),
                 stats.slow_kicks.load(Ordering::Relaxed),
                 stats.tx_drops.load(Ordering::Relaxed),
+                w.fan_busy.0,
+                w.fan_busy.1,
+                w.fan_busy.2,
             );
             prof = Prof::default();
             last_report = Instant::now();
