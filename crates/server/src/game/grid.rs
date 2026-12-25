@@ -204,12 +204,15 @@ impl super::World {
             let part = &gr.dirty_parts[i];
             gr.dirty.extend_from_slice(part);
         }
-        // All V5-1.7 grid work (sort, Steps 3b/5b) gated on the
-        // toggle: `TIDE_AOI=cells` = exact pre-PR behavior, 0 overhead.
+        // Worker parts are range-partitioned but slot-ordered; sort
+        // always restores ascending row-major (gy, cx) so adjacent cells
+        // are contiguous in grid.rec: cross-cell push_span coalescing
+        // (-20% pack_worker_ms at 20k) and tx_iovec Seg::Ext spans work
+        // in default Cells mode and for Steps 3b/5b.
+        gr.dirty.sort_unstable();
+        // Steps 3b/5b stay gated on `use_rb` (default Cells skips them
+        // in production; `row_buckets` is opt-in).
         let use_rb = cfg!(test) || super::row_buckets::aoi_mode() == super::row_buckets::AoiMode::RowBuckets;
-        // Worker parts are range-partitioned but slot-ordered;
-        // sort restores ascending (gy, cx) for Steps 3b/5b.
-        if use_rb { gr.dirty.sort_unstable(); }
 
         // Step 3: prefix-sum over dirty cells only, then scatter slots
         // (filling slot_to_grid, indexed by slot so sized to n). The
