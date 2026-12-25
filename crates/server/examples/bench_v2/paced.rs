@@ -48,7 +48,7 @@ pub fn summarize(run: &PacedRun<'_>, players: usize, hz: f64, cores: usize) -> S
     let work: Vec<f64> = ticks.iter().map(|t| t.work_ms).collect();
     let fan: Vec<f64> = ticks.iter().map(|t| t.fan_ms).collect();
     let rate: Vec<f64> = ticks.iter().map(|t| bps(t, players, hz)).collect();
-    let modeled = model_late_windows(&work, &fan, &rate, 1000.0 / hz);
+    let modeled = model_late_windows(&work, &fan, &rate, 1000.0 / hz, run.rebase_ticks);
     let windows = real_windows(ticks, players, hz);
     let late = ticks.iter().filter(|t| t.late).count() as u64;
     let rebases = ticks.iter().filter(|t| t.rebased).count() as u64;
@@ -64,7 +64,7 @@ pub fn summarize(run: &PacedRun<'_>, players: usize, hz: f64, cores: usize) -> S
     if rebases > 0 { reasons.push(format!("rebased {rebases} tick(s): host could not hold the deadline")); }
     if late_ratio > 0.5 { reasons.push(format!("late on {late}/{} ticks (>50%)", ticks.len())); }
     if run.load1_start > cores as f64 { reasons.push(format!("noisy host: load1 {:.2} > cores {cores}", run.load1_start)); }
-    if run.rebase_ticks != 2 { reasons.push(format!("model assumes a 2-tick rebase, TIDE_REBASE_TICKS={}", run.rebase_ticks)); }
+    if run.rebase_ticks < 1 { reasons.push(format!("invalid rebase threshold, TIDE_REBASE_TICKS={}", run.rebase_ticks)); }
     if windows.len() != modeled.windows.len() { reasons.push(format!("window count real {} != model {}", windows.len(), modeled.windows.len())); }
     if late_delta != 0 { reasons.push(format!("model late {} != real {late}", modeled.late_total)); }
     let differing = window_late_delta.iter().filter(|d| **d != 0).count();
@@ -141,10 +141,10 @@ mod tests {
         let s = summarize(&run(&paced_from(&[10; 10])), 10, 20.0, 4);
         assert!(s.valid && s.late == 0 && s.modeled.late_total == 0, "{:?}", s.invalid_reason);
         let ticks: Vec<PacedTick> = (0..10).map(|i| PacedTick { work_ms: 60.0, late: true, rebased: i == 3, ..PacedTick::default() }).collect();
-        let r = PacedRun { ticks: &ticks, planned: 120, stopped: Some("cap"), rebase_ticks: 3, load1_start: 99.0, ..PacedRun::default() };
+        let r = PacedRun { ticks: &ticks, planned: 120, stopped: Some("cap"), rebase_ticks: 0, load1_start: 99.0, ..PacedRun::default() };
         let s = summarize(&r, 10, 20.0, 4);
         let reason = s.invalid_reason.clone().unwrap();
-        for want in ["stopped at cap after 10/120", "rebased 1", "late on", "noisy host", "TIDE_REBASE_TICKS=3"] {
+        for want in ["stopped at cap after 10/120", "rebased 1", "late on", "noisy host", "TIDE_REBASE_TICKS=0"] {
             assert!(reason.contains(want), "missing {want}: {reason}");
         }
         assert!(json_fields(&s).contains("\"pace_stop\":\"cap\""));
@@ -167,5 +167,34 @@ mod tests {
         let ticks: Vec<PacedTick> = (0..3).map(|i| PacedTick { end_ms: (i + 1) as f64 * 50.0, tick_ms: 50.0, work_ms: 40.0, fan_ms: 1.0, wire: 100, late: i == 2, rebased: false }).collect();
         let pr = PacedRun { ticks: &ticks, elapsed_ms: 150.0, planned: 3, rebase_ticks: 2, ..PacedRun::default() }; let d = Data { sim: &v, grid: &v, fan: &v, tot: &v, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, paced: Some(&pr), periods: 1, period_ticks: 3, converge_window: 2, input: &v, workload: &crate::workload::Stats::default() }; let j = render(&cfg, &d, &host());
         for k in ["\"paced\":true", "\"pace_mode\":\"real-wall\"", "\"pace_late_ticks\":1", "\"pace_modeled_late_ticks\":", "\"pace_window5s_late_ticks\":[", "\"pace_valid\":", "\"pace_tick_ms_p50\":"] { assert!(j.contains(k), "missing {k}"); } assert!(j.contains("\"pace_valid\":false"), "late_delta must invalidate the fixture: {j}");
+    }
+
+    #[test]
+    fn summarize_accepts_twenty_tick_rebase_and_models_it() {
+        // Real 20-tick pacer fed [200, 10, ..]: 150 ms behind after tick 1
+        // would rebase under the old 2-tick policy but not under 20, so the
+        // schedule stays behind for 4 late ticks while catching up 40 ms/tick.
+        let work = [200u64, 10, 10, 10, 10, 10, 10, 10, 10, 10];
+        let start = Instant::now();
+        let (mut now, mut p) = (start, TickPacer::new(start, Duration::from_millis(50), 20));
+        let ticks: Vec<PacedTick> = work.iter().map(|&w| {
+            now += Duration::from_millis(w);
+            let end = now;
+            let (late, rebased) = match p.advance(now) {
+                Pace::OnTime { deadline } => { now = deadline; (false, false) },
+                Pace::Late { rebased } => (true, rebased),
+            };
+            PacedTick { end_ms: (end - start).as_secs_f64() * 1000.0, work_ms: w as f64, fan_ms: 1.0, wire: 100, late, rebased, ..PacedTick::default() }
+        }).collect();
+        let r = PacedRun { ticks: &ticks, planned: ticks.len(), rebase_ticks: 20, ..PacedRun::default() };
+        let s = summarize(&r, 10, 20.0, 4);
+        assert!(s.valid && s.rebase_ticks == 20 && s.rebases == 0, "{:?}", s.invalid_reason);
+        assert_eq!((s.late, s.modeled.late_total), (4, 4));
+        // No rebase reset in the model: the schedule runs to tick 10's deadline.
+        assert_eq!(s.modeled.final_next_ms, 500.0);
+        // The same ticks modeled at the old 2-tick threshold mismatch reality.
+        let s2 = summarize(&PacedRun { rebase_ticks: 2, ..r }, 10, 20.0, 4);
+        assert_eq!(s2.modeled.late_total, 1);
+        assert!(s2.invalid_reason.unwrap().contains("model late 1 != real 4"));
     }
 }

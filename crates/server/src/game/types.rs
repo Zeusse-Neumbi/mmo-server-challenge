@@ -46,15 +46,18 @@ pub(super) fn spawn_uniform() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var("TIDE_SPAWN").map(|s| s != "beach").unwrap_or(true))
 }
-/// Exp 0010: rebase the tick schedule when this many ticks behind (stock 20
-/// = 1 s, matches the original hopelessly-behind reset). Lower = drop the
-/// catch-up backlog instead of bursting stale ticks. Default 2 (measured
-/// neutral locally; insurance against official-box tail spirals). Bot tick
-/// latency is relative to a best-observed schedule, so a rebase offset is
-/// absorbed rather than poisoning p95.
-pub(super) fn rebase_ticks() -> u32 {
+/// Exp 0010 / Issue #143: rebase the tick schedule when this many ticks
+/// behind. Default 20 (= 1 s, matching stock Tidepool and AGI). `tide-bot`
+/// measures tick jitter relative to its best offset in a 30 s rolling
+/// window, so rebasing after 2 late ticks shifts the schedule and poisons
+/// `p50` to ~106 ms for the rest of the step.
+pub const DEFAULT_REBASE_TICKS: u32 = 20;
+pub(super) fn parse_rebase_ticks(raw: Option<&str>) -> u32 {
+    raw.and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_REBASE_TICKS).clamp(1, 1000)
+}
+pub fn rebase_ticks() -> u32 {
     static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("TIDE_REBASE_TICKS").ok().and_then(|s| s.parse().ok()).unwrap_or(2).clamp(1, 1000))
+    *V.get_or_init(|| parse_rebase_ticks(std::env::var("TIDE_REBASE_TICKS").ok().as_deref()))
 }
 /// Exp 0010: when behind, shed cosmetic work (minimap density rebuild).
 /// Default on; TIDE_SHED=0 disables.

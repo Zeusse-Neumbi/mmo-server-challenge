@@ -50,12 +50,13 @@ impl TickPacer {
         }
     }
 
-    /// Rebase threshold in ticks (`TIDE_REBASE_TICKS`, default 2).
+    /// Rebase threshold in ticks (`TIDE_REBASE_TICKS`, default 20).
     pub fn rebase_ticks(&self) -> u32 { (self.rebase_after.as_nanos() / self.tick.as_nanos().max(1)) as u32 }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::types::parse_rebase_ticks;
     use super::*;
 
     /// Replay work with sleep-to-deadline; returns (late, rebases, window late).
@@ -96,5 +97,35 @@ mod tests {
         // A small overrun is late but does not rebase.
         let mut p = TickPacer::new(start, Duration::from_millis(50), 2);
         assert_eq!((p.advance(start + Duration::from_millis(55)), p.rebases), (Pace::Late { rebased: false }, 0));
+    }
+
+    #[test]
+    fn rebase_ticks_defaults_to_twenty() {
+        assert_eq!(parse_rebase_ticks(None), 20);
+        assert_eq!(parse_rebase_ticks(Some("bad")), 20);
+        assert_eq!(parse_rebase_ticks(Some("0")), 1);
+        assert_eq!(parse_rebase_ticks(Some("5000")), 1000);
+        assert_eq!(parse_rebase_ticks(Some("5")), 5);
+        if std::env::var_os("TIDE_REBASE_TICKS").is_none() {
+            assert_eq!(rebase_ticks(), 20);
+            assert_eq!(TickPacer::production(Instant::now()).rebase_ticks(), 20);
+        }
+    }
+
+    #[test]
+    fn twenty_tick_threshold_rebases_only_after_twenty_late_ticks() {
+        let start = Instant::now();
+        let mut p = TickPacer::new(start, TICK, 20);
+        assert_eq!(p.rebase_ticks(), 20);
+        // Two consecutive ticks finishing 120 ms behind schedule: late, no rebase.
+        assert_eq!(p.advance(start + Duration::from_millis(170)), Pace::Late { rebased: false });
+        assert_eq!(p.advance(start + Duration::from_millis(220)), Pace::Late { rebased: false });
+        assert_eq!(p.rebases, 0);
+        // Exactly 20 ticks (1000 ms) behind: strict `>` means still no rebase.
+        assert_eq!(p.advance(start + Duration::from_millis(1150)), Pace::Late { rebased: false });
+        assert_eq!(p.rebases, 0);
+        // Just over 1000 ms behind (21 ticks): rebase exactly once.
+        assert_eq!(p.advance(start + Duration::from_millis(1201)), Pace::Late { rebased: true });
+        assert_eq!(p.rebases, 1);
     }
 }
