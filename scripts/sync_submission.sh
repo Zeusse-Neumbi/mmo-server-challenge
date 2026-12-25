@@ -5,7 +5,7 @@
 set -uo pipefail
 
 MIRROR_PATHS=(crates/common crates/server crates/bridge data web tools)
-PRESERVED=(Cargo.toml Cargo.lock run.sh build.sh setup.sh install.sh README.md terrain.txt .gitignore)
+PRESERVED=(Cargo.toml Cargo.lock run.sh build.sh setup.sh install.sh README.md terrain.txt data/terrain.txt .gitignore)
 SUBMISSION_DIR="submissions/openwater-zeusse-neumbi"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
@@ -21,7 +21,7 @@ Usage: bash scripts/sync_submission.sh [--dry-run | --verify | --check-isolation
   --check-isolation [BASE]  exit 0 only if every change vs BASE...HEAD is under submissions/openwater-zeusse-neumbi/ (default origin/main)
   --self-test  non-mutating tests in a temp dir (never touches this repo)
 Env overrides: SYNC_SRC, SYNC_DST.
-Preserved submission files: Cargo.toml Cargo.lock run.sh build.sh setup.sh install.sh README.md terrain.txt .gitignore
+Preserved submission files: Cargo.toml Cargo.lock run.sh build.sh setup.sh install.sh README.md terrain.txt data/terrain.txt .gitignore
 EOF
 }
 is_preserved() {
@@ -68,12 +68,12 @@ drift_report() { # prints MISSING/DIFFER/EXTRA; rc 1 if any drift
   while IFS= read -r rel; do
     [ -n "$rel" ] || continue
     [ -n "${SRC_SET[$rel]:-}" ] && continue
+    is_preserved "$rel" && continue
     echo "EXTRA $rel (destination only)"; n_extra=$((n_extra + 1))
   done < <(sorted_keys DST_SET)
   echo "sync_submission: mirrored tracked=${#SRC_SET[@]} identical=$n_same missing=$n_missing differ=$n_differ extra=$n_extra"
   [ $((n_missing + n_differ + n_extra)) -eq 0 ]
 }
-
 do_sync() {
   build_src_set; build_dst_set
   local rel p copied=0 removed=0
@@ -127,7 +127,7 @@ self_test() {
   SELFTEST_TMP="$(mktemp -d)"; trap 'rm -rf "$SELFTEST_TMP"' EXIT
   local t="$SELFTEST_TMP" p ok spec; local src="$t/src" dst="$t/dst"
   mkdir -p "$src/crates/common" "$src/crates/server" "$src/crates/bridge" "$src/crates/bot" \
-           "$src/data" "$src/web" "$src/tools" "$dst/crates/server" "$dst/crates/common/old"
+           "$src/data" "$src/web" "$src/tools" "$dst/crates/server" "$dst/crates/common/old" "$dst/data"
   for spec in "crates/common/lib.rs common-v1" "crates/server/main.rs server-v1" \
               "crates/bridge/lib.rs bridge-v1" "crates/bot/bot.rs bot-v1" \
               "data/game.json data-v1" "web/app.js web-v1" "tools/tool.sh tool-v1"; do
@@ -147,8 +147,10 @@ self_test() {
   ok=0; for p in crates/common/lib.rs crates/bridge/lib.rs data/game.json web/app.js tools/tool.sh; do cmp -s "$src/$p" "$dst/$p" || ok=1; done; st_check "sync copies all mirrored paths" $ok
   [ ! -e "$dst/crates/server/stale.rs" ] && [ ! -e "$dst/crates/common/old" ]; st_check "sync removes stale mirrored files/dirs" $?
   ok=0; for p in "${PRESERVED[@]}"; do printf 'preserve %s\n' "$p" | cmp -s - "$dst/$p" || ok=1; done; st_check "sync preserves submission-owned files" $ok
+  printf 'preserve data/terrain.txt\n' | cmp -s - "$dst/data/terrain.txt"; st_check "sync preserves data/terrain.txt inside mirrored data/" $?
   [ ! -e "$dst/crates/bot" ] && [ ! -e "$dst/crates/common/junk.txt" ]; st_check "sync skips crates/bot and untracked junk" $?
   SYNC_SRC="$src" SYNC_DST="$dst" bash "$SCRIPT" --verify >"$t/out" 2>&1; st_check "verify exits 0 when matched" $?
+  ! grep -q 'EXTRA data/terrain.txt' "$t/out"; st_check "verify does not flag preserved data/terrain.txt as EXTRA" $?
   printf 'corrupt\n' >> "$dst/web/app.js"
   SYNC_SRC="$src" SYNC_DST="$dst" bash "$SCRIPT" --verify >"$t/out" 2>&1; [ $? -eq 1 ]; st_check "verify exits 1 when a mirrored file differs" $?
   if [ "$ST_FAIL" -eq 0 ]; then echo "sync_submission --self-test: OK"; else echo "sync_submission --self-test: FAILED"; fi
