@@ -157,9 +157,9 @@ impl Tx {
         b.clear();
         b
     }
-    fn push(&mut self, sock: usize, out: Out) {
+    fn push(&mut self, sock: usize, out: Out, stats: &NetStats) {
         if self.queues.len() <= sock { self.queues.resize_with(sock + 1, Vec::new); }
-        if let Some((addr, buf, segs)) = super::txmode::handoff(sock, out.addr, out.buf, out.segs, &mut self.pool) {
+        if let Some((addr, buf, segs)) = super::txmode::handoff(sock, out.addr, out.buf, out.segs, &mut self.pool, stats) {
             self.queues[sock].push(Out { addr, buf, segs });
         }
     }
@@ -425,14 +425,14 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
     TX.with(|tx| {
         let tx = &mut *tx.borrow_mut();
         if segs <= MAX_SEGS {
-            tx.push(s.sock, Out { addr: s.addr, buf, segs });
+            tx.push(s.sock, Out { addr: s.addr, buf, segs }, stats);
         } else {
             // too many segments for one message: send in slices
             for chunk in buf.chunks(MAX_SEGS * DGRAM_MAX) {
                 let segs = chunk.len().div_ceil(DGRAM_MAX);
                 let mut b = tx.buf();
                 b.extend_from_slice(chunk);
-                tx.push(s.sock, Out { addr: s.addr, buf: b, segs });
+                tx.push(s.sock, Out { addr: s.addr, buf: b, segs }, stats);
             }
             tx.pool.push(buf);
         }

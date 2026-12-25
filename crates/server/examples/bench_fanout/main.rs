@@ -372,7 +372,7 @@ fn main() {
                         if sender {
                             // E2.3/E2.4b: enqueue exact bytes; sender threads drain.
                             let mut buf = buf;
-                            enqueue(slot % BENCH_PORTS, tx_dest, &mut buf, segs);
+                            enqueue(slot % BENCH_PORTS, tx_dest, &mut buf, segs, &net_stats);
                             SENDER_SPARE.with(|s| *s.borrow_mut() = buf);
                         } else {
                             *buf_slot = buf;
