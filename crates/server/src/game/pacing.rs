@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::types::{parse_rebase_ticks, rebase_ticks, TICK};
+use super::types::{rebase_ticks, TICK};
 
 /// Result of advancing the schedule at the end of one tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +56,7 @@ impl TickPacer {
 
 #[cfg(test)]
 mod tests {
+    use super::super::types::parse_rebase_ticks;
     use super::*;
 
     /// Replay work with sleep-to-deadline; returns (late, rebases, window late).
@@ -105,18 +106,26 @@ mod tests {
         assert_eq!(parse_rebase_ticks(Some("0")), 1);
         assert_eq!(parse_rebase_ticks(Some("5000")), 1000);
         assert_eq!(parse_rebase_ticks(Some("5")), 5);
+        if std::env::var_os("TIDE_REBASE_TICKS").is_none() {
+            assert_eq!(rebase_ticks(), 20);
+            assert_eq!(TickPacer::production(Instant::now()).rebase_ticks(), 20);
+        }
     }
 
     #[test]
     fn twenty_tick_threshold_rebases_only_after_twenty_late_ticks() {
         let start = Instant::now();
         let mut p = TickPacer::new(start, TICK, 20);
+        assert_eq!(p.rebase_ticks(), 20);
         // Two consecutive ticks finishing 120 ms behind schedule: late, no rebase.
         assert_eq!(p.advance(start + Duration::from_millis(170)), Pace::Late { rebased: false });
         assert_eq!(p.advance(start + Duration::from_millis(220)), Pace::Late { rebased: false });
         assert_eq!(p.rebases, 0);
-        // More than 20 ticks (1 s) behind schedule: rebase exactly once.
-        assert_eq!(p.advance(start + Duration::from_millis(2000)), Pace::Late { rebased: true });
+        // Exactly 20 ticks (1000 ms) behind: strict `>` means still no rebase.
+        assert_eq!(p.advance(start + Duration::from_millis(1150)), Pace::Late { rebased: false });
+        assert_eq!(p.rebases, 0);
+        // Just over 1000 ms behind (21 ticks): rebase exactly once.
+        assert_eq!(p.advance(start + Duration::from_millis(1201)), Pace::Late { rebased: true });
         assert_eq!(p.rebases, 1);
     }
 }

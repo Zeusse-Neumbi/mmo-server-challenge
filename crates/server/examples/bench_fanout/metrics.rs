@@ -59,8 +59,8 @@ pub struct LateWindows {
     pub final_next_ms: f64,
 }
 
-/// Model production pacing (`game/mod.rs`: absolute deadline,
-/// sleep-to-deadline, `late++`, rebase when `>2*tick_ms` behind):
+/// Model production pacing (`game/pacing.rs`: absolute deadline,
+/// sleep-to-deadline, `late++`, rebase when `>rebase_ticks*tick_ms` behind):
 /// `now+=d; t_end=now; next+=tick_ms`; aggregate tick work; close
 /// window if pre-sleep `t_end - window_start >= 5s` (reset
 /// `window_start=t_end` BEFORE the late step, matching production's
@@ -71,8 +71,9 @@ pub struct LateWindows {
 /// `[0,0,2]`. Trailing flush: emit the open window iff it has work
 /// ticks or late increments (`[99x40,60]` → `[0,1]`; empty → none).
 /// Short `fan_ms`/`bps` contribute 0 for missing ticks.
-pub fn model_late_windows(durations_ms: &[f64], fan_ms: &[f64], bps: &[f64], tick_ms: f64) -> LateWindows {
+pub fn model_late_windows(durations_ms: &[f64], fan_ms: &[f64], bps: &[f64], tick_ms: f64, rebase_ticks: u32) -> LateWindows {
     let tick_ms = if tick_ms > 0.0 { tick_ms } else { 50.0 };
+    let rebase_after_ms = rebase_ticks.max(1) as f64 * tick_ms;
     let window_ms = 100.0 * tick_ms; // 5 s at any tick_hz (100 ticks at 20 Hz)
     let (mut now, mut next, mut window_start) = (0.0f64, 0.0f64, 0.0f64);
     let mut late_total = 0u64;
@@ -102,7 +103,7 @@ pub fn model_late_windows(durations_ms: &[f64], fan_ms: &[f64], bps: &[f64], tic
         } else {
             late_total += 1;
             cur.late_ticks += 1;
-            if now - next > 2.0 * tick_ms {
+            if now - next > rebase_after_ms {
                 next = now;
             }
         }
@@ -263,7 +264,7 @@ pub fn build_report(
     let (pack50, pack95, pack99, pack_max) = stats_ms(pack_worker_ms);
     let (send50, send95, send99, send_max) = stats_ms(send_worker_ms);
     let tick_ms = if hz > 0.0 { 1000.0 / hz } else { 50.0 };
-    let modeled = model_late_windows(tot_ms, fan_ms, &per_tick_bytes, tick_ms);
+    let modeled = model_late_windows(tot_ms, fan_ms, &per_tick_bytes, tick_ms, 2);
     let worked: Vec<&Window5s> = modeled.windows.iter().filter(|w| w.ticks > 0).collect();
     let win_peak_fan_median = median_of(&worked.iter().map(|w| w.peak_fanout_ms).collect::<Vec<_>>());
     let win_mean_fan_median = median_of(&worked.iter().map(|w| w.mean_fanout_ms).collect::<Vec<_>>());
@@ -399,7 +400,7 @@ mod tests {
     fn run(durations: &[f64]) -> LateWindows {
         let fan = vec![1.0; durations.len()];
         let bps = vec![10.0; durations.len()];
-        model_late_windows(durations, &fan, &bps, 50.0)
+        model_late_windows(durations, &fan, &bps, 50.0, 2)
     }
     fn lates(w: &LateWindows) -> Vec<u64> {
         w.windows.iter().map(|x| x.late_ticks).collect()
@@ -472,7 +473,7 @@ mod tests {
         bps[99] = 9999.0;
         fan[100] = 2.0;
         bps[100] = 111.0;
-        let w = model_late_windows(&d, &fan, &bps, 50.0);
+        let w = model_late_windows(&d, &fan, &bps, 50.0, 2);
         assert_eq!(lates(&w), vec![0, 1]);
         assert_eq!(w.windows[0].peak_fanout_ms, 77.0);
         assert_eq!(w.windows[0].peak_bytes_per_player_s, 9999.0);

@@ -109,7 +109,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let next_step = if topo.next_step.is_empty() { "null".to_string() } else { format!("\"{}\"", esc(&topo.next_step)) };
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
-    let modeled = model_late_windows(d.tot, d.fan, &wire, tick_ms(hz));
+    let modeled = model_late_windows(d.tot, d.fan, &wire, tick_ms(hz), 2);
     let w = &modeled.windows;
     let worked: Vec<&Window5s> = w.iter().filter(|x| x.ticks > 0).collect();
     let (sim, grid, tot, scan) = (stats_ms(d.sim), stats_ms(d.grid), stats_ms(d.tot), stats_ms(d.scan));
