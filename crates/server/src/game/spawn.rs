@@ -1,0 +1,158 @@
+//! Archipelago spawning: deterministic rotated Halton low-discrepancy
+//! sequence (Issue #156) with `TIDE_SPAWN=uniform` rollback.
+
+use super::types::*;
+use tide::rng::SplitMix64;
+use tide::{archipelago as arch, terrain};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SpawnMode { Halton, Uniform, Beach }
+
+pub(crate) fn parse_spawn_mode(raw: Option<&str>) -> SpawnMode {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("uniform") => SpawnMode::Uniform,
+        Some("beach") => SpawnMode::Beach,
+        _ => SpawnMode::Halton,
+    }
+}
+
+pub(crate) fn spawn_mode() -> SpawnMode {
+    static MODE: std::sync::OnceLock<SpawnMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| parse_spawn_mode(std::env::var("TIDE_SPAWN").ok().as_deref()))
+}
+
+pub(crate) fn halton(mut idx: u64, base: u64) -> f64 {
+    let mut f = 1.0 / base as f64;
+    let mut r = 0.0;
+    while idx > 0 {
+        r += f * (idx % base) as f64;
+        idx /= base;
+        f /= base as f64;
+    }
+    r
+}
+
+pub(crate) struct HaltonSpawn { off_x: f64, off_y: f64, seq: u64 }
+
+impl HaltonSpawn {
+    pub(crate) fn new(rng: &mut SplitMix64) -> Self { Self { off_x: rng.f64(), off_y: rng.f64(), seq: 0 } }
+}
+
+impl super::World {
+    pub(crate) fn archipelago_spawn(&mut self) -> (f64, f64) {
+        self.archipelago_spawn_with_mode(spawn_mode())
+    }
+
+    pub(crate) fn archipelago_spawn_with_mode(&mut self, mode: SpawnMode) -> (f64, f64) {
+        if mode == SpawnMode::Uniform {
+            return self.uniform_spawn();
+        }
+        for _ in 0..4096 {
+            self.spawn.seq = self.spawn.seq.wrapping_add(1);
+            let ux = (halton(self.spawn.seq, 2) + self.spawn.off_x).fract();
+            let uy = (halton(self.spawn.seq, 3) + self.spawn.off_y).fract();
+            let xf = (ux * arch::WORLD_U) as f32;
+            let yf = (uy * arch::WORLD_U) as f32;
+            let (x, y) = (xf as f64, yf as f64);
+            if self.map.allowed_at(xf, yf, terrain::LAYER_FOOT)
+                && (x - self.big.x).hypot(y - self.big.y) >= arch::SPAWN_CLEARANCE
+                && arch::nearest_atoll(x, y).1 >= arch::SPAWN_CLEARANCE
+                && !arch::in_corridor(x, y)
+            {
+                return (x, y);
+            }
+        }
+        let cell = self.spawn_cells[self.rng.below(self.spawn_cells.len() as u32) as usize];
+        let (cx, cy) = (cell % GRID as u32, cell / GRID as u32);
+        ((cx as f64 + 0.5) * 25.0, (cy as f64 + 0.5) * 25.0)
+    }
+
+    /// Uniform over layer-0 cells, redrawn up to 16 times while within
+    /// `SPAWN_CLEARANCE` of any Reef Atoll centre.
+    fn uniform_spawn(&mut self) -> (f64, f64) {
+        let (mut x, mut y) = (0.0, 0.0);
+        let (mut cx, mut cy) = (0u32, 0u32);
+        for attempt in 0..16 {
+            let cell = self.spawn_cells[self.rng.below(self.spawn_cells.len() as u32) as usize];
+            (cx, cy) = (cell % GRID as u32, cell / GRID as u32);
+            x = (cx as f64 + self.rng.f64()) * 25.0;
+            y = (cy as f64 + self.rng.f64()) * 25.0;
+            if attempt == 15 || arch::nearest_atoll(x, y).1 >= arch::SPAWN_CLEARANCE {
+                break;
+            }
+        }
+        // f64->f32 rounding may cross a cell boundary; fall back to centre.
+        if !self.map.allowed_at(x as f32, y as f32, terrain::LAYER_FOOT) {
+            x = (cx as f64 + 0.5) * 25.0;
+            y = (cy as f64 + 0.5) * 25.0;
+        }
+        (x, y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::World, *};
+
+    fn quad_var(pts: &[(f64, f64)]) -> f64 {
+        let mut c = [0u32; 16];
+        for &(x, y) in pts {
+            let q = ((y / 2500.0).floor() as usize).min(3) * 4 + ((x / 2500.0).floor() as usize).min(3);
+            c[q] += 1;
+        }
+        let m = pts.len() as f64 / 16.0;
+        c.iter().map(|&n| (n as f64 - m).powi(2)).sum::<f64>() / 16.0
+    }
+
+    fn legal(w: &World, x: f64, y: f64) -> bool {
+        w.map.allowed_at(x as f32, y as f32, terrain::LAYER_FOOT)
+            && (x - w.big.x).hypot(y - w.big.y) >= arch::SPAWN_CLEARANCE
+            && arch::nearest_atoll(x, y).1 >= arch::SPAWN_CLEARANCE
+            && !arch::in_corridor(x, y)
+    }
+    #[test]
+    fn parse_spawn_mode_table() {
+        let cases = [(None, SpawnMode::Halton), (Some("halton"), SpawnMode::Halton), (Some("uniform"), SpawnMode::Uniform),
+            (Some("beach"), SpawnMode::Beach), (Some(" BEACH "), SpawnMode::Beach), (Some("bad"), SpawnMode::Halton)];
+        for (raw, want) in cases {
+            assert_eq!(parse_spawn_mode(raw), want, "raw={raw:?}");
+        }
+    }
+    #[test]
+    fn halton_5000_spawns_clearance_and_lower_quadrant_variance() {
+        let mut w = World::new_seeded(42, arch::archipelago_map());
+        let h: Vec<_> = (0..5000).map(|_| w.archipelago_spawn_with_mode(SpawnMode::Halton)).collect();
+        assert!(h.iter().all(|&(x, y)| legal(&w, x, y)), "every Halton spawn must be legal");
+        let mut rng = SplitMix64(0xDEAD_BEEF);
+        let mut p = Vec::with_capacity(5000);
+        while p.len() < 5000 {
+            let (x, y) = (rng.f64() * arch::WORLD_U, rng.f64() * arch::WORLD_U);
+            if legal(&w, x, y) { p.push((x, y)); }
+        }
+        let (hv, pv) = (quad_var(&h), quad_var(&p));
+        eprintln!("halton variance = {hv:.2}; uniform PRNG variance = {pv:.2}");
+        assert!(hv < pv, "Halton variance {hv} must be < PRNG variance {pv}");
+    }
+    #[test]
+    fn halton_fallback_on_all_corridor_map() {
+        let g = GRID;
+        let mut cells = vec![0u8; g * g];
+        for r in 18..22 { for c in 74..80 { cells[r * g + c] = 3; } }
+        let map = tide::map::TerrainMap::from_cells(cells).with_layers(arch::FREE_MASK, arch::HOTSPOT_MASK);
+        let mut w = World::new_seeded(7, map);
+        let centre = |cell: u32| (((cell % g as u32) as f64 + 0.5) * 25.0, ((cell / g as u32) as f64 + 0.5) * 25.0);
+        assert!(w.spawn_cells.iter().all(|&cell| { let (x, y) = centre(cell); arch::in_corridor(x, y) }));
+        let (x, y) = w.archipelago_spawn_with_mode(SpawnMode::Halton);
+        assert!(w.map.allowed_at(x as f32, y as f32, terrain::LAYER_FOOT));
+        assert!(w.spawn_cells.iter().any(|&cell| centre(cell) == (x, y)));
+    }
+    #[test]
+    fn uniform_rollback_produces_legal_spawns() {
+        let mut w = World::new_seeded(42, arch::archipelago_map());
+        for _ in 0..200 {
+            let (x, y) = w.archipelago_spawn_with_mode(SpawnMode::Uniform);
+            assert!(w.map.allowed_at(x as f32, y as f32, terrain::LAYER_FOOT));
+            assert!(arch::nearest_atoll(x, y).1 >= arch::SPAWN_CLEARANCE);
+        }
+    }
+}
