@@ -8,7 +8,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-BIN="$ROOT/target/release/examples/bench_v2"
+CARGO_PROFILE="${CARGO_PROFILE:-release}"
 LOCK="${BENCH_LOCK:-/tmp/opencode/mmo-cpu-bench.lock}"
 CMD=""; PROFILE=""; MODE="pack"; MODE_SET=0; CAP=""; CAP_SET=0
 JSON=0; BRIEF=0; QUIET=0; PROGRESS=auto; EXPLAIN=0; DRY=0
@@ -21,6 +21,8 @@ EXTRA=(); RAW=""; LOCKED=0
 log() { [ "$QUIET" = 1 ] || printf '%s\n' "$*" >&2; }
 die() { local c=$1; shift; printf 'bench_v2.sh: %s\n' "$*" >&2; exit "$c"; }
 need() { [ $# -ge 2 ] || die 64 "missing value for $1"; }
+case "$CARGO_PROFILE" in ''|*[!A-Za-z0-9_-]*) die 64 "CARGO_PROFILE must be a cargo profile name";; esac
+BIN="$ROOT/target/$CARGO_PROFILE/examples/bench_v2"
 cap_code() { case "$1" in 124|137) echo 2 ;; 130) echo 130 ;; *) echo "$1" ;; esac; }
 cap_exit() { # rc cmd cap raw
   local code; code=$(cap_code "$1")
@@ -200,7 +202,7 @@ preflight() {
   gov=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)
   load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo unknown)
   echo "host: $(nproc 2>/dev/null || echo ?) cores governor=$gov load=$load kernel=$(uname -r)"
-  others=$(pgrep -af 'target/release/examples/bench_(v2|fanout|tx)' 2>/dev/null | grep -v "$$" || true)
+  others=$(pgrep -af 'target/[^/]*/examples/bench_(v2|fanout|tx)' 2>/dev/null | grep -v "$$" || true)
   [ -n "$others" ] && echo "WARNING: competing benchmark process(es): $others" || echo "competitors: none"
   echo "binary: $BIN"
 }
@@ -222,9 +224,9 @@ check_build() {
     if [ "$ALLOW_STALE" = 1 ] && [ -x "$BIN" ]; then log "build: WARNING stale binary ($why); running with --allow-stale"; return 0; fi
     die 1 "stale/missing bench_v2 binary ($why); unset SKIP_BUILD or pass --allow-stale"
   fi
-  log "build: cargo build --release -p tide-server --example bench_v2 --features bench ($why)"
+  log "build: cargo build --profile $CARGO_PROFILE -p tide-server --example bench_v2 --features bench ($why)"
   [ "${NATIVE:-1}" = 1 ] && export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=native"
-  ( cd "$ROOT" && cargo build --release -p tide-server --example bench_v2 --features bench ) \
+  ( cd "$ROOT" && cargo build --profile "$CARGO_PROFILE" -p tide-server --example bench_v2 --features bench ) \
     || die 1 "cargo build failed (not hidden: fix the build before benchmarking)"
   git -C "$ROOT" rev-parse HEAD > "$BIN.head" 2>/dev/null || true
 }
@@ -451,6 +453,9 @@ if [ "$DRY" = 1 ] && [ "$CMD" != ab ]; then
   printf '%q %s --out <raw>/run.json\n' "$BIN" "$(exec_wargs)"
   printf 'cap=%ss raw=research/runs-cpu/bench-v2/%s/...\n' "$CAP" "$EXP"
   exit 0
+fi
+if [ "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || true)" = powersave ]; then
+  echo "bench_v2.sh: WARNING CPU governor is powersave; run research/bench/host_prep.sh --apply before timing evidence" >&2
 fi
 [ "$CMD" = ab ] && { cmd_ab; exit $?; }
 cmd_run
