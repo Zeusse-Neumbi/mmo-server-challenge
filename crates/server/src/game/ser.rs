@@ -11,12 +11,7 @@ pub(super) fn serialize(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, tick
     let g = c.grid;
     if c.udp {
         let rel = &mut tl.rel_buf;
-        for &q in &tl.enters {
-            let q = q as usize;
-            let a = begin(rel, S_INFO);
-            rel.u32(c.ids[q]).str(&c.names[q]);
-            end(rel, a);
-        }
+        super::info_table::emit_enters(rel, &tl.enters, c.info_rows, c.ids, c.names);
         write_leaves(rel, &tl.leaves, tick, LEAVE_UDP_IDS);
         write_chat(rel, c, &tl.chat_from);
         write_bobbers(&mut tl.bob_buf, &tl.bobs, tick);
@@ -24,12 +19,7 @@ pub(super) fn serialize(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, tick
     }
     // TCP fallback: one reliable ordered stream in `view.out`.
     let out = &mut view.out;
-    for &q in &tl.enters {
-        let q = q as usize;
-        let a = begin(out, S_INFO);
-        out.u32(c.ids[q]).str(&c.names[q]);
-        end(out, a);
-    }
+    super::info_table::emit_enters(out, &tl.enters, c.info_rows, c.ids, c.names);
     write_state_tcp(out, g, &tl.state_spans, tick);
     write_bobbers(out, &tl.bobs, tick);
     write_leaves(out, &tl.leaves, tick, LEAVE_MAX_IDS);

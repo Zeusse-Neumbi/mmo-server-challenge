@@ -305,6 +305,7 @@ impl super::World {
             layers: &self.layers,
             move_seq: &self.move_seq,
             names: &self.names,
+            info_rows: &self.info_rows,
             chat_idx: &self.chat_idx,
             chats: &self.chats,
             bob: &self.bob,
