@@ -177,6 +177,9 @@ pub trait FanSink: Sync {
     /// chunk so its datagrams leave immediately instead of at the tick-end
     /// barrier. Default no-op (bench sinks flush via their own barrier).
     fn flush_socket(&self, _sock: usize) {}
+    /// Byte-paced TX smoothing hook (steady UDP Pass 2): called after a
+    /// socket flush with the bytes queued since the last pace/flush.
+    fn pace_bytes(&self, _bytes: u64) {}
     /// Bench v2: sample stride for `build_view` (scan) timing; 0 = untimed.
     #[cfg(feature = "bench")]
     fn scan_sample_every(&self) -> u64 { 0 }
@@ -188,6 +191,7 @@ pub trait FanSink: Sync {
 /// Production sink: exactly the previous inline UDP/TCP delivery.
 pub struct ProdSink<'a> {
     pub stats: &'a NetStats,
+    pub pace: Option<&'a super::pacing::TxPace>,
 }
 
 impl FanSink for ProdSink<'_> {
@@ -196,6 +200,12 @@ impl FanSink for ProdSink<'_> {
     fn flush_socket(&self, sock: usize) {
         if crate::udp::tx_mode() == crate::udp::TxMode::Inline {
             crate::udp::flush_socket(sock, self.stats);
+        }
+    }
+
+    fn pace_bytes(&self, bytes: u64) {
+        if crate::udp::tx_mode() == crate::udp::TxMode::Inline {
+            if let Some(p) = self.pace { p.on_flush(bytes); }
         }
     }
 
@@ -243,11 +253,92 @@ impl FanSink for ProdSink<'_> {
     }
 }
 
+/// Deliver one viewer slot through the sink (shared by LPT and both steady
+/// passes): `build_view` (+ optional bench scan timing) then `sink.deliver`.
+#[allow(unused_variables)]
+pub(crate) fn deliver_one<S: FanSink>(sink: &S, v: usize, views_ptr: usize, players: &[Option<Player>], ctx: &FanCtx<'_>, bchunks: &[Arc<Vec<u8>>], seen: &mut u64, scan_every: u64) -> u64 {
+    // SAFETY: same disjoint-slot invariant as the fan-out loop: each slot
+    // appears exactly once in the schedule and each chunk runs once.
+    let view = unsafe { &mut *(views_ptr as *mut View).add(v) };
+    if !ctx.alive[v] { return 0; }
+    let p = players[v].as_ref().unwrap();
+    TL.with(|tl| {
+        let tl = &mut *tl.borrow_mut();
+        #[cfg(feature = "bench")]
+        let t_scan = (scan_every != 0 && seen.is_multiple_of(scan_every)).then(std::time::Instant::now);
+        build_view(v, view, ctx, tl);
+        #[cfg(feature = "bench")]
+        if let Some(t) = t_scan { sink.on_scan(t.elapsed().as_nanos() as u64); }
+        *seen += 1;
+        sink.deliver(v, view, &p.shared, ctx, tl, bchunks)
+    })
+}
+
+fn udp_sock(players: &[Option<Player>], v: usize) -> Option<usize> {
+    match players[v].as_ref().map(|p| &p.shared) { Some(Peer::Udp(s)) => Some(s.sock), _ => None }
+}
+
+/// Execute one steady chunk `[a, a+len)` of `viewers`: Pass 1 delivers
+/// `urgent_use` viewers immediately (flush on socket switch / pass end, no
+/// pacing); Pass 2 delivers the rest byte-paced. Returns bytes delivered.
+#[allow(unused_variables)]
+pub(crate) fn exec_steady_chunk<S: FanSink>(sink: &S, viewers: &[u32], a: usize, len: usize, views_ptr: usize, players: &[Option<Player>], ctx: &FanCtx<'_>, bchunks: &[Arc<Vec<u8>>], seen: &mut u64, scan_every: u64) -> u64 {
+    let mut local = 0u64;
+    let mut urgent_pos: Vec<usize> = Vec::new();
+    let mut prev_sock: Option<usize> = None;
+    for k in a..a + len {
+        let v = viewers[k] as usize;
+        if !ctx.alive[v] { continue; }
+        let urgent = { let view = unsafe { &mut *(views_ptr as *mut View).add(v) }; let u = view.urgent_use; if u { view.urgent_use = false; } u };
+        if !urgent { continue; }
+        urgent_pos.push(k);
+        if let Some(sock) = udp_sock(players, v) {
+            if prev_sock.is_some_and(|p| p != sock) { sink.flush_socket(prev_sock.unwrap()); }
+            prev_sock = Some(sock);
+        }
+        local += deliver_one(sink, v, views_ptr, players, ctx, bchunks, seen, scan_every);
+    }
+    if let Some(sock) = prev_sock { sink.flush_socket(sock); }
+    let mut ui = 0usize;
+    let mut prev_sock: Option<usize> = None;
+    let mut unflushed = 0u64;
+    for k in a..a + len {
+        if ui < urgent_pos.len() && urgent_pos[ui] == k { ui += 1; continue; }
+        let v = viewers[k] as usize;
+        if !ctx.alive[v] { continue; }
+        let sock = udp_sock(players, v);
+        if let (Some(prev), Some(sock)) = (prev_sock, sock) {
+            if prev != sock {
+                sink.flush_socket(prev);
+                if unflushed > 0 { sink.pace_bytes(unflushed); unflushed = 0; }
+            }
+        }
+        if let Some(s) = sock { prev_sock = Some(s); }
+        let bytes = deliver_one(sink, v, views_ptr, players, ctx, bchunks, seen, scan_every);
+        local += bytes;
+        if let Some(sock) = sock {
+            unflushed += bytes;
+            if unflushed >= super::pacing::PACE_STEP_BYTES {
+                sink.flush_socket(sock);
+                sink.pace_bytes(unflushed);
+                unflushed = 0;
+            }
+        }
+    }
+    if let Some(sock) = prev_sock {
+        sink.flush_socket(sock);
+        if unflushed > 0 { sink.pace_bytes(unflushed); }
+    }
+    local
+}
+
 impl super::World {
     /// Production entry point: the shared schedule with [`ProdSink`], then the
     /// UDP worker flush exactly as before.
     pub(crate) fn fanout(&mut self, stats: &NetStats) -> u64 {
-        let n = self.fanout_with_sink(&ProdSink { stats });
+        let pace = super::pacing::TxPace::new(self.tick_start, self.last_tick_bytes, super::pacing::pace_ms());
+        let n = self.fanout_with_sink(&ProdSink { stats, pace: Some(&pace) });
+        self.last_tick_bytes = n;
         if self.udp {
             if crate::udp::tx_mode() == crate::udp::TxMode::Sender {
                 // E2.3/E2.4a: no broadcast flush barrier; coalesced sender wake
@@ -327,9 +418,10 @@ impl super::World {
         let nworkers = rayon::current_num_threads().max(1);
         #[cfg(feature = "bench")]
         let scan_every = sink.scan_sample_every();
+        #[cfg(not(feature = "bench"))]
+        let scan_every = 0u64;
         (0..nworkers * TASKS_PER_WORKER).into_par_iter().for_each(|_| {
             let mut local = 0u64;
-            #[cfg(feature = "bench")]
             let mut seen = 0u64;
             loop {
                 let i = cursor.fetch_add(1, Ordering::Relaxed);
@@ -337,49 +429,18 @@ impl super::World {
                     break;
                 }
                 let (a, len) = schedule.range(i);
-                for k in a..a + len {
-                    let v = schedule.slot(k);
-                    // SAFETY: each alive slot appears exactly once in the
-                    // schedule (grid scatter invariant for LPT, exact-once
-                    // partition for steady chunks) and each chunk runs
-                    // once, so every `view` is visited by exactly one
-                    // worker iteration at a time and never aliased.
-                    let view = unsafe { &mut *(views_ptr as *mut View).add(v) };
-                    if !ctx.alive[v] {
-                        continue;
+                match &schedule {
+                    Schedule::Steady { viewers, .. } => {
+                        local += exec_steady_chunk(sink, viewers, a, len, views_ptr, players, &ctx, &bchunks, &mut seen, scan_every);
                     }
-                    let p = players[v].as_ref().unwrap();
-                    local += TL.with(|tl| {
-                        let tl = &mut *tl.borrow_mut();
-                        #[cfg(feature = "bench")]
-                        let t_scan = (scan_every != 0 && seen.is_multiple_of(scan_every)).then(std::time::Instant::now);
-                        build_view(v, view, &ctx, tl);
-                        #[cfg(feature = "bench")]
-                        {
-                            if let Some(t) = t_scan {
-                                sink.on_scan(t.elapsed().as_nanos() as u64);
-                            }
-                            seen += 1;
+                    Schedule::Lpt { .. } => {
+                        for k in a..a + len {
+                            let v = schedule.slot(k);
+                            if !ctx.alive[v] { continue; }
+                            // SAFETY: disjoint-slot invariant (see `deliver_one`).
+                            { let view = unsafe { &mut *(views_ptr as *mut View).add(v) }; view.urgent_use = false; }
+                            local += deliver_one(sink, v, views_ptr, players, &ctx, &bchunks, &mut seen, scan_every);
                         }
-                        sink.deliver(v, view, &p.shared, &ctx, tl, &bchunks)
-                    });
-                }
-                // Steady UDP: flush each socket as soon as its viewers in
-                // this chunk are done (the tick-end `flush_workers` stays
-                // as the tail barrier for anything left queued).
-                if matches!(schedule, Schedule::Steady { .. }) {
-                    let mut prev_sock: Option<usize> = None;
-                    for k in a..a + len {
-                        let v = schedule.slot(k);
-                        if let Some(Peer::Udp(s)) = players[v].as_ref().map(|p| &p.shared) {
-                            if prev_sock.is_some_and(|p| p != s.sock) {
-                                sink.flush_socket(prev_sock.unwrap());
-                            }
-                            prev_sock = Some(s.sock);
-                        }
-                    }
-                    if let Some(sock) = prev_sock {
-                        sink.flush_socket(sock);
                     }
                 }
             }

@@ -148,13 +148,14 @@ pub struct View {
     pub out: Vec<u8>,
     pub events: Vec<u8>, // self events produced during the sim phase
     pub rel: crate::udp::RelArena, // lock-free reliable arena (#147)
+    pub urgent_use: bool,          // USE issued this tick: deliver first, unpaced
 }
 
 impl Default for View {
     fn default() -> Self {
         // `last_survey_tick = NONE` is load-bearing: build_view treats
         // it as "first survey this tick" (full INFO scan, no LEAVE).
-        View { phase: 0, last_survey_tick: NONE, last_survey_x: 0.0, last_survey_y: 0.0, out: Vec::new(), events: Vec::new(), rel: crate::udp::RelArena::default() }
+        View { phase: 0, last_survey_tick: NONE, last_survey_x: 0.0, last_survey_y: 0.0, out: Vec::new(), events: Vec::new(), rel: crate::udp::RelArena::default(), urgent_use: false }
     }
 }
 
@@ -369,6 +370,8 @@ pub struct World {
     /// Exp 0010: set by the tick loop when the previous tick finished late;
     /// simulate() skips cosmetic work (minimap rebuild) while set.
     pub(crate) shed_now: bool,
+    pub(crate) last_tick_bytes: u64,
+    pub(crate) tick_start: std::time::Instant,
 }
 
 thread_local! {

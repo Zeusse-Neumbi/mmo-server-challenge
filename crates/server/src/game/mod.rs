@@ -124,6 +124,8 @@ impl World {
             cast_idx: Vec::new(),
             udp: false,
             shed_now: false,
+            last_tick_bytes: 0,
+            tick_start: Instant::now(),
         }
     }
 
@@ -219,6 +221,7 @@ impl World {
         v.out.clear();
         v.events.clear();
         v.rel.reset();
+        v.urgent_use = false;
         self.players[slot] = Some(Player {
             conn,
             shared,
@@ -289,6 +292,7 @@ impl World {
         v.out.clear();
         v.events.clear();
         v.rel.reset();
+        v.urgent_use = false;
         self.free.push(slot);
         self.online -= 1;
     }
@@ -401,6 +405,7 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
     let mut shed_next = false;
     loop {
         let t0 = Instant::now();
+        w.tick_start = t0;
         w.drain(&ios, &mut scratch);
         w.sweep_pending();
         w.shed_now = shed_next && shed_on();
