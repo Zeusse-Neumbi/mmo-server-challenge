@@ -21,6 +21,7 @@ mod grid;
 mod history;
 mod info_table;
 pub mod pacing;
+pub mod row_buckets;
 mod ser;
 mod sim;
 mod simd;

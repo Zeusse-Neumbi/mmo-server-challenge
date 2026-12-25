@@ -12,6 +12,7 @@
 //! (no bounds checks) over the cell's grid-order range.
 
 use super::history::*;
+use super::row_buckets::{AoiMode, aoi_mode};
 use super::types::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -213,6 +214,17 @@ impl<'a> Viewer<'a> {
 
 /// Build one viewer's tick; returns STATE records sent this tick.
 pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
+    build_view_mode(v, view, c, tl, aoi_mode())
+}
+
+/// Test entry point: run one tick in an explicit AOI mode on the
+/// exact same `World`/`Grid` (differential proof in `row_buckets`).
+#[cfg(test)]
+pub(super) fn build_view_with_mode(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, mode: AoiMode) -> u32 {
+    build_view_mode(v, view, c, tl, mode)
+}
+
+fn build_view_mode(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, aoi_: AoiMode) -> u32 {
     let tick = c.tick;
     let (vx, vy) = (c.xs[v], c.ys[v]);
     tl.enters.clear();
@@ -268,6 +280,9 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
         window_chat: mode == Mode::Survey && chat_in_view_window(c, v, prev_t, tick),
     };
 
+    if aoi_ == AoiMode::RowBuckets {
+        vw.scan_rows();
+    } else {
     let (_xlo, _xhi, ylo, yhi) = match mode {
         Mode::First => (vx - AOI, vx + AOI, vy - AOI, vy + AOI),
         Mode::Near => (vx - NEAR, vx + NEAR, vy - NEAR, vy + NEAR),
@@ -323,6 +338,7 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
                 Mode::Survey => vw.cell_survey(cx, gy),
             }
         }
+    }
     }
     vw.chat();
     if mode == Mode::Survey {
