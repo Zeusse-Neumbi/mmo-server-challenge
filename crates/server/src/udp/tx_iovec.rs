@@ -32,25 +32,31 @@ impl IovecBatch {
     pub(super) fn needs_flush(&self) -> bool { self.nmsgs >= FLUSH_MSGS || self.buf.len() >= FLUSH_BUF || self.segs.len() >= FLUSH_ENTRIES }
     /// Stage one client tick; flush first on socket or `rec` change.
     #[allow(clippy::too_many_arguments)]
-    fn stage(&mut self, sock: usize, addr: SocketAddr, hdr: (u32, u32, u32, u32), arena: &mut RelArena, tick: u32, stats: &NetStats, out: &StateOut) -> (u64, usize) {
+    fn stage(&mut self, sock: usize, addr: SocketAddr, hdr: (u32, u32, u32, u32), arena: &mut RelArena, tick: u32, stats: &NetStats, out: &StateOut) -> (u64, usize, u64) {
+        self.stage_with(sock, addr, hdr, arena, tick, stats, out, &|b: &mut IovecBatch, stats: &NetStats| b.flush(stats))
+    }
+    /// Stage with an explicit flush target (production resolves the port socket; tests bind local ones).
+    #[allow(clippy::too_many_arguments)]
+    fn stage_with<F: Fn(&mut IovecBatch, &NetStats) -> u64>(&mut self, sock: usize, addr: SocketAddr, hdr: (u32, u32, u32, u32), arena: &mut RelArena, tick: u32, stats: &NetStats, out: &StateOut, flush: &F) -> (u64, usize, u64) {
         let rec_base = out.rec.as_ptr() as usize;
-        if !self.clients.is_empty() && (self.sock != Some(sock) || (self.has_ext && self.rec_base != Some(rec_base))) { self.flush(stats); }
+        let mut flush_ns = 0u64;
+        if !self.clients.is_empty() && (self.sock != Some(sock) || (self.has_ext && self.rec_base != Some(rec_base))) { flush_ns = flush(self, stats); }
         self.sock = Some(sock); self.rec_base = Some(rec_base); let first = self.segs.len();
         let (trunc, trunc_rel) = { let mut st = Stage::new(self, hdr);
             arena.pack_due_with(tick, |seq, body| st.rel(seq, body));
             for &(a, b) in out.spans { if a < b { st.push_span(out.tick, &out.rec[a as usize..b as usize]); } }
             st.unrel(out.bob_frames); st.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer); st.finish(addr) };
         let total = self.segs[first..].iter().map(|s| match *s { Seg::Buf { len, .. } | Seg::Ext { len, .. } => len as u64 }).sum();
-        (total, trunc + trunc_rel)
+        (total, trunc + trunc_rel, flush_ns)
     }
-    /// Flush staged segments on this worker's port socket.
-    pub(super) fn flush(&mut self, stats: &NetStats) {
-        if self.clients.is_empty() { return; }
+    /// Flush staged segments on this worker's port socket; returns send ns (0 without bench).
+    pub(super) fn flush(&mut self, stats: &NetStats) -> u64 {
+        if self.clients.is_empty() { return 0; }
         let idx = self.sock.unwrap_or(0);
-        match super::session::sockets().get(idx) { Some(sock) => { let _ = self.flush_to(sock, sockopt::socket_gso(idx), stats); } None => self.reset() }
+        match super::session::sockets().get(idx) { Some(sock) => self.flush_to(sock, sockopt::socket_gso(idx), stats), None => { self.reset(); 0 } }
     }
     /// Build a two-pass `mmsghdr` train (<=46 segments/message, <=UIO_MAXIOV iovecs), send, account.
-    fn flush_to(&mut self, sock: &UdpSocket, gso: bool, stats: &NetStats) -> usize {
+    fn flush_to(&mut self, sock: &UdpSocket, gso: bool, stats: &NetStats) -> u64 {
         if self.clients.is_empty() { return 0; }
         #[cfg(feature = "bench")] let t0 = std::time::Instant::now();
         self.sc.clear(); self.descs.clear();
@@ -105,15 +111,16 @@ impl IovecBatch {
         );
         stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
         if dropped > 0 { stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed); }
-        #[cfg(feature = "bench")] {
+        #[cfg(feature = "bench")] let elapsed = {
             let (ns, c) = (t0.elapsed().as_nanos() as u64, &COUNTERS);
             c.calls.fetch_add(_calls as u64, Ordering::Relaxed); c.messages.fetch_add(nmsgs as u64, Ordering::Relaxed);
             c.segments.fetch_add(total_segs as u64, Ordering::Relaxed); c.attempted.fetch_add(attempted as u64, Ordering::Relaxed);
             c.sent.fetch_add(bytes as u64, Ordering::Relaxed); c.dropped.fetch_add(dropped as u64, Ordering::Relaxed);
             c.send_ns.fetch_add(ns, Ordering::Relaxed); FLUSH_SEND_MAX_NS.fetch_max(ns, Ordering::Relaxed);
-        }
-        #[cfg(not(feature = "bench"))] let _ = (attempted, total_segs);
-        self.reset(); nmsgs
+            ns
+        };
+        #[cfg(not(feature = "bench"))] let elapsed = { let _ = (attempted, total_segs); 0u64 };
+        self.reset(); elapsed
     }
 }
 
@@ -221,13 +228,17 @@ pub(super) fn send_tick(s: &Session, arena: &mut RelArena, tick: u32, hdr: (u32,
     #[cfg(feature = "bench")] let t0 = std::time::Instant::now();
     tx::TX.with(|tx| {
         let tx = &mut *tx.borrow_mut();
-        let (total, trunc) = tx.iovec.stage(s.sock, s.addr, hdr, arena, tick, stats, out);
+        let (total, trunc, _flush_ns) = tx.iovec.stage(s.sock, s.addr, hdr, arena, tick, stats, out);
         if trunc > 0 { stats.pack_truncated.fetch_add(trunc as u64, Ordering::Relaxed); }
-        #[cfg(feature = "bench")] let t_stage = t0.elapsed().as_nanos() as u64;
-        if tx.iovec.needs_flush() { tx.iovec.flush(stats); }
+        #[cfg(feature = "bench")] let (t_stage, mut flush_ns) = (t0.elapsed().as_nanos() as u64, _flush_ns);
+        if tx.iovec.needs_flush() {
+            #[cfg(feature = "bench")] { flush_ns += tx.iovec.flush(stats); }
+            #[cfg(not(feature = "bench"))] { let _ = tx.iovec.flush(stats); }
+        }
         #[cfg(feature = "bench")] {
             let t_end = t0.elapsed().as_nanos() as u64; let c = &COUNTERS;
-            c.pack_ns.fetch_add(t_stage, Ordering::Relaxed); c.queue_ns.fetch_add(t_end - t_stage, Ordering::Relaxed);
+            let q_ns = (t_end - t_stage).saturating_sub(flush_ns);
+            c.pack_ns.fetch_add(t_stage, Ordering::Relaxed); c.queue_ns.fetch_add(q_ns, Ordering::Relaxed);
         }
         total
     })
@@ -309,7 +320,7 @@ mod tests {
             saw_trunc |= pk.truncated() > 0; saw_trunc_rel |= pk.truncated_rel() > 0;
             let (ref_buf, ref_segs) = pk.finish();
             let mut batch = IovecBatch::default();
-            let (total, trunc) = batch.stage(0, addr, hdr, &mut arenas[0], tick, &NetStats::default(), &o);
+            let (total, trunc, _) = batch.stage(0, addr, hdr, &mut arenas[0], tick, &NetStats::default(), &o);
             assert_eq!((total as usize, trunc), (ref_buf.len(), trunc_pk), "client {i} bytes/trunc");
             let got = reconstruct(&batch);
             assert_eq!(got.len(), ref_segs, "client {i} segments");
@@ -335,14 +346,73 @@ mod tests {
         pk.push_state_spans(tick, o.spans, o.rec); pk.push_tick_end(tick, o.move_seq, o.x, o.y, o.state, o.layer);
         let (expect, ref_segs) = pk.finish(); assert_eq!(ref_segs, 50, "fixture must be 50 segments");
         let (mut batch, stats) = (IovecBatch::default(), NetStats::default());
-        let (total, trunc) = batch.stage(0, sink.local_addr().unwrap(), (7, 1, tick, 1), &mut RelArena::default(), tick, &stats, &o);
+        let (total, trunc, _) = batch.stage(0, sink.local_addr().unwrap(), (7, 1, tick, 1), &mut RelArena::default(), tick, &stats, &o);
         assert_eq!((total as usize, trunc), (expect.len(), 0));
         assert!(batch.segs.iter().any(|s| matches!(s, Seg::Ext { .. })), "fixture must take zero-copy path");
-        assert_eq!((batch.nmsgs, batch.flush_to(&sender, gso, &stats)), (2, 2), "50 segments = 46 + 4 -> 2 messages");
+        assert_eq!(batch.nmsgs, 2, "50 segments = 46 + 4 -> 2 messages");
+        let _ = batch.flush_to(&sender, gso, &stats);
         assert_eq!((stats.tx_drops.load(Ordering::Relaxed), stats.bytes_out.load(Ordering::Relaxed)), (0, expect.len() as u64));
         let (mut got, mut got_n) = (Vec::new(), 0usize); let mut buf = vec![0u8; STATE_SEG + 16];
         while let Ok((n, _)) = sink.recv_from(&mut buf) { got.extend_from_slice(&buf[..n]); got_n += 1; }
         assert_eq!(got_n, 50, "50 datagrams received");
         assert_eq!(got, expect, "reassembled loopback datagrams match Packer byte-for-byte");
+    }
+    #[test]
+    fn multi_client_batch_and_sock_rec_change_flush() {
+        let mut sinks = Vec::new();
+        for _ in 0..3 {
+            let s = UdpSocket::bind("127.0.0.1:0").unwrap(); let v: libc::c_int = 1 << 20;
+            unsafe { libc::setsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVBUF, &v as *const _ as *const _, std::mem::size_of::<libc::c_int>() as libc::socklen_t) };
+            s.set_read_timeout(Some(Duration::from_secs(2))).unwrap(); sinks.push(s);
+        }
+        let (r1, r2, r3) = (&sinks[0], &sinks[1], &sinks[2]);
+        let (s1, s2) = (UdpSocket::bind("127.0.0.1:0").unwrap(), UdpSocket::bind("127.0.0.1:0").unwrap());
+        s1.set_nonblocking(true).unwrap(); s2.set_nonblocking(true).unwrap();
+        let (g1, g2) = (sockopt::enable_socket_gso(&s1, STATE_SEG as u16), sockopt::enable_socket_gso(&s2, STATE_SEG as u16));
+        let (p1, p2) = (s1.local_addr().unwrap().port(), s2.local_addr().unwrap().port());
+        let mut rec_a: Vec<[u8; STATE_RECORD]> = (0..210).map(|i| [0x11 ^ (i as u8); STATE_RECORD]).collect();
+        let rec_b: Vec<[u8; STATE_RECORD]> = (0..210).map(|i| [0xA0 | (i as u8 & 0x0F); STATE_RECORD]).collect();
+        let (sp1, sp2) = ([(0u32, 210u32)], [(200u32, 210u32)]);
+        let (sp3, sp4) = ([(0u32, 105u32)], [(105u32, 210u32)]);
+        let tick = 10u32;
+        let packed = |id: u32, o: &StateOut| -> (Vec<u8>, usize) {
+            let mut pk = super::super::pack::Packer::new(Vec::new(), (id, 1, o.tick, 1));
+            pk.push_state_spans(o.tick, o.spans, o.rec); pk.push_tick_end(o.tick, o.move_seq, o.x, o.y, o.state, o.layer);
+            pk.finish()
+        };
+        let (e1, n1) = { let o = out(tick, &sp1, &rec_a, &[]); packed(1, &o) };
+        let (e2, n2) = { let o = out(tick, &sp2, &rec_a, &[]); packed(2, &o) };
+        let (e3, n3) = { let o = out(tick, &sp3, &rec_b, &[]); packed(3, &o) };
+        let (e4, n4) = { let o = out(tick, &sp4, &rec_b, &[]); packed(4, &o) };
+        let stats = NetStats::default();
+        let mut batch = IovecBatch::default();
+        let flush = |b: &mut IovecBatch, stats: &NetStats| -> u64 {
+            let (sock, gso) = if b.sock == Some(1) { (&s2, g2) } else { (&s1, g1) };
+            b.flush_to(sock, gso, stats)
+        };
+        let mut arena = RelArena::default();
+        { let o = out(tick, &sp1, &rec_a, &[]); batch.stage_with(0, r1.local_addr().unwrap(), (1, 1, tick, 1), &mut arena, tick, &stats, &o, &flush); }
+        { let o = out(tick, &sp2, &rec_a, &[]); batch.stage_with(0, r2.local_addr().unwrap(), (2, 1, tick, 1), &mut arena, tick, &stats, &o, &flush); }
+        assert!(batch.segs.iter().any(|s| matches!(s, Seg::Ext { .. })), "client 1 must use Seg::Ext");
+        { let o = out(tick, &sp3, &rec_b, &[]); batch.stage_with(0, r3.local_addr().unwrap(), (3, 1, tick, 1), &mut arena, tick, &stats, &o, &flush); }
+        rec_a.fill([0xFF; STATE_RECORD]);
+        { let o = out(tick, &sp4, &rec_b, &[]); batch.stage_with(1, r1.local_addr().unwrap(), (4, 1, tick, 1), &mut arena, tick, &stats, &o, &flush); }
+        let _ = batch.flush_to(&s2, g2, &stats);
+        let drain = |sock: &UdpSocket, n: usize| -> Vec<(u16, Vec<u8>)> {
+            let mut v = Vec::new(); let mut buf = vec![0u8; STATE_SEG + 16];
+            for _ in 0..n { let (k, from) = sock.recv_from(&mut buf).unwrap(); v.push((from.port(), buf[..k].to_vec())); }
+            v
+        };
+        let by_port = |ds: &[(u16, Vec<u8>)], port: u16| -> (usize, Vec<u8>) {
+            let (mut n, mut b) = (0usize, Vec::new());
+            for (p, d) in ds { if *p == port { n += 1; b.extend_from_slice(d); } }
+            (n, b)
+        };
+        let d1 = drain(r1, n1 + n4);
+        assert!(d1.iter().all(|(p, _)| *p == p1 || *p == p2), "r1 receives only s1/s2");
+        assert_eq!(by_port(&d1, p1), (n1, e1), "client 1 flushed on s1 with unpoisoned rec_a");
+        assert_eq!(by_port(&d1, p2), (n4, e4), "client 4 left on s2");
+        assert_eq!(by_port(&drain(r2, n2), p1), (n2, e2), "client 2 multi-client batch flushed on s1");
+        assert_eq!(by_port(&drain(r3, n3), p1), (n3, e3), "client 3 flushed on s1 before socket change");
     }
 }
