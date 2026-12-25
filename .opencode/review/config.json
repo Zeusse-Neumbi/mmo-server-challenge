@@ -5,5 +5,19 @@
   },
   "instruction_files": [
     ".opencode/review/instructions.md"
-  ]
+  ],
+  "allowed_model_bases": [
+    "opencode-go/subq-savant-1.5",
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/muse-ember-1.1"
+  ],
+  "model_families": {
+    "opencode-go/subq-savant-1.5": "subq",
+    "opencode-go/deepseek-v4.1-flash": "deepseek",
+    "opencode-go/muse-ember-1.1": "muse"
+  },
+  "models": {
+    "reviewer": "opencode-go/subq-savant-1.5#high",
+    "risk_reviewer": "opencode-go/subq-savant-1.5#high"
+  }
 }
