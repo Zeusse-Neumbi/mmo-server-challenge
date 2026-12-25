@@ -169,7 +169,7 @@ impl Tx {
         }
     }
     pub(super) fn flush_one(&mut self, sock: usize, stats: &NetStats) {
-        if self.queues[sock].is_empty() {
+        if self.queues.get(sock).is_none_or(|q| q.is_empty()) {
             return;
         }
         let mut q = std::mem::take(&mut self.queues[sock]);

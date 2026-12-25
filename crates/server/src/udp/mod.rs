@@ -46,3 +46,22 @@ pub use tx::{bench_send, send_packed_batch, BenchSend};
 #[cfg(test)]
 pub(crate) use tx::take_queued;
 pub use txmode::{drain_local, enqueue, init_tx_queues, parse_tx_mode_arg, set_tx_mode, tx_mode, txq_snapshot, TxMode, TxqSnapshot};
+
+/// Installed UDP port-socket count (0 before `start` / in unit fixtures).
+pub fn socket_count() -> usize {
+    session::sockets().len()
+}
+
+/// Flush one socket's queued datagrams on the calling (fan-out) worker:
+/// the steady-chunk scheduler calls this right after a socket's chunk so
+/// its clients are served early instead of at the tick-end barrier. Safe
+/// no-op when no socket is installed (unit fixtures keep datagrams queued
+/// for inspection; `World::fanout`'s `flush_workers` tail still accounts
+/// them) or when `sock` is out of range.
+pub fn flush_socket(sock: usize, stats: &crate::net::NetStats) {
+    let socks = session::sockets();
+    if socks.is_empty() || sock >= socks.len() {
+        return;
+    }
+    tx::TX.with(|tx| tx.borrow_mut().flush_one(sock, stats));
+}
