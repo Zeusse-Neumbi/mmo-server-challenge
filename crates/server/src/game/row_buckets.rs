@@ -18,12 +18,12 @@ pub enum AoiMode {
     Cells,
 }
 
-/// Pure parser: `"cells"` (trimmed, case-insensitive) -> `Cells`;
-/// anything else / unset -> `RowBuckets` (the new default).
+/// Pure parser: `"row_buckets"` (trimmed, case-insensitive) -> `RowBuckets`;
+/// anything else / unset -> `Cells` (default; `row_buckets` is opt-in).
 pub fn parse_aoi_mode(raw: Option<&str>) -> AoiMode {
     match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("cells") => AoiMode::Cells,
-        _ => AoiMode::RowBuckets,
+        Some("row_buckets") => AoiMode::RowBuckets,
+        _ => AoiMode::Cells,
     }
 }
 
@@ -180,12 +180,14 @@ mod tests {
 
     #[test]
     fn parse_aoi_mode_table() {
-        assert_eq!(parse_aoi_mode(None), AoiMode::RowBuckets);
-        assert_eq!(parse_aoi_mode(Some("row_buckets")), AoiMode::RowBuckets);
+        assert_eq!(parse_aoi_mode(None), AoiMode::Cells);
         assert_eq!(parse_aoi_mode(Some("cells")), AoiMode::Cells);
         assert_eq!(parse_aoi_mode(Some("CELLS")), AoiMode::Cells);
-        assert_eq!(parse_aoi_mode(Some("bad")), AoiMode::RowBuckets);
+        assert_eq!(parse_aoi_mode(Some("bad")), AoiMode::Cells);
         assert_eq!(parse_aoi_mode(Some("  Cells\t")), AoiMode::Cells);
+        assert_eq!(parse_aoi_mode(Some("row_buckets")), AoiMode::RowBuckets);
+        assert_eq!(parse_aoi_mode(Some("ROW_BUCKETS")), AoiMode::RowBuckets);
+        assert_eq!(parse_aoi_mode(Some("  Row_Buckets\t")), AoiMode::RowBuckets);
     }
 
     /// Differential proof vs `cells`: 2,000 uniform + 400-player
