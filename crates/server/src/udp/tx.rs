@@ -1,11 +1,10 @@
 //! Inline UDP transmit (Phase 2.1): fan-out workers pack and send
 //! directly — no async sender-thread pool, no global `RETURNED` mutex.
 //! `send_batch` reuses a thread-local `SendScratch` (zero heap
-//! allocations per call in steady state), and `send_tick` releases the
-//! per-session `s.st` lock before packing unreliable frames / sending.
+//! allocations per call in steady state); `send_tick` packs from the
+//! per-client arena (no session lock) before STATE streaming / sending.
 use super::pack::{Packer, StateOut};
-use super::session::{Body, RelOut, Session, SessState, NEVER, RESEND_TICKS};
-use super::sockopt;
+use super::{rel_arena::RelArena, session::Session, sockopt};
 use crate::net::{NetStats, MAX_BACKLOG};
 use std::cell::RefCell;
 #[cfg(target_os = "linux")]
@@ -336,72 +335,23 @@ pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)
 pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)], gso: bool) -> (usize, usize, usize) {
     send_batch(sock, batch.iter().map(|(a, b, s)| (*a, &b[..], *s)), gso)
 }
-/// Take a recycled staging buffer from the session pool (Phase 2.4):
-/// acked reliable chunks return their allocations here, so steady
-/// state copies frame bytes into pooled buffers with zero heap allocs.
-fn pooled(st: &mut SessState, chunk: &[u8]) -> Vec<u8> {
-    let mut v = st.spare_rel.pop().unwrap_or_default();
-    v.clear();
-    v.extend_from_slice(chunk);
-    v
-}
-/// Queue one tick's output for a client and send it: reliable messages
-/// (`events`, the shared broadcast chunks, `rel`) are added to the client's
-/// resend queue, then everything due goes out with the unreliable snapshot.
-/// Returns the bytes queued.
-///
-/// Phase 2.1: `s.st` is held only to enqueue, snapshot the header, pack
-/// due reliable messages and stamp `sent_tick`; it is dropped before
-/// STATE streaming, `finish` and the `tx.push`/`sendmmsg` send, so no
-/// fan-out worker ever blocks on a session lock across kernel TX work.
-/// Phase 2.4: reliable frame copies reuse pooled buffers and STATE
-/// records stream single-copy from grid-order spans into the Packer.
-pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], rel: &[u8], tick: u32, stats: &NetStats, out: &StateOut) -> u64 {
+/// Queue one tick's output into the single-owner `arena` (no session lock);
+/// due reliable frames pack first. Returns bytes queued.
+pub fn send_tick(s: &Session, arena: &mut RelArena, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], rel: &[u8], tick: u32, stats: &NetStats, out: &StateOut) -> u64 {
     #[cfg(feature = "bench")]
     let bt = std::time::Instant::now();
-    #[cfg(feature = "bench")]
-    let t_enqueue;
-    let mut pk;
-    {
-        let mut guard = s.st.lock().unwrap();
-        let st: &mut SessState = &mut guard;
-        let add = |st: &mut SessState, body: Body| {
-            st.out_bytes += body.bytes().len();
-            let seq = st.next_seq;
-            st.next_seq += 1;
-            st.out.push_back(RelOut { seq, body, sent_tick: NEVER });
-        };
-        split_frames(events, |c| { let b = pooled(st, c); add(st, Body::Own(b)); });
-        for b in bcast {
-            add(st, Body::Shared(b.clone()));
-        }
-        split_frames(rel, |c| { let b = pooled(st, c); add(st, Body::Own(b)); });
-        if st.out_bytes > MAX_BACKLOG {
-            // the client stopped acking: drop it
-            stats.slow_kicks.fetch_add(1, Ordering::Relaxed);
-            s.kill.store(true, Ordering::Relaxed);
-            return 0;
-        }
-        #[cfg(feature = "bench")]
-        { t_enqueue = bt.elapsed().as_nanos() as u64; }
-        let hdr = (s.id, st.recv_next, tick, st.next_seq);
-        pk = TX.with(|tx| {
-            let tx = &mut *tx.borrow_mut();
-            let mut pk = Packer::new(tx.buf(), hdr);
-            for m in st.out.iter_mut() {
-                if m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) < RESEND_TICKS {
-                    continue;
-                }
-                // Past the 255-segment cap the packer refuses the message:
-                // leave sent_tick untouched so it is retried next tick.
-                if pk.rel(m.seq, m.body.bytes()) {
-                    m.sent_tick = tick;
-                }
-            }
-            pk
-        });
-        drop(guard);
+    arena.prune_acked(s.peer_ack.load(Ordering::Acquire));
+    split_frames(events, |c| arena.enqueue(c));
+    for b in bcast { arena.enqueue(b); } split_frames(rel, |c| arena.enqueue(c));
+    if arena.backlog() > MAX_BACKLOG { // client stopped acking: drop it
+        stats.slow_kicks.fetch_add(1, Ordering::Relaxed); s.kill.store(true, Ordering::Relaxed); return 0;
     }
+    #[cfg(feature = "bench")]
+    let t_enqueue = bt.elapsed().as_nanos() as u64;
+    let hdr = (s.id, s.recv_next.load(Ordering::Acquire), tick, arena.next_seq()); let mut pk = TX.with(|tx| {
+        let tx = &mut *tx.borrow_mut(); let mut pk = Packer::new(tx.buf(), hdr);
+        arena.pack_due(tick, &mut pk); pk
+    });
     // Lock-free from here: direct STATE streaming, finish, inline send.
     // Wire order inside the datagrams: reliable (packed above), then
     // STATE spans, bobber frames, TICK_END.
@@ -443,18 +393,11 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], 
     }
     total
 }
-/// Test-only `Session` accessors for fan-out parity tests (no socket behind
-/// the session): queued reliable output as (seq, body bytes, sent tick) + bytes.
-#[cfg(test)]
+#[cfg(test)] // test-only constructor (no socket; reliable state is in `View::rel`)
 impl Session {
     pub(crate) fn for_test(id: u32, sock: usize) -> Self {
-        Session { id, addr: SocketAddr::from(([127, 0, 0, 1], 7000)), sock, kill: Default::default(), st: Default::default() }
+        Session { id, addr: SocketAddr::from(([127, 0, 0, 1], 7000)), sock, kill: Default::default(), peer_ack: std::sync::atomic::AtomicU32::new(1), recv_next: std::sync::atomic::AtomicU32::new(1) }
     }
-    pub(crate) fn test_state(&self) -> (Vec<(u32, Vec<u8>, u32)>, usize) {
-        let st = self.st.lock().unwrap();
-        (st.out.iter().map(|m| (m.seq, m.body.bytes().to_vec(), m.sent_tick)).collect(), st.out_bytes)
-    }
-    pub(crate) fn test_set_out_bytes(&self, n: usize) { self.st.lock().unwrap().out_bytes = n; }
 }
 
 /// Test-only: drain every fan-out thread's queued datagrams as

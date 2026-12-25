@@ -336,7 +336,7 @@ mod tests {
     use super::*;
     use crate::net::MAX_BACKLOG;
     use crate::udp::pack::Packer;
-    use crate::udp::session::{Session, SessState, RESEND_TICKS};
+    use crate::udp::session::{Session, RESEND_TICKS};
     use crate::udp::tx::send_tick;
     use crate::udp::StateOut;
     use tide::proto::STATE_RECORD;
@@ -433,7 +433,7 @@ mod tests {
         let s = Session {
             id: 7, addr: "127.0.0.1:7000".parse().unwrap(), sock: 0,
             kill: std::sync::atomic::AtomicBool::new(false),
-            st: std::sync::Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
+            peer_ack: std::sync::atomic::AtomicU32::new(1), recv_next: std::sync::atomic::AtomicU32::new(1),
         };
         (s, NetStats::default())
     }
@@ -448,23 +448,19 @@ mod tests {
     #[test]
     fn sender_mode_preserves_resend_bookkeeping() {
         let (s, stats) = sender_fixture();
-        let ev = [1u8, 0, 0xA0]; // one reliable frame
-        assert!(send_tick(&s, &ev, &[], &[], 10, &stats, &empty_out(10)) > 0);
-        assert_eq!(s.st.lock().unwrap().out.front().unwrap().sent_tick, 10);
+        let mut arena = crate::udp::RelArena::default(); let ev = [1u8, 0, 0xA0]; // one reliable frame
+        assert!(send_tick(&s, &mut arena, &ev, &[], &[], 10, &stats, &empty_out(10)) > 0);
+        assert_eq!(arena.snapshot()[0].2, 10);
         // Within RESEND_TICKS: not re-packed, stamp unchanged.
-        assert!(send_tick(&s, &[], &[], &[], 11, &stats, &empty_out(11)) > 0);
-        assert_eq!(s.st.lock().unwrap().out.front().unwrap().sent_tick, 10);
+        assert!(send_tick(&s, &mut arena, &[], &[], &[], 11, &stats, &empty_out(11)) > 0);
+        assert_eq!(arena.snapshot()[0].2, 10);
         // Due again: re-packed and re-stamped.
-        send_tick(&s, &[], &[], &[], 10 + RESEND_TICKS, &stats, &empty_out(15));
-        assert_eq!(s.st.lock().unwrap().out.front().unwrap().sent_tick, 15);
+        send_tick(&s, &mut arena, &[], &[], &[], 10 + RESEND_TICKS, &stats, &empty_out(15));
+        assert_eq!(arena.snapshot()[0].2, 15);
         // Ack drops it from the resend queue.
-        {
-            let mut st = s.st.lock().unwrap();
-            let m = st.out.pop_front().unwrap();
-            st.out_bytes -= m.body.bytes().len();
-        }
-        send_tick(&s, &[], &[], &[], 20, &stats, &empty_out(20));
-        assert!(s.st.lock().unwrap().out.is_empty());
+        arena.prune_acked(2);
+        send_tick(&s, &mut arena, &[], &[], &[], 20, &stats, &empty_out(20));
+        assert!(arena.is_empty());
         drain_local(&stats);
         TEST_MODE.with(|c| c.set(None));
     }
@@ -474,8 +470,8 @@ mod tests {
     #[test]
     fn sender_mode_keeps_backlog_kick_precheck() {
         let (s, stats) = sender_fixture();
-        s.st.lock().unwrap().out_bytes = MAX_BACKLOG + 1;
-        assert_eq!(send_tick(&s, &[], &[], &[], 1, &stats, &empty_out(1)), 0);
+        let mut arena = crate::udp::RelArena::default(); arena.enqueue(&vec![0u8; MAX_BACKLOG + 1]);
+        assert_eq!(send_tick(&s, &mut arena, &[], &[], &[], 1, &stats, &empty_out(1)), 0);
         assert!(s.kill.load(Ordering::Relaxed));
         assert_eq!(stats.slow_kicks.load(Ordering::Relaxed), 1);
         drain_local(&stats);
