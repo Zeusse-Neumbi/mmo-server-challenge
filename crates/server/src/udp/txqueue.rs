@@ -5,13 +5,13 @@
 //!
 //! ## Bounds (defaults, all enforced — never alloc-grow)
 //!
-//! * Block ≤ `DEFAULT_BLOCK_BYTES` = 40 × 1400 = 56,000 B (one `tx::MAX_SEGS`
+//! * Block ≤ `DEFAULT_BLOCK_BYTES` = 46 × 1395 = 64,170 B (one `tx::MAX_SEGS`
 //!   GSO slice, exactly like inline `Out`).
-//! * ≤ 8 queued blocks/port ⇒ queued ≤ 8 × 56,000 = **448,000 B (437.5 KiB)**,
+//! * ≤ 8 queued blocks/port ⇒ queued ≤ 8 × 64,170 = **513,360 B (501.3 KiB)**,
 //!   inside the plan's 256–512 KiB/port window.
 //! * ≤ 12 total blocks/port (free + queued + checked-out) ⇒ pool capacity
-//!   ≤ 672,000 B/port. At the default 16 ports: ≤ 7,168,000 B queued
-//!   (6.84 MiB) and ≤ 10,752,000 B pool capacity (10.25 MiB).
+//!   ≤ 770,040 B/port. At the default 16 ports: ≤ 8,213,760 B queued
+//!   (7.83 MiB) and ≤ 12,320,640 B pool capacity (11.75 MiB).
 //! * Buffers are allocated lazily on `acquire` up to the block cap and
 //!   `recycle` restores capacity to ≤ `block_bytes`; nothing grows unbounded.
 //!
@@ -31,7 +31,7 @@
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::{Mutex, MutexGuard};
-use tide::udp::DGRAM_MAX;
+use super::STATE_SEG;
 
 mod batch;
 
@@ -39,13 +39,13 @@ mod batch;
 pub(crate) const DEFAULT_MAX_BLOCKS_PER_PORT: usize = 12;
 /// Default queued blocks per port.
 pub(crate) const DEFAULT_MAX_QUEUED_BLOCKS_PER_PORT: usize = 8;
-/// Default max payload per block: one 40-segment GSO slice (as in `tx`).
-pub(crate) const DEFAULT_BLOCK_BYTES: usize = 40 * DGRAM_MAX;
-/// Default queued-bytes cap per port: 8 × 56,000 = 448,000 B.
+/// Default max payload per block: one 46-segment GSO slice (as in `tx`).
+pub(crate) const DEFAULT_BLOCK_BYTES: usize = MAX_SEGS_PER_BLOCK * STATE_SEG;
+/// Default queued-bytes cap per port: 8 × 64,170 = 513,360 B.
 pub(crate) const DEFAULT_MAX_QUEUED_BYTES_PER_PORT: usize =
     DEFAULT_MAX_QUEUED_BLOCKS_PER_PORT * DEFAULT_BLOCK_BYTES;
 /// Segments per block cap, mirroring `tx::MAX_SEGS`.
-const MAX_SEGS_PER_BLOCK: usize = 40;
+const MAX_SEGS_PER_BLOCK: usize = 46;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TxQueueConfig {
@@ -115,7 +115,7 @@ impl TxBlock {
 pub(crate) enum PushError {
     /// Queue depth or queued-bytes cap reached (backpressure).
     Full(TxBlock),
-    /// Payload exceeds `block_bytes` or the 40-segment cap.
+    /// Payload exceeds `block_bytes` or the 46-segment cap.
     TooLarge(TxBlock),
     /// Empty payload or missing destination address.
     Invalid(TxBlock),
@@ -242,7 +242,7 @@ impl TxQueue {
             self.lock().counters.invalid_blocks += 1;
             return Err(PushError::Invalid(block));
         }
-        let segs = len.div_ceil(DGRAM_MAX);
+        let segs = len.div_ceil(STATE_SEG);
         if len > self.cfg.block_bytes || segs > MAX_SEGS_PER_BLOCK {
             self.lock().counters.oversized_blocks += 1;
             return Err(PushError::TooLarge(block));
@@ -416,11 +416,11 @@ mod tests {
     #[test]
     fn default_bounds_match_plan_window() {
         let cfg = TxQueueConfig::default();
-        assert_eq!(cfg.block_bytes, 56_000);
-        assert_eq!(cfg.max_queued_bytes(), 448_000);
+        assert_eq!(cfg.block_bytes, 64_170);
+        assert_eq!(cfg.max_queued_bytes(), 513_360);
         assert!((256 << 10) <= cfg.max_queued_bytes() && cfg.max_queued_bytes() <= (512 << 10));
-        assert_eq!(DEFAULT_MAX_BLOCKS_PER_PORT * cfg.block_bytes * 16, 10_752_000);
-        assert_eq!(cfg.max_queued_bytes() * 16, 7_168_000);
+        assert_eq!(DEFAULT_MAX_BLOCKS_PER_PORT * cfg.block_bytes * 16, 12_320_640);
+        assert_eq!(cfg.max_queued_bytes() * 16, 8_213_760);
     }
 
     #[test]

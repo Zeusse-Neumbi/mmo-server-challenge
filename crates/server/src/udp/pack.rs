@@ -1,7 +1,7 @@
 //! Datagram packing (Step 02 split; Phase 2.4 single-copy direct
 //! STATE streaming).
 //!
-//! `Packer` packs one client's tick into DGRAM_MAX-byte GSO segments
+//! `Packer` packs one client's tick into STATE_SEG-byte GSO segments
 //! of one buffer. Reliable frames are packed first (the wire order),
 //! then STATE records stream directly from grid-order spans of
 //! pre-packed 13-byte records (`push_state_slice`) so every record is
@@ -14,6 +14,10 @@ use tide::udp::*;
 
 /// Frame header of an S_STATE frame: u16 len, u8 op, u32 tick, u16 count.
 const STATE_HDR: usize = 9;
+/// Full STATE segment: DATA header, one S_STATE header, and 105 records,
+/// with zero padding; fits inside `DGRAM_MAX` (1,400 B).
+pub const STATE_SEG: usize = DATA_HDR + STATE_HDR + 105 * STATE_RECORD;
+const _: () = assert!(STATE_SEG == 1395 && STATE_SEG <= DGRAM_MAX);
 
 /// Wire `seg`/`nseg` fields are `u8`: a tick may span at most 255
 /// datagrams, and content (reliable/STATE/bobber) may open at most 254
@@ -39,7 +43,7 @@ pub struct StateOut<'a> {
     pub layer: u8,
 }
 
-/// Packs one client's tick into DGRAM_MAX-byte segments of one buffer.
+/// Packs one client's tick into STATE_SEG-byte segments of one buffer.
 pub struct Packer {
     buf: Vec<u8>,
     start: usize, // where the current datagram begins
@@ -71,7 +75,7 @@ impl Packer {
         self.segs += 1;
     }
     fn room(&self) -> usize {
-        DGRAM_MAX - (self.buf.len() - self.start)
+        STATE_SEG - (self.buf.len() - self.start)
     }
     fn has_content(&self) -> bool {
         self.buf.len() - self.start > DATA_HDR
@@ -92,7 +96,7 @@ impl Packer {
     fn next(&mut self) {
         self.flush_state();
         set_nrel(&mut self.buf, self.nrel_at, self.n);
-        self.buf.resize(self.start + DGRAM_MAX, 0);
+        self.buf.resize(self.start + STATE_SEG, 0);
         self.open();
     }
     /// Advance to a new segment only if opening it keeps `segs <= limit`
@@ -150,7 +154,7 @@ impl Packer {
     }
     /// Stream a contiguous slice of pre-packed STATE records (one
     /// bulk copy per datagram-fill), splitting frames across segments
-    /// so every frame fits one DGRAM_MAX datagram.
+    /// so every frame fits one STATE_SEG datagram.
     pub fn push_state_slice(&mut self, tick: u32, recs: &[[u8; STATE_RECORD]]) {
         let mut recs = recs;
         while !recs.is_empty() {
@@ -255,9 +259,9 @@ impl Packer {
         // keeps this <= 255; clamp defensively so `nseg` can never wrap.
         let segs = self.segs.min(MAX_SEGMENTS);
         debug_assert_eq!(segs, self.segs, "packer exceeded the 255-segment wire cap");
-        self.buf.truncate(segs * DGRAM_MAX);
+        self.buf.truncate(segs * STATE_SEG);
         for k in 0..segs {
-            self.buf[k * DGRAM_MAX + NSEG_AT] = segs as u8;
+            self.buf[k * STATE_SEG + NSEG_AT] = segs as u8;
         }
         (self.buf, segs)
     }
@@ -285,7 +289,7 @@ mod tests {
         let (buf, segs) = pk.finish();
         assert!(segs <= 255 && segs > 0, "segs={segs}");
         for k in 0..segs {
-            assert_eq!(buf[k * DGRAM_MAX + NSEG_AT], segs as u8, "nseg at segment {k}");
+            assert_eq!(buf[k * STATE_SEG + NSEG_AT], segs as u8, "nseg at segment {k}");
         }
         // S_TICK_END frame (len 19, op, tick 42) must survive in the tail.
         let needle = [19u8, 0, tide::proto::S_TICK_END];
@@ -309,5 +313,32 @@ mod tests {
         pk.push_tick_end(1, 0, 0.0, 0.0, 0, 0);
         let (_buf, segs) = pk.finish();
         assert!((1..=255).contains(&segs));
+    }
+
+    #[test]
+    fn state_seg_is_exact_105_records_and_106_spills() {
+        assert_eq!(STATE_SEG, 1395);
+        assert_eq!(DATA_HDR + STATE_HDR + 105 * STATE_RECORD, STATE_SEG);
+        let recs = vec![[3u8; STATE_RECORD]; 105];
+        let mut pk = Packer::new(Vec::new(), (7, 1, 1, 2));
+        pk.push_state_slice(1, &recs);
+        let (buf, segs) = pk.finish();
+        assert_eq!((buf.len(), segs), (STATE_SEG, 1), "105 records fill one segment exactly");
+        let at = DATA_HDR;
+        assert_eq!(u16::from_le_bytes([buf[at], buf[at + 1]]), (7 + 105 * STATE_RECORD) as u16);
+        assert_eq!(buf[at + 2], tide::proto::S_STATE);
+        assert_eq!(u16::from_le_bytes([buf[at + 7], buf[at + 8]]), 105);
+        assert_eq!(&buf[STATE_SEG - STATE_RECORD..], &recs[104][..], "no trailing padding");
+
+        let recs = vec![[4u8; STATE_RECORD]; 106];
+        let mut pk = Packer::new(Vec::new(), (7, 1, 1, 2));
+        pk.push_state_slice(1, &recs);
+        let (buf, segs) = pk.finish();
+        assert_eq!(segs, 2, "106th record spills onto segment 2");
+        assert_eq!(buf.len(), STATE_SEG + DATA_HDR + STATE_HDR + STATE_RECORD);
+        let at = STATE_SEG + DATA_HDR;
+        assert_eq!(u16::from_le_bytes([buf[at], buf[at + 1]]), (7 + STATE_RECORD) as u16);
+        assert_eq!(u16::from_le_bytes([buf[at + 7], buf[at + 8]]), 1);
+        assert_eq!(&buf[buf.len() - STATE_RECORD..], &recs[105][..]);
     }
 }

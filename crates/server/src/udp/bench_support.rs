@@ -55,7 +55,7 @@ pub fn install_ports(n: usize) -> std::io::Result<Vec<(usize, usize)>> {
         let s = UdpSocket::bind("127.0.0.1:0")?;
         s.set_nonblocking(true)?;
         sockopt::set_buffers(&s, sockopt::sndbuf_bytes())?;
-        gso.push(sockopt::socket_gso_enabled() && sockopt::enable_socket_gso(&s, tide::udp::DGRAM_MAX as u16));
+        gso.push(sockopt::socket_gso_enabled() && sockopt::enable_socket_gso(&s, super::STATE_SEG as u16));
         socks.push(s);
     }
     let bufs = socks.iter().map(sock_bufs).collect::<std::io::Result<_>>()?;
