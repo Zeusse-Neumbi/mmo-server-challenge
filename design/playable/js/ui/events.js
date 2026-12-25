@@ -59,10 +59,10 @@ function onCaught(app, ev) {
   const closing = app.view.phase === 'lastcall' || app.view.phase === 'hush';
   const wt = fmtLb(ev.weightHundredths);
   const cash = ev.flags && ev.flags.release ? ev.bountyCents : ev.valueCents;
-  announce(`Logged: ${sp ? sp.name : 'catch'}, ${wt} lb, ${money(cash)}. Hold ${ev.holdCount} of ${ev.holdCap}.`);
+  if (!(special && !closing)) announce(`Logged: ${sp ? sp.name : 'catch'}, ${wt} lb, ${money(cash)}. Hold ${ev.holdCount} of ${ev.holdCap}.`);
   if (special) {
     if (closing) { app.pendingCards.push(d); app.showRibbon(d, true, 6500); }
-    else app.openCatchCard(d);
+    else app.openCatchCard(d, true);
   } else {
     app.showRibbon(d, false, 2200);
   }
@@ -76,7 +76,7 @@ export function handleSimEvent(app, ev) {
       break;
     case 'S_PHASE': {
       if (ev.phase === 'lastcall') { app.sfx('soft'); announce('Last call. Books close in 5 seconds.'); }
-      else if (ev.phase === 'hush') { app.sfx('lock'); app.haptic('tick'); announce('The Hush. Tide turns in 10 seconds. Books closed.'); }
+      else if (ev.phase === 'hush') { app.sfx('lock'); app.haptic('tick'); }
       break;
     }
     case 'S_TURN': {
@@ -179,8 +179,7 @@ export function handleSimEvent(app, ev) {
       app.sfx('soft'); app.toast('Slip torn up. Stake returned.');
       break;
     case 'S_TIDE_LOCKED':
-      app.sfx('lock'); app.haptic('tick');
-      announce(ev.hadSlip ? 'Books closed. Slip locked.' : 'Books closed.');
+      announce(`The Hush. Books closed.${ev.hadSlip ? ' Slip locked.' : ''} Tide turns in 10 seconds.`);
       break;
     case 'S_TIDE_RESULT': {
       app.tideResult = ev;

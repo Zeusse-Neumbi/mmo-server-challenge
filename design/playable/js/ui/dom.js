@@ -30,14 +30,29 @@ export function fmtClock(sec) {
 export function pct(x) { return Math.round((Number(x) || 0) * 100); }
 export function signed(n) { return (n > 0 ? '+' : '') + n; }
 
-let liveTimer = 0;
-/** Announce through the two locked persistent live regions. */
-export function announce(text, assertive = false) {
-  const el = document.getElementById(assertive ? 'sr-alert' : 'sr-status');
-  if (!el || !text) return;
+let politeId = 0, assertiveId = 0, politePending = 0;
+/** Announce through the two locked persistent live regions. Quiet hints never overwrite an event reply. */
+export function announce(text, assertive = false, quiet = false) {
+  if (!text) return;
+  if (assertive) {
+    const el = document.getElementById('sr-alert');
+    if (!el) return;
+    const id = ++assertiveId;
+    el.textContent = '';
+    window.setTimeout(() => { if (id === assertiveId) el.textContent = String(text); }, 30);
+    return;
+  }
+  const el = document.getElementById('sr-status');
+  if (!el) return;
+  if (quiet && politePending) return;
+  const id = ++politeId;
+  politePending = quiet ? 0 : 1;
   el.textContent = '';
-  const id = ++liveTimer;
-  window.setTimeout(() => { if (id === liveTimer || assertive) el.textContent = String(text); }, 30);
+  window.setTimeout(() => {
+    if (id !== politeId) return;
+    el.textContent = String(text);
+    politePending = 0;
+  }, 30);
 }
 
 /** Capture the focus target inside a host before it re-renders. */

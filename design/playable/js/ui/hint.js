@@ -93,7 +93,7 @@ export function refreshHint(app) {
     const ak = hintAnnounceKey(h);
     if (ak !== app.hintAnnounceKey) {
       app.hintAnnounceKey = ak;
-      announce(`Tip ${h.step + 1} of 6: ${h.title}. ${h.text}`);
+      announce(`Tip ${h.step + 1} of 6: ${h.title}. ${h.text}`, false, true);
     }
   }
   return true;

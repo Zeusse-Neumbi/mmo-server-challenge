@@ -114,7 +114,7 @@ Default demo seed: **1**, which puts the first Wake at Tidebreaker — one atoll
 ## Tests
 
 ```bash
-node --test design/playable/tests/*.test.mjs        # 129 tests: engine ports, hotspot, fight parity, adapter contract, view, UI render, first-session E2E, UI hygiene
+node --test design/playable/tests/*.test.mjs        # 133 tests: engine ports, hotspot, fight parity, adapter contract, view, UI render/events, first-session E2E, UI hygiene
 ```
 
 Static checks: every `.js`/`.css` file is ≤ 500 lines; `bash scripts/check_file_limits.sh` passes

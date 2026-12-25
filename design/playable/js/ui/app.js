@@ -398,7 +398,7 @@ function makeMethods() {
         const err = this.root.querySelector('[data-err="radio"]'); if (err) err.remove();
         t.setAttribute('aria-invalid', over ? 'true' : 'false');
         const send = this.root.querySelector('[data-act="radio-send"]');
-        if (send) send.disabled = over || !t.value.trim();
+        if (send) send.disabled = over || !t.value.trim() || Math.ceil(((this.view.chatReadyTick || 0) - this.view.tick) / 20) > 0;
       } else if (t.dataset.field === 'callsign') {
         this.ui.callDraft = t.value;
         if (this.ui.callErr) {
