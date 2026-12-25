@@ -64,11 +64,18 @@ flowchart LR
 
 | Stage | Bottleneck Mix (at Stage Peak) | Expected Peak `B/p/s` *(hold-step)* | Total Tick Budget Used *(est.)* | Projected Hold Score (Cons. / Exp. / Opt.) | Beats #1 (`28k`)? |
 |---|---|---:|---:|---:|---|
-| **Clean baseline (`37d`/`5fa7`)** | ~45% AOI/pack/locks, ~55% TX/cmsg/jitter | 72,056 @ 19k | 35.4 avg / 47.9 peak | **19,000** *(measured)* | No (−9k) |
-| **Stage 0 (`OPT-01..03`)** | Same arch, no rebase cliff / AVX-512 tax | ~77,000 @ 20.5k | ~34 avg / ~45 peak | 19,500 / **20,500** / 21,500 | No (−7.5k) |
-| **Stage 1 (`+OPT-04..09`, AGI-parity)** | ~28% build/grid, **~72% kernel TX** | ~96,000 @ 26.8k | ~35 avg / ~45 peak | 25,500 / **26,800** / 27,800 | Ties #2 AGI |
-| **Stage 2 (`+OPT-10..16`, Lean #1 Stack)** | ~22% build/grid (PGO), **~78% kernel TX** (smoothed!) | **~95,000–99,000 @ 29.2k** | ~37 avg / ~44–46 peak | 28,000 / **29,200** / 30,500 | **Yes (clean 0% missed, 0 ENA!)** |
-| **Stage 3 (`OPT-07b` TPC + tail steal)** | ~19% build, ~79% TX, ~2% sync/recv | ~98,000–102,000 @ 30.2k | ~38 avg / ~45 peak | 29,000 / **30,200** / 31,500 | **Yes (+2k margin)** |
+| **Clean baseline (`37d`/`5fa7`)** | ~45% AOI/pack/locks, ~55% TX/cmsg/jitter | 72,268 @ 19k | 37.4 avg / 47.9 peak | **19,000** *(measured)* | No (−9k) |
+| **Stage 0 (`b4010cd`, `OPT-01..03`)** | Same arch, no rebase poison (`p50` `106→13 ms` @ 20k); AVX2 slope `-2.9%` | 71,444 @ 19k *(114,247 pk)* | 38.4 avg / 49.8 peak | **19,000** *(measured)* | No (−9k) |
+| **Stage 1 (`#139`, `+OPT-04..09`, AGI-parity)** | ~28% build/grid, **~72% kernel TX** (`7×7` pads still active) | ~94,000 @ 26k | ~35 avg / ~45 peak | 24,500 / **26,000** / 27,000 | Close (−1k to −2k) |
+| **Stage 2 (`#140`, `+OPT-10..16`, `OPT-12/13` first)** | ~22% build/grid (PGO; `lto="fat"`/`CGU=1` already on), **~78% kernel TX** (smoothed!) | **~95,000–99,000 @ 28.8k** | ~37 avg / ~44–46 peak | 27,500 / **28,500–29,000** / 30,000 | **Yes (clean 0% missed, 0 ENA!)** |
+| **Stage 3 (`#141`, `OPT-07b` TPC + tail steal)** | ~19% build, ~79% TX, ~2% sync/recv | ~98,000–102,000 @ 29.8k | ~38 avg / ~45 peak | 28,500 / **29,500–30,000** / 31,000 | **Yes (+1.5k–2k margin)** |
+
+> [!NOTE]
+> **Post-`b4010cd` (`51745367559`) hold19000 linear calibration:**  
+> Fitting `fanout(ms)` against egress `GB/s` across all 62 hold windows yields **`22.45 ms + 10.96 ms/(GB/s)`** on `5fa7a37` (`51194736325`, `rustc 1.100.1`, seed `562176535`) vs. **`24.09 ms + 10.64 ms/(GB/s)`** on `b4010cd` (`51745367559`, `rustc 1.101.0`, seed `520651893`). Three takeaways validate the roadmap:
+> 1. **>60% of steady fanout (`22.5–24.1 ms`) is fixed per-player/per-tick overhead** (`s.st.lock()`, LPT + shared-socket `sk_lock`, per-message cmsg, unpaced RX, `25×25` cells) — every item is targeted by Stage 1 (`#139`).
+> 2. **Constant-bandwidth hotspot-rotation spike:** `t=26923` (`2,165.9 MB/s`, `45.55 ms`, `late 0`) jumped **`+4.29 ms` avg (`+6.55 ms` worst)** to `t=27021` (`2,170.6 MB/s`, `49.84 ms`, `late 81`) at virtually identical throughput — pure AOI/`INFO`/lock/LPT churn addressed directly by `#147`, `#150`, `#152`, and `#153`.
+> 3. **Traffic peaks hit `114,247 B/p/s` on `7×7` pads** (seed `520651893`), confirming `OPT-12` (`4×4` 16-site map) and `OPT-13` (Halton spawns) should lead Stage 2 immediately after Stage 1. Also note `Cargo.toml` already enables `lto = "fat"` and `codegen-units = 1`, so `OPT-15` covers PGO + `panic = "abort"` only.
 
 *Sanity check against Wall 2:* At 29,200 players on a **16-site `4×4` map** with Halton spawns (`OPT-12` + `OPT-13`), scaling Subota's measured `3,572 B/p/s per 1k` (adjusted −3% to −6% for Halton/hygiene vs. Subota's zero-ext map) gives **`~97k–101k B/p/s`**, sitting right at the `100 KB/p/s` hold-step edge! Pushing cleanly past **31k** without changing core visibility rules hits Wall 2 (`100 KB/p/s`) unless ambient/migration density is reduced further (e.g., optimal `4×4` spacing or `SPAWN_CLEARANCE`).
 

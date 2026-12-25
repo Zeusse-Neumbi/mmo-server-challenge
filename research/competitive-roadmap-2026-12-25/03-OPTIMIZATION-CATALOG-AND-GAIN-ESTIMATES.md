@@ -35,6 +35,7 @@ Every player-gain figure below is a **modeled estimate** (distinct from measured
 - **Blueprint:** Change default `TIDE_REBASE_TICKS` from `2` (100 ms) to `20` (1,000 ms), matching stock Tidepool and AGI. Remove the erroneous comment claiming `tide-bot` absorbs rebase offsets.
 - **Mechanism:** Eliminates the catastrophic `p50 = 106 ms` schedule-shift poison observed on `37d1723` (20k) and `5fa7a37` (19.5k = `105 ms`, 20k = `106 ms`) when a 2-tick convergence spike briefly crosses 50 ms.
 - **Standalone gain:** **+500 / +1,000 / +1,500** *(converts transient 1–3 late-tick spikes from instant `p50=106 ms` failures back into passes inside `p95 ≤ 50 / p99 ≤ 100 ms`)*.
+- **Post-`b4010cd` calibration (`51745367559`):** Confirmed `p50` dropped `106 → 13 ms` at 20k and `105 → 12 ms` at 19.5k with `missed = 0.00%`, eliminating schedule-shift poison. However, it cannot unlock genuinely saturated >50-tick convergence peaks (`late 100–107` of 900 judged ticks at 19.5k/20k) standalone — peak tick time must drop below 50 ms first (Stage 1).
 - **Effort / Risk:** 15 min / Low.
 - **Fair-play:** 100% compliant (keeps `missed = 0.00%`).
 
@@ -42,7 +43,8 @@ Every player-gain figure below is a **modeled estimate** (distinct from measured
 - **Target:** `crates/server/src/game/simd.rs:21-35, 89-111` (`detect()`, `masks_both()`, `mask_prev()`).
 - **Blueprint:** Default `detect()` to `1` (`avx2`, 8 lanes, YMM registers) instead of `2` (`avx512f`, 16 lanes, ZMM registers) on Ice Lake (optionally expose `TIDE_SIMD=avx2|avx512|scalar` for A/B). Stretch option: mirror Subota's `inside_avx512` using **256-bit `__m256` + `__mmask8`** (AVX-512VL/DQ, zero ZMM registers) to get mask compress without heavy frequency downclocking. Keep strictly non-FMA (`sub/mul/mul/add/cmp`).
 - **Mechanism:** Prevents Ice Lake Xeon 8375C L1/L2 frequency downclocking during fan-out, preserving full turbo clock for kernel `sendmmsg`/softirq on the same physical core (~3% measured by `Lionhearted1` on `c6in.2xlarge`).
-- **Standalone gain:** **+500 / +700 / +1,000** *(~3–4% whole-tick speedup on 19k–25k)* .
+- **Standalone gain:** **0 / +300 / +600** *(recalibrated post-`b4010cd` from `+500 / +700 / +1,000`)*.
+- **Post-`b4010cd` calibration (`51745367559`):** Linear hold decomposition shows traffic slope improved **`-2.9%`** (`10.96 → 10.64 ms/(GB/s)`), consistent with removing Ice Lake downclocking, but the `+1.64 ms` fixed intercept shift (plus untouched `sim` +70–95% at 1–3k and `grid` +15–22%) indicates ±2–4% AWS host / `rustc 1.101.0` variance masked AVX2's standalone player-count gain. Keep AVX2 default as a clean low-risk win.
 - **Effort / Risk:** 30 min / Low (verify bit-exact unit tests in `simd.rs`).
 - **Fair-play:** 100% compliant.
 
@@ -169,7 +171,7 @@ Every player-gain figure below is a **modeled estimate** (distinct from measured
   2. Record an LLVM `.profdata` profile on a `c6in.2xlarge` (or matching Ice Lake host) running 22k–26k bots for 5 minutes (exact same Rust toolchain version pinned in `install.sh`).
   3. Commit the checksum-copied profile trick in `build.sh` (`P="$PWD/target/pgo-$(cksum <pgo/tide-server.profdata | cut -d' ' -f1).profdata"`) so Cargo invalidates properly when updated, falling back to plain release build if PGO fails.
   4. *Note on LLVM BOLT:* Post-link BOLT requires `perf`/LBR profiles and adds risk/time inside the 600 s build cap; skip unless PGO finishes with >3 min spare and local Ice Lake LBR profiling is available.
-- **Standalone gain:** **+500 / +800 / +1,200** *(typical 3–8% user-space CPU win, mostly on AOI/pack/branch layout; modest overall since send is 65–70% kernel)*.
+- **Standalone gain:** **+300 / +500 / +800** *(recalibrated post-`b4010cd` from `+500 / +800 / +1,200`: `Cargo.toml` already ships `lto = "fat"` and `codegen-units = 1`, so remaining net gain is AWS-trained PGO + `panic = "abort"` only, mostly on user-space AOI/pack/branch layout since send is 65–70% kernel)*.
 - **Effort / Risk:** 2 hrs / Low-Medium (must pin Rust version; fallback prevents build failure).
 - **Fair-play:** 100% compliant (standard compiler optimization; Four Winds already ships this pattern).
 

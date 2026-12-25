@@ -4,10 +4,9 @@
 **Target competition:** [`arjaythedev/mmo-server-challenge`](https://github.com/arjaythedev/mmo-server-challenge) (PR #13, deadline **2026-12-26**)  
 **Official benchmark host:** AWS `c6in.2xlarge` (8 vCPU = 4 physical Intel Xeon Platinum 8375C @ 2.90 GHz cores, Ice Lake, SMT siblings `0,4 / 1,5 / 2,6 / 3,7`, Linux `7.0.0-1021-aws`, `ens5` 8 txq / 8 rxq, MTU 9001, 12.5 Gbps baseline / 40 Gbps burst ENA) vs. `c6in.8xlarge` (32 `tide-bot` shards on ports `7000..7015`).
 
-> [!CAUTION]
-> **URGENT PR #13 REGRESSION ALERT (Deadline: 2026-12-26):**  
-> Upstream PR #13 (`origin/submission/openwater-zeusse-neumbi`) HEAD commit **`58b1f0e`** (`--tx-mode sender --senders 8`, `TIDE_TX_BATCH=128`, `TIDE_TXQ_DEPTH=512`) **collapsed from 19,000 → 10,000 players** in official run `51470645261` (2026-12-24 01:02Z). It failed hold `11,000` exclusively on **`USE answered late 1008/474137` (0.213% vs. 0.20% cap)** even while tick jitter stayed razor-flat (`p95 12 ms / p99 14 ms`).  
-> **Immediate action #1:** Roll back / supersede `58b1f0e` with `--tx-mode inline` (restoring the verified 19,000 baseline) before pushing any new work. Also note local `main` (`d226914`) is **8 commits behind** `origin/main` (`92faf25`).
+> [!NOTE]
+> **STAGE 0 RESCUE VERIFIED (`b4010cd`, official run `51745367559`, 2026-12-25 08:04Z):**  
+> Upstream PR #13 (`origin/submission/openwater-zeusse-neumbi`) recovered from the broken `58b1f0e` (`10,000`) to **`19,000` players** (`0.00%` missed, `0` ENA drops, `100.00%` vis, `51,723 B/p/s` tie-break / `71,444 B/p/s` hold-step, `p50/p95/p99 = 12/28/94 ms`). `rebase_ticks=20` fixed the `p50=106 ms` schedule-shift poison (`106 → 13 ms` at 20k; `105 → 12 ms` at 19.5k), while 19.5k/20k genuinely saturates >50 ms for ~50–57 consecutive convergence ticks (`late 100–107`). Roadmap expectations below are calibrated to this measurement.
 
 ---
 
@@ -38,9 +37,9 @@ That **+8,000 to +9,000 player gap** is not a Rust limit or a NIC limit. It come
 | **7** | **Lantern Wars** (#28) | `RafieAmandio` / Rust | **21,000** (22k) | **12 / 19 ms** | **0.00%** | 79,239 / 57,162 | **0** | Best jitter in top 10 (`LW_PACE_MS=40` byte-pacing), immediate `USE` reply |
 | **8** | **DOORBUSTER** (#8, `needs-review`) | `miniminh` / Rust | **20,000** (21k) | 27 / 34 ms | **0.00%** | 79,303 / 56,221 | `bw_out` 3 | Socket-level `UDP_SEGMENT`, pinned workers (v5 rejected for bot special-casing) |
 | **9** | **Million-Pound Fish** (#11, DRAFT) | `Kashumir-Kaiser` / Rust | **19,000** (20k) | 30 / 38 ms | **0.00%** | — / 54,538 | — | Latest `1c80182` scored 18k; uses PGO |
-| **10*** | **Openwater** (#13) | `Zeusse-Neumbi` / Rust | **19,000** (**latest 10k!**) | 25 / 47 ms (`37d1723`) | **0.00%** | 72,056 / 52,671 | **0** | `58b1f0e` HEAD scored **10,000** (`USE answered late`); clean inline baseline = **19,000** |
+| **10*** | **Openwater** (#13) | `Zeusse-Neumbi` / Rust | **19,000** (`b4010cd` 19k) | 28 / 94 ms (`b4010cd`) | **0.00%** | 71,444 / 51,723 | **0** | Stage 0 rescued `58b1f0e` (10k → 19k); `rebase_ticks=20` fixed `p50` poison (`106 → 13 ms` @ 20k) |
 
-*Ranking reflects best verified hold score; by **latest HEAD score**, Openwater (`58b1f0e` = 10,000) has temporarily fallen to #15 behind Starfall Arena (15k), Starfall Meadow (14k), and Ley Wars (14k). Also watch unscored sleepers **`Four Winds` (PR #25, AWS-trained PGO + Halton spawns + cached `Info`)** and **`Ping of Doom` (PR #24, Nish/LLVM, 23k p99 15 ms local)**.*
+*Ranking reflects best verified hold score (and latest `b4010cd` Stage 0 HEAD is back to **19,000**). Also watch unscored sleepers **`Four Winds` (PR #25, AWS-trained PGO + Halton spawns + cached `Info`)** and **`Ping of Doom` (PR #24, Nish/LLVM, 23k p99 15 ms local)**.*
 
 ---
 
@@ -50,11 +49,11 @@ Estimates below are **modeled ranges** calibrated against official `c6in.2xlarge
 
 | Stage | Bundle | Cumulative Effort | Conservative | Expected | Optimistic | Missed / ENA Target | Fair-Play Status |
 |---|---|---:|---:|---:|---:|---|---|
-| **Current HEAD** | `58b1f0e` (`--tx-mode sender --senders 8`) | — | 10,000 | **10,000** *(measured)* | 10,000 | `USE` late 0.213% | Broken |
-| **Stage 0** | `OPT-01` revert sender → inline + `OPT-02` `rebase_ticks=20` + `OPT-03` AVX2 (no 512-bit ZMM) | 1–2 hrs | 19,500 | **20,500** | 21,500 | 0.00% / 0 | 100% clean |
-| **Stage 1** | AGI-parity Rust core: `+ OPT-04` (zero-copy `iovec`, `SEG=1395`, `MAX_SEGS=46`, sock `UDP_SEGMENT`, `EAGAIN` `poll`) + `OPT-05` (lock-free `arena`) + `OPT-06` (3.125 u / 100 u X-buckets) + `OPT-07a` (steady 16-chunk sock-exclusive) + `OPT-08` (`InfoRow` + prefetch) + `OPT-09` (2 ms paced RX) | +6–10 hrs | 25,500 | **26,800** | 27,800 | 0.00% / 0 | 100% clean |
-| **Stage 2** | **#1 Contender Stack:** `+ OPT-10` (byte-pacing `35–40 ms` + immediate `USE`) + `OPT-11` (`SO_SNDBUF=64 MiB`, `IP_PMTUDISC_DO`, `sk_txhash`) + `OPT-12` (`4×4` pads, 16-site `{500,3500,6500,9500}²` map) + `OPT-13` (Halton spawns) + `OPT-14` (wire hygiene) + `OPT-15` (AWS-trained PGO + LTO/CGU=1) + `OPT-16` (`PR_SET_THP_DISABLE` + SMT pinning) | +6–10 hrs | 28,000 | **29,200** | 30,500 | 0.00% / 0 | 100% clean |
-| **Stage 3 (Stretch)** | `OPT-07b` (replace Rayon + RX threads with 8 shared-nothing TPC workers + spin/futex barrier + 64-chunk tail stealing; subsumes `OPT-09`) | +8–14 hrs | 29,000 | **30,200** | 31,500 | 0.00% / 0 | 100% clean |
+| **Previous HEAD** | `58b1f0e` (`--tx-mode sender --senders 8`) | — | 10,000 | **10,000** *(measured)* | 10,000 | `USE` late 0.213% | Superseded |
+| **Stage 0 (`b4010cd`)** | `OPT-01` revert sender → inline + `OPT-02` `rebase_ticks=20` + `OPT-03` AVX2 (no 512-bit ZMM) | Done | 19,000 | **19,000** *(measured)* | 19,000 | 0.00% / 0 | 100% clean (`p50` `106→13 ms` @ 20k; AVX2 masked by ±2–4% host/`rustc 1.101.0` variance) |
+| **Stage 1 (`#139`)** | AGI-parity Rust core: `+ OPT-04` (zero-copy `iovec`, `SEG=1395`, `MAX_SEGS=46`, sock `UDP_SEGMENT`, `EAGAIN` `poll`) + `OPT-05` (lock-free `arena`) + `OPT-06` (3.125 u / 100 u X-buckets) + `OPT-07a` (steady 16-chunk sock-exclusive) + `OPT-08` (`InfoRow` + prefetch) + `OPT-09` (2 ms paced RX) | +6–10 hrs | 24,500 | **26,000** | 27,000 | 0.00% / 0 | 100% clean *(still on `7×7` pads until Stage 2 `OPT-12`)* |
+| **Stage 2 (`#140`)** | **#1 Contender Stack (prioritize `OPT-12` 4×4 16-site map & `OPT-13` Halton first):** `+ OPT-10` (byte-pacing `35–40 ms` + immediate `USE`) + `OPT-11` (`SO_SNDBUF=64 MiB`, `IP_PMTUDISC_DO`, `sk_txhash`) + `OPT-12` (`4×4` pads, 16-site `{500,3500,6500,9500}²` map) + `OPT-13` (Halton spawns) + `OPT-14` (wire hygiene) + `OPT-15` (AWS-trained PGO + `panic="abort"`; `lto="fat"` & `CGU=1` already enabled) + `OPT-16` (`PR_SET_THP_DISABLE` + SMT pinning) | +6–10 hrs | 27,500 | **28,500–29,000** | 30,000 | 0.00% / 0 | 100% clean |
+| **Stage 3 (`#141`, Stretch)** | `OPT-07b` (replace Rayon + RX threads with 8 shared-nothing TPC workers + spin/futex barrier + 64-chunk tail stealing; subsumes `OPT-09`) | +8–14 hrs | 28,500 | **29,500–30,000** | 31,000 | 0.00% / 0 | 100% clean |
 | **Policy Contingency** | Tick-skipping under overload (only **if** maintainer approves open [Issue #21](https://github.com/arjaythedev/mmo-server-challenge/issues/21)) | +1–2 hrs | +1,000 | **+1,500** | +2,000 | ≤0.45% | **Unruled / High Risk** |
 
 ---
