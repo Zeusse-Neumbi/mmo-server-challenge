@@ -4,6 +4,7 @@
 //! Split from the former monolithic `game.rs` (Step 02, Issue #4 PR1).
 
 use super::InfoRow;
+use super::row_buckets::RowBuckets;
 use crate::net::Peer;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -212,6 +213,9 @@ pub struct Grid {
     pub chat_speakers: Vec<(usize, f32, f32, u32)>,
     /// Alive players with a bobber in the water this tick.
     pub active_bobbers: usize,
+    /// V5-1.7 row-bucket index (fine/coarse buckets + summaries),
+    /// rebuilt in place by `encode_and_grid` Steps 3b/5b.
+    pub row_buckets: RowBuckets,
 }
 
 /// LEAVE ids per frame over UDP (one frame must fit a datagram).
@@ -270,6 +274,7 @@ impl Grid {
             work_units: Vec::new(),
             chat_speakers: Vec::new(),
             active_bobbers: 0,
+            row_buckets: RowBuckets::new(),
         }
     }
 }
