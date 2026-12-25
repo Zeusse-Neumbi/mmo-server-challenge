@@ -1,7 +1,7 @@
 //! V5-1.7 adaptive row buckets: crowded rows (`>= 200`) are
 //! sub-sorted into `3.125 u` fine buckets; sparse rows walk
 //! occupied `100 u` coarse buckets only. Population: `grid.rs`
-//! Steps 3b/5b. Shares `aoi::Viewer` helpers; own bucket dispatch.
+//! Steps 3b/5b. Bucket classification: shared helpers in `cells.rs`.
 
 use super::aoi::{Mode, Viewer};
 use super::history::*;
@@ -58,132 +58,14 @@ impl RowBuckets {
 }
 
 impl<'a> Viewer<'a> {
-    #[inline]
-    fn in_prev_at(&self, fast_prev: bool, k: usize, q: usize, id: u32) -> bool {
-        if fast_prev { let g = self.c.grid; g.prev4_id[k] == id && in_disc(g.prev4_x[k], g.prev4_y[k], self.pvx, self.pvy, AOI2) } else { self.in_prev_hist(q, id) }
-    }
-
-    /// SIMD `prev4` walk over `[a8, a8+len)`: `leave` emits a
-    /// LEAVE per mask lane, otherwise an INFO per complement lane
-    /// (valid when `known == in_prev`: old-gen, no chat window).
-    fn scan_mask_prev(&mut self, a8: usize, len: usize, leave: bool) {
-        let g = self.c.grid;
-        let (p4x, p4y) = (&g.prev4_x[a8..a8 + len], &g.prev4_y[a8..a8 + len]);
-        let (p4id, gid) = (&g.prev4_id[a8..a8 + len], &g.gid[a8..a8 + len]);
-        let mut i = 0usize;
-        while i < len {
-            let (n, mp) = super::simd::mask_prev(&p4x[i..], &p4y[i..], &p4id[i..], &gid[i..], self.pvx, self.pvy, AOI2);
-            let mut m = if leave { mp } else { !mp & ((1u32 << n) - 1) };
-            while m != 0 {
-                let bit = m.trailing_zeros() as usize; m &= m - 1;
-                let q = g.items[a8 + i + bit];
-                if q as usize != self.v { if leave { self.tl.leaves.push(gid[i + bit]); } else { self.tl.enters.push(q); } }
-            }
-            i += n;
-        }
-    }
-
     /// One fine/coarse bucket `[a, b)` with box `[bx0,bx1]x[ry0,ry1]`
     /// and its summary (`mj`/`fl`/`ab` of the enclosing 25u cell
     /// when crowded, of the 100u bucket itself when sparse).
     fn bucket(&mut self, a: u32, b: u32, bx0: f32, bx1: f32, ry0: f32, ry1: f32, mj: u32, fl: u8, ab: [f32; 4]) {
-        let g = self.c.grid;
         match self.mode {
-            Mode::First => {
-                if box_near2(bx0, bx1, ry0, ry1, self.vx, self.vy) > AOI2 { return; }
-                if box_far2(bx0, bx1, ry0, ry1, self.vx, self.vy) <= AOI2 && fl & FL_BOB == 0 {
-                    for &q in &g.items[a as usize..b as usize] { if q as usize != self.v { self.tl.enters.push(q); } }
-                    self.push_span_cell(a, b);
-                    return;
-                }
-                for (i, &q) in g.items[a as usize..b as usize].iter().enumerate() {
-                    if q as usize == self.v { continue; }
-                    let kk = a as usize + i;
-                    if in_disc(g.px[kk], g.py[kk], self.vx, self.vy, AOI2) {
-                        self.tl.enters.push(q);
-                        self.push_span(a + i as u32, a + i as u32 + 1);
-                        self.bobber(g.fl[kk], q as usize, g.gid[kk]);
-                    }
-                }
-            }
-            Mode::Near => {
-                if box_near2(bx0, bx1, ry0, ry1, self.vx, self.vy) > NEAR2 { return; }
-                if box_far2(bx0, bx1, ry0, ry1, self.vx, self.vy) <= NEAR2 && !spawned_after(mj, self.prev_t, self.delta) && fl & FL_BOBCHANGED == 0 && (!self.bob_always || fl & FL_BOB == 0) {
-                    self.push_span_cell(a, b);
-                    return;
-                }
-                for (i, &q) in g.items[a as usize..b as usize].iter().enumerate() {
-                    let kk = a as usize + i;
-                    let (dx, dy) = (g.px[kk] - self.vx, g.py[kk] - self.vy);
-                    if dx * dx + dy * dy <= NEAR2 { self.near_ent(a + i as u32, q, g.gid[kk], g.fl[kk], g.join_tick[kk]); }
-                }
-            }
+            Mode::First => self.bucket_first(a, b, bx0, bx1, ry0, ry1, fl),
+            Mode::Near => self.bucket_near(a, b, bx0, bx1, ry0, ry1, mj, fl),
             Mode::Survey => self.bucket_survey(a, b, bx0, bx1, ry0, ry1, mj, fl, ab),
-        }
-    }
-
-    fn bucket_survey(&mut self, a: u32, b: u32, bx0: f32, bx1: f32, ry0: f32, ry1: f32, mj: u32, fl: u8, ab: [f32; 4]) {
-        let g = self.c.grid;
-        let near_now2 = box_near2(bx0, bx1, ry0, ry1, self.vx, self.vy);
-        let fast_prev = self.delta == 4 && self.tick >= 4;
-        let leave_r = AOI + 5.0 * self.delta as f32;
-        let mut prev_skip = if fast_prev { box_near2(ab[0], ab[1], ab[2], ab[3], self.pvx, self.pvy) > AOI2 } else { box_near2(bx0, bx1, ry0, ry1, self.pvx, self.pvy) > leave_r * leave_r };
-        if fast_prev && self.window_chat && prev_skip { prev_skip = box_near2(bx0, bx1, ry0, ry1, self.pvx, self.pvy) > leave_r * leave_r; }
-        if near_now2 > AOI2 && prev_skip { return; } // SKIP
-        let far_now2 = box_far2(bx0, bx1, ry0, ry1, self.vx, self.vy);
-        let spawned = spawned_after(mj, self.prev_t, self.delta);
-        let (a8, b8, len) = (a as usize, b as usize, (b - a) as usize);
-        if fast_prev && far_now2 <= AOI2 && !spawned && fl & FL_BOB == 0 && box_far2(ab[0], ab[1], ab[2], ab[3], self.pvx, self.pvy) <= AOI2 {
-            self.push_span_cell(a, b); // INSIDE_BOTH
-            return;
-        }
-        if far_now2 <= AOI2 && !spawned && fl & FL_BOB == 0 {
-            self.push_span_cell(a, b); // INSIDE_NOW: bulk span, INFO test only
-            if fast_prev && !self.window_chat && super::simd::level() > 0 && len >= 8 {
-                self.scan_mask_prev(a8, len, false);
-            } else {
-                for (i, &q) in g.items[a8..b8].iter().enumerate() {
-                    if q as usize == self.v { continue; }
-                    let kk = a8 + i;
-                    if !self.in_prev_at(fast_prev, kk, q as usize, g.gid[kk]) && (!self.window_chat || !self.known(q as usize, g.gid[kk], g.join_tick[kk], false)) { self.tl.enters.push(q); }
-                }
-            }
-            return;
-        }
-        if near_now2 > AOI2 { // LEAVE_RING: prev test only
-            if fast_prev && !self.window_chat && !spawned && super::simd::level() > 0 && len >= 8 {
-                self.scan_mask_prev(a8, len, true);
-            } else {
-                for (i, &q) in g.items[a8..b8].iter().enumerate() { let kk = a8 + i; self.survey_leave_ent(q, g.gid[kk], g.join_tick[kk], self.in_prev_at(fast_prev, kk, q as usize, g.gid[kk])); }
-            }
-            return;
-        }
-        if far_now2 <= AOI2 {
-            for (i, &q) in g.items[a8..b8].iter().enumerate() { let kk = a8 + i; self.survey_in_ent(a + i as u32, q, g.gid[kk], g.fl[kk], g.join_tick[kk], self.in_prev_at(fast_prev, kk, q as usize, g.gid[kk])); }
-            return;
-        }
-        // PARTIAL_PERIMETER: exact both-disc test.
-        if fast_prev && super::simd::level() > 0 && len >= 8 && !self.window_chat {
-            let (pxs, pys) = (&g.px[a8..b8], &g.py[a8..b8]);
-            let (p4x, p4y) = (&g.prev4_x[a8..b8], &g.prev4_y[a8..b8]);
-            let (p4id, gid) = (&g.prev4_id[a8..b8], &g.gid[a8..b8]);
-            let mut i = 0usize;
-            while i < len {
-                let (n, mn, mp) = super::simd::masks_both(&pxs[i..], &pys[i..], &p4x[i..], &p4y[i..], &p4id[i..], &gid[i..], self.vx, self.vy, self.pvx, self.pvy, AOI2);
-                let mut todo = mn | mp;
-                while todo != 0 {
-                    let bit = todo.trailing_zeros() as usize; todo &= todo - 1;
-                    let kk = a8 + i + bit;
-                    if (mn >> bit) & 1 == 1 { self.survey_in_ent(a + (i + bit) as u32, g.items[kk], gid[i + bit], g.fl[kk], g.join_tick[kk], (mp >> bit) & 1 == 1); } else { self.survey_leave_ent(g.items[kk], gid[i + bit], g.join_tick[kk], true); }
-                }
-                i += n;
-            }
-        } else {
-            for (i, &q) in g.items[a8..b8].iter().enumerate() {
-                let kk = a8 + i;
-                let in_prev = self.in_prev_at(fast_prev, kk, q as usize, g.gid[kk]);
-                if in_disc(g.px[kk], g.py[kk], self.vx, self.vy, AOI2) { self.survey_in_ent(a + i as u32, q, g.gid[kk], g.fl[kk], g.join_tick[kk], in_prev); } else { self.survey_leave_ent(q, g.gid[kk], g.join_tick[kk], in_prev); }
-            }
         }
     }
     /// One `3.125u` fine bucket of a crowded row (sliver scans).

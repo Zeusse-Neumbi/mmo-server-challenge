@@ -206,7 +206,7 @@ impl super::World {
         }
         // All V5-1.7 grid work (sort, Steps 3b/5b) gated on the
         // toggle: `TIDE_AOI=cells` = exact pre-PR behavior, 0 overhead.
-        let use_rb = super::row_buckets::aoi_mode() == super::row_buckets::AoiMode::RowBuckets;
+        let use_rb = cfg!(test) || super::row_buckets::aoi_mode() == super::row_buckets::AoiMode::RowBuckets;
         // Worker parts are range-partitioned but slot-ordered;
         // sort restores ascending (gy, cx) for Steps 3b/5b.
         if use_rb { gr.dirty.sort_unstable(); }
