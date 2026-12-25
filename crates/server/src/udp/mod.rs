@@ -27,6 +27,7 @@ mod gate41_tests;
 #[cfg(feature = "bench")]
 pub mod bench_support;
 mod pack;
+mod rel_arena;
 mod rx;
 mod session;
 mod sockopt;
@@ -39,7 +40,8 @@ mod txmode;
 
 pub(crate) use session::CURRENT_TICK;
 pub use pack::{chunk_broadcast, Packer, StateOut};
-pub use session::{start, Session, SessState};
+pub use rel_arena::RelArena;
+pub use session::{start, Session};
 pub use tx::sender::{drain_or_wake, sender_busy_ns, producer_wakeups, start_senders, start_senders_on, stop_senders};
 pub use tx::{flush_workers, send_tick};
 #[cfg(feature = "bench")]

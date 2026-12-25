@@ -129,12 +129,7 @@ fn walk(w: &mut World, bcast: &Arc<Vec<u8>>, mut f: impl FnMut(usize, &mut View,
 }
 type Out = Vec<(u32, Vec<u8>, u32)>;
 fn udp_state(w: &World) -> Vec<(Out, usize)> {
-    let mut v: Vec<(usize, Arc<Session>)> = w.players.iter().enumerate().filter_map(|(i, p)| match &p.as_ref()?.shared {
-        Peer::Udp(s) => Some((i, s.clone())),
-        Peer::Tcp(_) => None,
-    }).collect();
-    v.sort_by_key(|&(i, _)| i);
-    v.iter().map(|(_, s)| s.test_state()).collect()
+    w.players.iter().enumerate().filter_map(|(i, p)| match &p.as_ref()?.shared { Peer::Udp(_) => Some((w.views[i].rel.snapshot(), w.views[i].rel.backlog())), Peer::Tcp(_) => None }).collect()
 }
 fn udp_wire(base: u16) -> Vec<(usize, Vec<u8>, usize)> {
     let mut v: Vec<_> = take_queued().into_iter()
@@ -154,7 +149,7 @@ fn fanout_udp_prod_sink_matches_sequential_send_tick() {
         w.views[2].events = chat_frame(w.ids[2], "self-event");
     }
     // One viewer over its reliable backlog must trip the UDP slow kick.
-    for w in [&par, &seq] { if let Peer::Udp(s) = &w.players[5].as_ref().unwrap().shared { s.test_set_out_bytes(MAX_BACKLOG + 1); } }
+    for w in [&mut par, &mut seq] { w.views[5].rel.enqueue(&vec![7u8; MAX_BACKLOG + 1]); }
     let par_stats = NetStats::default();
     let par_total = par.fanout_with_sink(&ProdSink { stats: &par_stats });
     let par_wire = udp_wire(7000);
@@ -172,7 +167,7 @@ fn fanout_udp_prod_sink_matches_sequential_send_tick() {
             spans: &tl.state_spans, rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
             move_seq: ctx.move_seq[v], x: ctx.xs[v], y: ctx.ys[v], state: ctx.states[v], layer: ctx.layers[v],
         };
-        total += send_tick(s, &view.events, &bchunks, &tl.rel_buf, ctx.tick, &seq_stats, &out);
+        total += send_tick(s, &mut view.rel, &view.events, &bchunks, &tl.rel_buf, ctx.tick, &seq_stats, &out);
         view.events.clear();
     });
     assert!(spans && bobs && chat, "fixture exercises spans, bobbers and chat");

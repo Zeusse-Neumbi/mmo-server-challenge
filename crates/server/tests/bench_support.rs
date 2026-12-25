@@ -8,11 +8,11 @@ use std::sync::atomic::Ordering;
 use tide::proto::STATE_RECORD;
 use tide_server::net::NetStats;
 use tide_server::udp::bench_support::{
-    ack_all, install_ports, new_session, out_len, set_bufs, sock_bufs, spare_rel, RESEND_TICKS, SOCK_BUF,
+    ack_all, install_ports, new_session, out_len, set_bufs, sock_bufs, RESEND_TICKS, SOCK_BUF,
 };
-use tide_server::udp::{bench_send, flush_workers, send_tick, StateOut};
+use tide_server::udp::{bench_send, flush_workers, send_tick, RelArena, StateOut};
 
-/// Deterministic session/reliable/ack fixture: real `send_tick` lock,
+/// Deterministic session/reliable/ack fixture: real `send_tick` arena,
 /// RESEND window and ack path, no false slow-kick, then a real loopback
 /// `flush_workers` send.
 #[test]
@@ -24,6 +24,7 @@ fn send_tick_lock_resend_ack_branch() {
     sink.set_nonblocking(true).unwrap();
     eprintln!("port socket (SNDBUF, RCVBUF) {port_bufs:?}; sink {sink_bufs:?}");
     let s = new_session(7, sink.local_addr().unwrap(), 0);
+    let mut arena = RelArena::default();
     let net = NetStats::default();
     let rec = vec![[0u8; STATE_RECORD]; 8];
     let spans = [(0u32, 4u32)];
@@ -31,20 +32,19 @@ fn send_tick_lock_resend_ack_branch() {
     let rel = [1u8, 0, 0xA0]; // one reliable Ext frame
     let segs0 = bench_send().segments;
     let t0 = 10;
-    let n1 = send_tick(&s, &[], &[], &rel, t0, &net, &out);
-    assert_eq!(out_len(&s).0, 1, "reliable frame queued under the session lock");
-    let n_suppress = send_tick(&s, &[], &[], &[], t0 + RESEND_TICKS - 1, &net, &out);
+    let n1 = send_tick(&s, &mut arena, &[], &[], &rel, t0, &net, &out);
+    assert_eq!(out_len(&arena).0, 1, "reliable frame queued in the arena");
+    let n_suppress = send_tick(&s, &mut arena, &[], &[], &[], t0 + RESEND_TICKS - 1, &net, &out);
     assert!(n_suppress < n1, "within RESEND_TICKS the frame is not repacked: {n_suppress} < {n1}");
-    let n_resend = send_tick(&s, &[], &[], &[], t0 + RESEND_TICKS, &net, &out);
+    let n_resend = send_tick(&s, &mut arena, &[], &[], &[], t0 + RESEND_TICKS, &net, &out);
     assert_eq!(n_resend, n1, "at RESEND_TICKS the unacked frame is resent");
-    assert_eq!(ack_all(&s), 1, "ideal ack prunes seq < next_seq");
-    assert_eq!(out_len(&s), (0, 0));
-    assert_eq!(spare_rel(&s), 1, "acked owned buffer recycled");
-    let n_acked = send_tick(&s, &[], &[], &[], t0 + RESEND_TICKS + 1, &net, &out);
+    assert_eq!(ack_all(&mut arena), 1, "ideal ack prunes seq < next_seq");
+    assert_eq!(out_len(&arena), (0, 0));
+    let n_acked = send_tick(&s, &mut arena, &[], &[], &[], t0 + RESEND_TICKS + 1, &net, &out);
     assert_eq!(n_acked, n_suppress, "acked frame is not packed again");
-    let n_reuse = send_tick(&s, &[], &[], &rel, t0 + RESEND_TICKS + 2, &net, &out);
-    assert_eq!(n_reuse, n1, "new reliable frame packs from the pooled buffer");
-    assert_eq!(spare_rel(&s), 0, "pooled buffer reused");
+    let n_reuse = send_tick(&s, &mut arena, &[], &[], &rel, t0 + RESEND_TICKS + 2, &net, &out);
+    assert_eq!(n_reuse, n1, "new reliable frame packs from the arena");
+    assert_eq!(out_len(&arena), (1, 3), "new frame queued after reuse");
     assert!(!s.kill.load(Ordering::Relaxed), "no false slow-kick/deadlock");
     flush_workers(&net);
     let mut got = 0u64;

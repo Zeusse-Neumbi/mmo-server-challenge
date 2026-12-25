@@ -212,6 +212,7 @@ impl World {
         v.last_survey_y = 0.0;
         v.out.clear();
         v.events.clear();
+        v.rel.reset();
         self.players[slot] = Some(Player {
             conn,
             shared,
@@ -280,6 +281,7 @@ impl World {
         let v = &mut self.views[slot];
         v.out.clear();
         v.events.clear();
+        v.rel.reset();
         self.free.push(slot);
         self.online -= 1;
     }
