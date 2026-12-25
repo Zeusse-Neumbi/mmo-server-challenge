@@ -357,11 +357,15 @@ pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)
 pub fn send_tick(s: &Session, arena: &mut RelArena, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], rel: &[u8], tick: u32, stats: &NetStats, out: &StateOut) -> u64 {
     #[cfg(feature = "bench")]
     let bt = std::time::Instant::now();
-    arena.prune_acked(s.peer_ack.load(Ordering::Acquire));
-    split_frames(events, |c| arena.enqueue(c));
-    for b in bcast { arena.enqueue(b); } split_frames(rel, |c| arena.enqueue(c));
-    if arena.backlog() > MAX_BACKLOG { // client stopped acking: drop it
-        stats.slow_kicks.fetch_add(1, Ordering::Relaxed); s.kill.store(true, Ordering::Relaxed); return 0;
+    let quiet = events.is_empty() && bcast.is_empty() && rel.is_empty() && arena.is_empty();
+    if !quiet {
+        arena.prune_acked(s.peer_ack.load(Ordering::Acquire));
+        split_frames(events, |c| arena.enqueue(c));
+        for b in bcast { arena.enqueue(b); }
+        split_frames(rel, |c| arena.enqueue(c));
+        if arena.backlog() > MAX_BACKLOG { // client stopped acking: drop it
+            stats.slow_kicks.fetch_add(1, Ordering::Relaxed); s.kill.store(true, Ordering::Relaxed); return 0;
+        }
     }
     #[cfg(feature = "bench")]
     let t_enqueue = bt.elapsed().as_nanos() as u64;
@@ -441,3 +445,42 @@ pub(crate) fn take_queued() -> Vec<(usize, SocketAddr, Vec<u8>, usize)> {
 }
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+#[cfg(test)]
+mod quiet_tick_tests {
+    use super::*;
+    fn out(tick: u32) -> StateOut<'static> { StateOut { spans: &[], rec: &[], bob_frames: &[], tick, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 } }
+    fn sess(id: u32, port: u16) -> Session {
+        Session { id, addr: SocketAddr::from(([127, 0, 0, 1], port)), sock: 0, kill: Default::default(), peer_ack: std::sync::atomic::AtomicU32::new(1), recv_next: std::sync::atomic::AtomicU32::new(1) }
+    }
+    fn queued(port: u16) -> Vec<Vec<u8>> { take_queued().into_iter().filter(|(_, a, _, _)| a.port() == port).map(|(_, _, b, _)| b).collect() }
+    #[test]
+    fn quiet_tick_matches_normal_and_preserves_rel_next() {
+        let stats = NetStats::default();
+        let _ = queued(7991); // drop any stale datagrams for our ports
+        let (s, mut arena) = (sess(41, 7991), RelArena::default());
+        let n = send_tick(&s, &mut arena, &[], &[], &[], 10, &stats, &out(10));
+        let q = queued(7991);
+        assert_eq!(q.len(), 1);
+        let parsed = tide::udp::parse_data(&q[0]).unwrap();
+        assert_eq!(parsed.rel_next, arena.next_seq());
+        assert!(parsed.rel.is_empty());
+        // Identical quiet tick on a fresh arena packs byte-identically (normal path).
+        let mut arena2 = RelArena::default();
+        let n2 = send_tick(&s, &mut arena2, &[], &[], &[], 10, &stats, &out(10));
+        assert_eq!((n, queued(7991)), (n2, q));
+        assert_eq!(arena2.next_seq(), 1);
+        // Non-quiet reference: an event advances rel_next and packs one rel frame.
+        let (s3, mut arena3) = (sess(42, 7992), RelArena::default());
+        assert!(send_tick(&s3, &mut arena3, &[1, 0, 0xA0], &[], &[], 10, &stats, &out(10)) > 0);
+        let q3 = queued(7992);
+        let p3 = tide::udp::parse_data(&q3[0]).unwrap();
+        assert_eq!((p3.rel_next, p3.rel.len()), (arena3.next_seq(), 1));
+        // Empty inputs are not quiet while unacked reliable work remains.
+        let (s4, mut arena4) = (sess(43, 7993), RelArena::default());
+        arena4.enqueue(&[1, 0, 0xA0]);
+        assert!(send_tick(&s4, &mut arena4, &[], &[], &[], 10, &stats, &out(10)) > 0);
+        let q4 = queued(7993);
+        let p4 = tide::udp::parse_data(&q4[0]).unwrap();
+        assert_eq!((p4.rel_next, p4.rel.len()), (arena4.next_seq(), 1));
+    }
+}
