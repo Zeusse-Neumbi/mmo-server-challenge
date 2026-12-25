@@ -11,6 +11,7 @@
 
 mod cli;
 mod metrics;
+mod nav;
 mod scenario;
 mod sender_bench;
 
@@ -18,7 +19,7 @@ use rayon::prelude::*;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Instant;
-use tide::core::HotspotPath;
+use tide::core::{core, HotspotPath};
 use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
 use tide::udp::{split_frames, DATA_HDR, DGRAM_MAX};
@@ -167,6 +168,9 @@ fn main() {
     #[allow(unused_mut)]
     let (mut alloc_tot, mut alloc_bytes_tot) = (0u64, 0u64);
     let mut churn_cursor: usize = 0;
+    // E4.1: one cached BFS flow per converge hotspot period (flow mode only).
+    let mut flow: Option<nav::Flow> = None;
+    let mut flow_k = path.k;
 
     let total_iters = args.warmup + args.ticks;
     for iter in 0..total_iters {
@@ -188,6 +192,13 @@ fn main() {
         } else if jump {
             apply_jump(&mut world, &mut bots, &bench_map, &mut rng, &mut path, &mut spots);
         }
+        // Rebuild the cached flow whenever path.k advances (scenario jump or
+        // the world's own hotspot schedule), so it never steers at a stale spot.
+        if args.converge_nav == "flow" && flow_k != path.k {
+            let (x, y) = spots[path.k as usize];
+            flow = Some(nav::Flow::toward(&bench_map, x, y, core().hotspot.radius as f32));
+            flow_k = path.k;
+        }
         let cur_spot = spots[path.k as usize];
 
         // ---- bot think: churn + directions/actions, untimed server work ----
@@ -197,7 +208,7 @@ fn main() {
             seqs.resize(world.alive.len(), 1);
             pack_bufs.resize_with(world.alive.len(), Vec::new);
         }
-        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, args.scenario == "converge", tick_no, true);
+        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, args.scenario == "converge", flow.as_ref(), tick_no, true);
 
         // ---- timed server tick ----
         #[cfg(feature = "count-allocs")]
@@ -361,7 +372,7 @@ fn main() {
                         if sender {
                             // E2.3/E2.4b: enqueue exact bytes; sender threads drain.
                             let mut buf = buf;
-                            enqueue(slot % BENCH_PORTS, tx_dest, &mut buf, segs);
+                            enqueue(slot % BENCH_PORTS, tx_dest, &mut buf, segs, &net_stats);
                             SENDER_SPARE.with(|s| *s.borrow_mut() = buf);
                         } else {
                             *buf_slot = buf;

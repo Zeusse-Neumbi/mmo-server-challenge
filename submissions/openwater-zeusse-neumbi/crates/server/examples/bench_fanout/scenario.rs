@@ -18,13 +18,19 @@
 //! (`Camper`: mostly stationary with periodic USE — real Users also take
 //! occasional short walks, which the bench omits). No Churners/Testers, to
 //! isolate the official mix. At the first measured tick the hotspot
-//! advances 3,000 u and Swarmers flow straight to the new centre
-//! (5 u/tick via `step_terrain` in `World::simulate`, not a flow field),
-//! then — once inside the hotspot radius — pick a personal target uniform
-//! in 1.5 radii and settle there standing still, like the real Swarmer.
+//! advances 3,000 u and Swarmers flow toward the new centre
+//! (5 u/tick via `step_terrain` in `World::simulate`), then — once inside
+//! the hotspot radius — pick a personal target uniform in 1.5 radii and
+//! settle there standing still, like the real Swarmer.
+//! `--converge-nav direct` (default) walks straight at the centre, the
+//! pre-E4.1 kinematics. `--converge-nav flow` (E4.1) instead follows a
+//! terrain-aware BFS flow field around walls/blocked cells and switches
+//! layers when the map allows it (`nav.rs`); both keep the same phases,
+//! personal-target spread and RNG draws.
 //! Layer simplification (shared with `apply_jump`): the destination
 //! `spot_layer` is assigned at the jump tick instead of switching layers
-//! en route the way a flow-field follower would.
+//! en route the way a flow-field follower would; in flow mode a field
+//! layer switch is also applied at think time.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -343,6 +349,7 @@ pub fn think_step(
     cur_spot: (f32, f32),
     jump: bool,
     converge: bool,
+    flow: Option<&crate::nav::Flow>,
     tick_no: u32,
     actions: bool,
 ) {
@@ -370,6 +377,15 @@ pub fn think_step(
                         b.target = disc_legal(bench_map, rng, cur_spot, 1.5 * hotspot_r, bl);
                         b.home_offset = (b.target.0 - cur_spot.0, b.target.1 - cur_spot.1);
                         b.converge_phase = 1;
+                    } else if let Some(f) = flow {
+                        // E4.1: downhill over legal (cell, layer) states;
+                        // direct fallback when the field has no path.
+                        let (d, sw) = f.step(cx, cy, b.layer, cur_spot);
+                        if let Some(l) = sw {
+                            b.layer = l;
+                            if slot < world.layers.len() { world.layers[slot] = l; }
+                        }
+                        dir = d;
                     } else {
                         dir = unit_dir(dx, dy);
                     }
@@ -446,7 +462,8 @@ mod tests {
     fn role_counts(scenario: &str, players: usize) -> (usize, usize, usize, usize, usize) {
         let args = Args {
             players, workers: 1, terrain: "none".into(), seed: 42, ticks: 1, warmup: 0,
-            scenario: scenario.into(), mode: "pack".into(), tx_mode: "inline".into(), json: false,
+            scenario: scenario.into(), mode: "pack".into(), tx_mode: "inline".into(),
+            converge_nav: "direct".into(), json: false,
         };
         let map = TerrainMap::open();
         let mut world = World::new_seeded(42, map.clone());
