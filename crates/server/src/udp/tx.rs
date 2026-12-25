@@ -28,18 +28,18 @@ pub struct BenchSend {
 }
 
 #[cfg(feature = "bench")]
-struct Counters {
-    calls: AtomicU64, messages: AtomicU64, segments: AtomicU64, attempted: AtomicU64, sent: AtomicU64, dropped: AtomicU64, errors: AtomicU64, send_ns: AtomicU64,
-    session_ns: AtomicU64, pack_ns: AtomicU64, queue_ns: AtomicU64,
+pub(super) struct Counters {
+    pub(super) calls: AtomicU64, pub(super) messages: AtomicU64, pub(super) segments: AtomicU64, pub(super) attempted: AtomicU64, pub(super) sent: AtomicU64, pub(super) dropped: AtomicU64, pub(super) errors: AtomicU64, pub(super) send_ns: AtomicU64,
+    pub(super) session_ns: AtomicU64, pub(super) pack_ns: AtomicU64, pub(super) queue_ns: AtomicU64,
 }
 #[cfg(feature = "bench")]
-static COUNTERS: Counters = Counters {
+pub(super) static COUNTERS: Counters = Counters {
     calls: AtomicU64::new(0), messages: AtomicU64::new(0), segments: AtomicU64::new(0), attempted: AtomicU64::new(0),
     sent: AtomicU64::new(0), dropped: AtomicU64::new(0), errors: AtomicU64::new(0), send_ns: AtomicU64::new(0),
     session_ns: AtomicU64::new(0), pack_ns: AtomicU64::new(0), queue_ns: AtomicU64::new(0),
 };
 #[cfg(feature = "bench")]
-static FLUSH_SEND_MAX_NS: AtomicU64 = AtomicU64::new(0);
+pub(super) static FLUSH_SEND_MAX_NS: AtomicU64 = AtomicU64::new(0);
 /// Snapshot the bench staging counters (see [`BenchSend`]).
 #[cfg(feature = "bench")]
 pub fn bench_send() -> BenchSend {
@@ -71,25 +71,27 @@ pub(super) struct Tx {
     #[cfg(feature = "bench")] send_ns: u64,
     #[cfg(target_os = "linux")]
     pub(super) scratch: SendScratch,
+    #[cfg(target_os = "linux")]
+    pub(super) iovec: super::tx_iovec::IovecBatch,
 }
 /// Reusable `sendmmsg` staging buffers, preallocated to batch capacity
 /// and cleared per call: `send_batch` performs zero heap allocations.
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 pub(super) struct SendScratch {
-    addrs_v4: Vec<libc::sockaddr_in>,
-    addrs_v6: Vec<libc::sockaddr_in6>,
-    addr_idx: Vec<(bool, u32)>,
-    iovs: Vec<libc::iovec>,
-    cmsgs: Vec<[u64; 4]>,
-    msgs: Vec<libc::mmsghdr>,
-    segs: Vec<usize>,
+    pub(super) addrs_v4: Vec<libc::sockaddr_in>,
+    pub(super) addrs_v6: Vec<libc::sockaddr_in6>,
+    pub(super) addr_idx: Vec<(bool, u32)>,
+    pub(super) iovs: Vec<libc::iovec>,
+    pub(super) cmsgs: Vec<[u64; 4]>,
+    pub(super) msgs: Vec<libc::mmsghdr>,
+    pub(super) segs: Vec<usize>,
 }
 
 #[cfg(target_os = "linux")]
 impl SendScratch {
     #[inline]
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.addrs_v4.clear();
         self.addrs_v6.clear();
         self.addr_idx.clear();
@@ -111,7 +113,7 @@ impl SendScratch {
         }
     }
     #[inline]
-    fn stage_addr(&mut self, addr: &SocketAddr) -> (bool, u32) {
+    pub(super) fn stage_addr(&mut self, addr: &SocketAddr) -> (bool, u32) {
         match addr {
             SocketAddr::V4(v4) => {
                 self.addrs_v4.push(libc::sockaddr_in {
@@ -164,6 +166,8 @@ impl Tx {
         }
     }
     pub(super) fn flush_one(&mut self, sock: usize, stats: &NetStats) {
+        #[cfg(target_os = "linux")]
+        self.iovec.flush(stats);
         if self.queues.get(sock).is_none_or(|q| q.is_empty()) {
             return;
         }
@@ -213,6 +217,8 @@ impl Tx {
     fn flush_all(&mut self, stats: &NetStats) {
         #[cfg(feature = "bench")]
         { self.send_ns = 0; }
+        #[cfg(target_os = "linux")]
+        self.iovec.flush(stats);
         for s in 0..self.queues.len() {
             self.flush_one(s, stats);
         }
@@ -231,7 +237,7 @@ pub fn flush_workers(stats: &NetStats) {
     rayon::broadcast(|_| TX.with(|tx| tx.borrow_mut().flush_all(stats)));
 }
 #[cfg(target_os = "linux")]
-fn send_loop(msgs: &mut [libc::mmsghdr], segs: &[usize],
+pub(super) fn send_loop(msgs: &mut [libc::mmsghdr], segs: &[usize],
     mut send_fn: impl FnMut(&mut [libc::mmsghdr]) -> Result<usize, i32>,
     mut poll_fn: impl FnMut()) -> (usize, usize, usize) {
     let (mut done, mut bytes, mut skipped, mut calls, mut retries) = (0usize, 0usize, 0usize, 0usize, 0u8);
@@ -359,7 +365,16 @@ pub fn send_tick(s: &Session, arena: &mut RelArena, events: &[u8], bcast: &[std:
     }
     #[cfg(feature = "bench")]
     let t_enqueue = bt.elapsed().as_nanos() as u64;
-    let hdr = (s.id, s.recv_next.load(Ordering::Acquire), tick, arena.next_seq()); let mut pk = TX.with(|tx| {
+    let hdr = (s.id, s.recv_next.load(Ordering::Acquire), tick, arena.next_seq());
+    #[cfg(target_os = "linux")]
+    if super::tx_iovec::active() {
+        #[cfg(feature = "bench")]
+        let _ = {
+            COUNTERS.session_ns.fetch_add(t_enqueue, Ordering::Relaxed);
+        };
+        return super::tx_iovec::send_tick(s, arena, tick, hdr, stats, out);
+    }
+    let mut pk = TX.with(|tx| {
         let tx = &mut *tx.borrow_mut(); let mut pk = Packer::new(tx.buf(), hdr);
         arena.pack_due(tick, &mut pk); pk
     });

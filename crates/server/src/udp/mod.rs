@@ -32,6 +32,9 @@ mod rx;
 mod session;
 mod sockopt;
 mod tx;
+// Zero-copy multi-iovec STATE TX straight from `grid.rec` (#149).
+#[cfg(target_os = "linux")]
+mod tx_iovec;
 // E2.2 (#35): bounded per-port TxBlock queue/pool, default unused.
 #[allow(dead_code)]
 mod txqueue;

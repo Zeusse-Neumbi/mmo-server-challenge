@@ -40,13 +40,17 @@ impl RelArena {
     fn has_due(&self, tick: u32) -> bool { // `due==0` (fresh/unsent) never skipped; NEVER only when empty
         !self.meta.is_empty() && (self.due == 0 || self.due == NEVER || tick.wrapping_sub(self.due) >= RESEND_TICKS)
     }
-    pub fn pack_due(&mut self, tick: u32, pk: &mut Packer) { // due frames in seq order; stamp only on packer accept
+    pub fn pack_due(&mut self, tick: u32, pk: &mut Packer) {
+        self.pack_due_with(tick, |seq, body| pk.rel(seq, body));
+    }
+    /// Pack due frames through `emit` (true = accepted/stamp sent); stamp only on accept.
+    pub fn pack_due_with(&mut self, tick: u32, mut emit: impl FnMut(u32, &[u8]) -> bool) {
         if !self.has_due(tick) { return; }
         let mut off = self.head;
         for m in self.meta.iter_mut() {
             let len = m.len as usize;
             if m.sent_tick == NEVER || tick.wrapping_sub(m.sent_tick) >= RESEND_TICKS {
-                if pk.rel(m.seq, &self.arena[off..off + len]) { m.sent_tick = tick; }
+                if emit(m.seq, &self.arena[off..off + len]) { m.sent_tick = tick; }
             }
             off += len;
         }
