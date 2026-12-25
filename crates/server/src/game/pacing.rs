@@ -3,9 +3,60 @@
 //! `next += TICK`; sleep if the deadline is ahead, else count late and rebase
 //! once more than `rebase_ticks` behind.
 
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::types::{rebase_ticks, TICK};
+
+pub const DEFAULT_PACE_MS: u32 = 0;
+pub const PACE_MIN_BYTES: u64 = 256 * 1024;
+pub const PACE_STEP_BYTES: u64 = 64 * 1024;
+pub const PACE_MAX_WAIT_NS: u64 = 1_500_000;
+pub const PACE_SLEEP_FLOOR_NS: u64 = 50_000;
+
+/// Parse `TIDE_PACE_MS`: unset/unparsable -> default, clamp `0..=45` (0 disables).
+pub fn parse_pace_ms(raw: Option<&str>) -> u32 {
+    raw.and_then(|s| s.trim().parse().ok()).unwrap_or(DEFAULT_PACE_MS).min(45)
+}
+
+pub fn pace_ms() -> u32 {
+    static V: OnceLock<u32> = OnceLock::new();
+    *V.get_or_init(|| parse_pace_ms(std::env::var("TIDE_PACE_MS").ok().as_deref()))
+}
+
+/// Pure byte-paced wait: spread `sent_bytes` of an estimated `est_bytes`
+/// tick over `pace_ms` from tick start; 0 = no sleep.
+pub fn pace_wait_ns(elapsed_ns: u64, sent_bytes: u64, est_bytes: u64, pace_ms: u32) -> u64 {
+    if pace_ms == 0 || est_bytes < PACE_MIN_BYTES || sent_bytes == 0 { return 0; }
+    let budget_ns = (pace_ms as u64) * 1_000_000;
+    if elapsed_ns >= budget_ns { return 0; }
+    let target_ns = ((sent_bytes as u128).saturating_mul(budget_ns as u128) / (est_bytes as u128)).min(budget_ns as u128) as u64;
+    if elapsed_ns >= target_ns { return 0; }
+    let wait = (target_ns - elapsed_ns).min(PACE_MAX_WAIT_NS);
+    if wait < PACE_SLEEP_FLOOR_NS { 0 } else { wait }
+}
+
+/// Per-tick TX pacer shared by fan-out workers (atomic sent counter).
+pub struct TxPace {
+    tick_start: Instant,
+    est_bytes: u64,
+    pace_ms: u32,
+    sent_bytes: AtomicU64,
+}
+
+impl TxPace {
+    pub fn new(tick_start: Instant, last_tick_bytes: u64, pace_ms: u32) -> Self {
+        Self { tick_start, est_bytes: last_tick_bytes.saturating_mul(5) / 4, pace_ms, sent_bytes: AtomicU64::new(0) }
+    }
+
+    pub fn on_flush(&self, bytes: u64) {
+        if self.pace_ms == 0 { return; }
+        let sent = self.sent_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        let wait = pace_wait_ns(self.tick_start.elapsed().as_nanos() as u64, sent, self.est_bytes, self.pace_ms);
+        if wait > 0 { std::thread::sleep(Duration::from_nanos(wait)); }
+    }
+}
 
 /// Result of advancing the schedule at the end of one tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,5 +178,26 @@ mod tests {
         // Just over 1000 ms behind (21 ticks): rebase exactly once.
         assert_eq!(p.advance(start + Duration::from_millis(1201)), Pace::Late { rebased: true });
         assert_eq!(p.rebases, 1);
+    }
+
+    #[test]
+    fn tx_pace_parse_and_wait() {
+        assert_eq!(parse_pace_ms(None), 0);
+        assert_eq!(parse_pace_ms(Some("bad")), 0);
+        assert_eq!(parse_pace_ms(Some("0")), 0);
+        assert_eq!(parse_pace_ms(Some("38")), 38);
+        assert_eq!(parse_pace_ms(Some("46")), 45);
+        let est = 1_000_000u64;
+        assert_eq!(pace_wait_ns(0, 100_000, est, 0), 0, "disabled");
+        assert_eq!(pace_wait_ns(0, 100_000, PACE_MIN_BYTES - 1, 38), 0, "below min");
+        assert_eq!(pace_wait_ns(0, 0, est, 38), 0, "zero sent");
+        assert_eq!(pace_wait_ns(38_000_000, 100_000, est, 38), 0, "elapsed >= budget");
+        // sent=250k/1M -> target 9.5ms; elapsed 10ms is past it.
+        assert_eq!(pace_wait_ns(10_000_000, 250_000, est, 38), 0, "elapsed >= target");
+        assert_eq!(pace_wait_ns(0, 250_000, est, 38), PACE_MAX_WAIT_NS, "capped");
+        assert_eq!(pace_wait_ns(9_490_000, 250_000, est, 38), 0, "sub-floor (10k < 50k)");
+        // sent > est: target capped to budget 38ms -> wait capped at max.
+        assert_eq!(pace_wait_ns(0, 2_000_000, est, 38), PACE_MAX_WAIT_NS, "sent>est capped to budget");
+        assert_eq!(pace_wait_ns(37_000_000, 2_000_000, est, 38), 1_000_000, "within budget");
     }
 }

@@ -231,7 +231,7 @@ mod tests {
                 let saved = (w.views[v].phase, w.views[v].last_survey_tick, w.views[v].last_survey_x, w.views[v].last_survey_y);
                 let (mut keep, mut results) = (None, Vec::new());
                 for mode in [AoiMode::Cells, AoiMode::RowBuckets] {
-                    let mut view = View { phase: saved.0, last_survey_tick: saved.1, last_survey_x: saved.2, last_survey_y: saved.3, out: Vec::new(), events: Vec::new(), rel: Default::default() };
+                    let mut view = View { phase: saved.0, last_survey_tick: saved.1, last_survey_x: saved.2, last_survey_y: saved.3, out: Vec::new(), events: Vec::new(), rel: Default::default(), urgent_use: false };
                     let mut tl = Tl::default();
                     let n = super::super::aoi::build_view_with_mode(v, &mut view, &ctx_of(&w, &bcast), &mut tl, mode);
                     let mut enters: Vec<u32> = tl.enters.iter().map(|&q| w.ids[q as usize]).collect(); enters.sort_unstable();
