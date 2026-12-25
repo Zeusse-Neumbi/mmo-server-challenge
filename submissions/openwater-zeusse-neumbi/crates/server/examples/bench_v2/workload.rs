@@ -6,8 +6,8 @@ use tide::map::{Field, TerrainMap, FAR};
 use tide::terrain;
 use tide::proto::{for_each_frame, CMsg, F_BITE, F_CAUGHT, F_CAST_OK, F_ESCAPED, F_FIGHT, F_MISSED, F_SPOOKED, S_FISH, S_REJECT};
 use tide::rng::SplitMix64;
-use tide_server::game::World;
-use tide_server::udp::{bench_support, Session};
+use tide_server::game::{View, World};
+use tide_server::udp::bench_support;
 use crate::scenario::{BotSim, Role};
 pub const LEGACY_VERSION: &str = "b2-legacy-workload-v1";
 pub const REALISTIC_VERSION: &str = "b8-realistic-v1";
@@ -110,18 +110,16 @@ impl Workload {
         }
     }
     /// Delayed cumulative ACK: each viewer acks `seq < next_seq` as sampled `age` ticks ago (the RX `data.ack` contract), so late acks still drain after resends. Records peaks and due resends.
-    pub fn ack(&mut self, sessions: &[Session], viewers: usize, tick: u32) {
+    pub fn ack(&mut self, views: &mut [View], viewers: usize, tick: u32) {
         let (lo, hi) = self.rates.ack_age; let span = hi.saturating_sub(lo) + 1;
         self.lag.resize_with(viewers, VecDeque::new);
-        for (v, s) in sessions.iter().enumerate().take(viewers) {
+        for (v, view) in views.iter_mut().enumerate().take(viewers) {
             let age = (lo + v as u32 % span) as usize;
-            let (depth, bytes) = bench_support::out_len(s); // sample the post-send peak before acking
-            let ring = &mut self.lag[v];
-            ring.push_back(bench_support::next_seq(s));
-            if ring.len() > age { self.stats.acked += bench_support::ack_upto(s, ring.pop_front().unwrap()) as u64; }
-            self.stats.depth_max = self.stats.depth_max.max(depth as u64);
-            self.stats.queued_max = self.stats.queued_max.max(bytes as u64);
-            self.stats.resends += bench_support::due_resends(s, tick) as u64; // after the ack, before fanout pack-cap/slow-kick
+            let (depth, bytes) = bench_support::out_len(&view.rel); // sample the post-send peak before acking
+            let ring = &mut self.lag[v]; ring.push_back(view.rel.next_seq());
+            if ring.len() > age { self.stats.acked += bench_support::ack_upto(&mut view.rel, ring.pop_front().unwrap()) as u64; }
+            self.stats.depth_max = self.stats.depth_max.max(depth as u64); self.stats.queued_max = self.stats.queued_max.max(bytes as u64);
+            self.stats.resends += view.rel.due_resends(tick) as u64; // after the ack, before fanout pack-cap/slow-kick
         }
     }
     /// Swarmers flow to the hotspot; Wanderers follow shared waypoint fields, repicking on arrival.
@@ -276,16 +274,16 @@ mod tests {
     #[test]
     fn ack_drains_lag_ring_past_resends_and_records_peaks() {
         let s = bench_support::new_session(7, "127.0.0.1:9".parse().unwrap(), 0);
+        let mut view = View::default();
         let (net, rec, spans) = (NetStats::default(), vec![[0u8; tide::proto::STATE_RECORD]; 8], [(0u32, 4u32)]);
         let out = StateOut { spans: &spans, rec: &rec, bob_frames: &[], tick: 0, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };
-        send_tick(&s, &[], &[], &[1u8, 0, 0xA0], 10, &net, &out);
-        let queued = bench_support::out_len(&s).1 as u64;
+        send_tick(&s, &mut view.rel, &[], &[], &[1u8, 0, 0xA0], 10, &net, &out);
+        let queued = bench_support::out_len(&view.rel).1 as u64;
         let mut wl = Workload::new(1, Rates { ack_age: (5, 5), ..Rates::default() }, &[], TerrainMap::open());
-        for t in 11..=15 { wl.ack(std::slice::from_ref(&s), 1, t); }
-        send_tick(&s, &[], &[], &[], 15, &net, &out); // resend refreshes sent_tick, not the ack seq
-        for t in 16..=20 { wl.ack(std::slice::from_ref(&s), 1, t); }
+        for t in 11..=15 { wl.ack(std::slice::from_mut(&mut view), 1, t); } send_tick(&s, &mut view.rel, &[], &[], &[], 15, &net, &out); // resend refreshes sent_tick
+        for t in 16..=20 { wl.ack(std::slice::from_mut(&mut view), 1, t); }
         assert_eq!((wl.stats.acked, wl.stats.depth_max, wl.stats.queued_max, wl.stats.resends), (1, 1, queued, 1), "lagged ack, exact peaks and due resends");
-        assert_eq!(bench_support::out_len(&s).0, 0, "delayed cumulative ack drained the ring after resends");
+        assert_eq!(bench_support::out_len(&view.rel).0, 0, "delayed cumulative ack drained the ring after resends");
     }
 
     #[test]

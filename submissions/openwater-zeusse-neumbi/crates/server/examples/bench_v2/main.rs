@@ -168,7 +168,7 @@ fn main() {
         world.encode_and_grid();
         let t2 = Instant::now();
         if !legacy { wl.observe(&world, tick_no); }
-        if full && !legacy { wl.ack(&sessions, world.alive.len(), tick_no); }
+        if full && !legacy { wl.ack(&mut world.views, world.alive.len(), tick_no); }
         let t3 = Instant::now(); // fanout start: observe/ack are loadgen bookkeeping, not fanout
         let mut pack_tick = None;
         let mut full_tick: Option<FullTick> = None;
@@ -182,7 +182,7 @@ fn main() {
             flush_workers(&net);
             let tf2 = Instant::now();
             let b1 = bench_send();
-            let acked: u64 = if legacy { sessions.iter().map(|s| bench_support::ack_all(s) as u64).sum() } else { 0 };
+            let acked: u64 = if legacy { world.views.iter_mut().map(|v| bench_support::ack_all(&mut v.rel) as u64).sum() } else { 0 };
             fan_end = tf2;
             if !warm {
                 let d = |x: u64, y: u64| y.saturating_sub(x);
@@ -277,7 +277,7 @@ fn main() {
             }
         }
     }
-    if full && !legacy { for s in sessions.iter().take(world.alive.len()) { let (d, b) = bench_support::out_len(s); wl.stats.depth_max = wl.stats.depth_max.max(d as u64); wl.stats.queued_max = wl.stats.queued_max.max(b as u64); } } // final post-send peak
+    if full && !legacy { for v in world.views.iter().take(world.alive.len()) { let (d, b) = bench_support::out_len(&v.rel); wl.stats.depth_max = wl.stats.depth_max.max(d as u64); wl.stats.queued_max = wl.stats.queued_max.max(b as u64); } } // final post-send peak
 
     let pace_end = Instant::now();
     let full_data = if full {
@@ -381,7 +381,7 @@ mod tests {
             f.push(Row { payload: fs.st.queued.load(Ordering::Relaxed), segments: b1.segments - b0.segments,
                 neighbors: fs.st.neigh.load(Ordering::Relaxed), enters: fs.st.enters.load(Ordering::Relaxed), leaves: fs.st.leaves.load(Ordering::Relaxed) });
             ph.push((ms(t1 - t0), ms(t2 - t1), ms(t2 - t0), b1.flush_send_max_ns as f64 / 1e6));
-            ss.iter().for_each(|s| { bench_support::ack_all(s); });
+            b.views.iter_mut().for_each(|v| { bench_support::ack_all(&mut v.rel); });
             a.end_tick(); b.end_tick();
         }
         (p, f, ph)

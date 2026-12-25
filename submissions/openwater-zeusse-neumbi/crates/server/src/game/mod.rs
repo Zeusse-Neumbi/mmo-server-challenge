@@ -19,7 +19,9 @@ mod fanout;
 mod fishing;
 mod grid;
 mod history;
+mod info_table;
 pub mod pacing;
+mod row_buckets;
 mod ser;
 mod sim;
 mod simd;
@@ -37,6 +39,7 @@ mod tests;
 pub use aoi::build_view;
 #[cfg(feature = "bench")]
 pub use fanout::{FanSink, ProdSink};
+pub use info_table::InfoRow;
 pub use types::*;
 
 use crate::net::{IoHandle, NetStats, Peer};
@@ -84,6 +87,7 @@ impl World {
             next_event: Vec::new(),
             move_seq: Vec::new(),
             names: Vec::new(),
+            info_rows: Vec::new(),
             boat_lv: Vec::new(),
             layers: Vec::new(),
             dirs: Vec::new(),
@@ -137,6 +141,7 @@ impl World {
             self.next_event.push(NONE);
             self.move_seq.push(0);
             self.names.push(String::new());
+            self.info_rows.push(InfoRow::default());
             self.boat_lv.push(0);
             self.layers.push(0);
             self.dirs.push((0.0, 0.0));
@@ -199,6 +204,7 @@ impl World {
         self.next_event[slot] = NONE;
         self.move_seq[slot] = 0;
         self.names[slot] = name;
+        self.info_rows[slot] = InfoRow::encode(id, &self.names[slot]);
         self.boat_lv[slot] = 0;
         self.layers[slot] = terrain::LAYER_FOOT;
         self.dirs[slot] = (0.0, 0.0);
@@ -212,6 +218,7 @@ impl World {
         v.last_survey_y = 0.0;
         v.out.clear();
         v.events.clear();
+        v.rel.reset();
         self.players[slot] = Some(Player {
             conn,
             shared,
@@ -275,11 +282,13 @@ impl World {
         }
         self.alive[slot] = false;
         self.ids[slot] = 0;
+        self.info_rows[slot] = InfoRow::default();
         self.next_event[slot] = NONE;
         self.chat_idx[slot] = NONE;
         let v = &mut self.views[slot];
         v.out.clear();
         v.events.clear();
+        v.rel.reset();
         self.free.push(slot);
         self.online -= 1;
     }

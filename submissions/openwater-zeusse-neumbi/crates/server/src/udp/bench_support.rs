@@ -6,14 +6,13 @@
 //! Compiled only with `--features bench`; production never calls this and the
 //! default build is unaffected.
 
-use super::session::{set_buffers, Session, SessState, SOCKETS};
+use super::{rel_arena::RelArena, session::{Session, SOCKETS}, sockopt};
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::AtomicBool;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 
-/// Production socket-buffer request (`session::SOCK_BUF`), exposed for bench
-/// callers; one definition, so it cannot drift.
-pub const SOCK_BUF: usize = super::session::SOCK_BUF;
+/// Default production socket-buffer request (32 MiB), exposed for bench
+/// callers; derived from `sockopt` so it cannot drift.
+pub const SOCK_BUF: usize = super::sockopt::DEFAULT_SNDBUF_MB << 20;
 
 /// Production reliable resend window, exposed for bench fixtures (kept in
 /// sync by construction).
@@ -23,7 +22,7 @@ pub const RESEND_TICKS: u32 = super::session::RESEND_TICKS;
 /// `bytes`: the same helper `udp::start` uses, so bench and production cannot
 /// drift.
 pub fn set_bufs(s: &UdpSocket, bytes: usize) -> std::io::Result<()> {
-    set_buffers(s, bytes)
+    sockopt::set_buffers(s, bytes)
 }
 
 /// Actual `(SO_SNDBUF, SO_RCVBUF)` via `getsockopt` (Linux reports 2× the
@@ -51,15 +50,17 @@ pub fn sock_bufs(s: &UdpSocket) -> std::io::Result<(usize, usize)> {
 /// options and install them as the process `SOCKETS` table (exactly once).
 /// Returns each socket's actual `(SO_SNDBUF, SO_RCVBUF)`.
 pub fn install_ports(n: usize) -> std::io::Result<Vec<(usize, usize)>> {
-    let mut socks = Vec::with_capacity(n);
+    let (mut socks, mut gso) = (Vec::with_capacity(n), Vec::with_capacity(n));
     for _ in 0..n {
         let s = UdpSocket::bind("127.0.0.1:0")?;
         s.set_nonblocking(true)?;
-        set_buffers(&s, SOCK_BUF)?;
+        sockopt::set_buffers(&s, sockopt::sndbuf_bytes())?;
+        gso.push(sockopt::socket_gso_enabled() && sockopt::enable_socket_gso(&s, super::STATE_SEG as u16));
         socks.push(s);
     }
     let bufs = socks.iter().map(sock_bufs).collect::<std::io::Result<_>>()?;
     SOCKETS.set(socks).map_err(|_| std::io::Error::other("udp sockets already installed"))?;
+    sockopt::set_socket_gso(gso);
     Ok(bufs)
 }
 
@@ -70,52 +71,22 @@ pub fn new_session(id: u32, addr: SocketAddr, sock: usize) -> Session {
         addr,
         sock,
         kill: AtomicBool::new(false),
-        st: Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
+        peer_ack: AtomicU32::new(1), recv_next: AtomicU32::new(1),
     }
 }
 
-/// Synthetic ideal-client ACK: prune every queued reliable message through
-/// the production [`SessState::prune_acked`] path (`seq < ack`, owned buffers
-/// recycled into `spare_rel`, cap 8). Returns the number acked. This models an
-/// ACK of all queued sequence numbers; no wire ACK is parsed.
-pub fn ack_all(s: &Session) -> usize {
-    let mut st = s.st.lock().unwrap();
-    let before = st.out.len();
-    let ack = st.next_seq;
-    st.prune_acked(ack);
-    before - st.out.len()
+/// Synthetic ideal-client ACK via production [`RelArena::prune_acked`]; returns # acked.
+pub fn ack_all(arena: &mut RelArena) -> usize {
+    let before = arena.len(); arena.prune_acked(arena.next_seq()); before - arena.len()
 }
 
 /// Cumulative client ACK (B8): pop `seq < ack` via the production prune path.
-pub fn ack_upto(s: &Session, ack: u32) -> usize {
-    let mut st = s.st.lock().unwrap();
-    let before = st.out.len();
-    st.prune_acked(ack);
-    before - st.out.len()
-}
-
-/// Current next outgoing sequence: the source of a delayed cumulative ACK.
-pub fn next_seq(s: &Session) -> u32 { s.st.lock().unwrap().next_seq }
-
-/// Messages due for a RESEND at `tick` (before pack-cap/slow-kick filtering);
-/// sampled after the ack, so chunks this tick's ack drained are excluded.
-pub fn due_resends(s: &Session, tick: u32) -> usize {
-    let st = s.st.lock().unwrap();
-    st.out.iter()
-        .filter(|m| m.sent_tick != super::session::NEVER && tick.wrapping_sub(m.sent_tick) >= super::session::RESEND_TICKS)
-        .count()
+pub fn ack_upto(arena: &mut RelArena, ack: u32) -> usize {
+    let before = arena.len(); arena.prune_acked(ack); before - arena.len()
 }
 
 /// `(queued reliable messages, queued bytes)` for the fixture assertions.
-pub fn out_len(s: &Session) -> (usize, usize) {
-    let st = s.st.lock().unwrap();
-    (st.out.len(), st.out_bytes)
-}
-
-/// Pooled reliable buffers available for reuse.
-pub fn spare_rel(s: &Session) -> usize {
-    s.st.lock().unwrap().spare_rel.len()
-}
+pub fn out_len(arena: &RelArena) -> (usize, usize) { (arena.len(), arena.backlog()) }
 
 #[cfg(test)]
 mod tests {
@@ -123,16 +94,16 @@ mod tests {
     use crate::net::NetStats;
 
     /// The production ack path in `IoThread::on_datagram`: `seq < ack` is
-    /// pruned, owned bodies are recycled (cap 8), in-order reliable input
+    /// pruned via the published `peer_ack` in `send_tick`; in-order input
     /// advances `recv_next`.
     #[test]
     fn on_datagram_ack_prunes_recycles_and_advances() {
         use crate::net::IoHandle;
-        use crate::udp::session::{Body, IoThread, Local, RelOut};
+        use crate::udp::session::{IoThread, Local};
         use mio::net::UdpSocket as MioUdp;
         use mio::{Poll, Token, Waker};
         use std::collections::hash_map::RandomState;
-        use std::sync::Arc;
+        use std::sync::{atomic::Ordering, Arc};
         use std::time::Instant;
         use tide::udp::{put_data_header, put_rel, set_nrel};
 
@@ -143,20 +114,15 @@ mod tests {
         let mut th = IoThread::new(0, vec![MioUdp::from_std(std_sock)], Arc::new(IoHandle::new(waker)), Arc::new(NetStats::default()), RandomState::new());
         let addr = "127.0.0.1:54321".parse().unwrap();
         let s = Arc::new(new_session(43, addr, 0));
-        th.sessions.insert((addr, 0), Local { s: s.clone(), conn: 7, nonce: 9, sock_local: 0, last_rx: Instant::now(), rl_tick: 0, rl_count: 0, bytes: 0 });
-        {
-            let mut st = s.st.lock().unwrap();
-            st.next_seq = 2;
-            st.out_bytes = 3;
-            st.out.push_back(RelOut { seq: 1, body: Body::Own(vec![1, 0, 0xA0]), sent_tick: 0 });
-        }
+        th.sessions.insert((addr, 0), Local { s: s.clone(), conn: 7, nonce: 9, sock_local: 0, last_rx: Instant::now(), rl_tick: 0, rl_count: 0, bytes: 0, recv_next: 1, ooo: Default::default() });
+        let mut arena = RelArena::default(); arena.enqueue(&[1, 0, 0xA0]);
         let mut d = Vec::new();
         let at = put_data_header(&mut d, 43, 2, 0, 0, 0, 0);
         set_nrel(&mut d, at, 1);
         put_rel(&mut d, 1, &[1, 0, 0xA0]);
         th.on_datagram(&d, addr, 0);
-        assert_eq!(out_len(&s), (0, 0), "seq < ack pruned by on_datagram");
-        assert_eq!(spare_rel(&s), 1, "acked owned buffer recycled");
-        assert_eq!(s.st.lock().unwrap().recv_next, 2, "in-order rel advanced recv_next");
+        assert_eq!(s.peer_ack.load(Ordering::Relaxed), 2, "wire ack published to peer_ack");
+        arena.prune_acked(s.peer_ack.load(Ordering::Acquire)); assert_eq!(out_len(&arena), (0, 0), "seq < ack pruned");
+        assert_eq!(s.recv_next.load(Ordering::Relaxed), 2, "in-order rel advanced recv_next");
     }
 }

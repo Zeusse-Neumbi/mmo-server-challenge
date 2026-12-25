@@ -102,8 +102,8 @@ pub struct FullStats {
 }
 
 /// Full-send sink: the same B1 schedule and per-viewer context as `PackSink`,
-/// but each viewer goes through the real production `udp::send_tick` (session
-/// reliable lock, Tx inline queue, `sendmmsg`/GSO staging) against a synthetic
+/// but each viewer goes through the real production `udp::send_tick` (view
+/// arena, Tx inline queue, `sendmmsg`/GSO staging) against a synthetic
 /// production `Session`. The tick-end `flush_workers` barrier is the driver's
 /// job (see `main.rs`) so it can be measured separately.
 pub struct FullSendSink<'a> {
@@ -120,7 +120,7 @@ impl FanSink for FullSendSink<'_> {
             spans: &tl.state_spans, rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
             move_seq: ctx.move_seq[v], x: ctx.xs[v], y: ctx.ys[v], state: ctx.states[v], layer: ctx.layers[v],
         };
-        let n = tide_server::udp::send_tick(&self.sessions[v], &view.events, bchunks, &tl.rel_buf, ctx.tick, self.net, &out);
+        let n = tide_server::udp::send_tick(&self.sessions[v], &mut view.rel, &view.events, bchunks, &tl.rel_buf, ctx.tick, self.net, &out);
         view.events.clear();
         self.st.queued.fetch_add(n, Ordering::Relaxed);
         let nsent: u32 = tl.state_spans.iter().map(|&(a, b)| b - a).sum();

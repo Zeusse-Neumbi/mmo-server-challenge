@@ -8,6 +8,13 @@
 //! so benchmark modes can reuse it instead of copying it. Production
 //! [`World::fanout`] is a thin call with [`ProdSink`], which reproduces the
 //! previous inline UDP/TCP delivery exactly.
+//!
+//! V5-1.5 (#150): the default UDP schedule is steady socket-exclusive
+//! chunks (`TIDE_SPLIT=chunks`, `TIDE_CHUNKS=16`): each viewer keeps the
+//! same chunk and relative order across ticks while alive, and a worker
+//! flushes a socket as soon as its chunk is done. `TIDE_SPLIT=lpt`
+//! restores the density-sorted schedule below; TCP and bench worlds
+//! (whose peers carry no UDP socket) always use it.
 
 use super::aoi::build_view;
 use super::types::*;
@@ -15,7 +22,7 @@ use crate::net::{NetStats, Peer};
 use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Viewers per work unit: a dense hotspot cell can hold hundreds of
 /// viewers; whole-cell units would let one worker straggle while others idle.
@@ -51,11 +58,125 @@ pub(crate) fn build_work_units(cells: &[CellMeta], dirty: &[u32], work_cells: &m
     }
 }
 
+/// Fan-out split strategy (`TIDE_SPLIT`): steady chunks are the default;
+/// `lpt` keeps the density-first schedule over [`build_work_units`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SplitMode {
+    #[default]
+    Chunks,
+    Lpt,
+}
+
+/// Pure `TIDE_SPLIT` parsing: `lpt` (any case) selects LPT, everything else
+/// — including unset and unrecognized values — selects steady chunks.
+pub(crate) fn parse_split_mode(raw: Option<&str>) -> SplitMode {
+    match raw.map(|s| s.trim().eq_ignore_ascii_case("lpt")) {
+        Some(true) => SplitMode::Lpt,
+        _ => SplitMode::Chunks,
+    }
+}
+
+/// Pure `TIDE_CHUNKS` parsing: unset/unparsable falls back to 16, the
+/// accepted range is clamped to `1..=64`.
+pub(crate) fn parse_chunks(raw: Option<&str>) -> usize {
+    raw.and_then(|s| s.trim().parse().ok()).unwrap_or(16).clamp(1, 64)
+}
+
+fn split_mode() -> SplitMode {
+    static V: OnceLock<SplitMode> = OnceLock::new();
+    *V.get_or_init(|| parse_split_mode(std::env::var("TIDE_SPLIT").ok().as_deref()))
+}
+
+fn chunk_count() -> usize {
+    static V: OnceLock<usize> = OnceLock::new();
+    *V.get_or_init(|| parse_chunks(std::env::var("TIDE_CHUNKS").ok().as_deref()))
+}
+
+/// Steady partition (#150): order `(slot, sock)` pairs by socket, then by
+/// ascending slot inside each socket, and cut the result into fixed chunks
+/// derived only from the socket index — so with `nchunks == nports` each
+/// socket owns exactly one chunk, with more chunks a socket is subdivided
+/// into balanced contiguous ranges, and with fewer, consecutive sockets
+/// are grouped. Returns the flattened slot order plus `(start, len)`
+/// chunk ranges into it; every input slot appears exactly once, and a
+/// viewer's chunk/relative order does not depend on other sockets.
+pub(crate) fn steady_chunks(pairs: &[(u32, usize)], nports: usize, nchunks: usize) -> (Vec<u32>, Vec<(u32, u32)>) {
+    let mut sorted: Vec<(u32, usize)> = pairs.to_vec();
+    sorted.sort_unstable_by_key(|&(slot, sock)| (sock, slot));
+    let slots: Vec<u32> = sorted.iter().map(|&(slot, _)| slot).collect();
+    let max_sock = sorted.iter().map(|&(_, sock)| sock).max().unwrap_or(0);
+    let ports = nports.max(max_sock + 1).max(1);
+    let chunks_n = nchunks.clamp(1, 64);
+    let (base, rem) = (chunks_n / ports, chunks_n % ports);
+    let subdivide = chunks_n >= ports;
+    let mut chunks: Vec<(u32, u32)> = Vec::new();
+    let (mut run_start, mut prev) = (0usize, None::<usize>);
+    let mut i = 0;
+    while i < sorted.len() {
+        let sock = sorted[i].1;
+        let mut j = i + 1;
+        while j < sorted.len() && sorted[j].1 == sock {
+            j += 1;
+        }
+        // Chunk id of this socket's viewer at run position `p` of `len`:
+        // subdivided per socket when chunks cover all ports, otherwise the
+        // whole socket lands in one chunk shared with its neighbours.
+        let (len, first) = (j - i, sock * base + sock.min(rem));
+        let splits = base + usize::from(sock < rem);
+        for p in 0..len {
+            let id = if subdivide { first + p * splits / len } else { sock * chunks_n / ports };
+            if prev.is_some_and(|q| q != id) {
+                chunks.push((run_start as u32, (i + p - run_start) as u32));
+                run_start = i + p;
+            }
+            prev = Some(id);
+        }
+        i = j;
+    }
+    if prev.is_some() {
+        chunks.push((run_start as u32, (sorted.len() - run_start) as u32));
+    }
+    (slots, chunks)
+}
+
+/// Claimed-work schedule: LPT ranges into grid order, or steady ranges
+/// into the per-socket slot order from [`steady_chunks`].
+enum Schedule<'a> {
+    Lpt { items: &'a [u32], ranges: &'a [(u32, u32)] },
+    Steady { viewers: &'a [u32], ranges: &'a [(u32, u32)] },
+}
+
+impl Schedule<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Schedule::Lpt { ranges, .. } | Schedule::Steady { ranges, .. } => ranges.len(),
+        }
+    }
+    /// `(start, len)` of chunk `i` in its slot array. LPT ranges are stored
+    /// end-exclusive; steady ranges are already `(start, len)`.
+    fn range(&self, i: usize) -> (usize, usize) {
+        match self {
+            Schedule::Lpt { ranges, .. } => (ranges[i].0 as usize, (ranges[i].1 - ranges[i].0) as usize),
+            Schedule::Steady { ranges, .. } => (ranges[i].0 as usize, ranges[i].1 as usize),
+        }
+    }
+    fn slot(&self, pos: usize) -> usize {
+        match self {
+            Schedule::Lpt { items, .. } => items[pos] as usize,
+            Schedule::Steady { viewers, .. } => viewers[pos] as usize,
+        }
+    }
+}
+
 /// Per-viewer emit seam: called after `build_view` filled the view and the
 /// thread-local `Tl` scratch. `bchunks` is this tick's shared broadcast
 /// (already chunked). Returns the bytes attributed to the viewer.
 pub trait FanSink: Sync {
     fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[Arc<Vec<u8>>]) -> u64;
+    /// Steady UDP schedule: called on the worker that finished a socket's
+    /// chunk so its datagrams leave immediately instead of at the tick-end
+    /// barrier. Default no-op (bench sinks flush via their own barrier).
+    fn flush_socket(&self, _sock: usize) {}
     /// Bench v2: sample stride for `build_view` (scan) timing; 0 = untimed.
     #[cfg(feature = "bench")]
     fn scan_sample_every(&self) -> u64 { 0 }
@@ -70,6 +191,14 @@ pub struct ProdSink<'a> {
 }
 
 impl FanSink for ProdSink<'_> {
+    /// Inline mode only: in sender mode the datagrams already sit in the
+    /// per-port sender queues, and the tick-end wake/drain owns them.
+    fn flush_socket(&self, sock: usize) {
+        if crate::udp::tx_mode() == crate::udp::TxMode::Inline {
+            crate::udp::flush_socket(sock, self.stats);
+        }
+    }
+
     #[inline]
     fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[Arc<Vec<u8>>]) -> u64 {
         match peer {
@@ -85,7 +214,7 @@ impl FanSink for ProdSink<'_> {
                     state: ctx.states[v],
                     layer: ctx.layers[v],
                 };
-                let n = crate::udp::send_tick(s, &view.events, bchunks, &tl.rel_buf, ctx.tick, self.stats, &out);
+                let n = crate::udp::send_tick(s, &mut view.rel, &view.events, bchunks, &tl.rel_buf, ctx.tick, self.stats, &out);
                 view.events.clear();
                 n
             }
@@ -131,16 +260,40 @@ impl super::World {
         n
     }
 
-    /// Shared schedule: LPT bounded work units over the atomic cursor, with
-    /// per-viewer delivery through `sink`. Does not flush UDP workers.
+    /// Shared schedule: steady socket chunks (UDP, default) or LPT bounded
+    /// work units (TCP/bench worlds, `TIDE_SPLIT=lpt`), claimed over the
+    /// atomic cursor, with per-viewer delivery through `sink`. Does not run
+    /// the tick-end UDP flush (`World::fanout` owns that barrier).
     pub(crate) fn fanout_with_sink<S: FanSink>(&mut self, sink: &S) -> u64 {
         // the tick's broadcast bytes, shared by every connection without copying
         let bcast = Arc::new(std::mem::take(&mut self.bcast));
         let bchunks = if self.udp { crate::udp::chunk_broadcast(&bcast) } else { Vec::new() };
 
-        // LPT work units: occupied cells sorted by occupancy, densest
-        // first, split to bounded (≤UNIT_MAX) viewer ranges.
-        build_work_units(&self.grid.cells, &self.grid.dirty, &mut self.grid.work_cells, &mut self.grid.work_units);
+        // Steady schedule (#150): alive UDP viewers in ascending slot order,
+        // partitioned by socket into `TIDE_CHUNKS` fixed chunks. Any alive
+        // non-UDP viewer (TCP/bench peer) falls back to LPT below.
+        let steady = (self.udp && split_mode() == SplitMode::Chunks).then(|| {
+            let mut pairs = Vec::new();
+            for (v, (alive, p)) in self.alive.iter().zip(&self.players).enumerate() {
+                if !alive {
+                    continue;
+                }
+                match p.as_ref().map(|p| &p.shared) {
+                    Some(Peer::Udp(s)) => pairs.push((v as u32, s.sock)),
+                    _ => return None,
+                }
+            }
+            Some(steady_chunks(&pairs, crate::udp::socket_count(), chunk_count()))
+        }).flatten();
+        let schedule = match &steady {
+            Some((viewers, ranges)) => Schedule::Steady { viewers, ranges },
+            None => {
+                // LPT work units: occupied cells sorted by occupancy, densest
+                // first, split to bounded (≤UNIT_MAX) viewer ranges.
+                build_work_units(&self.grid.cells, &self.grid.dirty, &mut self.grid.work_cells, &mut self.grid.work_units);
+                Schedule::Lpt { items: &self.grid.items, ranges: &self.grid.work_units[..] }
+            }
+        };
 
         let ctx = FanCtx {
             tick: self.tick,
@@ -152,6 +305,7 @@ impl super::World {
             layers: &self.layers,
             move_seq: &self.move_seq,
             names: &self.names,
+            info_rows: &self.info_rows,
             chat_idx: &self.chat_idx,
             chats: &self.chats,
             bob: &self.bob,
@@ -166,8 +320,6 @@ impl super::World {
             chat_ring: &self.chat_ring,
         };
         let players = &self.players;
-        let items = &self.grid.items;
-        let units = &self.grid.work_units[..];
         let views = ViewSlice(self.views.as_mut_ptr());
         let views_ptr = views.0 as usize;
         let cursor = AtomicUsize::new(0);
@@ -181,16 +333,17 @@ impl super::World {
             let mut seen = 0u64;
             loop {
                 let i = cursor.fetch_add(1, Ordering::Relaxed);
-                if i >= units.len() {
+                if i >= schedule.len() {
                     break;
                 }
-                let (a, b) = units[i];
-                for k in a..b {
-                    let v = items[k as usize] as usize;
-                    // SAFETY: each alive slot appears exactly once in
-                    // `items` (scatter invariant) and each cell unit
-                    // runs once, so every `view` is visited by exactly
-                    // one worker iteration at a time and never aliased.
+                let (a, len) = schedule.range(i);
+                for k in a..a + len {
+                    let v = schedule.slot(k);
+                    // SAFETY: each alive slot appears exactly once in the
+                    // schedule (grid scatter invariant for LPT, exact-once
+                    // partition for steady chunks) and each chunk runs
+                    // once, so every `view` is visited by exactly one
+                    // worker iteration at a time and never aliased.
                     let view = unsafe { &mut *(views_ptr as *mut View).add(v) };
                     if !ctx.alive[v] {
                         continue;
@@ -210,6 +363,24 @@ impl super::World {
                         }
                         sink.deliver(v, view, &p.shared, &ctx, tl, &bchunks)
                     });
+                }
+                // Steady UDP: flush each socket as soon as its viewers in
+                // this chunk are done (the tick-end `flush_workers` stays
+                // as the tail barrier for anything left queued).
+                if matches!(schedule, Schedule::Steady { .. }) {
+                    let mut prev_sock: Option<usize> = None;
+                    for k in a..a + len {
+                        let v = schedule.slot(k);
+                        if let Some(Peer::Udp(s)) = players[v].as_ref().map(|p| &p.shared) {
+                            if prev_sock.is_some_and(|p| p != s.sock) {
+                                sink.flush_socket(prev_sock.unwrap());
+                            }
+                            prev_sock = Some(s.sock);
+                        }
+                    }
+                    if let Some(sock) = prev_sock {
+                        sink.flush_socket(sock);
+                    }
                 }
             }
             total.fetch_add(local, Ordering::Relaxed);

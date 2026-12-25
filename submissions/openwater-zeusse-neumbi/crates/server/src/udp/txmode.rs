@@ -10,7 +10,7 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::OnceLock;
-use tide::udp::DGRAM_MAX;
+use super::STATE_SEG;
 
 use super::tx::{self, Tx, MAX_SEGS, TX};
 use super::txqueue::{TxQueue, TxQueueConfig, DEFAULT_BLOCK_BYTES};
@@ -63,21 +63,21 @@ pub fn tx_mode() -> TxMode {
     }
 }
 
-/// Highest accepted `TIDE_TXQ_DEPTH`. Each queued block can hold one 40-segment
-/// GSO slice (`DEFAULT_BLOCK_BYTES` = 56,000 B), so the worst-case pool is
-/// (512 + 8) x 56,000 B ~= 27.8 MiB/port, ~= 444 MiB across 16 ports. Blocks
-/// (and their full 56,000 B buffers) are allocated lazily on first `acquire`
+/// Highest accepted `TIDE_TXQ_DEPTH`. Each queued block can hold one 46-segment
+/// GSO slice (`DEFAULT_BLOCK_BYTES` = 64,170 B), so the worst-case pool is
+/// (512 + 8) x 64,170 B ~= 31.8 MiB/port, ~= 509 MiB across 16 ports. Blocks
+/// (and their full 64,170 B buffers) are allocated lazily on first `acquire`
 /// and then reused from the pool, so real use tracks peak concurrency rather
 /// than this cap; the cap keeps it finite.
 const MAX_TXQ_DEPTH: usize = 512;
 
 /// Per-port queues, created once when the port count is known (`main` or the
 /// benchmark). Inline mode never touches them. Default config: 64 queued blocks
-/// and 72 total blocks per port (<=3.42 MiB queued / 3.85 MiB pool each; 16 ports =>
-/// <=54.7 MiB queued, <=61.5 MiB pool capacity, lazily allocated).
+/// and 72 total blocks per port (<=3.92 MiB queued / 4.41 MiB pool each; 16 ports =>
+/// <=62.7 MiB queued, <=70.5 MiB pool capacity, lazily allocated).
 /// `TIDE_TXQ_DEPTH` overrides the queued depth (clamped 4..=512; the pool keeps
 /// 8 extra checked-out slots per port, so at 512 the 16-port pool is bounded at
-/// ~444 MiB worst case). Producers retry a bounded number of times on
+/// ~509 MiB worst case). Producers retry a bounded number of times on
 /// backpressure before counting a drop, so the depth absorbs a 20k fan-out
 /// burst without unbounded memory.
 static QUEUES: OnceLock<Vec<TxQueue>> = OnceLock::new();
@@ -226,9 +226,9 @@ fn enqueue_to(q: &TxQueue, addr: SocketAddr, buf: &mut Vec<u8>, segs: usize, sta
     let r = if segs <= MAX_SEGS {
         enqueue_move(q, addr, buf)
     } else {
-        for chunk in buf.chunks(MAX_SEGS * DGRAM_MAX) {
+        for chunk in buf.chunks(MAX_SEGS * STATE_SEG) {
             if let Enq::Dropped(n) = enqueue_copy(q, addr, chunk) {
-                count_drop(stats, n, chunk.len().div_ceil(DGRAM_MAX));
+                count_drop(stats, n, chunk.len().div_ceil(STATE_SEG));
             }
         }
         Enq::Pushed
@@ -239,7 +239,7 @@ fn enqueue_to(q: &TxQueue, addr: SocketAddr, buf: &mut Vec<u8>, segs: usize, sta
 }
 
 /// Enqueue one client's packed tick (the exact bytes inline would hand to
-/// `sendmmsg`), splitting at the 40-segment GSO slice cap exactly like inline
+/// `sendmmsg`), splitting at the 46-segment GSO slice cap exactly like inline
 /// `send_tick`. `buf` is reused: the common single-slice case swaps in a pooled
 /// buffer; the rare split case copies. Never blocks, never grows.
 pub fn enqueue(port: usize, addr: SocketAddr, buf: &mut Vec<u8>, segs: usize, stats: &NetStats) {
@@ -272,7 +272,7 @@ pub fn drain_local(stats: &NetStats) {
         let tx = &mut *tx.borrow_mut();
         for (i, q) in queues().iter().enumerate() {
             match socks.get(i) {
-                Some(sock) => drain_port(q, sock, tx, stats),
+                Some(sock) => drain_port(q, sock, tx, stats, super::sockopt::socket_gso(i)),
                 None => while let Some(b) = q.try_pop() {
                     q.recycle(b);
                 },
@@ -282,14 +282,14 @@ pub fn drain_local(stats: &NetStats) {
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-fn drain_port(q: &TxQueue, sock: &UdpSocket, tx: &mut Tx, stats: &NetStats) {
+fn drain_port(q: &TxQueue, sock: &UdpSocket, tx: &mut Tx, stats: &NetStats, gso: bool) {
     while let Some(mut b) = q.try_pop() {
         let (addr, segs) = (b.addr().expect("queued block has an address"), b.segs());
         let buf = std::mem::take(b.buf_mut());
         #[cfg(target_os = "linux")]
-        let (dropped, bytes, _calls) = tx::send_batch(sock, std::iter::once((addr, &buf[..], segs)), &mut tx.scratch);
+        let (dropped, bytes, _calls) = tx::send_batch(sock, std::iter::once((addr, &buf[..], segs)), &mut tx.scratch, gso);
         #[cfg(not(target_os = "linux"))]
-        let (dropped, bytes, _calls) = tx::send_batch(sock, std::iter::once((addr, &buf[..], segs)));
+        let (dropped, bytes, _calls) = tx::send_batch(sock, std::iter::once((addr, &buf[..], segs)), gso);
         stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
         stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
         *b.buf_mut() = buf;
@@ -336,7 +336,7 @@ mod tests {
     use super::*;
     use crate::net::MAX_BACKLOG;
     use crate::udp::pack::Packer;
-    use crate::udp::session::{Session, SessState, RESEND_TICKS};
+    use crate::udp::session::{Session, RESEND_TICKS};
     use crate::udp::tx::send_tick;
     use crate::udp::StateOut;
     use tide::proto::STATE_RECORD;
@@ -366,9 +366,9 @@ mod tests {
         assert_eq!(txq_config_for(Some(16)).max_blocks, 24);
         assert_eq!(txq_config_for(Some(128)).max_blocks, 136);
         assert_eq!(txq_config_for(Some(512)).max_blocks, 520);
-        // Worst case is finite: 512 x 56,000 B queued, (512 + 8) x 56,000 B pool per port.
-        assert_eq!(txq_config_for(Some(512)).max_queued_bytes(), 28_672_000);
-        assert_eq!(txq_config_for(Some(512)).max_blocks * DEFAULT_BLOCK_BYTES * 16, 465_920_000);
+        // Worst case is finite: 512 x 64,170 B queued, (512 + 8) x 64,170 B pool per port.
+        assert_eq!(txq_config_for(Some(512)).max_queued_bytes(), 32_855_040);
+        assert_eq!(txq_config_for(Some(512)).max_blocks * DEFAULT_BLOCK_BYTES * 16, 533_894_400);
     }
 
     #[test]
@@ -411,20 +411,20 @@ mod tests {
         pk.push_tick_end(42, 0, 1.0, 2.0, 0, 0);
         let (mut buf, _segs) = pk.finish();
         let inline = buf.clone();
-        let q = q(4, 4, 56000);
+        let q = q(4, 4, DEFAULT_BLOCK_BYTES);
         assert!(matches!(enqueue_move(&q, addr(), &mut buf), Enq::Pushed));
         assert_eq!(drain(&q), inline);
     }
 
     #[test]
     fn split_multi_segment_slices_reassemble() {
-        let q = q(8, 8, MAX_SEGS * DGRAM_MAX);
-        let data = vec![7u8; MAX_SEGS * DGRAM_MAX + 100];
-        for chunk in data.chunks(MAX_SEGS * DGRAM_MAX) {
+        let q = q(8, 8, MAX_SEGS * STATE_SEG);
+        let data = vec![7u8; MAX_SEGS * STATE_SEG + 100];
+        for chunk in data.chunks(MAX_SEGS * STATE_SEG) {
             assert!(matches!(enqueue_copy(&q, addr(), chunk), Enq::Pushed));
         }
         assert_eq!(drain(&q), data, "split slices reassemble byte-identically");
-        assert_eq!(data.len().div_ceil(DGRAM_MAX), MAX_SEGS + 1);
+        assert_eq!(data.len().div_ceil(STATE_SEG), MAX_SEGS + 1);
     }
 
     fn sender_fixture() -> (Session, NetStats) {
@@ -433,7 +433,7 @@ mod tests {
         let s = Session {
             id: 7, addr: "127.0.0.1:7000".parse().unwrap(), sock: 0,
             kill: std::sync::atomic::AtomicBool::new(false),
-            st: std::sync::Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
+            peer_ack: std::sync::atomic::AtomicU32::new(1), recv_next: std::sync::atomic::AtomicU32::new(1),
         };
         (s, NetStats::default())
     }
@@ -448,23 +448,19 @@ mod tests {
     #[test]
     fn sender_mode_preserves_resend_bookkeeping() {
         let (s, stats) = sender_fixture();
-        let ev = [1u8, 0, 0xA0]; // one reliable frame
-        assert!(send_tick(&s, &ev, &[], &[], 10, &stats, &empty_out(10)) > 0);
-        assert_eq!(s.st.lock().unwrap().out.front().unwrap().sent_tick, 10);
+        let mut arena = crate::udp::RelArena::default(); let ev = [1u8, 0, 0xA0]; // one reliable frame
+        assert!(send_tick(&s, &mut arena, &ev, &[], &[], 10, &stats, &empty_out(10)) > 0);
+        assert_eq!(arena.snapshot()[0].2, 10);
         // Within RESEND_TICKS: not re-packed, stamp unchanged.
-        assert!(send_tick(&s, &[], &[], &[], 11, &stats, &empty_out(11)) > 0);
-        assert_eq!(s.st.lock().unwrap().out.front().unwrap().sent_tick, 10);
+        assert!(send_tick(&s, &mut arena, &[], &[], &[], 11, &stats, &empty_out(11)) > 0);
+        assert_eq!(arena.snapshot()[0].2, 10);
         // Due again: re-packed and re-stamped.
-        send_tick(&s, &[], &[], &[], 10 + RESEND_TICKS, &stats, &empty_out(15));
-        assert_eq!(s.st.lock().unwrap().out.front().unwrap().sent_tick, 15);
+        send_tick(&s, &mut arena, &[], &[], &[], 10 + RESEND_TICKS, &stats, &empty_out(15));
+        assert_eq!(arena.snapshot()[0].2, 15);
         // Ack drops it from the resend queue.
-        {
-            let mut st = s.st.lock().unwrap();
-            let m = st.out.pop_front().unwrap();
-            st.out_bytes -= m.body.bytes().len();
-        }
-        send_tick(&s, &[], &[], &[], 20, &stats, &empty_out(20));
-        assert!(s.st.lock().unwrap().out.is_empty());
+        arena.prune_acked(2);
+        send_tick(&s, &mut arena, &[], &[], &[], 20, &stats, &empty_out(20));
+        assert!(arena.is_empty());
         drain_local(&stats);
         TEST_MODE.with(|c| c.set(None));
     }
@@ -474,8 +470,8 @@ mod tests {
     #[test]
     fn sender_mode_keeps_backlog_kick_precheck() {
         let (s, stats) = sender_fixture();
-        s.st.lock().unwrap().out_bytes = MAX_BACKLOG + 1;
-        assert_eq!(send_tick(&s, &[], &[], &[], 1, &stats, &empty_out(1)), 0);
+        let mut arena = crate::udp::RelArena::default(); arena.enqueue(&vec![0u8; MAX_BACKLOG + 1]);
+        assert_eq!(send_tick(&s, &mut arena, &[], &[], &[], 1, &stats, &empty_out(1)), 0);
         assert!(s.kill.load(Ordering::Relaxed));
         assert_eq!(stats.slow_kicks.load(Ordering::Relaxed), 1);
         drain_local(&stats);
@@ -484,15 +480,15 @@ mod tests {
 
     #[test]
     fn handoff_drop_counts_in_tx_drops_and_dropped_blocks() {
-        let q = q(4, 2, 4 * DGRAM_MAX);
-        let (mut a, mut b) = (vec![1u8; DGRAM_MAX], vec![2u8; DGRAM_MAX]);
+        let q = q(4, 2, 4 * STATE_SEG);
+        let (mut a, mut b) = (vec![1u8; STATE_SEG], vec![2u8; STATE_SEG]);
         assert!(matches!(enqueue_move(&q, addr(), &mut a), Enq::Pushed));
         assert!(matches!(enqueue_move(&q, addr(), &mut b), Enq::Pushed));
         let (stats, mut pool) = (NetStats::default(), Vec::new());
         let before = DROPPED_BLOCKS.load(Ordering::Relaxed);
-        assert!(handoff_to(Some(&q), addr(), vec![3u8; 2 * DGRAM_MAX], 2, &mut pool, &stats).is_none());
+        assert!(handoff_to(Some(&q), addr(), vec![3u8; 2 * STATE_SEG], 2, &mut pool, &stats).is_none());
         assert_eq!((DROPPED_BLOCKS.load(Ordering::Relaxed), stats.tx_drops.load(Ordering::Relaxed)), (before + 1, 2));
-        assert!(handoff_to(None, addr(), vec![4u8; DGRAM_MAX], 1, &mut pool, &stats).is_none());
+        assert!(handoff_to(None, addr(), vec![4u8; STATE_SEG], 1, &mut pool, &stats).is_none());
         assert_eq!((DROPPED_BLOCKS.load(Ordering::Relaxed), stats.tx_drops.load(Ordering::Relaxed)), (before + 2, 3));
     }
 }

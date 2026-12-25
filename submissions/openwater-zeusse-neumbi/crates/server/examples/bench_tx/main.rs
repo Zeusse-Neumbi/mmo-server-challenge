@@ -40,8 +40,7 @@ use std::net::{SocketAddr, UdpSocket};
 use std::time::Instant;
 use tide::proto::STATE_RECORD;
 use tide::rng::SplitMix64;
-use tide::udp::DGRAM_MAX;
-use tide_server::udp::{send_packed_batch, Packer};
+use tide_server::udp::{send_packed_batch, Packer, STATE_SEG};
 
 const REC_POOL: usize = 8192;
 const REL_BODY: [u8; 36] = [7u8; 36];
@@ -179,6 +178,8 @@ fn main() {
     let dest = sink.local_addr().expect("sink addr");
     let sock = UdpSocket::bind("127.0.0.1:0").expect("send socket");
     sock.set_nonblocking(true).expect("nonblocking");
+    // Socket-level UDP_SEGMENT once (TIDE_SOCK_GSO=0 or a refusal keeps cmsg).
+    let gso = tide_server::udp::bench_enable_socket_gso(&sock);
     #[cfg(unix)]
     unsafe {
         use std::os::fd::AsRawFd;
@@ -214,7 +215,7 @@ fn main() {
         sa = 1;
         pack_viewer(&mut a, &mut sa, 0, 7, &rec_pool, off, count, rel);
         assert_eq!((&a.1, a.2), (&fresh.0, fresh.1), "reused-slot pack must equal fresh pack (buffer cleared)");
-        assert!(a.2 > 0 && (a.2 - 1) * DGRAM_MAX < a.1.len() && a.1.len() <= a.2 * DGRAM_MAX, "only the final GSO segment may be short");
+        assert!(a.2 > 0 && (a.2 - 1) * STATE_SEG < a.1.len() && a.1.len() <= a.2 * STATE_SEG, "only the final GSO segment may be short");
     }
 
     let (mut tick_ms, mut pack_ms, mut send_tick_ms, mut send_batch_ms) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -241,7 +242,7 @@ fn main() {
             let att: u64 = chunk.iter().map(|s| s.1.len() as u64).sum();
             let segs: u64 = chunk.iter().map(|s| s.2 as u64).sum();
             let tb = Instant::now();
-            let (d, b, calls) = send_packed_batch(&sock, chunk);
+            let (d, b, calls) = send_packed_batch(&sock, chunk, gso);
             let dt = tb.elapsed().as_secs_f64() * 1000.0;
             if !warm {
                 send_batch_ms.push(dt);
@@ -314,7 +315,7 @@ mod tests {
     /// `Packer` buffer over a real loopback socket through the shared
     /// staging. On Linux that is `sendmmsg` + UDP_SEGMENT GSO (one syscall
     /// per batch, one datagram per GSO segment); on other targets it is the
-    /// shared `send_to` fallback (one datagram per `DGRAM_MAX` chunk).
+    /// shared `send_to` fallback (one datagram per `STATE_SEG` chunk).
     /// Either way the reassembled payload must equal the Packer output.
     #[test]
     fn send_packed_batch_delivers_packer_buffer_byte_identical() {
@@ -330,21 +331,21 @@ mod tests {
         pk.push_state_slice(42, &recs);
         pk.push_tick_end(42, 3, 1.5, -2.5, 1, 0);
         let (buf, segs) = pk.finish();
-        assert!(segs > 1, "300 records must span multiple DGRAM_MAX segments, segs={segs}");
-        assert!((segs - 1) * DGRAM_MAX < buf.len() && buf.len() <= segs * DGRAM_MAX, "only the final segment may be short");
+        assert!(segs > 1, "300 records must span multiple STATE_SEG segments, segs={segs}");
+        assert!((segs - 1) * STATE_SEG < buf.len() && buf.len() <= segs * STATE_SEG, "only the final segment may be short");
         let expect = buf.clone();
         let batch = vec![(dest, buf, segs)];
-        let (dropped, bytes, calls) = send_packed_batch(&sender, &batch);
+        let (dropped, bytes, calls) = send_packed_batch(&sender, &batch, false);
         assert_eq!((dropped, bytes), (0, expect.len()), "calls={calls}");
         assert!(calls >= 1);
         // Linux GSO stages the whole batch into one sendmmsg call; the
-        // non-Linux fallback issues one send_to per DGRAM_MAX chunk.
+        // non-Linux fallback issues one send_to per STATE_SEG chunk.
         #[cfg(target_os = "linux")]
         assert_eq!(calls, 1, "one sendmmsg call for one staged GSO message");
         let mut got = Vec::new();
-        let mut dgram = vec![0u8; DGRAM_MAX];
+        let mut dgram = vec![0u8; STATE_SEG];
         for i in 0..segs {
-            let want = if i + 1 == segs { expect.len() - (segs - 1) * DGRAM_MAX } else { DGRAM_MAX };
+            let want = if i + 1 == segs { expect.len() - (segs - 1) * STATE_SEG } else { STATE_SEG };
             let (n, _) = recv.recv_from(&mut dgram).expect("every sent segment arrives");
             assert_eq!(n, want, "segment {i}/{segs} size (only the final one may be short)");
             got.extend_from_slice(&dgram[..n]);
@@ -358,8 +359,8 @@ mod tests {
         let mut slot: Slot = ("127.0.0.1:9".parse().unwrap(), Vec::new(), 0);
         let mut seq = 1u32;
         pack_viewer(&mut slot, &mut seq, 5, 9, &pool, 10, 300, true);
-        assert!(slot.2 > 0 && (slot.2 - 1) * DGRAM_MAX < slot.1.len() && slot.1.len() <= slot.2 * DGRAM_MAX);
-        assert!(slot.2 > 1 && slot.2 <= 40, "segs={}", slot.2);
+        assert!(slot.2 > 0 && (slot.2 - 1) * STATE_SEG < slot.1.len() && slot.1.len() <= slot.2 * STATE_SEG);
+        assert!(slot.2 > 1 && slot.2 <= 46, "segs={}", slot.2);
         assert_eq!(seq, 2, "one reliable frame consumed one seq");
         // Repacking into the recycled slot must not append to stale bytes.
         let first = slot.1.clone();

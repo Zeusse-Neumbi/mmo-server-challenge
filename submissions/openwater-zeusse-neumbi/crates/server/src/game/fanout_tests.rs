@@ -2,7 +2,7 @@
 //! against frozen sequential copies of the pre-refactor delivery paths.
 
 use super::aoi::build_view;
-use super::fanout::{build_work_units, ProdSink};
+use super::fanout::{build_work_units, parse_chunks, parse_split_mode, steady_chunks, ProdSink, SplitMode};
 use super::tests::{ctx_of, peer};
 use super::types::*;
 use crate::net::{ConnShared, NetStats, Peer, Seg, MAX_BACKLOG};
@@ -129,12 +129,7 @@ fn walk(w: &mut World, bcast: &Arc<Vec<u8>>, mut f: impl FnMut(usize, &mut View,
 }
 type Out = Vec<(u32, Vec<u8>, u32)>;
 fn udp_state(w: &World) -> Vec<(Out, usize)> {
-    let mut v: Vec<(usize, Arc<Session>)> = w.players.iter().enumerate().filter_map(|(i, p)| match &p.as_ref()?.shared {
-        Peer::Udp(s) => Some((i, s.clone())),
-        Peer::Tcp(_) => None,
-    }).collect();
-    v.sort_by_key(|&(i, _)| i);
-    v.iter().map(|(_, s)| s.test_state()).collect()
+    w.players.iter().enumerate().filter_map(|(i, p)| match &p.as_ref()?.shared { Peer::Udp(_) => Some((w.views[i].rel.snapshot(), w.views[i].rel.backlog())), Peer::Tcp(_) => None }).collect()
 }
 fn udp_wire(base: u16) -> Vec<(usize, Vec<u8>, usize)> {
     let mut v: Vec<_> = take_queued().into_iter()
@@ -154,7 +149,7 @@ fn fanout_udp_prod_sink_matches_sequential_send_tick() {
         w.views[2].events = chat_frame(w.ids[2], "self-event");
     }
     // One viewer over its reliable backlog must trip the UDP slow kick.
-    for w in [&par, &seq] { if let Peer::Udp(s) = &w.players[5].as_ref().unwrap().shared { s.test_set_out_bytes(MAX_BACKLOG + 1); } }
+    for w in [&mut par, &mut seq] { w.views[5].rel.enqueue(&vec![7u8; MAX_BACKLOG + 1]); }
     let par_stats = NetStats::default();
     let par_total = par.fanout_with_sink(&ProdSink { stats: &par_stats });
     let par_wire = udp_wire(7000);
@@ -172,7 +167,7 @@ fn fanout_udp_prod_sink_matches_sequential_send_tick() {
             spans: &tl.state_spans, rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
             move_seq: ctx.move_seq[v], x: ctx.xs[v], y: ctx.ys[v], state: ctx.states[v], layer: ctx.layers[v],
         };
-        total += send_tick(s, &view.events, &bchunks, &tl.rel_buf, ctx.tick, &seq_stats, &out);
+        total += send_tick(s, &mut view.rel, &view.events, &bchunks, &tl.rel_buf, ctx.tick, &seq_stats, &out);
         view.events.clear();
     });
     assert!(spans && bobs && chat, "fixture exercises spans, bobbers and chat");
@@ -267,4 +262,110 @@ fn fanout_tcp_outbox_matches_sequential_handoff() {
     assert!(got.iter().skip(2).all(|c| !c.kill));
     assert!(got.iter().any(|c| c.segs.iter().any(|&(shared, _)| shared)), "shared broadcast segment");
     assert!(got[2].segs.iter().any(|(own, b)| !own && b == &event), "self events handed off");
+}
+
+#[test]
+fn split_env_parsing_defaults_and_clamps() {
+    assert_eq!(parse_split_mode(None), SplitMode::Chunks);
+    assert_eq!(parse_split_mode(Some("lpt")), SplitMode::Lpt);
+    assert_eq!(parse_split_mode(Some("LPT")), SplitMode::Lpt);
+    assert_eq!(parse_split_mode(Some("chunks")), SplitMode::Chunks);
+    assert_eq!(parse_split_mode(Some("bad")), SplitMode::Chunks);
+    assert_eq!(parse_chunks(None), 16);
+    assert_eq!(parse_chunks(Some("0")), 1);
+    assert_eq!(parse_chunks(Some("128")), 64);
+    assert_eq!(parse_chunks(Some("8")), 8);
+    assert_eq!(parse_chunks(Some("bad")), 16);
+}
+
+/// Interleaved alive viewers over `nports` sockets: slot `i` talks to
+/// socket `i % nports`, so neighbours land on different sockets.
+fn steady_pairs(n: u32, nports: usize) -> Vec<(u32, usize)> {
+    (0..n).map(|i| (i, i as usize % nports)).collect()
+}
+
+fn chunk_sock_sets(pairs: &[(u32, usize)], slots: &[u32], ranges: &[(u32, u32)]) -> Vec<Vec<usize>> {
+    let sock_of: std::collections::HashMap<u32, usize> = pairs.iter().copied().collect();
+    ranges.iter().map(|&(a, l)| slots[a as usize..(a + l) as usize].iter().map(|s| sock_of[s]).collect()).collect()
+}
+
+fn assert_steady_coverage(pairs: &[(u32, usize)], slots: &[u32], ranges: &[(u32, u32)]) {
+    let mut got = slots.to_vec();
+    got.sort_unstable();
+    let mut want: Vec<u32> = pairs.iter().map(|&(s, _)| s).collect();
+    want.sort_unstable();
+    assert_eq!(got, want, "every alive UDP viewer visited exactly once");
+    let mut next = 0u32;
+    for &(a, l) in ranges {
+        assert_eq!(a, next, "chunks are gap-free");
+        assert!(l > 0, "no empty chunks");
+        next += l;
+    }
+    assert_eq!(next as usize, slots.len(), "chunks cover the schedule exactly");
+}
+
+#[test]
+fn steady_chunks_cover_every_viewer_once_and_group_sockets() {
+    // Reversed input proves the partition itself orders by (socket, slot).
+    let mut pairs = steady_pairs(130, 16);
+    pairs.reverse();
+    let (slots, ranges) = steady_chunks(&pairs, 16, 16);
+    assert_steady_coverage(&pairs, &slots, &ranges);
+    for set in chunk_sock_sets(&pairs, &slots, &ranges) {
+        assert!(set.iter().all(|&s| s == set[0]), "each chunk keeps one socket");
+    }
+    // Fewer chunks than sockets: consecutive sockets share a chunk.
+    let (slots, ranges) = steady_chunks(&pairs, 16, 2);
+    assert_steady_coverage(&pairs, &slots, &ranges);
+    assert_eq!(chunk_sock_sets(&pairs, &slots, &ranges).len(), 2);
+    assert!(chunk_sock_sets(&pairs, &slots, &ranges)[0].iter().all(|&s| s < 8), "sockets 0..8 in chunk 0");
+    assert!(chunk_sock_sets(&pairs, &slots, &ranges)[1].iter().all(|&s| s >= 8), "sockets 8..16 in chunk 1");
+    // More chunks than sockets: each socket subdivides, never mixing.
+    let (slots, ranges) = steady_chunks(&pairs, 16, 64);
+    assert_steady_coverage(&pairs, &slots, &ranges);
+    assert_eq!(ranges.len(), 64, "16 sockets x 4-way subdivision");
+    for set in chunk_sock_sets(&pairs, &slots, &ranges) {
+        assert!(set.iter().all(|&s| s == set[0]), "sub-chunks stay socket-exclusive");
+    }
+}
+
+#[test]
+fn steady_chunks_socket_exclusive_and_order_stable_across_ticks() {
+    let tick1 = steady_pairs(64, 16);
+    let (slots1, ranges1) = steady_chunks(&tick1, 16, 16);
+    assert_steady_coverage(&tick1, &slots1, &ranges1);
+    let sets1 = chunk_sock_sets(&tick1, &slots1, &ranges1);
+    assert_eq!(sets1.len(), 16, "chunks == nports: exactly one chunk per socket");
+    let seen: Vec<usize> = sets1.iter().map(|s| s[0]).collect();
+    let mut dedup = seen.clone();
+    dedup.sort_unstable();
+    dedup.dedup();
+    assert_eq!(dedup.len(), 16, "no two chunks share the same socket");
+    // Next tick: some viewers gone, new slots joined other sockets. Survivors
+    // must keep their chunk and their relative order within it.
+    let mut tick2: Vec<(u32, usize)> = tick1.iter().copied().filter(|&(slot, _)| slot % 5 != 0).collect();
+    tick2.extend((100..108u32).map(|i| (i, i as usize % 16)));
+    let (slots2, ranges2) = steady_chunks(&tick2, 16, 16);
+    assert_steady_coverage(&tick2, &slots2, &ranges2);
+    let alive2: std::collections::HashSet<u32> = tick2.iter().map(|&(s, _)| s).collect();
+    let by_sock = |pairs: &[(u32, usize)], slots: &[u32]| -> Vec<Vec<u32>> {
+        let sock_of: std::collections::HashMap<u32, usize> = pairs.iter().copied().collect();
+        (0..16).map(|sock| slots.iter().copied().filter(|s| sock_of[s] == sock).collect()).collect()
+    };
+    let (seq1, seq2) = (by_sock(&tick1, &slots1), by_sock(&tick2, &slots2));
+    for sock in 0..16 {
+        let survivors: Vec<u32> = seq1[sock].iter().copied().filter(|s| alive2.contains(s)).collect();
+        assert_eq!(seq2[sock][..survivors.len()], survivors[..], "socket {sock} relative order invariant");
+    }
+    // A survivor stays in the chunk owned by its socket (chunk index == sock
+    // at 16 chunks / 16 ports) on both ticks.
+    let chunk_of = |slots: &[u32], ranges: &[(u32, u32)], slot: u32| {
+        ranges.iter().position(|&(a, l)| slots[a as usize..(a + l) as usize].contains(&slot))
+    };
+    for &(slot, sock) in &tick2 {
+        if slot < 64 && slot % 5 != 0 {
+            assert_eq!(chunk_of(&slots1, &ranges1, slot), Some(sock), "tick 1: slot {slot} in socket {sock}'s chunk");
+            assert_eq!(chunk_of(&slots2, &ranges2, slot), Some(sock), "tick 2: slot {slot} kept socket {sock}'s chunk");
+        }
+    }
 }

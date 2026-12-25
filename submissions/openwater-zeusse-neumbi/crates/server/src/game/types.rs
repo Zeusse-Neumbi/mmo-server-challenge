@@ -3,6 +3,8 @@
 //!
 //! Split from the former monolithic `game.rs` (Step 02, Issue #4 PR1).
 
+use super::InfoRow;
+use super::row_buckets::RowBuckets;
 use crate::net::Peer;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -145,13 +147,14 @@ pub struct View {
     pub last_survey_y: f32,
     pub out: Vec<u8>,
     pub events: Vec<u8>, // self events produced during the sim phase
+    pub rel: crate::udp::RelArena, // lock-free reliable arena (#147)
 }
 
 impl Default for View {
     fn default() -> Self {
         // `last_survey_tick = NONE` is load-bearing: build_view treats
         // it as "first survey this tick" (full INFO scan, no LEAVE).
-        View { phase: 0, last_survey_tick: NONE, last_survey_x: 0.0, last_survey_y: 0.0, out: Vec::new(), events: Vec::new() }
+        View { phase: 0, last_survey_tick: NONE, last_survey_x: 0.0, last_survey_y: 0.0, out: Vec::new(), events: Vec::new(), rel: crate::udp::RelArena::default() }
     }
 }
 
@@ -210,6 +213,9 @@ pub struct Grid {
     pub chat_speakers: Vec<(usize, f32, f32, u32)>,
     /// Alive players with a bobber in the water this tick.
     pub active_bobbers: usize,
+    /// V5-1.7 row-bucket index (fine/coarse buckets + summaries),
+    /// rebuilt in place by `encode_and_grid` Steps 3b/5b.
+    pub row_buckets: RowBuckets,
 }
 
 /// LEAVE ids per frame over UDP (one frame must fit a datagram).
@@ -268,6 +274,7 @@ impl Grid {
             work_units: Vec::new(),
             chat_speakers: Vec::new(),
             active_bobbers: 0,
+            row_buckets: RowBuckets::new(),
         }
     }
 }
@@ -304,6 +311,7 @@ pub struct World {
     pub(crate) next_event: Vec<u32>,
     pub move_seq: Vec<u32>,
     pub names: Vec<String>,
+    pub info_rows: Vec<InfoRow>,
     pub(crate) boat_lv: Vec<u8>,
     /// core terrain layer (Tidepool: 0 on foot, 1 in a boat)
     pub layers: Vec<u8>,
@@ -401,6 +409,7 @@ pub struct FanCtx<'a> {
     pub layers: &'a [u8],
     pub move_seq: &'a [u32],
     pub names: &'a [String],
+    pub info_rows: &'a [InfoRow],
     pub chat_idx: &'a [u32],
     pub chats: &'a [String],
     pub bob: &'a [(i8, i8)],
