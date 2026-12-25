@@ -109,6 +109,7 @@ impl World {
             conn_slot: HashMap::new(),
             pending: HashMap::new(),
             spawn_cells: map.cells.iter().enumerate().filter(|(_, c)| *c & 1 == 1).map(|(i, _)| i as u32).collect(),
+            layer_all_open: std::array::from_fn(|l| !map.cells.is_empty() && map.cells.iter().all(|&c| (c >> l) & 1 == 1)),
             map,
             grid: Grid::new(),
             stock: vec![1.0; STOCK_GRID * STOCK_GRID],
@@ -127,6 +128,8 @@ impl World {
             udp: false,
             shed_now: false,
             last_tick_bytes: 0,
+            steady: SteadyCache { dirty: true, ..Default::default() },
+            fan_busy: (0.0, 0.0, 0.0),
             tick_start: Instant::now(),
         }
     }
@@ -198,6 +201,7 @@ impl World {
             }
         }
         self.alive[slot] = true;
+        self.steady.dirty = true;
         self.cast_idx[slot] = NONE;
         self.ids[slot] = id;
         self.xs[slot] = x as f32;
@@ -286,6 +290,7 @@ impl World {
             self.conn_slot.remove(&p.conn);
         }
         self.alive[slot] = false;
+        self.steady.dirty = true;
         self.ids[slot] = 0;
         self.info_rows[slot] = InfoRow::default();
         self.next_event[slot] = NONE;
@@ -301,8 +306,10 @@ impl World {
 
 
     pub fn end_tick(&mut self) {
-        for i in 0..self.chat_idx.len() {
-            self.chat_idx[i] = NONE;
+        if !self.chats.is_empty() {
+            for i in 0..self.chat_idx.len() {
+                self.chat_idx[i] = NONE;
+            }
         }
         self.chats.clear();
         self.bcast.clear();
@@ -443,12 +450,15 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
             let n = prof.ticks.max(1) as u32;
             let secs = last_report.elapsed().as_secs_f64();
             eprintln!(
-                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | conns +{} -{} slow-kicks {} udp-tx-drops {}",
+                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms | busy max/avg/min {:.2}/{:.2}/{:.2}ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | conns +{} -{} slow-kicks {} udp-tx-drops {}",
                 w.tick,
                 w.online,
                 (prof.sim / n).as_secs_f64() * 1e3,
                 (prof.grid / n).as_secs_f64() * 1e3,
                 (prof.fan / n).as_secs_f64() * 1e3,
+                w.fan_busy.0,
+                w.fan_busy.1,
+                w.fan_busy.2,
                 prof.worst.as_secs_f64() * 1e3,
                 prof.late,
                 prof.bytes as f64 / secs / 1e6,

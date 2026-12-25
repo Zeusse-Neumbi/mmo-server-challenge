@@ -2,7 +2,7 @@
 //! the core USE/LAYER actions (Step 02 split of the former `game.rs`).
 
 use super::types::*;
-use tide::core::{core, step_terrain};
+use tide::core::{core, step_pos, step_terrain};
 use crate::net::{IoHandle, NetEv};
 use std::sync::Arc;
 use tide::data::{game, NUM_STATS};
@@ -139,7 +139,11 @@ impl super::World {
             // Core movement: 5 units a tick, except into a cell the map
             // doesn't allow on your layer (Tidepool: water on foot, land in
             // a boat), where you slide along the edge or stop.
-            let (nx, ny) = step_terrain(&self.map, self.xs[slot], self.ys[slot], dx, dy, self.layers[slot]);
+            let (nx, ny) = if self.layer_all_open[self.layers[slot] as usize] {
+                step_pos(self.xs[slot], self.ys[slot], dx, dy)
+            } else {
+                step_terrain(&self.map, self.xs[slot], self.ys[slot], dx, dy, self.layers[slot])
+            };
             self.xs[slot] = nx;
             self.ys[slot] = ny;
         }

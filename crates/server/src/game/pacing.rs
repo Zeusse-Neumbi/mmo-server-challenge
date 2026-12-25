@@ -50,6 +50,8 @@ impl TxPace {
         Self { tick_start, est_bytes: last_tick_bytes.saturating_mul(5) / 4, pace_ms, sent_bytes: AtomicU64::new(0) }
     }
 
+    pub fn active(&self) -> bool { self.pace_ms > 0 }
+
     pub fn on_flush(&self, bytes: u64) {
         if self.pace_ms == 0 { return; }
         let sent = self.sent_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
