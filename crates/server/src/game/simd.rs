@@ -10,30 +10,63 @@
 //! `prev` masks additionally AND the `prev4_id == gid` equality.
 //!
 //! Dispatch is runtime (`is_x86_feature_detected!`, cached in a
-//! `OnceLock`) with an exact scalar fallback, so any target builds
-//! and runs cleanly. Callers only take the vector path when
-//! `level() > 0` and at least one full vector remains in the cell.
+//! `OnceLock`) and defaults to AVX2 on x86_64 even when AVX-512F is
+//! present, avoiding 512-bit ZMM frequency downclocking that slows
+//! kernel `sendmmsg`/softirq on the same core. Override with
+//! `TIDE_SIMD=avx512|avx2|scalar` (case-insensitive, trimmed).
+//! Any target builds and runs cleanly with an exact scalar fallback.
+//! Callers only take the vector path when `level() > 0` and at least
+//! one full vector remains in the cell.
 
 use super::history::in_disc;
 use std::sync::OnceLock;
 
 /// SIMD level: 0 = scalar only, 1 = AVX2 (8 lanes), 2 = AVX-512F (16).
+/// Defaults to AVX2 on x86_64 even when AVX-512F is available; set
+/// `TIDE_SIMD=avx512|avx2|scalar` to override (case-insensitive, trimmed).
 pub(super) fn level() -> u8 {
     static L: OnceLock<u8> = OnceLock::new();
     *L.get_or_init(detect)
 }
 
+/// Detect host ISA and resolve the effective level, honoring `TIDE_SIMD`.
 fn detect() -> u8 {
     #[cfg(target_arch = "x86_64")]
-    {
-        if std::is_x86_feature_detected!("avx512f") {
-            return 2;
+    let (has_avx2, has_avx512f) = (
+        std::is_x86_feature_detected!("avx2"),
+        std::is_x86_feature_detected!("avx512f"),
+    );
+    #[cfg(not(target_arch = "x86_64"))]
+    let (has_avx2, has_avx512f) = (false, false);
+    resolve_level(std::env::var("TIDE_SIMD").ok().as_deref(), has_avx2, has_avx512f)
+}
+
+/// Pure level resolution: default is AVX2 when available (even if
+/// AVX-512F is too), else scalar. `avx512` requests AVX-512F with
+/// AVX2/scalar fallback; `avx2`/`scalar` constrain downward. Unknown
+/// or unset values use the default.
+fn resolve_level(env: Option<&str>, has_avx2: bool, has_avx512f: bool) -> u8 {
+    let default = if has_avx2 { 1 } else { 0 };
+    match env.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("avx512") => {
+            if has_avx512f {
+                2
+            } else if has_avx2 {
+                1
+            } else {
+                0
+            }
         }
-        if std::is_x86_feature_detected!("avx2") {
-            return 1;
+        Some("avx2") => {
+            if has_avx2 {
+                1
+            } else {
+                0
+            }
         }
+        Some("scalar") => 0,
+        _ => default,
     }
-    0
 }
 
 fn min_len(lens: &[usize]) -> usize {
@@ -262,6 +295,157 @@ mod tests {
         let (ns, sn, sp) = masks_scalar(&px, &py, &p4x, &p4y, &p4id, &gid, vx, vy, pvx, pvy, r2);
         let (e8n, e8p) = expected(&px, &py, &p4x, &p4y, &p4id, &gid, vx, vy, pvx, pvy, r2, ns);
         assert_eq!((sn, sp), (e8n, e8p));
+    }
+
+    #[test]
+    fn resolve_level_table() {
+        let cases: &[(Option<&str>, bool, bool, u8)] = &[
+            (None, true, true, 1),
+            (None, true, false, 1),
+            (None, false, true, 0),
+            (None, false, false, 0),
+            (Some("avx512"), true, true, 2),
+            (Some("avx512"), true, false, 1),
+            (Some("avx512"), false, false, 0),
+            (Some("avx2"), true, true, 1),
+            (Some("avx2"), false, true, 0),
+            (Some("scalar"), true, true, 0),
+            (Some("unknown"), true, true, 1),
+            (Some(""), true, true, 1),
+            (Some("  AVX512  "), true, true, 2),
+            (Some(" Avx2\t"), true, true, 1),
+            (Some(" ScAlAr "), true, true, 0),
+            (Some("AVX512"), true, false, 1),
+            (Some("avx2 "), false, true, 0),
+            (Some("garbage"), false, false, 0),
+        ];
+        for &(env, avx2, avx512, want) in cases {
+            assert_eq!(
+                resolve_level(env, avx2, avx512),
+                want,
+                "env={env:?} avx2={avx2} avx512={avx512}"
+            );
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_matches_scalar_on_boundaries_fma_and_nan() {
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let check = |px: [f32; 8],
+                     py: [f32; 8],
+                     p4x: [f32; 8],
+                     p4y: [f32; 8],
+                     p4id: [u32; 8],
+                     gid: [u32; 8],
+                     vx: f32,
+                     vy: f32,
+                     pvx: f32,
+                     pvy: f32,
+                     r2: f32| {
+            let (mn, mp) = unsafe {
+                masks_avx2(&px, &py, &p4x, &p4y, &p4id, &gid, vx, vy, pvx, pvy, r2)
+            };
+            let (n, sn, sp) =
+                masks_scalar(&px, &py, &p4x, &p4y, &p4id, &gid, vx, vy, pvx, pvy, r2);
+            assert_eq!(n, 8);
+            assert_eq!((mn, mp), (sn, sp), "masks_avx2 != masks_scalar");
+            let mp1 = unsafe { mask_prev_avx2(&p4x, &p4y, &p4id, &gid, pvx, pvy, r2) };
+            let (np, sp1) = mask_prev_scalar(&p4x, &p4y, &p4id, &gid, pvx, pvy, r2);
+            assert_eq!(np, 8);
+            assert_eq!(mp1, sp1, "mask_prev_avx2 != mask_prev_scalar");
+        };
+
+        // Exact circle boundary r2 = 150^2 with integer offsets: lanes 0/1
+        // and below are exact `== r2` (in), the rest straddle it (out).
+        let p4id = [1, 1, 1, 1, 1, 1, 1, 1];
+        let gid = [1, 1, 2, 1, 1, 1, 1, 1];
+        let (vx, vy) = (1000.0f32, 2000.0f32);
+        let boundary = 22500.0f32;
+        check(
+            [1150.0, 1090.0, 1000.0, 1151.0, 1120.0, 1000.0, 1149.0, 1150.0],
+            [2000.0, 2120.0, 2150.0, 2000.0, 2090.0, 2150.5, 2000.0, 2001.0],
+            [1150.0, 1000.0, 1120.0, 1151.0, 1000.0, 1090.0, 1150.0, 1000.0],
+            [2000.0, 2000.0, 2090.0, 2001.0, 2150.0, 2120.0, 2001.0, 2150.0],
+            p4id,
+            gid,
+            vx,
+            vy,
+            1150.0,
+            2000.0,
+            boundary,
+        );
+
+        // FMA-sensitive pair: non-FMA dx*dx + dy*dy rounds above r2 while a
+        // fused multiply-add would land on r2. Non-FMA AVX2 must match scalar.
+        let (pfx, pfy) = (1000.1f32, 2000.3f32);
+        let fr2 = 10238.900390625f32;
+        check(
+            [
+                1101.0385,
+                pfx,
+                pfx + 100.0,
+                pfx,
+                f32::NAN,
+                pfx - 10.5,
+                pfx + 1.0000001,
+                pfx + 101.0,
+            ],
+            [
+                1993.206,
+                pfy,
+                pfy - 7.094,
+                pfy - 150.0,
+                pfy,
+                pfy + 3.25,
+                pfy + 2.0000002,
+                pfy + 0.001,
+            ],
+            [
+                pfx + 50.0,
+                pfx,
+                pfx + 99.0,
+                f32::NAN,
+                pfx,
+                pfx + 2.0,
+                pfx + 100.0,
+                pfx - 5.0,
+            ],
+            [
+                pfy,
+                pfy - 50.0,
+                pfy - 2.0,
+                pfy,
+                pfy,
+                pfy + 0.5,
+                pfy - 10.0,
+                pfy,
+            ],
+            p4id,
+            gid,
+            pfx,
+            pfy,
+            pfx + 50.0,
+            pfy - 50.0,
+            fr2,
+        );
+
+        // NaN coordinates must always compare out in both paths.
+        check(
+            [f32::NAN, 1150.0, 1000.0, 1090.0, 1150.0, 1000.0, 1120.0, f32::NAN],
+            [2000.0, f32::NAN, 2000.0, 2120.0, 2000.0, 2000.0, 2090.0, 2000.0],
+            [f32::NAN, 1150.0, 1000.0, 1090.0, 1000.0, 1000.0, 1120.0, f32::NAN],
+            [2000.0, f32::NAN, 2000.0, 2120.0, 2000.0, 2000.0, 2090.0, 2000.0],
+            p4id,
+            gid,
+            1000.0,
+            2000.0,
+            1000.0,
+            2000.0,
+            boundary,
+        );
     }
 
     #[cfg(target_arch = "x86_64")]
