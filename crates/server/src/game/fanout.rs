@@ -214,7 +214,7 @@ impl FanSink for ProdSink<'_> {
                     state: ctx.states[v],
                     layer: ctx.layers[v],
                 };
-                let n = crate::udp::send_tick(s, &view.events, bchunks, &tl.rel_buf, ctx.tick, self.stats, &out);
+                let n = crate::udp::send_tick(s, &mut view.rel, &view.events, bchunks, &tl.rel_buf, ctx.tick, self.stats, &out);
                 view.events.clear();
                 n
             }

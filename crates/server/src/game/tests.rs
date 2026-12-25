@@ -223,7 +223,7 @@ fn exact_chat_window_matches_conservative_scan() {
         let ctx = ctx_of(&w, &bcast);
         assert!(super::history::chat_in_view_window(&ctx, v, 0, 4), "self chat forces the window true");
     }
-    view = View { phase: saved.0, last_survey_tick: saved.1, last_survey_x: saved.2, last_survey_y: saved.3, out: Vec::new(), events: Vec::new() };
+    view = View { phase: saved.0, last_survey_tick: saved.1, last_survey_x: saved.2, last_survey_y: saved.3, out: Vec::new(), events: Vec::new(), rel: Default::default() };
     let mut tl2 = Tl::default();
     let conservative = scan_view(&w, v, &mut view, &mut tl2, &bcast);
     w.chat_ring[1].pop();
