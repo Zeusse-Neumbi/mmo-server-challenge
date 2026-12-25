@@ -1,5 +1,5 @@
 // Boats, skippers, bobbers, labels, wake trails, the frenzy compass arrow
-// and the Archipelago minimap (9 atolls + pulsing frenzy ring + player +
+// and the Archipelago minimap (16 atolls + pulsing frenzy ring + player +
 // visible boats, all from core S_HOTSPOT / S_STATE — no S_WORLD).
 import * as T from '../terrain.js';
 import { st, me, ents, ctx, mini, mctx, sx, sy, pill, oval, roundRect, TAU, FONT, lookFor } from './state.js';
@@ -206,7 +206,11 @@ export function buildMinimapBase() {
     else { m.fillStyle = 'rgba(140,224,214,.65)'; m.beginPath(); m.arc(x, y, 1.4, 0, TAU); m.fill(); }
   }
   m.font = `700 8px ${FONT}`; m.fillStyle = 'rgba(255,255,255,.85)'; m.textAlign = 'center';
-  for (const a of T.ATOLLS) m.fillText(a.name, a.cx * s, a.cy * s - 10);
+  for (const a of T.ATOLLS) {
+    const lx = Math.max(28, Math.min(N - 28, a.cx * s));
+    const ly = a.cy * s - 10 < 12 ? a.cy * s + 14 : Math.min(N - 6, a.cy * s - 10);
+    m.fillText(a.name, lx, ly);
+  }
   m.fillStyle = 'rgba(255,255,255,.5)';
   m.fillText('REEF SHALLLOWS', 60, 14); m.fillText('ABYSSAL DEEP', N - 66, N - 8);
 }
