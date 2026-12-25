@@ -109,7 +109,8 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let next_step = if topo.next_step.is_empty() { "null".to_string() } else { format!("\"{}\"", esc(&topo.next_step)) };
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
-    let modeled = model_late_windows(d.tot, d.fan, &wire, tick_ms(hz), 2);
+    let rebase_ticks = d.paced.map(|p| p.rebase_ticks).unwrap_or_else(tide_server::game::rebase_ticks);
+    let modeled = model_late_windows(d.tot, d.fan, &wire, tick_ms(hz), rebase_ticks);
     let w = &modeled.windows;
     let worked: Vec<&Window5s> = w.iter().filter(|x| x.ticks > 0).collect();
     let (sim, grid, tot, scan) = (stats_ms(d.sim), stats_ms(d.grid), stats_ms(d.tot), stats_ms(d.scan));
@@ -123,7 +124,7 @@ pub fn render(cfg: &Config, d: &Data<'_>, h: &Host) -> String {
     let queue_counter = if d.full.is_some() { "null" } else { "0" };
     let arr = |v: Vec<String>| v.join(",");
     let seed_list = cfg.seeds.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
-    let period_extra = format!(",\"seed_manifest\":{},\"period_ticks\":{},\"converge_window_ticks\":{},\"period_breakdown\":[{}]", crate::seeds::manifest_json(cfg), cfg.period_ticks, cfg.converge_window, hold_rows(cfg, d, &payload, tick_ms(hz)).into_iter().map(|r| r.0).collect::<Vec<_>>().join(","));
+    let period_extra = format!(",\"seed_manifest\":{},\"period_ticks\":{},\"converge_window_ticks\":{},\"period_breakdown\":[{}]", crate::seeds::manifest_json(cfg), cfg.period_ticks, cfg.converge_window, hold_rows(cfg, d, &payload, tick_ms(hz), rebase_ticks).into_iter().map(|r| r.0).collect::<Vec<_>>().join(","));
     let wl_extra = if cfg.workload == "legacy" { String::new() } else { format!(",\"ingress_actions\":{},\"ingress_accepted\":{},\"ingress_rejected\":{},\"ingress_moves\":{},\"ingress_uses\":{},\"ingress_casts\":{},\"ingress_fishing\":{},\"ingress_chats\":{},\"ingress_interacts\":{},\"ingress_layers\":{},\"ingress_input_ms_p50\":{},\"workload_fingerprint\":\"{:016x}\"", d.workload.actions, d.workload.actions.saturating_sub(d.workload.rejected), d.workload.rejected, d.workload.moves, d.workload.uses, d.workload.casts, d.workload.fishing, d.workload.chats, d.workload.interacts, d.workload.layers, fnum(stats_ms(d.input).0), d.workload.fingerprint) };
     let host = topology::host_json(h);
     let (ru, rss) = (rusage(), rss_mib());
@@ -211,14 +212,14 @@ fn full_extra(f: &Full<'_>) -> String {
 
 fn slice(v: &[f64], a: usize, b: usize) -> &[f64] { if b <= a || v.len() < b { &[] } else { &v[a..b] } }
 fn cell(v: &[f64], f: fn(&[f64]) -> f64) -> String { if v.is_empty() { "null".into() } else { fnum(f(v)) } }
-fn late_flags(durations: &[f64], tick_ms: f64) -> Vec<bool> { let (mut now, mut next) = (0.0, 0.0);
-    durations.iter().map(|&d| { now += d; next += tick_ms; if now < next { now = next; false } else { if now - next > 2.0 * tick_ms { next = now; } true } }).collect()
+fn late_flags(durations: &[f64], tick_ms: f64, rebase_ticks: u32) -> Vec<bool> { let (mut now, mut next) = (0.0, 0.0);
+    durations.iter().map(|&d| { now += d; next += tick_ms; if now < next { now = next; false } else { if now - next > rebase_ticks.max(1) as f64 * tick_ms { next = now; } true } }).collect()
 }
-fn period_rows(d: &Data<'_>, bps: &[f64], tick_ms: f64) -> Vec<(String, String)> {
+fn period_rows(d: &Data<'_>, bps: &[f64], tick_ms: f64, rebase_ticks: u32) -> Vec<(String, String)> {
     let (pt, cw, n) = (d.period_ticks.max(1), d.converge_window.min(d.period_ticks.max(1)), d.fan.len());
     let mut per_period = vec![0u64; d.periods.max(1)];
     // A late tick belongs to the period that incurred it, including boundary/final ticks.
-    for (i, is_late) in late_flags(d.tot, tick_ms).into_iter().enumerate() { if is_late { let p = (i / pt).min(per_period.len() - 1); per_period[p] += 1; } }
+    for (i, is_late) in late_flags(d.tot, tick_ms, rebase_ticks).into_iter().enumerate() { if is_late { let p = (i / pt).min(per_period.len() - 1); per_period[p] += 1; } }
     (0..d.periods).take_while(|p| p * pt < n).map(|p| {
         let (s, e, late_p, ss) = (p * pt, ((p + 1) * pt).min(n), per_period[p], (p * pt + cw).min(((p + 1) * pt).min(n)));
         (format!("{{\"index\":{p},\"start_tick\":{s},\"end_tick\":{e},\"jump_tick\":{s},\"converge_window\":[{s},{ss}],\"steady_window\":[{ss},{e}],\"ticks\":{},\"fanout_ms_mean\":{},\"fanout_ms_peak\":{},\"steady_fanout_ms_mean\":{},\"steady_fanout_ms_peak\":{},\"total_ms_mean\":{},\"steady_total_ms_mean\":{},\"payload_bytes_per_player_s_mean\":{},\"steady_payload_bytes_per_player_s_mean\":{},\"late_ticks\":{late_p},\"sim_ms_mean\":{},\"grid_ms_mean\":{},\"scan_worker_ms_mean\":{},\"pack_worker_ms_mean\":{}}}",
@@ -226,7 +227,7 @@ fn period_rows(d: &Data<'_>, bps: &[f64], tick_ms: f64) -> Vec<(String, String)>
          format!("period {p} ticks [{s},{e}) steady [{ss},{e}) fanout mean {:.2} peak {:.2} payload mean {:.0} B/p/s late {late_p}", avg(slice(d.fan, s, e)), peak(slice(d.fan, s, e)), avg(slice(bps, s, e))))
     }).collect()
 }
-fn hold_rows(cfg: &Config, d: &Data<'_>, bps: &[f64], tick_ms: f64) -> Vec<(String, String)> { if cfg.args.scenario == "hold" { period_rows(d, bps, tick_ms) } else { Vec::new() } }
+fn hold_rows(cfg: &Config, d: &Data<'_>, bps: &[f64], tick_ms: f64, rebase_ticks: u32) -> Vec<(String, String)> { if cfg.args.scenario == "hold" { period_rows(d, bps, tick_ms, rebase_ticks) } else { Vec::new() } }
 
 fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     let a = &cfg.args;
@@ -252,7 +253,7 @@ fn human(cfg: &Config, d: &Data<'_>, h: &Host) {
     }
     let (nd, hz) = (a.players.max(1) as f64, core().world.tick_hz as f64);
     let (payload, wire, dgrams) = (per(d.payload, nd, hz), per(d.wire, nd, hz), per(d.dgrams, nd, hz));
-    for (_, line) in hold_rows(cfg, d, &payload, tick_ms(hz)) { println!("{line}"); }
+    for (_, line) in hold_rows(cfg, d, &payload, tick_ms(hz), d.paced.map(|p| p.rebase_ticks).unwrap_or_else(tide_server::game::rebase_ticks)) { println!("{line}"); }
     println!("payload B/player/s avg {:.1} peak {:.1}   wire avg {:.1} peak {:.1}", avg(&payload), peak(&payload), avg(&wire), peak(&wire));
     println!("dgrams/player/s avg {:.2} peak {:.2}   neighbors avg {:.2} max {}   enters/tick {:.2} leaves/tick {:.2}",
         avg(&dgrams), peak(&dgrams), avg(d.neigh_avg), d.neigh_max,
@@ -387,7 +388,7 @@ mod tests {
         ] {
             assert!(j.contains(k), "missing {k}");
         }
-        let v: serde_json::Value = serde_json::from_str(&j).expect("schema fixture is valid JSON"); assert_eq!((v["schema"].as_u64(), v["mode"].as_str(), v["calibration"].as_str()), (Some(3), Some("pack"), Some("screening"))); assert!(v["period_breakdown"].as_array().unwrap().is_empty(), "no period rows outside hold"); assert!(hold_rows(&cfg, &d, &[], 50.0).is_empty(), "human loop uses the same hold gate"); assert_eq!(v["avg_neighbors"].as_f64(), Some(2.0));
+        let v: serde_json::Value = serde_json::from_str(&j).expect("schema fixture is valid JSON"); assert_eq!((v["schema"].as_u64(), v["mode"].as_str(), v["calibration"].as_str()), (Some(3), Some("pack"), Some("screening"))); assert!(v["period_breakdown"].as_array().unwrap().is_empty(), "no period rows outside hold"); assert!(hold_rows(&cfg, &d, &[], 50.0, tide_server::game::DEFAULT_REBASE_TICKS).is_empty(), "human loop uses the same hold gate"); assert_eq!(v["avg_neighbors"].as_f64(), Some(2.0));
         assert_eq!(legacy_num("{\"a\":1.5}", "a"), Some(1.5));
         assert!(j.contains("\"sim_ms_p50\":2.000000") && j.contains("\"ingress_input_ms_p50\":20.000000"), "input time is reported separately from sim_ms");
         assert!(j.contains("\"workload_version\":\"b8-realistic-v1\"") && j.contains("\"workload_preset\":\"synthetic-v2-default\"") && j.contains("\"ingress_actions\":9") && j.contains("\"ingress_layers\":7") && j.contains("\"workload_fingerprint\":\"0000000000000abc\""), "workload metadata and counters: {j}");
@@ -444,17 +445,12 @@ mod tests {
         assert_eq!(num(&j, "segments"), 600.0);
         assert_eq!((num(&j, "bytes_sent"), num(&j, "bytes_attempted")), (7.0, 6.0));
         assert_eq!((num(&j, "pack_truncated"), num(&j, "pack_truncated_full")), (0.0, 0.0));
-        assert_eq!(num(&j, "sock_sndbuf_min"), 1.0);
-        assert_eq!(num(&j, "sock_sndbuf_max"), 2.0);
-        assert_eq!(num(&j, "sock_rcvbuf_min"), 3.0);
-        assert_eq!(num(&j, "sock_rcvbuf_max"), 4.0);
-        assert_eq!(num(&j, "sink_rcvbuf_min"), 5.0);
-        assert_eq!(num(&j, "sink_rcvbuf_max"), 6.0);
-        assert_eq!(num(&j, "sink_recv_dgrams"), 7.0);
-        assert_eq!(num(&j, "sink_recv_bytes"), 8.0);
+        assert_eq!(num(&j, "sock_sndbuf_min"), 1.0); assert_eq!(num(&j, "sock_sndbuf_max"), 2.0);
+        assert_eq!(num(&j, "sock_rcvbuf_min"), 3.0); assert_eq!(num(&j, "sock_rcvbuf_max"), 4.0);
+        assert_eq!(num(&j, "sink_rcvbuf_min"), 5.0); assert_eq!(num(&j, "sink_rcvbuf_max"), 6.0);
+        assert_eq!(num(&j, "sink_recv_dgrams"), 7.0); assert_eq!(num(&j, "sink_recv_bytes"), 8.0);
         assert_eq!((num(&j, "sessions"), num(&j, "reliable_acked")), (9.0, 10.0));
-        assert!(j.get("full_valid").is_none(), "validity lives at the top level");
-        assert!(j.get("full_invalid_reason").is_none(), "reason lives at the top level");
+        assert!(j.get("full_valid").is_none(), "validity lives at the top level"); assert!(j.get("full_invalid_reason").is_none(), "reason lives at the top level");
     }
 
     #[test]
@@ -491,10 +487,11 @@ mod tests {
             let (v, b) = ((0..2 * pt).map(|i| i as f64).collect::<Vec<_>>(), (0..2 * pt).map(|i| 100 + i as u64).collect::<Vec<_>>());
             let tot = (0..2 * pt).map(|i| if i == pt - 1 || i == 2 * pt - 1 { 600.0 } else { 1.0 }).collect::<Vec<_>>(); // boundary/final ticks are late
             let d = Data { sim: &v, grid: &v, fan: &v, tot: &tot, scan: &v, pack: &v, payload: &b, wire: &b, dgrams: &b, neigh_avg: &v, neigh_max: 3, enters: 4, leaves: 5, truncated: 0, truncated_rel: 0, full: None, paced: None, periods: 2, period_ticks: pt, converge_window: 10, input: &v, workload: &crate::workload::Stats::default() };
-            let bps = b.iter().map(|x| *x as f64).collect::<Vec<_>>(); let rows = period_rows(&d, &bps, 50.0); let row = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].0).unwrap();
+            let bps = b.iter().map(|x| *x as f64).collect::<Vec<_>>(); let rows = period_rows(&d, &bps, 50.0, tide_server::game::DEFAULT_REBASE_TICKS); let row = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].0).unwrap();
             assert_eq!((rows.len(), row(0)["index"].as_u64(), row(0)["steady_window"][0].as_u64(), row(1)["start_tick"].as_u64(), row(1)["jump_tick"].as_u64(), row(1)["steady_window"][0].as_u64(), row(1)["steady_window"][1].as_u64()), (2, Some(0), Some(10), Some(pt as u64), Some(pt as u64), Some(10 + pt as u64), Some(2 * pt as u64)));
-            assert_eq!((row(0)["fanout_ms_mean"].as_f64(), row(0)["steady_fanout_ms_mean"].as_f64(), row(1)["fanout_ms_mean"].as_f64(), row(0)["late_ticks"].as_u64(), row(1)["late_ticks"].as_u64()), (Some((pt as f64 - 1.0) / 2.0), Some((10.0 + pt as f64 - 1.0) / 2.0), Some((3.0 * pt as f64 - 1.0) / 2.0), Some(1), Some(1)));
+            assert_eq!((row(0)["fanout_ms_mean"].as_f64(), row(0)["steady_fanout_ms_mean"].as_f64(), row(1)["fanout_ms_mean"].as_f64(), row(0)["late_ticks"].as_u64(), row(1)["late_ticks"].as_u64()), (Some((pt as f64 - 1.0) / 2.0), Some((10.0 + pt as f64 - 1.0) / 2.0), Some((3.0 * pt as f64 - 1.0) / 2.0), Some(1), Some(12)));
             let j: serde_json::Value = serde_json::from_str(&render(&cfg, &d, &host())).unwrap(); assert_eq!((j["periods"].as_u64(), j["period_ticks"].as_u64(), j["converge_window_ticks"].as_u64(), j["period_breakdown"].as_array().unwrap().len(), j["calibration"].as_str()), (Some(2), Some(pt as u64), Some(10), 2, Some("none")));
+            if std::env::var_os("TIDE_REBASE_TICKS").is_none() { assert_eq!((j["period_breakdown"][0]["late_ticks"].as_u64(), j["period_breakdown"][1]["late_ticks"].as_u64()), (Some(1), Some(12)), "render resolves the default 20-tick threshold like period_rows"); }
         }
     }
 }

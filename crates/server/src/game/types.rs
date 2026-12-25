@@ -51,10 +51,11 @@ pub(super) fn spawn_uniform() -> bool {
 /// measures tick jitter relative to its best offset in a 30 s rolling
 /// window, so rebasing after 2 late ticks shifts the schedule and poisons
 /// `p50` to ~106 ms for the rest of the step.
+pub const DEFAULT_REBASE_TICKS: u32 = 20;
 pub(super) fn parse_rebase_ticks(raw: Option<&str>) -> u32 {
-    raw.and_then(|s| s.parse().ok()).unwrap_or(20).clamp(1, 1000)
+    raw.and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_REBASE_TICKS).clamp(1, 1000)
 }
-pub(super) fn rebase_ticks() -> u32 {
+pub fn rebase_ticks() -> u32 {
     static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *V.get_or_init(|| parse_rebase_ticks(std::env::var("TIDE_REBASE_TICKS").ok().as_deref()))
 }

@@ -264,7 +264,7 @@ pub fn build_report(
     let (pack50, pack95, pack99, pack_max) = stats_ms(pack_worker_ms);
     let (send50, send95, send99, send_max) = stats_ms(send_worker_ms);
     let tick_ms = if hz > 0.0 { 1000.0 / hz } else { 50.0 };
-    let modeled = model_late_windows(tot_ms, fan_ms, &per_tick_bytes, tick_ms, 2);
+    let modeled = model_late_windows(tot_ms, fan_ms, &per_tick_bytes, tick_ms, tide_server::game::rebase_ticks());
     let worked: Vec<&Window5s> = modeled.windows.iter().filter(|w| w.ticks > 0).collect();
     let win_peak_fan_median = median_of(&worked.iter().map(|w| w.peak_fanout_ms).collect::<Vec<_>>());
     let win_mean_fan_median = median_of(&worked.iter().map(|w| w.mean_fanout_ms).collect::<Vec<_>>());
@@ -405,14 +405,12 @@ mod tests {
     fn lates(w: &LateWindows) -> Vec<u64> {
         w.windows.iter().map(|x| x.late_ticks).collect()
     }
-
     #[test]
     fn percentile_sanity() {
         assert_eq!(stats_ms(&[]), (0.0, 0.0, 0.0, 0.0));
         assert_eq!(stats_ms(&[5.0, 1.0, 3.0]), (3.0, 5.0, 5.0, 5.0));
         assert_eq!(percentile(&[], 95.0), 0.0);
     }
-
     #[test]
     fn late_55_then_46_is_two() {
         let w = run(&[55.0, 46.0]);
@@ -461,6 +459,16 @@ mod tests {
         assert_eq!(w.late_total, 1);
         assert_eq!(w.final_now_ms, 250.0);
         assert_eq!(w.final_next_ms, 250.0);
+    }
+
+    #[test]
+    fn default_twenty_tick_rebase_threshold() {
+        let model = |d: &[f64]| model_late_windows(d, &vec![1.0; d.len()], &vec![10.0; d.len()], 50.0, tide_server::game::DEFAULT_REBASE_TICKS);
+        assert_eq!(tide_server::game::DEFAULT_REBASE_TICKS, 20);
+        // 600 ms leaves 550 ms behind (<= 1000): no rebase, 11 spillover lates.
+        let w = model(&[600.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]); assert_eq!((w.late_total, w.final_next_ms), (12, 650.0));
+        // 1100 ms leaves 1050 ms behind (> 1000): rebase, next tick on time.
+        let w = model(&[1100.0, 1.0]); assert_eq!((w.late_total, w.final_next_ms), (1, 1150.0));
     }
 
     #[test]
