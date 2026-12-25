@@ -240,6 +240,7 @@ fn main() {
             layers: &world.layers,
             move_seq: &world.move_seq,
             names: &world.names,
+            info_rows: &world.info_rows,
             chat_idx: &world.chat_idx,
             chats: &world.chats,
             bob: &world.bob,

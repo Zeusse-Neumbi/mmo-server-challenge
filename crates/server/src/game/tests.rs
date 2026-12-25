@@ -29,7 +29,7 @@ fn world_with(n: usize) -> (World, Vec<usize>) {
 pub(super) fn ctx_of<'a>(w: &'a World, bcast: &'a Arc<Vec<u8>>) -> FanCtx<'a> {
     FanCtx {
         tick: w.tick, alive: &w.alive, ids: &w.ids, xs: &w.xs, ys: &w.ys, states: &w.states,
-        layers: &w.layers, move_seq: &w.move_seq, names: &w.names, chat_idx: &w.chat_idx,
+        layers: &w.layers, move_seq: &w.move_seq, names: &w.names, info_rows: &w.info_rows, chat_idx: &w.chat_idx,
         chats: &w.chats, bob: &w.bob, grid: &w.grid, bcast, udp: false,
         hist_x: &w.hist_x, hist_y: &w.hist_y, hist_id: &w.hist_id, join_tick: &w.join_tick,
         dead_ring: &w.dead_ring, chat_ring: &w.chat_ring,

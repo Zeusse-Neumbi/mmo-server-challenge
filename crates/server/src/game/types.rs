@@ -3,6 +3,7 @@
 //!
 //! Split from the former monolithic `game.rs` (Step 02, Issue #4 PR1).
 
+use super::InfoRow;
 use crate::net::Peer;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -304,6 +305,7 @@ pub struct World {
     pub(crate) next_event: Vec<u32>,
     pub move_seq: Vec<u32>,
     pub names: Vec<String>,
+    pub info_rows: Vec<InfoRow>,
     pub(crate) boat_lv: Vec<u8>,
     /// core terrain layer (Tidepool: 0 on foot, 1 in a boat)
     pub layers: Vec<u8>,
@@ -401,6 +403,7 @@ pub struct FanCtx<'a> {
     pub layers: &'a [u8],
     pub move_seq: &'a [u32],
     pub names: &'a [String],
+    pub info_rows: &'a [InfoRow],
     pub chat_idx: &'a [u32],
     pub chats: &'a [String],
     pub bob: &'a [(i8, i8)],
