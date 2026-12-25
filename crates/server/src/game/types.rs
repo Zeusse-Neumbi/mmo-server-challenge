@@ -45,8 +45,7 @@ pub(super) fn resolve_archipelago(map: &TerrainMap, rules: Option<&str>) -> bool
     }
 }
 pub(super) fn spawn_uniform() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("TIDE_SPAWN").map(|s| s != "beach").unwrap_or(true))
+    super::spawn::spawn_mode() != super::spawn::SpawnMode::Beach
 }
 /// Exp 0010 / Issue #143: rebase the tick schedule when this many ticks
 /// behind. Default 20 (= 1 s, matching stock Tidepool and AGI). `tide-bot`
@@ -348,6 +347,8 @@ pub struct World {
     pub map: TerrainMap,
     /// cells allowing layer 0 (for guaranteed-legal uniform spawns, exp 0006)
     pub spawn_cells: Vec<u32>,
+    /// Deterministic rotated Halton spawn state for Archipelago mode (Issue #156).
+    pub(crate) spawn: super::spawn::HaltonSpawn,
     pub grid: Grid,
     pub(crate) stock: Vec<f32>,
     pub big: HotspotPath, // the core hotspot; Tidepool's Big Frenzy

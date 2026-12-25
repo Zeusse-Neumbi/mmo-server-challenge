@@ -11,7 +11,7 @@ export const ORIGINS = [18, 138, 258, 378]; // 4x4 atoll square origins (cells)
 export const ZONE0_MAX = 450;
 export const ZONE1_MAX = 1150;
 export const TOWN_RADIUS = 140;
-export const SPAWN_CLEARANCE = 500;
+export const SPAWN_CLEARANCE = 600;
 export const FREE_MASK = 3, HOTSPOT_MASK = 2;
 export const ZONE_REEF_SHALLOWS = 0, ZONE_MID_SEA = 1, ZONE_ABYSSAL = 2;
 export const ZONE_NAMES = ['Reef Shallows', 'Mid-Sea Channels', 'Abyssal Deep'];

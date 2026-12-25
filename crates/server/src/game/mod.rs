@@ -25,6 +25,7 @@ mod row_buckets;
 mod ser;
 mod sim;
 mod simd;
+mod spawn;
 mod types;
 
 #[cfg(test)]
@@ -75,6 +76,7 @@ impl World {
         let zone_frenzy = [zf(&mut rng), zf(&mut rng)];
         let archipelago = resolve_archipelago(&map, std::env::var("TIDE_RULES").ok().as_deref());
         World {
+            spawn: spawn::HaltonSpawn::new(&mut rng),
             tick: 0,
             rng,
             alive: Vec::new(),
