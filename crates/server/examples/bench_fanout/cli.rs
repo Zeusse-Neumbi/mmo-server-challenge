@@ -23,13 +23,13 @@ fn bad(f: &str) -> ! {
 pub fn parse_args() -> Args {
     let raw: Vec<String> = std::env::args().collect();
     let mut a = Args {
-        players: 20000,
+        players: 27000,
         workers: 4,
-        terrain: "data/tidepool_terrain.txt".into(),
+        terrain: "data/archipelago_terrain.txt".into(),
         seed: 42,
         ticks: 200,
         warmup: 20,
-        scenario: "mixed".into(),
+        scenario: "converge".into(),
         mode: "pack".into(),
         tx_mode: "inline".into(),
         converge_nav: "direct".into(),
