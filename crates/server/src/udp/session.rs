@@ -14,13 +14,14 @@ use std::time::{Duration, Instant};
 use tide::proto::{for_each_frame, parse_client, CMsg};
 use tide::udp::*;
 
+use super::sockopt;
+
 
 /// Resend an unacked reliable message after this many ticks.
 pub(super) const RESEND_TICKS: u32 = 5;
 /// Drop a client we haven't heard from in this long.
 pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const NEVER: u32 = u32::MAX;
-pub(super) const SOCK_BUF: usize = 32 << 20;
 
 /// Current server tick (stored once per tick by `game::run`).
 pub(crate) static CURRENT_TICK: AtomicU32 = AtomicU32::new(0);
@@ -148,16 +149,22 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, _senders: usize, stats: Ar
     // Phase 2.1: TX is always inline on the fan-out workers. `_senders`
     // (--senders N) is accepted for CLI compatibility and ignored: the
     // async sender pool and its global RETURNED mutex are deleted.
-    let mut socks = Vec::new();
+    let (mut socks, mut gso) = (Vec::new(), Vec::new());
     for port in ports {
         let s = UdpSocket::bind(format!("{bind}:{port}"))?;
         s.set_nonblocking(true)?;
-        let _ = set_buffers(&s, SOCK_BUF);
+        let _ = sockopt::set_buffers(&s, sockopt::sndbuf_bytes());
+        // Port 0 is not bind-port locked: disconnecting would drop it.
+        if port != 0 && sockopt::txhash_enabled() {
+            sockopt::fix_txhash(&s)?;
+        }
+        gso.push(sockopt::socket_gso_enabled() && sockopt::enable_socket_gso(&s, DGRAM_MAX as u16));
         socks.push(s);
     }
     let clones: Vec<UdpSocket> = socks.iter().map(|s| s.try_clone()).collect::<Result<_, _>>()?;
     let nports = clones.len();
     SOCKETS.set(socks).map_err(|_| std::io::Error::other("udp already started"))?;
+    sockopt::set_socket_gso(gso);
     // Phase 2.5: `min(ports, 2)` epoll RX threads, contiguous port
     // chunks (8/thread at 16 ports; `--ports 1` gets one thread).
     let num_rx = nports.min(2);
@@ -181,24 +188,6 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, _senders: usize, stats: Ar
             .spawn(move || IoThread::new(base, group, h, st, secret).run(poll))?;
     }
     Ok(handles)
-}
-
-pub(super) fn set_buffers(s: &UdpSocket, bytes: usize) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        let (fd, v, sz) = (s.as_raw_fd(), bytes as libc::c_int, std::mem::size_of::<libc::c_int>() as libc::socklen_t);
-        let mut err = Ok(()); let mut opt = |level, name, val: &libc::c_int| {
-            if unsafe { libc::setsockopt(fd, level, name, val as *const _ as *const _, sz) } != 0 && err.is_ok() { err = Err(std::io::Error::last_os_error()); }
-        };
-        opt(libc::SOL_SOCKET, libc::SO_SNDBUF, &v); opt(libc::SOL_SOCKET, libc::SO_RCVBUF, &v);
-        // Don't-fragment: small datagrams; the kernel then skips hashed IP-id generation
-        #[cfg(target_os = "linux")]
-        opt(libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, &libc::IP_PMTUDISC_DO);
-        err?;
-    }
-    #[cfg(not(unix))] let _ = (s, bytes);
-    Ok(())
 }
 
 pub(super) struct Local {

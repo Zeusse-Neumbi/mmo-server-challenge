@@ -6,14 +6,15 @@
 //! Compiled only with `--features bench`; production never calls this and the
 //! default build is unaffected.
 
-use super::session::{set_buffers, Session, SessState, SOCKETS};
+use super::session::{Session, SessState, SOCKETS};
+use super::sockopt;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
-/// Production socket-buffer request (`session::SOCK_BUF`), exposed for bench
-/// callers; one definition, so it cannot drift.
-pub const SOCK_BUF: usize = super::session::SOCK_BUF;
+/// Default production socket-buffer request (32 MiB), exposed for bench
+/// callers; derived from `sockopt` so it cannot drift.
+pub const SOCK_BUF: usize = super::sockopt::DEFAULT_SNDBUF_MB << 20;
 
 /// Production reliable resend window, exposed for bench fixtures (kept in
 /// sync by construction).
@@ -23,7 +24,7 @@ pub const RESEND_TICKS: u32 = super::session::RESEND_TICKS;
 /// `bytes`: the same helper `udp::start` uses, so bench and production cannot
 /// drift.
 pub fn set_bufs(s: &UdpSocket, bytes: usize) -> std::io::Result<()> {
-    set_buffers(s, bytes)
+    sockopt::set_buffers(s, bytes)
 }
 
 /// Actual `(SO_SNDBUF, SO_RCVBUF)` via `getsockopt` (Linux reports 2× the
@@ -51,15 +52,17 @@ pub fn sock_bufs(s: &UdpSocket) -> std::io::Result<(usize, usize)> {
 /// options and install them as the process `SOCKETS` table (exactly once).
 /// Returns each socket's actual `(SO_SNDBUF, SO_RCVBUF)`.
 pub fn install_ports(n: usize) -> std::io::Result<Vec<(usize, usize)>> {
-    let mut socks = Vec::with_capacity(n);
+    let (mut socks, mut gso) = (Vec::with_capacity(n), Vec::with_capacity(n));
     for _ in 0..n {
         let s = UdpSocket::bind("127.0.0.1:0")?;
         s.set_nonblocking(true)?;
-        set_buffers(&s, SOCK_BUF)?;
+        sockopt::set_buffers(&s, sockopt::sndbuf_bytes())?;
+        gso.push(sockopt::socket_gso_enabled() && sockopt::enable_socket_gso(&s, tide::udp::DGRAM_MAX as u16));
         socks.push(s);
     }
     let bufs = socks.iter().map(sock_bufs).collect::<std::io::Result<_>>()?;
     SOCKETS.set(socks).map_err(|_| std::io::Error::other("udp sockets already installed"))?;
+    sockopt::set_socket_gso(gso);
     Ok(bufs)
 }
 

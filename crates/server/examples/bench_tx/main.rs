@@ -179,6 +179,8 @@ fn main() {
     let dest = sink.local_addr().expect("sink addr");
     let sock = UdpSocket::bind("127.0.0.1:0").expect("send socket");
     sock.set_nonblocking(true).expect("nonblocking");
+    // Socket-level UDP_SEGMENT once (TIDE_SOCK_GSO=0 or a refusal keeps cmsg).
+    let gso = tide_server::udp::bench_enable_socket_gso(&sock);
     #[cfg(unix)]
     unsafe {
         use std::os::fd::AsRawFd;
@@ -241,7 +243,7 @@ fn main() {
             let att: u64 = chunk.iter().map(|s| s.1.len() as u64).sum();
             let segs: u64 = chunk.iter().map(|s| s.2 as u64).sum();
             let tb = Instant::now();
-            let (d, b, calls) = send_packed_batch(&sock, chunk);
+            let (d, b, calls) = send_packed_batch(&sock, chunk, gso);
             let dt = tb.elapsed().as_secs_f64() * 1000.0;
             if !warm {
                 send_batch_ms.push(dt);
@@ -334,7 +336,7 @@ mod tests {
         assert!((segs - 1) * DGRAM_MAX < buf.len() && buf.len() <= segs * DGRAM_MAX, "only the final segment may be short");
         let expect = buf.clone();
         let batch = vec![(dest, buf, segs)];
-        let (dropped, bytes, calls) = send_packed_batch(&sender, &batch);
+        let (dropped, bytes, calls) = send_packed_batch(&sender, &batch, false);
         assert_eq!((dropped, bytes), (0, expect.len()), "calls={calls}");
         assert!(calls >= 1);
         // Linux GSO stages the whole batch into one sendmmsg call; the

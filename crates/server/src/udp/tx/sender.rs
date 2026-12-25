@@ -78,7 +78,7 @@ impl SenderCounters {
     }
 }
 
-struct SenderPort { q: &'static TxQueue, sock: Option<UdpSocket> }
+struct SenderPort { q: &'static TxQueue, sock: Option<UdpSocket>, gso: bool }
 
 struct SenderPool {
     wake: Arc<Wake>,
@@ -152,7 +152,7 @@ impl Drain {
     /// recycle without a socket), and recycle every block. `None` = empty.
     /// On `WouldBlock` the unsent tail is dropped (reliable frames retry from
     /// the session queue after `RESEND_TICKS`); blocks are never requeued.
-    fn drain_once(&mut self, q: &TxQueue, sock: Option<&UdpSocket>, stats: &NetStats, batch: usize) -> Option<(usize, usize, usize)> {
+    fn drain_once(&mut self, q: &TxQueue, sock: Option<&UdpSocket>, gso: bool, stats: &NetStats, batch: usize) -> Option<(usize, usize, usize)> {
         let Some(sock) = sock else {
             let n = q.discard_batch(batch);
             return (n > 0).then_some((n, 0, 0));
@@ -170,9 +170,9 @@ impl Drain {
             segs: b.segs(),
         }));
         #[cfg(target_os = "linux")]
-        let (dropped, bytes, _calls) = send_batch(sock, self.outs.iter().map(|o| (o.addr, &o.buf[..], o.segs)), &mut self.scratch);
+        let (dropped, bytes, _calls) = send_batch(sock, self.outs.iter().map(|o| (o.addr, &o.buf[..], o.segs)), &mut self.scratch, gso);
         #[cfg(not(target_os = "linux"))]
-        let (dropped, bytes, _calls) = send_batch(sock, self.outs.iter().map(|o| (o.addr, &o.buf[..], o.segs)));
+        let (dropped, bytes, _calls) = send_batch(sock, self.outs.iter().map(|o| (o.addr, &o.buf[..], o.segs)), gso);
         stats.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
         if dropped > 0 {
             stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
@@ -198,7 +198,7 @@ fn run(ports: Vec<SenderPort>, wake: Arc<Wake>, counters: Arc<SenderCounters>, s
                 for k in 0..ports.len() {
                     let p = &ports[(next + k) % ports.len()];
                     let t = Instant::now();
-                    if let Some((blocks, bytes, dropped)) = drain.drain_once(p.q, p.sock.as_ref(), &stats, batch) {
+                    if let Some((blocks, bytes, dropped)) = drain.drain_once(p.q, p.sock.as_ref(), p.gso, &stats, batch) {
                         counters.record(blocks, bytes, dropped);
                         counters.busy_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                         worked = true;
@@ -230,7 +230,7 @@ fn run(ports: Vec<SenderPort>, wake: Arc<Wake>, counters: Arc<SenderCounters>, s
                 for p in &ports {
                     loop {
                         let t = Instant::now();
-                        match drain.drain_once(p.q, p.sock.as_ref(), &stats, batch) {
+                        match drain.drain_once(p.q, p.sock.as_ref(), p.gso, &stats, batch) {
                             Some((blocks, bytes, dropped)) => {
                                 counters.record(blocks, bytes, dropped);
                                 counters.busy_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -269,7 +269,7 @@ fn spawn_pool(nports: usize, sockets: &[UdpSocket], cli_senders: usize, stats: A
     let ports: Vec<SenderPort> = queues
         .iter()
         .enumerate()
-        .map(|(i, q)| SenderPort { q, sock: sockets.get(i).and_then(|s| s.try_clone().ok()) })
+        .map(|(i, q)| SenderPort { q, sock: sockets.get(i).and_then(|s| s.try_clone().ok()), gso: super::super::sockopt::socket_gso(i) })
         .collect();
     if strict && ports.iter().any(|p| p.sock.is_none()) {
         eprintln!("udp: sender socket clone failed; using local drain");
@@ -373,7 +373,7 @@ mod tests {
         for m in [b"a1".as_slice(), b"b1", b"a2"] {
             push(q, addr, m);
         }
-        let p = pool(vec![SenderPort { q, sock: Some(send) }], 1);
+        let p = pool(vec![SenderPort { q, sock: Some(send), gso: false }], 1);
         p.wake();
         let mut got = Vec::new();
         let mut buf = [0u8; 2048];
@@ -401,7 +401,7 @@ mod tests {
         third.set_addr(addr);
         let mut third = q.try_push(third).unwrap_err().into_block();
         assert_eq!(q.stats().backpressure_blocks, 1);
-        let p = pool(vec![SenderPort { q, sock: None }], 1);
+        let p = pool(vec![SenderPort { q, sock: None, gso: false }], 1);
         p.wake();
         wait_until(|| q.stats().queued_depth == 0);
         // Retry the preserved block once the sender recycled the backlog.
@@ -421,7 +421,7 @@ mod tests {
     fn wake_liveness_idle_and_final_drain() {
         let q = leak_queue(small());
         let addr = "127.0.0.1:7000".parse().unwrap();
-        let p = pool(vec![SenderPort { q, sock: None }], 1);
+        let p = pool(vec![SenderPort { q, sock: None, gso: false }], 1);
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(p.counters.passes.load(Ordering::Relaxed), 0, "idle sender must not spin");
         assert_eq!(p.wake.producer_wakeups(), 0, "idle sender must not be woken");
@@ -449,7 +449,7 @@ mod tests {
         want.sort();
         push(q0, addr, b"p0");
         push(q1, addr, b"p1");
-        let p = pool(vec![SenderPort { q: q0, sock: Some(s0) }, SenderPort { q: q1, sock: Some(s1) }], 2);
+        let p = pool(vec![SenderPort { q: q0, sock: Some(s0), gso: false }, SenderPort { q: q1, sock: Some(s1), gso: false }], 2);
         p.wake();
         let mut got = [0u16; 2];
         for g in &mut got {
