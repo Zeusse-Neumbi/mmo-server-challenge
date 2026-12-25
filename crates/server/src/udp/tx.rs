@@ -452,7 +452,18 @@ mod quiet_tick_tests {
     fn sess(id: u32, port: u16) -> Session {
         Session { id, addr: SocketAddr::from(([127, 0, 0, 1], port)), sock: 0, kill: Default::default(), peer_ack: std::sync::atomic::AtomicU32::new(1), recv_next: std::sync::atomic::AtomicU32::new(1) }
     }
-    fn queued(port: u16) -> Vec<Vec<u8>> { take_queued().into_iter().filter(|(_, a, _, _)| a.port() == port).map(|(_, _, b, _)| b).collect() }
+    // Caller-thread-only drain: these `send_tick` calls run on this
+    // test thread, so never touch rayon workers (unlike `take_queued`,
+    // which broadcasts and would race parallel fanout tests).
+    fn queued(port: u16) -> Vec<Vec<u8>> {
+        TX.with(|tx| {
+            let mut out = Vec::new();
+            for q in &mut tx.borrow_mut().queues {
+                for o in q.drain(..) { if o.addr.port() == port { out.push(o.buf); } }
+            }
+            out
+        })
+    }
     #[test]
     fn quiet_tick_matches_normal_and_preserves_rel_next() {
         let stats = NetStats::default();
