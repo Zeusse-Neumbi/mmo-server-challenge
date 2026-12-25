@@ -72,12 +72,27 @@ export const LAYER_BAY = 2, LAYER_OFFSHORE = 3;
 // the map); vessel level gates casting zones instead (see zoneAt).
 export const boatLayer = () => LAYER_OPEN;
 let cells = null;
-export function loadMap(text) {
+function matchesGeometry(c) {
+  const want = ORIGINS.length * ORIGINS.length * SQUARE_CELLS * SQUARE_CELLS;
+  let anchors = 0;
+  for (let r = 0; r < GRID; r++) for (let col = 0; col < GRID; col++) {
+    const v = c[r * GRID + col];
+    if ((v & 1) !== 1) return false;
+    const hot = (v & 2) !== 0;
+    const inSq = ORIGINS.some((ox) => col >= ox && col < ox + SQUARE_CELLS)
+      && ORIGINS.some((oy) => r >= oy && r < oy + SQUARE_CELLS);
+    if (hot !== inSq) return false;
+    if (hot) anchors++;
+  }
+  return anchors === want;
+}
+export function loadMap(text, { matchGeometry = false } = {}) {
   if (!text) return false;
   const lines = text.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.length && !/^(free|hotspot)\s/.test(l));
   if (lines.length < GRID) return false;
   const c = new Uint8Array(GRID * GRID);
   for (let r = 0; r < GRID; r++) for (let k = 0; k < GRID; k++) c[r * GRID + k] = parseInt(lines[r][k], 16) || 0;
+  if (matchGeometry && !matchesGeometry(c)) return false;
   cells = c;
   return true;
 }
@@ -122,7 +137,7 @@ export async function loadTerrainData() {
   for (const url of ['/data/terrain.txt', '/data/archipelago_terrain.txt', 'data/terrain.txt', 'data/archipelago_terrain.txt']) {
     try {
       const r = await fetch(url);
-      if (r.ok && loadMap(await r.text())) return true;
+      if (r.ok && loadMap(await r.text(), { matchGeometry: true })) return true;
     } catch { /* try the next location */ }
   }
   return false;

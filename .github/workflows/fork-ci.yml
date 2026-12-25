@@ -36,7 +36,8 @@ jobs:
       - name: JavaScript syntax (web/)
         run: |
           set -euo pipefail
-          while IFS= read -r f; do node --check "$f"; done < <(git ls-files -- 'web/*.js')
+          while IFS= read -r f; do node --check "$f"; done < <(git ls-files -- 'web/*.js' 'tools/*.mjs')
+          node tools/check_web_archipelago.mjs
 
   pr-size-gate:
     name: PR size gate (<= 500 code LOC)

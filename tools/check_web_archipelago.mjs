@@ -23,7 +23,7 @@ for (let i = 0; i < 16; i++) {
 }
 
 const text = fs.readFileSync(new URL('../data/archipelago_terrain.txt', import.meta.url), 'utf8');
-if (!loadMap(text)) fail('loadMap rejected data/archipelago_terrain.txt');
+if (loadMap(text, { matchGeometry: true }) !== true) fail('loadMap(matchGeometry) rejected data/archipelago_terrain.txt');
 const inOrigins = (v) => ORIGINS.some((o) => v >= o && v < o + SQUARE_CELLS);
 let anchors = 0;
 for (let r = 0; r < GRID; r++) {
@@ -37,4 +37,16 @@ for (let r = 0; r < GRID; r++) {
   }
 }
 if (anchors !== 256) fail(`anchor cells=${anchors}, want 256`);
-console.log(`check_web_archipelago: PASS 16 atolls, names/centres match Rust, ${GRID * GRID} cells checked, ${anchors} anchor cells`);
+
+const stale = [];
+for (let r = 0; r < GRID; r++) {
+  const row = new Array(GRID).fill('1');
+  for (const oy of [68, 188, 308]) if (r >= oy && r < oy + 7) {
+    for (const ox of [68, 188, 308]) for (let c = ox; c < ox + 7; c++) row[c] = '3';
+  }
+  stale.push(row.join(''));
+}
+const staleText = `free 3\nhotspot 2\n${stale.join('\n')}\n`;
+if (loadMap(staleText, { matchGeometry: true }) !== false) fail('stale 9-atoll map accepted');
+if (!allowedAt(500, 500, LAYER_ANCHOR)) fail('rejected stale map overwrote cells');
+console.log(`check_web_archipelago: PASS 16 atolls, names/centres match Rust, ${GRID * GRID} cells checked, ${anchors} anchor cells, stale 9-atoll map rejected`);

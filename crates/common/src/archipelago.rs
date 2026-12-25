@@ -234,8 +234,6 @@ mod tests {
     #[test]
     fn hotspot_jumps_are_axis_aligned_across_adjacent_pads() {
         let m = archipelago_map();
-        let (mut h_along_min, mut h_along_max, mut h_orth_max) = (f64::INFINITY, 0.0f64, 0.0f64);
-        let (mut v_along_min, mut v_along_max, mut v_orth_max) = (f64::INFINITY, 0.0f64, 0.0f64);
         for seed in 0..50u64 {
             let mut p = crate::core::HotspotPath::new(seed, &m);
             assert!(m.hot_at(p.x, p.y), "seed {seed} period 0 must land on hot_at");
@@ -258,9 +256,6 @@ mod tests {
                     assert!(dc.abs() == 1);
                     let along = dx.abs();
                     let orth = dy.abs();
-                    h_along_min = h_along_min.min(along);
-                    h_along_max = h_along_max.max(along);
-                    h_orth_max = h_orth_max.max(orth);
                     assert!(
                         (2900.0..=3000.0 + 1e-6).contains(&along) && orth <= 100.0 + 1e-6,
                         "seed {seed} period {k}: horizontal delta along {along} orth {orth}"
@@ -269,9 +264,6 @@ mod tests {
                     assert!(dr.abs() == 1);
                     let along = dy.abs();
                     let orth = dx.abs();
-                    v_along_min = v_along_min.min(along);
-                    v_along_max = v_along_max.max(along);
-                    v_orth_max = v_orth_max.max(orth);
                     assert!(
                         (2900.0..=3000.0 + 1e-6).contains(&along) && orth <= 100.0 + 1e-6,
                         "seed {seed} period {k}: vertical delta along {along} orth {orth}"
@@ -280,13 +272,6 @@ mod tests {
                 pad = next;
             }
         }
-        eprintln!(
-            "S=4 jumps 50x100: horizontal along [{h_along_min:.3}, {h_along_max:.3}] orth max {h_orth_max:.3}; \
-             vertical along [{v_along_min:.3}, {v_along_max:.3}] orth max {v_orth_max:.3}"
-        );
-        assert!(h_along_min >= 2900.0 - 1e-6 && h_along_max <= 3000.0 + 1e-6);
-        assert!(v_along_min >= 2900.0 - 1e-6 && v_along_max <= 3000.0 + 1e-6);
-        assert!(h_orth_max <= 100.0 + 1e-6 && v_orth_max <= 100.0 + 1e-6);
     }
 
     /// Gate 4.1 (Step 04): the shipped terrain file parses and
