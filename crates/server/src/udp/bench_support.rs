@@ -12,9 +12,9 @@ use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
-/// Production socket-buffer request (`session::SOCK_BUF`), exposed for bench
-/// callers; one definition, so it cannot drift.
-pub const SOCK_BUF: usize = super::session::SOCK_BUF;
+/// Default production socket-buffer request (32 MiB), exposed for bench
+/// callers; derived from `sockopt` so it cannot drift.
+pub const SOCK_BUF: usize = super::sockopt::DEFAULT_SNDBUF_MB << 20;
 
 /// Production reliable resend window, exposed for bench fixtures (kept in
 /// sync by construction).
@@ -56,7 +56,7 @@ pub fn install_ports(n: usize) -> std::io::Result<Vec<(usize, usize)>> {
     for _ in 0..n {
         let s = UdpSocket::bind("127.0.0.1:0")?;
         s.set_nonblocking(true)?;
-        sockopt::set_buffers(&s, SOCK_BUF)?;
+        sockopt::set_buffers(&s, sockopt::sndbuf_bytes())?;
         gso.push(sockopt::socket_gso_enabled() && sockopt::enable_socket_gso(&s, tide::udp::DGRAM_MAX as u16));
         socks.push(s);
     }

@@ -3,13 +3,14 @@
 //! refused `setsockopt`/`connect` keeps the previous behaviour, and the
 //! caller falls back to the per-message cmsg. Non-Linux is a no-op.
 //!
-//! `TIDE_TXHASH=1` and `TIDE_SOCK_GSO=1` opt in to the two tuning knobs
-//! (both default off so production defaults are unchanged until an official
-//! A/B proves them); the env is read once per process.
+//! `TIDE_TXHASH`, `TIDE_SOCK_GSO` and `TIDE_PMTUDISC_DO` default on; `=0`
+//! turns each off. `TIDE_SNDBUF_MB` defaults to 32 (clamped 1..=128). The
+//! env is read once per process.
 
 use std::net::UdpSocket;
 use std::sync::OnceLock;
 
+#[cfg(any(feature = "bench", test))]
 use tide::udp::DGRAM_MAX;
 
 #[cfg(target_os = "linux")]
@@ -17,21 +18,46 @@ const SOL_UDP: libc::c_int = 17;
 #[cfg(target_os = "linux")]
 const UDP_SEGMENT: libc::c_int = 103;
 
-fn env_flag(name: &str) -> bool {
-    std::env::var(name).ok().is_some_and(|v| v == "1")
+pub(super) const DEFAULT_SNDBUF_MB: usize = 32;
+const MIN_SNDBUF_MB: usize = 1;
+const MAX_SNDBUF_MB: usize = 128;
+
+fn parse_flag_default_on(raw: Option<&str>) -> bool {
+    raw.is_none_or(|v| v != "0")
 }
 
-/// `TIDE_TXHASH=1` opts in to the fixed-`sk_txhash` tuning (default off).
+fn parse_sndbuf_mb(raw: Option<&str>) -> usize {
+    raw.and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(DEFAULT_SNDBUF_MB)
+        .clamp(MIN_SNDBUF_MB, MAX_SNDBUF_MB)
+}
+
+fn env_flag(name: &str) -> bool {
+    parse_flag_default_on(std::env::var(name).ok().as_deref())
+}
+
+/// `TIDE_TXHASH=0` disables the fixed-`sk_txhash` tuning (default on).
 pub(super) fn txhash_enabled() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
     *V.get_or_init(|| env_flag("TIDE_TXHASH"))
 }
 
-/// `TIDE_SOCK_GSO=1` opts in to socket-level `UDP_SEGMENT`; otherwise
-/// `send_batch` keeps building the per-message cmsg exactly as before.
+/// `TIDE_SOCK_GSO=0` disables socket-level `UDP_SEGMENT`; default on.
 pub(super) fn socket_gso_enabled() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
     *V.get_or_init(|| env_flag("TIDE_SOCK_GSO"))
+}
+
+/// `TIDE_PMTUDISC_DO=0` disables the Linux DF socket option; default on.
+pub(super) fn pmtudisc_do_enabled() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_flag("TIDE_PMTUDISC_DO"))
+}
+
+/// Requested socket buffer bytes from `TIDE_SNDBUF_MB` (default 32 MiB).
+pub(super) fn sndbuf_bytes() -> usize {
+    static V: OnceLock<usize> = OnceLock::new();
+    *V.get_or_init(|| parse_sndbuf_mb(std::env::var("TIDE_SNDBUF_MB").ok().as_deref()) << 20)
 }
 
 #[cfg(unix)]
@@ -41,21 +67,35 @@ fn set_opt(s: &UdpSocket, level: libc::c_int, name: libc::c_int, val: &libc::c_i
     unsafe { libc::setsockopt(s.as_raw_fd(), level, name, val as *const _ as *const _, sz) == 0 }
 }
 
+/// Prefer the privileged FORCE buffer option on Linux; fall back to the plain
+/// option (or a kernel clamp) when the container/capability refuses it.
+#[cfg(target_os = "linux")]
+fn set_force_or_plain(s: &UdpSocket, force: libc::c_int, plain: libc::c_int, v: &libc::c_int) {
+    if !set_opt(s, libc::SOL_SOCKET, force, v) {
+        let _ = set_opt(s, libc::SOL_SOCKET, plain, v);
+    }
+}
+
 /// Production socket options: large buffers and, on Linux, DF (the kernel
-/// then skips hashed IP-id generation for these small datagrams).
+/// then skips hashed IP-id generation for these small datagrams). Refused
+/// options are ignored so restricted containers still start.
 pub(super) fn set_buffers(s: &UdpSocket, bytes: usize) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        let v = bytes as libc::c_int;
-        let mut err = Ok(());
-        let mut opt = |level, name, val: &libc::c_int| {
-            if !set_opt(s, level, name, val) && err.is_ok() { err = Err(std::io::Error::last_os_error()); }
-        };
-        opt(libc::SOL_SOCKET, libc::SO_SNDBUF, &v);
-        opt(libc::SOL_SOCKET, libc::SO_RCVBUF, &v);
+        let v = bytes.min(libc::c_int::MAX as usize) as libc::c_int;
         #[cfg(target_os = "linux")]
-        opt(libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, &libc::IP_PMTUDISC_DO);
-        err?;
+        {
+            set_force_or_plain(s, libc::SO_SNDBUFFORCE, libc::SO_SNDBUF, &v);
+            set_force_or_plain(s, libc::SO_RCVBUFFORCE, libc::SO_RCVBUF, &v);
+            if pmtudisc_do_enabled() {
+                let _ = set_opt(s, libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, &libc::IP_PMTUDISC_DO);
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = set_opt(s, libc::SOL_SOCKET, libc::SO_SNDBUF, &v);
+            let _ = set_opt(s, libc::SOL_SOCKET, libc::SO_RCVBUF, &v);
+        }
     }
     #[cfg(not(unix))]
     let _ = (s, bytes);
@@ -71,7 +111,7 @@ pub(super) fn set_buffers(s: &UdpSocket, bytes: usize) -> std::io::Result<()> {
 pub(super) fn fix_txhash(s: &UdpSocket) -> std::io::Result<()> {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::os::fd::AsRawFd;
-    let dummy = if s.local_addr()?.is_ipv4() {
+    let dummy = if s.local_addr().map(|a| a.is_ipv4()).unwrap_or(true) {
         IpAddr::V4(Ipv4Addr::new(10, 255, 255, 1))
     } else {
         IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1))
@@ -138,20 +178,64 @@ pub(super) fn stage_segment_cmsg(h: &mut libc::msghdr, cmsg: &mut [u64; 4], mss:
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::udp::tx::{send_batch, SendScratch};
-    use std::time::Duration;
 
+    #[test]
+    fn flag_parser_defaults_on_unless_zero() {
+        assert!(parse_flag_default_on(None));
+        assert!(!parse_flag_default_on(Some("0")));
+        assert!(parse_flag_default_on(Some("1")));
+        assert!(parse_flag_default_on(Some("on")));
+    }
+
+    #[test]
+    fn sndbuf_parser_defaults_invalid_and_clamps() {
+        assert_eq!(parse_sndbuf_mb(None), DEFAULT_SNDBUF_MB);
+        assert_eq!(parse_sndbuf_mb(Some("64")), 64);
+        assert_eq!(parse_sndbuf_mb(Some("0")), MIN_SNDBUF_MB);
+        assert_eq!(parse_sndbuf_mb(Some("1")), 1);
+        assert_eq!(parse_sndbuf_mb(Some("128")), MAX_SNDBUF_MB);
+        assert_eq!(parse_sndbuf_mb(Some("999")), MAX_SNDBUF_MB);
+        assert_eq!(parse_sndbuf_mb(Some("nope")), DEFAULT_SNDBUF_MB);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loopback_ipv4_socket_options_succeed_or_fall_back() {
+        use std::time::Duration;
+        let s = UdpSocket::bind("127.0.0.1:0").unwrap();
+        s.set_nonblocking(true).unwrap();
+        set_buffers(&s, sndbuf_bytes()).unwrap();
+        fix_txhash(&s).unwrap();
+        let gso = enable_socket_gso(&s, DGRAM_MAX as u16);
+        #[cfg(not(target_os = "linux"))]
+        assert!(!gso);
+        #[cfg(target_os = "linux")]
+        let _ = gso;
+        let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        s.send_to(b"ok", peer.local_addr().unwrap()).unwrap();
+        let mut b = [0u8; 8];
+        let (n, _) = peer.recv_from(&mut b).unwrap();
+        assert_eq!(&b[..n], b"ok");
+    }
+
+    #[cfg(target_os = "linux")]
+    use crate::udp::tx::{send_batch, SendScratch};
+
+    #[cfg(target_os = "linux")]
     fn free_port() -> u16 {
         UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
     }
 
     /// The txhash fix keeps the bound port, leaves the socket unconnected and
     /// still able to send/receive on loopback (a connect error is non-fatal).
+    #[cfg(target_os = "linux")]
     #[test]
     fn fix_txhash_keeps_port_and_socket_usable() {
+        use std::time::Duration;
         let port = free_port();
         let s = UdpSocket::bind(("127.0.0.1", port)).unwrap();
         s.set_nonblocking(true).unwrap();
@@ -168,7 +252,9 @@ mod tests {
 
     /// Send `data` as `segs` GSO segments (`gso`: socket option already set,
     /// else the per-message cmsg) and return the datagrams the peer receives.
+    #[cfg(target_os = "linux")]
     fn sent_segments(sock: &UdpSocket, gso: bool, data: &[u8], segs: usize) -> Vec<Vec<u8>> {
+        use std::time::Duration;
         let recv = UdpSocket::bind("127.0.0.1:0").unwrap();
         recv.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let mut sc = SendScratch::default();
@@ -185,6 +271,7 @@ mod tests {
 
     /// Socket-level `UDP_SEGMENT` cuts and bytes are identical to the cmsg
     /// path; an unsupported kernel just keeps the cmsg fallback.
+    #[cfg(target_os = "linux")]
     #[test]
     fn socket_gso_segments_like_cmsg() {
         let data = vec![7u8; 2 * DGRAM_MAX + 10];

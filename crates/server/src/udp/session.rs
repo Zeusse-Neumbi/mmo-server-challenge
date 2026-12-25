@@ -22,7 +22,6 @@ pub(super) const RESEND_TICKS: u32 = 5;
 /// Drop a client we haven't heard from in this long.
 pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const NEVER: u32 = u32::MAX;
-pub(super) const SOCK_BUF: usize = 32 << 20;
 
 /// Current server tick (stored once per tick by `game::run`).
 pub(crate) static CURRENT_TICK: AtomicU32 = AtomicU32::new(0);
@@ -154,7 +153,7 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, _senders: usize, stats: Ar
     for port in ports {
         let s = UdpSocket::bind(format!("{bind}:{port}"))?;
         s.set_nonblocking(true)?;
-        let _ = sockopt::set_buffers(&s, SOCK_BUF);
+        let _ = sockopt::set_buffers(&s, sockopt::sndbuf_bytes());
         // Port 0 is not bind-port locked: disconnecting would drop it.
         if port != 0 && sockopt::txhash_enabled() {
             sockopt::fix_txhash(&s)?;
