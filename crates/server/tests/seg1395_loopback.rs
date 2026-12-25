@@ -1,7 +1,6 @@
-//! Issue #148 loopback: >46 segments split at `MAX_SEGS` (46 + remainder).
 #![cfg(all(feature = "bench", target_os = "linux"))]
-
 use std::net::UdpSocket;
+use std::os::fd::AsRawFd;
 use tide::proto::STATE_RECORD;
 use tide_server::net::NetStats;
 use tide_server::udp::bench_support::{install_ports, new_session};
@@ -11,12 +10,13 @@ use tide_server::udp::{bench_send, flush_workers, send_tick, RelArena, StateOut,
 fn loopback_fifty_segments_split_into_two_messages() {
     install_ports(1).unwrap();
     let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let rcvbuf: libc::c_int = 1 << 20;
+    unsafe { libc::setsockopt(sink.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVBUF, &rcvbuf as *const _ as *const _, std::mem::size_of::<libc::c_int>() as libc::socklen_t); }
     sink.set_nonblocking(true).unwrap();
     let s = new_session(7, sink.local_addr().unwrap(), 0);
     let mut arena = RelArena::default();
     let net = NetStats::default();
-    // 49 full STATE segments (105 records each) + 103 records plus the
-    // S_TICK_END frame in segment 50 = 50 segments total.
+    // 49 full STATE segments + 103 records and S_TICK_END in segment 50 = 50 total.
     let rec = vec![[5u8; STATE_RECORD]; 49 * 105 + 103];
     let spans = [(0u32, rec.len() as u32)];
     let out = StateOut { spans: &spans, rec: &rec, bob_frames: &[], tick: 10, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };

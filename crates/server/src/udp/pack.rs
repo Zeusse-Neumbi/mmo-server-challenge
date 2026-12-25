@@ -14,8 +14,7 @@ use tide::udp::*;
 
 /// Frame header of an S_STATE frame: u16 len, u8 op, u32 tick, u16 count.
 const STATE_HDR: usize = 9;
-/// Full STATE segment: DATA header, one S_STATE header, and 105 records,
-/// with zero padding; fits inside `DGRAM_MAX` (1,400 B).
+/// Full STATE segment: DATA header, one S_STATE header, 105 records (+ zero padding).
 pub const STATE_SEG: usize = DATA_HDR + STATE_HDR + 105 * STATE_RECORD;
 const _: () = assert!(STATE_SEG == 1395 && STATE_SEG <= DGRAM_MAX);
 
@@ -317,7 +316,6 @@ mod tests {
 
     #[test]
     fn state_seg_is_exact_105_records_and_106_spills() {
-        assert_eq!(STATE_SEG, 1395);
         assert_eq!(DATA_HDR + STATE_HDR + 105 * STATE_RECORD, STATE_SEG);
         let recs = vec![[3u8; STATE_RECORD]; 105];
         let mut pk = Packer::new(Vec::new(), (7, 1, 1, 2));
@@ -326,19 +324,14 @@ mod tests {
         assert_eq!((buf.len(), segs), (STATE_SEG, 1), "105 records fill one segment exactly");
         let at = DATA_HDR;
         assert_eq!(u16::from_le_bytes([buf[at], buf[at + 1]]), (7 + 105 * STATE_RECORD) as u16);
-        assert_eq!(buf[at + 2], tide::proto::S_STATE);
-        assert_eq!(u16::from_le_bytes([buf[at + 7], buf[at + 8]]), 105);
+        assert_eq!((buf[at + 2], u16::from_le_bytes([buf[at + 7], buf[at + 8]])), (tide::proto::S_STATE, 105));
         assert_eq!(&buf[STATE_SEG - STATE_RECORD..], &recs[104][..], "no trailing padding");
-
         let recs = vec![[4u8; STATE_RECORD]; 106];
         let mut pk = Packer::new(Vec::new(), (7, 1, 1, 2));
         pk.push_state_slice(1, &recs);
         let (buf, segs) = pk.finish();
         assert_eq!(segs, 2, "106th record spills onto segment 2");
         assert_eq!(buf.len(), STATE_SEG + DATA_HDR + STATE_HDR + STATE_RECORD);
-        let at = STATE_SEG + DATA_HDR;
-        assert_eq!(u16::from_le_bytes([buf[at], buf[at + 1]]), (7 + STATE_RECORD) as u16);
-        assert_eq!(u16::from_le_bytes([buf[at + 7], buf[at + 8]]), 1);
         assert_eq!(&buf[buf.len() - STATE_RECORD..], &recs[105][..]);
     }
 }

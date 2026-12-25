@@ -45,7 +45,7 @@ pub(crate) const DEFAULT_BLOCK_BYTES: usize = MAX_SEGS_PER_BLOCK * STATE_SEG;
 pub(crate) const DEFAULT_MAX_QUEUED_BYTES_PER_PORT: usize =
     DEFAULT_MAX_QUEUED_BLOCKS_PER_PORT * DEFAULT_BLOCK_BYTES;
 /// Segments per block cap, mirroring `tx::MAX_SEGS`.
-const MAX_SEGS_PER_BLOCK: usize = 46;
+const MAX_SEGS_PER_BLOCK: usize = super::tx::MAX_SEGS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TxQueueConfig {

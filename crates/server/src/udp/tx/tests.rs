@@ -1,21 +1,12 @@
 use super::*;
 use std::net::Ipv4Addr;
-
-fn v4(ip: [u8; 4], port: u16) -> SocketAddr {
-    SocketAddr::from((Ipv4Addr::from(ip), port))
-}
-
-fn v6(port: u16) -> SocketAddr {
-    SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port))
-}
-
+fn v4(ip: [u8; 4], port: u16) -> SocketAddr { SocketAddr::from((Ipv4Addr::from(ip), port)) }
+fn v6(port: u16) -> SocketAddr { SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)) }
 #[test]
 fn max_segs_times_state_seg_fits_gso_limit() {
-    assert_eq!((MAX_SEGS, STATE_SEG), (46, 1395));
-    assert_eq!(MAX_SEGS * STATE_SEG, 64_170);
+    assert_eq!((MAX_SEGS, STATE_SEG, MAX_SEGS * STATE_SEG), (46, 1395, 64_170));
     assert!(MAX_SEGS * STATE_SEG <= 65_507);
 }
-
 #[test]
 fn send_scratch_stages_ipv4_only_without_v6() {
     let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -37,7 +28,6 @@ fn send_scratch_stages_ipv4_only_without_v6() {
     assert_eq!(h.msg_namelen as usize, std::mem::size_of::<libc::sockaddr_in>());
     assert_eq!(h.msg_name as *const _ as *const libc::sockaddr_in, &sc.addrs_v4[0] as *const _);
 }
-
 #[test]
 fn send_scratch_stages_ipv6_only() {
     let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -55,7 +45,6 @@ fn send_scratch_stages_ipv6_only() {
     assert_eq!(h.msg_namelen as usize, std::mem::size_of::<libc::sockaddr_in6>());
     assert_eq!(h.msg_name as *const _ as *const libc::sockaddr_in6, &sc.addrs_v6[0] as *const _);
 }
-
 #[test]
 fn send_scratch_stages_mixed_v4_and_v6_second_pass_headers() {
     let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -80,4 +69,17 @@ fn send_scratch_stages_mixed_v4_and_v6_second_pass_headers() {
     assert_eq!(u16::from_be(p4.sin_port), 7102);
     let p6 = unsafe { &*(h1.msg_name as *const libc::sockaddr_in6) };
     assert_eq!(u16::from_be(p6.sin6_port), 7101);
+}
+#[test]
+fn send_loop_bounds_polls_and_handles_errors() {
+    let mut msgs: [libc::mmsghdr; 6] = unsafe { std::mem::zeroed() };
+    for (m, len) in msgs.iter_mut().zip([10u32, 20, 30, 40, 50, 60]) { m.msg_len = len; }
+    let mut script = [Err(libc::EINTR), Err(libc::EAGAIN), Ok(1), Err(libc::ENOBUFS), Ok(1), Err(libc::EAGAIN), Ok(1), Err(libc::EAGAIN), Ok(1), Err(libc::EAGAIN)].into_iter();
+    let mut polls = 0;
+    assert_eq!(send_loop(&mut msgs, &[2, 3, 1, 4, 2, 5], |_| script.next().unwrap(), || polls += 1), (7, 100, 10));
+    assert_eq!(polls, 4, "EINTR is free, partial progress never resets the 4-poll budget");
+    let mut msgs2: [libc::mmsghdr; 3] = unsafe { std::mem::zeroed() };
+    for (m, len) in msgs2.iter_mut().zip([10u32, 20, 30]) { m.msg_len = len; }
+    let mut script2 = [Err(libc::EMSGSIZE), Ok(1), Ok(0)].into_iter();
+    assert_eq!(send_loop(&mut msgs2, &[2, 3, 4], |_| script2.next().unwrap(), || panic!("no poll")), (6, 20, 3));
 }

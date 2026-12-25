@@ -7,8 +7,6 @@ use super::pack::{Packer, StateOut, STATE_SEG};
 use super::{rel_arena::RelArena, session::Session, sockopt};
 use crate::net::{NetStats, MAX_BACKLOG};
 use std::cell::RefCell;
-#[cfg(target_os = "linux")]
-use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
 #[cfg(feature = "bench")]
@@ -79,8 +77,6 @@ pub(super) struct Tx {
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 pub(super) struct SendScratch {
-    /// Compact typed destinations: `addr_idx[i]` is `(is_v6, index)` into
-    /// the matching vector (16 B v4 / 28 B v6, not 128 B storage).
     addrs_v4: Vec<libc::sockaddr_in>,
     addrs_v6: Vec<libc::sockaddr_in6>,
     addr_idx: Vec<(bool, u32)>,
@@ -114,8 +110,6 @@ impl SendScratch {
             self.segs.reserve(n - self.segs.len());
         }
     }
-    /// Stage one destination as a compact typed socket address; returns
-    /// `(is_v6, index)` for the second pass. No 128-byte zeroed storage.
     #[inline]
     fn stage_addr(&mut self, addr: &SocketAddr) -> (bool, u32) {
         match addr {
@@ -236,6 +230,33 @@ pub fn flush_workers(stats: &NetStats) {
     TX.with(|tx| tx.borrow_mut().flush_all(stats));
     rayon::broadcast(|_| TX.with(|tx| tx.borrow_mut().flush_all(stats)));
 }
+#[cfg(target_os = "linux")]
+fn send_loop(msgs: &mut [libc::mmsghdr], segs: &[usize],
+    mut send_fn: impl FnMut(&mut [libc::mmsghdr]) -> Result<usize, i32>,
+    mut poll_fn: impl FnMut()) -> (usize, usize, usize) {
+    let (mut done, mut bytes, mut skipped, mut calls, mut retries) = (0usize, 0usize, 0usize, 0usize, 0u8);
+    while done < msgs.len() {
+        calls += 1;
+        match send_fn(&mut msgs[done..]) {
+            Ok(0) => break,
+            Ok(r) => { for m in &msgs[done..done + r] { bytes += m.msg_len as usize; } done += r; }
+            Err(libc::EINTR) => {}
+            Err(code) if code == libc::EAGAIN || code == libc::EWOULDBLOCK || code == libc::ENOBUFS => {
+                if retries >= 4 { break; }
+                retries += 1;
+                poll_fn();
+            }
+            Err(_) => {
+                #[cfg(feature = "bench")]
+                COUNTERS.errors.fetch_add(1, Ordering::Relaxed);
+                skipped += segs[done];
+                done += 1;
+            }
+        }
+    }
+    (skipped + segs[done..].iter().sum::<usize>(), bytes, calls)
+}
+
 /// The one production send-staging implementation: also used by `bench_tx`
 /// via the bench-only `send_packed_batch` wrapper. Returns (datagrams dropped, bytes sent,
 /// `sendmmsg` calls). Datagrams the kernel won't take right now are dropped:
@@ -260,8 +281,7 @@ where
     }
     let n = sc.iovs.len();
     sc.msgs.reserve(n - sc.msgs.len());
-    // Second pass builds headers only after all address vectors stop growing,
-    // so no Vec reallocation can dangle `msg_name`.
+    // Second pass after all address vectors stop growing so msg_name pointers stay valid.
     for i in 0..n {
         let mut h: libc::msghdr = unsafe { std::mem::zeroed() };
         let (is_v6, idx) = sc.addr_idx[i];
@@ -281,44 +301,19 @@ where
         }
         sc.msgs.push(libc::mmsghdr { msg_hdr: h, msg_len: 0 });
     }
-    let (mut done, mut bytes, mut skipped, mut calls, mut retries) =
-        (0usize, 0usize, 0usize, 0usize, 0u8);
-    while done < sc.msgs.len() {
-        calls += 1;
-        let r = unsafe { libc::sendmmsg(sock.as_raw_fd(), sc.msgs[done..].as_mut_ptr(), (sc.msgs.len() - done) as u32, 0) };
-        if r == 0 {
-            break;
-        }
-        if r < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == ErrorKind::Interrupted {
-                continue;
-            }
-            // Socket-wide backpressure: poll briefly for POLLOUT, bounded 4x.
-            if matches!(err.raw_os_error(), Some(code) if code == libc::EAGAIN || code == libc::EWOULDBLOCK || code == libc::ENOBUFS) {
-                if retries < 4 {
-                    retries += 1;
-                    let mut pfd = libc::pollfd { fd: sock.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
-                    unsafe { libc::poll(&mut pfd, 1, 1) };
-                    continue;
-                }
-                break;
-            }
-            // Destination-specific failure (e.g. EMSGSIZE on a low-MTU
-            // path): drop only this entry and try the next client.
-            #[cfg(feature = "bench")]
-            COUNTERS.errors.fetch_add(1, Ordering::Relaxed);
-            skipped += sc.segs[done];
-            done += 1;
-            continue;
-        }
-        retries = 0;
-        for m in &sc.msgs[done..done + r as usize] {
-            bytes += m.msg_len as usize;
-        }
-        done += r as usize;
-    }
-    (skipped + sc.segs[done..].iter().sum::<usize>(), bytes, calls)
+    let fd = sock.as_raw_fd();
+    send_loop(
+        &mut sc.msgs,
+        &sc.segs,
+        |msgs| {
+            let r = unsafe { libc::sendmmsg(fd, msgs.as_mut_ptr(), msgs.len() as u32, 0) };
+            if r < 0 { Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0)) } else { Ok(r as usize) }
+        },
+        || {
+            let mut pfd = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+            unsafe { libc::poll(&mut pfd, 1, 1) };
+        },
+    )
 }
 
 #[cfg(not(target_os = "linux"))]
