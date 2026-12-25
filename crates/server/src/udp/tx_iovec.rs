@@ -228,17 +228,18 @@ pub(super) fn send_tick(s: &Session, arena: &mut RelArena, tick: u32, hdr: (u32,
     #[cfg(feature = "bench")] let t0 = std::time::Instant::now();
     tx::TX.with(|tx| {
         let tx = &mut *tx.borrow_mut();
-        let (total, trunc, _flush_ns) = tx.iovec.stage(s.sock, s.addr, hdr, arena, tick, stats, out);
+        let (total, trunc, _pre_flush_ns) = tx.iovec.stage(s.sock, s.addr, hdr, arena, tick, stats, out);
         if trunc > 0 { stats.pack_truncated.fetch_add(trunc as u64, Ordering::Relaxed); }
-        #[cfg(feature = "bench")] let (t_stage, mut flush_ns) = (t0.elapsed().as_nanos() as u64, _flush_ns);
+        #[cfg(feature = "bench")] let (t_stage, pre_flush_ns) = (t0.elapsed().as_nanos() as u64, _pre_flush_ns);
+        #[cfg(feature = "bench")] let mut post_flush_ns = 0u64;
         if tx.iovec.needs_flush() {
-            #[cfg(feature = "bench")] { flush_ns += tx.iovec.flush(stats); }
+            #[cfg(feature = "bench")] { post_flush_ns = tx.iovec.flush(stats); }
             #[cfg(not(feature = "bench"))] { let _ = tx.iovec.flush(stats); }
         }
         #[cfg(feature = "bench")] {
             let t_end = t0.elapsed().as_nanos() as u64; let c = &COUNTERS;
-            let q_ns = (t_end - t_stage).saturating_sub(flush_ns);
-            c.pack_ns.fetch_add(t_stage, Ordering::Relaxed); c.queue_ns.fetch_add(q_ns, Ordering::Relaxed);
+            c.pack_ns.fetch_add(t_stage.saturating_sub(pre_flush_ns), Ordering::Relaxed);
+            c.queue_ns.fetch_add((t_end - t_stage).saturating_sub(post_flush_ns), Ordering::Relaxed);
         }
         total
     })
