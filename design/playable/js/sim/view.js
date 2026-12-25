@@ -95,6 +95,7 @@ export function buildView(state, ctx) {
     const soldOut = crate.maxBought != null && cr.bought[i] >= crate.maxBought;
     const affordable = p.cashCents >= priceCents;
     const canStart = docked && unlocked && !cr.pendingPick && !soldOut && affordable && !closing;
+    const odds = ctx.rules.boxOdds(crate, cr.sinceEpic[i], cr.sinceLegendary[i]);
     return {
       tier: crate.tier,
       key: crate.key,
@@ -109,6 +110,9 @@ export function buildView(state, ctx) {
       affordable,
       canStart,
       docked,
+      odds,
+      sinceEpic: cr.sinceEpic[i],
+      sinceLegendary: cr.sinceLegendary[i],
     };
   });
   let pendingPick = null;
@@ -217,6 +221,7 @@ export function buildView(state, ctx) {
         titanLandings: log.titanLandings.slice(),
         titanBestWeightHundredths: log.titanBestWeightHundredths.slice(),
         titanStamps: log.titanStamps.map((slots) => slots.slice()),
+        titanSighted: log.titanSighted.slice(),
         seaZoneRewardsPaid: log.seaZoneRewardsPaid.slice(),
       },
       taggedThisPeriod,
@@ -234,6 +239,7 @@ export function buildView(state, ctx) {
       slip,
       lastResult: result,
       pendingSettlement: pending,
+      stakedShown: session.stakedChits + (slip && slip.period === state.period ? slip.stake : 0),
       session: {
         stakedChits: session.stakedChits,
         wins: session.wins,

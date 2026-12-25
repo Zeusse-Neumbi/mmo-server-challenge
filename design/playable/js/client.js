@@ -116,6 +116,9 @@ export class GameClient {
       case 'S_TIDE_SIGNED':
         this.signedPeriods.add(ev.period);
         break;
+      case 'S_TIDE_TORN':
+        this.signedPeriods.delete(ev.period);
+        break;
       case 'S_TIDE_RESULT':
         this.signedPeriods.delete(ev.period);
         break;

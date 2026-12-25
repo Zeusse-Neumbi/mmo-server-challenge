@@ -234,6 +234,7 @@ export function createLocalAdapter(options = {}) {
     if (periodTick === 0) {
       state.path.advance();
       state.period = tick / ctx.periodTicks;
+      if (ctx.titans.length) p.log.titanSighted[state.period % ctx.titans.length] = true;
       const hs = { x: state.path.x, y: state.path.y, atollIndex: hotspotAtoll(state.path.x, state.path.y) };
       state.hotspots[state.period] = hs;
       const turn = tideOnTurn(state);

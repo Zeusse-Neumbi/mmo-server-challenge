@@ -55,7 +55,7 @@ function onCaught(app, ev) {
   const d = { ...ev, species: sp || { name: 'Catch', rarity: 0 } };
   app.markStep(1);
   app.sfx('land'); app.haptic('land');
-  const special = !!(ev.flags && (ev.flags.first || ev.flags.personalBest)) || ev.band >= 1 || (sp && sp.rarity >= 2);
+  const special = !!((ev.flags && (ev.flags.first || ev.flags.personalBest)) || ev.band >= 1 || (sp && sp.rarity >= 3));
   const closing = app.view.phase === 'lastcall' || app.view.phase === 'hush';
   const wt = fmtLb(ev.weightHundredths);
   const cash = ev.flags && ev.flags.release ? ev.bountyCents : ev.valueCents;
@@ -81,6 +81,7 @@ export function handleSimEvent(app, ev) {
     }
     case 'S_TURN': {
       app.ui.tbDraft = { atoll: null, stake: 0 }; app.ui.tbReview = false; app.ui.tbEdit = false; app.ui.tbResult = null;
+      if (app.screen === 'world' && !(app.orientation.mask & 4)) { app.markStep(2); app.hintKey = ''; }
       const titan = app.data.titans[ev.titanId] || app.data.titans[0];
       const a = app.data.atolls[ev.atollIndex] || app.data.atolls[0];
       app.turnBanner = { text: `${titan.name} at ${a.name}`, until: performance.now() + 2800 };
@@ -183,11 +184,12 @@ export function handleSimEvent(app, ev) {
       break;
     case 'S_TIDE_RESULT': {
       app.tideResult = ev;
-      app.pendingTurnAnnounce = null;
       const hasSlip = ev.hadSlip && ev.outcome !== 'none';
       if (app.sheet && app.sheet.kind === 'tidebook') app.ui.tbResult = ev;
       if (hasSlip) {
-        app.settleRibbon = { data: ev, until: performance.now() + 7000 };
+        app.pendingTurnAnnounce = null;
+        const tbOpen = app.sheet && app.sheet.kind === 'tidebook';
+        if (!tbOpen) app.settleRibbon = { data: ev, until: performance.now() + 4000 };
         if (ev.outcome === 'win') { app.sfx('win'); app.haptic('win'); }
         else app.sfx('lose');
         announce(turnAnnouncement(app, ev));

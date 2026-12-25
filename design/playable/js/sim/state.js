@@ -85,6 +85,7 @@ export function createInitialState(ctx, { seed, callSign }) {
         titanLandings: new Array(nTitans).fill(0),
         titanBestWeightHundredths: new Array(nTitans).fill(0),
         titanStamps: ctx.titans.map(() => new Array(stampSlots).fill(false)),
+        titanSighted: ctx.titans.map((_, i) => i === 0),
         seaZoneRewardsPaid: zones.map(() => false),
       },
       taggedPeriods: [],

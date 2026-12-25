@@ -40,20 +40,22 @@ async function run() {
   }
   const root = document.getElementById('app');
   const app = createApp({ root, data, seedOverride, debug: params.get('debug') === '1' });
-  window.__oott = {
-    app,
-    get client() { return app.client; },
-    get adapter() { return app.adapter; },
-    get view() { return app.client ? app.client.view : null; },
-    advance(ticks = 1) {
-      for (let i = 0; i < ticks; i++) { app.client.advanceTicks(1); app.view = app.client.view; }
-      app.invalidate('debug');
-      app.pulse(performance.now());
-      if (app.renderer) app.renderer.render(performance.now(), 0);
-      return app.client.view;
-    },
-    renderer() { return app.renderer; },
-  };
+  if (app.debug) {
+    window.__oott = {
+      app,
+      get client() { return app.client; },
+      get adapter() { return app.adapter; },
+      get view() { return app.client ? app.client.view : null; },
+      advance(ticks = 1) {
+        for (let i = 0; i < ticks; i++) { app.client.advanceTicks(1); app.view = app.client.view; }
+        app.invalidate('debug');
+        app.pulse(performance.now());
+        if (app.renderer) app.renderer.render(performance.now(), 0);
+        return app.client.view;
+      },
+      renderer() { return app.renderer; },
+    };
+  }
 
   // Renderer is optional at boot: a failure must not prevent the game loop.
   try {

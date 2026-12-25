@@ -1,6 +1,6 @@
 // Live paper surface chrome shared by all S8–S12 sheets and S4/S5 overlays.
 import { icon } from './icons.js';
-import { esc, fmtChits, fmtClock } from './dom.js';
+import { esc, fmtChits, fmtClock, fmtTide } from './dom.js';
 export { tierChip } from './chrome.js';
 
 /** Clock chip text for a sheet header; app.pulse updates [data-sheet-clock]. */
@@ -9,11 +9,11 @@ export function sheetClock(app) {
   if (!v) return '';
   const closed = v.phase === 'hush';
   const time = v.secondsToTurn >= 60 ? '1:00' : fmtClock(v.secondsToTurn);
-  const text = closed ? `Tide 4,104 · books closed · ${time}` : `Tide 4,104 · ${time} · books open`;
+  const text = closed ? `Tide ${fmtTide(v.period)} · books closed · ${time}` : `Tide ${fmtTide(v.period)} · ${time} · books open`;
   return `<span class="tide-chip ${closed ? 'is-closed' : ''}"><span class="dot" aria-hidden="true"></span><span data-sheet-clock>${text}</span></span>`;
 }
 export function closeButton(label) {
-  return `<button type="button" class="icon-btn" data-act="close-sheet" aria-label="Close ${esc(label)}">${icon('close')}</button>`;
+  return `<button type="button" class="icon-btn" data-act="close-sheet" data-fkey="sheet-close" aria-label="Close ${esc(label)}">${icon('close')}</button>`;
 }
 
 /** Shared sheet/rail shell. `o` = { label, kicker, title, titleHtml, body, foot, chip, right, cls, closable, closeHtml, grab }. */

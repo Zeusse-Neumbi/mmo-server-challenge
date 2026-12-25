@@ -22,3 +22,7 @@ export function fmtChits(tenths) {
   const a = Math.abs(t);
   return a % 10 === 0 ? sign + String(a / 10) : sign + (a / 10).toFixed(1);
 }
+/** Live tide number shown to players (period 0 is Tide 1). */
+export function fmtTide(period) {
+  return (Math.max(0, Math.floor(Number(period) || 0)) + 1).toLocaleString('en-US');
+}

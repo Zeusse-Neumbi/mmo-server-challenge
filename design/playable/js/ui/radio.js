@@ -1,6 +1,6 @@
 // S11 Radio & chat — deterministic Bureau feed plus local Warden chat.
 import { icon } from './icons.js';
-import { esc, utf8Bytes, fmtClock } from './dom.js';
+import { esc, utf8Bytes, fmtClock, fmtTide } from './dom.js';
 import { surface, scrim, sheetClock } from './surface.js';
 
 const KIND_LABEL = { bureau: 'Bureau dispatch', pool: 'The Pool', trade: 'Quartermaster', weather: 'Gale Harbor Light', overheard: 'Overheard', show: 'Interval Club', system: 'Station One' };
@@ -30,12 +30,12 @@ export function render(app, sheet) {
     const isChat = l.ch === 'wardens';
     const voice = l.voice || (l.kind === 'chat' ? (l.voice || 'Warden') : 'Station One');
     const chan = isChat ? 'Warden chat' : (KIND_LABEL[l.kind] || 'Bureau dispatch');
-    const tide = Math.floor((l.tick || 0) / 1200) + 1;
+    const tide = fmtTide(Math.floor((l.tick || 0) / 1200));
     return `<article class="radio-line ${isChat ? 'is-w' : ''}"><div class="rl-head"><span class="rl-voice">${esc(voice)}</span><span class="rl-ch">${chan}</span><span class="rl-time">Tide ${tide}</span></div><p>${esc(l.text)}</p></article>`;
   }).join('');
   const empty = !lines.length;
   const feed = empty
-    ? `<div class="empty-state radio-empty"><span class="empty-glyph">${icon('radio', 'ic ic--xl')}</span><h3>${filter === 'wardens' ? 'No Warden chat yet. Say hello when you are ready.' : 'The radio is quiet. Bureau dispatches arrive on the tide.'}</h3><p>${filter === 'wardens' ? 'Messages you send appear here for the rest of this watch.' : 'Try All, or wait for the next Turn bell.'}</p>${filter !== 'all' ? '<button type="button" class="btn btn--secondary btn--sm" data-act="radio-filter" data-filter="all">Show all traffic</button>' : ''}</div>`
+    ? `<div class="empty-state radio-empty"><span class="empty-glyph">${icon('radio', 'ic ic--xl')}</span><h3>${filter === 'wardens' ? 'No Warden chat yet. Say hello when you are ready.' : 'The radio is quiet. Bureau dispatches arrive on the tide.'}</h3><p>${filter === 'wardens' ? 'Messages you send appear here for the rest of this watch.' : 'Try All, or wait for the next Turn bell.'}</p>${filter !== 'all' ? '<button type="button" class="btn btn--secondary btn--sm" data-act="radio-filter" data-fkey="radio-f-all" data-filter="all">Show all traffic</button>' : ''}</div>`
     : `<div class="radio-feed" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Radio feed">${rows}</div>`;
   const body = `<div class="radio-meta"><span class="small muted">Bureau dispatches, Pool notices and nearby Wardens. ${Number(v.fleetSize || 1001).toLocaleString('en-US')} Wardens on this watch.</span></div>
     <div class="radio-filters" role="group" aria-label="Filter radio feed">${[['all', 'All'], ['bureau', 'Bureau'], ['wardens', 'Wardens']].map(([k, l]) => `<button type="button" class="chip-btn" data-act="radio-filter" data-fkey="radio-f-${k}" data-filter="${k}" aria-pressed="${filter === k}">${l}</button>`).join('')}</div>
@@ -65,12 +65,16 @@ export function afterRender(app, host) {
 export const actions = {
   'radio-filter': (app, el) => { if (app.sheet) { app.sheet.filter = el.dataset.filter; app.ui._radioFresh = true; } },
   'radio-send': (app) => {
+    const cool = Math.max(0, Math.ceil(((app.view.chatReadyTick || 0) - app.view.tick) / 20));
+    if (cool > 0) { app.ui.radioErr = `Send again in ${cool} s.`; return; }
     const text = (app.ui.radioDraft || '').trim();
     if (!text) { app.ui.radioErr = 'Type a message first.'; return; }
     if (utf8Bytes(text) > 120) { app.ui.radioErr = 'Too long. Messages can be 120 bytes.'; return; }
     const before = app.client.chat.length;
     app.client.sendChat(text);
     if (app.client.chat.length > before) { app.ui.radioDraft = ''; app.ui.radioErr = ''; app.ui._radioFresh = true; }
-    else app.ui.radioErr = Math.max(0, Math.ceil(((app.view.chatReadyTick || 0) - app.view.tick) / 20)) > 0 ? 'Send again in 2 s.' : 'Message not sent. Try again in a moment.';
+    else app.ui.radioErr = 'Message not sent. Try again in a moment.';
   },
+  'radio-keep': (app) => { app.closeDialog(true); },
+  'radio-discard': (app) => { app.ui.radioDraft = ''; app.ui.radioErr = ''; app.closeDialog(true); app.closeSheet(true); },
 };

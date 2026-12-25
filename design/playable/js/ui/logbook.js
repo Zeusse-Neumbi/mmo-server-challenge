@@ -1,7 +1,7 @@
 // S9 Captain's Log — Titans, Sea Life, Tidebook record, Stations.
 import { icon } from './icons.js';
 import { crest, titanMark } from './marks.js';
-import { esc, money, fmtChits, fmtLb } from './dom.js';
+import { esc, money, fmtChits, fmtLb, fmtTide } from './dom.js';
 import { surface, scrim, sheetClock, tierChip } from './surface.js';
 
 const TABS = [['titans', 'Titans'], ['sealife', 'Sea Life'], ['tidebook', 'Tidebook'], ['stations', 'Stations']];
@@ -15,7 +15,7 @@ function header(app) {
   return `<div class="log-rank">
       <span class="rank-badge" aria-hidden="true">${'▲'.repeat(Math.max(0, Math.min(4, p.rankIndex)))}</span>
       <div class="rank-main"><b>${esc(p.callSign)}</b><span>${esc(p.rankName)} · ${p.stampsTotal} of ${p.stampsMax} stamps</span></div>
-      <div class="log-stats"><span><em>Tide Marks</em><b>${Number(p.tideMarks).toLocaleString('en-US')}</b></span><span><em>Tide</em><b>${app.view.period + 1}</b></span></div>
+      <div class="log-stats"><span><em>Tide Marks</em><b>${Number(p.tideMarks).toLocaleString('en-US')}</b></span><span><em>Tide</em><b>${fmtTide(app.view.period)}</b></span></div>
     </div>
     <div class="log-progress"><div class="bar" role="meter" aria-valuemin="0" aria-valuemax="${next ? next.threshold : p.points}" aria-valuenow="${p.points}" aria-label="Rank progress: ${p.points} points"><i style="width:${pct}%"></i></div><span class="small muted">${label}</span></div>`;
 }
@@ -23,9 +23,15 @@ function header(app) {
 function titansPane(app) {
   const p = app.view.player, filter = app.ui.logFilter || 'all';
   const chips = [['all', 'All'], ['stamped', 'Stamped'], ['unrecorded', 'Unrecorded']];
+  const isSeen = (i) => {
+    const landings = p.log.titanLandings[i] || 0, stamps = p.log.titanStamps[i] || [false, false, false];
+    return !!(p.log.titanSighted && p.log.titanSighted[i]) || landings > 0 || stamps.some(Boolean);
+  };
+  const shown = app.data.titans.reduce((n, _t, i) => n + ((filter === 'stamped' && !isSeen(i)) || (filter === 'unrecorded' && isSeen(i)) ? 0 : 1), 0);
+  const countLabel = filter === 'all' ? 'Six residents. Three stamps each.' : `Showing ${shown} of 6.`;
   const cards = app.data.titans.map((t, i) => {
     const landings = p.log.titanLandings[i] || 0, stamps = p.log.titanStamps[i] || [false, false, false];
-    const seen = landings > 0 || stamps.some(Boolean);
+    const seen = isSeen(i);
     if (filter === 'stamped' && !seen) return '';
     if (filter === 'unrecorded' && seen) return '';
     if (!seen) {
@@ -54,8 +60,8 @@ function titansPane(app) {
       <p class="titan-bounty">Ordinary ×1.0 ${money(base)} · Trophy ×1.5 ${money(Math.round(base * 1.5))} · Record ×3.0 ${money(base * 3)}</p>
       <p class="titan-hint">“${esc(t.tagRemark)}”</p></article>`;
   }).join('');
-  return `<div class="log-toolbar"><span class="log-count">Six residents. Three stamps each.</span><div class="filter-chips" role="group" aria-label="Filter Titans">${chips.map(([k, l]) => `<button type="button" class="chip-btn" data-act="log-filter" data-fkey="log-f-${k}" data-filter="${k}" aria-pressed="${filter === k}">${l}</button>`).join('')}</div></div>
-    <div class="titan-list">${cards || `<p class="filter-empty">No entries match these filters. <button type="button" class="link-btn" data-act="log-filter" data-filter="all">Clear</button></p>`}</div>
+  return `<div class="log-toolbar"><span class="log-count">${countLabel}</span><div class="filter-chips" role="group" aria-label="Filter Titans">${chips.map(([k, l]) => `<button type="button" class="chip-btn" data-act="log-filter" data-fkey="log-f-${k}" data-filter="${k}" aria-pressed="${filter === k}">${l}</button>`).join('')}</div></div>
+    <div class="titan-list">${cards || `<p class="filter-empty">No entries match these filters. <button type="button" class="link-btn" data-act="log-filter" data-fkey="log-f-all" data-filter="all">Clear filters</button></p>`}</div>
     <p class="foot-note log-lore">Stamps unlock field notes. A space is kept for the Sixty, a seasonal stamp not yet awarded.</p>`;
 }
 
@@ -81,12 +87,12 @@ function sealifePane(app) {
 }
 
 function tidebookPane(app) {
-  const s = app.view.tidebook.session, best = s.bestCall;
-  return `<div class="log-toolbar"><span class="log-count">Tidebook · Your calls this watch.</span><button type="button" class="chip-btn" data-act="log-open-tidebook">Open Tidebook slip</button></div>
+  const s = app.view.tidebook.session, best = s.bestCall, staked = app.view.tidebook.stakedShown ?? s.stakedChits;
+  return `<div class="log-toolbar"><span class="log-count">Tidebook · Your calls this watch.</span><button type="button" class="chip-btn" data-act="log-open-tidebook" data-fkey="log-open-tidebook">Open Tidebook slip</button></div>
     <div class="tb-stat-grid">
       <div><em>Called right</em><b>${s.wins}</b></div><div><em>Missed</em><b>${s.losses}</b></div><div><em>Net chits</em><b>${s.netTenths >= 0 ? '+' : ''}${fmtChits(s.netTenths)}</b></div>
       <div><em>Best call</em><b>${best ? esc((app.data.atolls[best.atoll] || {}).name || 'Atoll') + ' · ' + Number(best.multiplier).toFixed(2) + '×' : 'Yet to call'}</b></div>
-      <div><em>Streak</em><b>${s.streak} · best ${s.bestStreak}</b></div><div><em>Staked</em><b>${s.stakedChits} chits</b></div>
+      <div><em>Streak</em><b>${s.streak} · best ${s.bestStreak}</b></div><div><em>Staked this session</em><b>${staked} chits</b></div>
     </div>
     <p class="foot-note">${s.settled ? `${s.settled} slip${s.settled === 1 ? '' : 's'} settled this watch. ` : 'Your first slip is on the Bureau. '}Chits are play money with no cash value.</p>
     <div class="explain-card"><b>How the tide decides</b><p>Two to four atolls are in reach each tide. The odds come from the reef’s geometry, not the crowd. The Pool returns 95%; 5% keeps the lamps lit. Chits have no cash value.</p><p class="small muted">Crowd picks only — the reef’s geometry sets the odds.</p></div>
@@ -99,7 +105,7 @@ function stationsPane(app) {
   return `<div class="log-toolbar"><span class="log-count">Stations · Nine atolls. Nine files. ${count} of 9 visited.</span></div>
     <div class="station-list">${app.data.atolls.map((a) => `<article class="station-card ${visited[a.index] ? 'is-visited' : ''}">
       <div class="station-head"><span class="crest-plate">${crest(a.crest)}</span><div class="station-title"><span class="dossier-kicker">${esc(a.station.toUpperCase())} · STATION ${String(a.index + 1).padStart(2, '0')}</span><h3>${esc(a.name)}</h3><span class="small muted">“${esc(a.local)}”</span></div><span class="tag ${visited[a.index] ? 'tag--kelp' : ''}">${visited[a.index] ? 'Visited' : 'Not yet visited'}</span></div>
-      ${visited[a.index] ? `<p class="station-dossier">${esc(a.dossier[0])}</p><p class="station-dossier">${esc(a.dossier[1])}</p><p class="station-perk">Dossier opened · Tide ${app.view.period + 1} · station perk is flavour only</p>` : `<p class="station-heard">“${esc(a.heard)}”</p><p class="station-perk">Visit within 140 m to open the dossier.</p>`}
+      ${visited[a.index] ? `<p class="station-dossier">${esc(a.dossier[0])}</p><p class="station-dossier">${esc(a.dossier[1])}</p><p class="station-perk">Dossier opened · Tide ${fmtTide(app.view.period)} · station perk is flavour only</p>` : `<p class="station-heard">“${esc(a.heard)}”</p><p class="station-perk">Visit within 140 m to open the dossier.</p>`}
     </article>`).join('')}</div>`;
 }
 

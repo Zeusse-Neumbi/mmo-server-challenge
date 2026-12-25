@@ -6,7 +6,7 @@ import { nearestStation } from './hud.js';
 
 function locRow(app, near, docked) {
   if (docked) return `<div class="loc-row"><span class="loc-chip is-docked">${icon('check', 'ic ic--sm')} Docked at ${esc(near.atoll.name)} · trades open</span></div>`;
-  return `<div class="loc-row"><span class="loc-chip is-away">${icon('pin', 'ic ic--sm')} Away · nearest ${esc(near.atoll.name)} · ${Math.round(near.dist)} m</span><button type="button" class="chip-btn" data-act="qm-course">Set course</button></div>`;
+  return `<div class="loc-row"><span class="loc-chip is-away">${icon('pin', 'ic ic--sm')} Away · nearest ${esc(near.atoll.name)} · ${Math.round(near.dist)} m</span><button type="button" class="chip-btn" data-act="qm-course" data-fkey="qm-course-row">Set course</button></div>`;
 }
 
 function groupHold(hold) {
@@ -33,7 +33,7 @@ function sellTab(app, near) {
     return `${locRow(app, near, true)}${receipt}
       <div class="empty-state"><span class="empty-glyph">${icon('hold', 'ic ic--xl')}</span><h3>Your hold is empty. The Quartermaster is not offended.</h3>
       <p>The sea is still open. Cast in fishable water or at the Wake; fish keep in your hold until you sell them here.</p>
-      <button type="button" class="btn btn--secondary btn--sm" data-act="close-sheet">Back to the water</button></div>`;
+      <button type="button" class="btn btn--secondary btn--sm" data-act="close-sheet" data-fkey="sheet-close">Back to the water</button></div>`;
   }
   const groups = groupHold(p.hold);
   return `${locRow(app, near, true)}${receipt}
@@ -83,11 +83,12 @@ function launchesTab(app, near) {
 function cratesTab(app, near) {
   const p = app.view.player, cr = app.view.crates, docked = p.docked;
   const receipt = app.lastKept ? `<div class="inline-receipt">${icon('check', 'ic ic--sm')} <span>Kept ${esc(app.lastKept.statName)} +${Math.round(app.lastKept.boost * 100)}%</span></div>` : '';
-  const pendingBtn = cr.pendingPick ? `<div class="inline-receipt"><span>Supply Crate open: choose one to keep.</span><button type="button" class="btn btn--primary btn--sm" data-act="qm-resume-crate">Open crate</button></div>` : '';
+  const pendingBtn = cr.pendingPick ? `<div class="inline-receipt"><span>Supply Crate open: choose one to keep.</span><button type="button" class="btn btn--primary btn--sm" data-act="qm-resume-crate" data-fkey="qm-resume-crate">Open crate</button></div>` : '';
   const cards = app.data.crates.crates.map((c, i) => {
     const o = cr.offers[i] || {};
-    const epicPlus = Math.round((c.pEpic + c.pLegendary) * 100);
-    const common = Math.round(c.pCommon * 100), rare = Math.round(c.pRare * 100), epic = Math.round(c.pEpic * 100), leg = Math.round(c.pLegendary * 100);
+    const od = Array.isArray(o.odds) && o.odds.length === 4 ? o.odds : [c.pCommon, c.pRare, c.pEpic, c.pLegendary];
+    const common = Math.round(od[0] * 100), rare = Math.round(od[1] * 100), epic = Math.round(od[2] * 100), leg = Math.round(od[3] * 100);
+    const epicPlus = Math.round((od[2] + od[3]) * 100);
     const since = cr.sinceEpic[i] || 0;
     const remain = Math.max(1, c.epicPity - since);
     let reason = '';
@@ -124,10 +125,12 @@ function gearTab(app) {
       <div class="gear-bar" role="meter" aria-valuemin="0" aria-valuemax="${Math.round(cap)}" aria-valuenow="${val.toFixed(1)}" aria-label="${esc(s.name)} ${val.toFixed(1)} percent, cap ${Math.round(cap)} percent"><i style="width:${Math.min(100, (val / cap) * 100).toFixed(1)}%"></i></div>
       <p class="foot-note">Field points earned: ${total.toFixed(2)}</p></li>`;
   }).join('');
-  if (!p.stats.some((x) => x > 0)) {
-    return `<div class="empty-state"><span class="empty-glyph">${icon('crate', 'ic ic--xl')}</span><h3>No upgrades yet. Open a Supply Crate and choose one to keep.</h3><p>Field upgrades come from Supply Crates.</p><button type="button" class="btn btn--secondary btn--sm" data-act="qm-tab" data-tab="crates">Open a Supply Crate</button></div>`;
-  }
-  return `<p class="tab-intro">Field upgrades from Supply Crates. Read-only here; caps and diminishing returns apply.</p><ul class="gear-list">${rows}</ul>`;
+  const noUpgrades = !p.stats.some((x) => x > 0);
+  const intro = noUpgrades
+    ? `<div class="empty-state"><span class="empty-glyph">${icon('crate', 'ic ic--xl')}</span><h3>No upgrades yet. Open a Supply Crate and choose one to keep.</h3><p>Field upgrades come from Supply Crates.</p><button type="button" class="btn btn--secondary btn--sm" data-act="qm-tab" data-fkey="qm-tab-crates" data-tab="crates">Open a Supply Crate</button></div>
+      <p class="tab-intro">The six skills below start at 0% and rise as you keep field upgrades.</p>`
+    : '<p class="tab-intro">Field upgrades from Supply Crates. Read-only here; caps and diminishing returns apply.</p>';
+  return `${intro}<ul class="gear-list">${rows}</ul>`;
 }
 
 export function render(app, sheet) {
@@ -143,7 +146,7 @@ export function render(app, sheet) {
     else foot = `<button type="button" class="btn btn--primary btn--lg btn--block" data-act="qm-course" data-fkey="qm-course">Set course · ${esc(near.atoll.name)}</button>`;
   } else if (tab === 'launches') body = launchesTab(app, near);
   else if (tab === 'crates') body = cratesTab(app, near);
-  else { body = gearTab(app); foot = `<button type="button" class="btn btn--secondary btn--block" data-act="qm-tab" data-tab="crates">${icon('crate', 'ic ic--sm')} Open a Supply Crate</button>`; }
+  else { body = gearTab(app); foot = `<button type="button" class="btn btn--secondary btn--block" data-act="qm-tab" data-fkey="qm-tab-crates" data-tab="crates">${icon('crate', 'ic ic--sm')} Open a Supply Crate</button>`; }
   const tabbar = `<div class="seg-tabs qm-tabs" role="tablist" aria-label="Quartermaster’s Table tabs">${tabs.map(([k, l]) => `<button type="button" role="tab" class="seg-tab" id="qm-tab-${k}" data-act="qm-tab" data-fkey="qm-tab-${k}" data-tab="${k}" aria-selected="${tab === k}">${l}</button>`).join('')}</div>`;
   const overlay = surface(device, {
     label: 'Quartermaster’s Table', kicker: 'Form Q-2 · Quartermaster', title: 'Quartermaster’s Table',

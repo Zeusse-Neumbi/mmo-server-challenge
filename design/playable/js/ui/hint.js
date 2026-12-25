@@ -1,6 +1,6 @@
 // Onboarding hint selection — one event-driven step at a time, never blocking.
 import { phaseLabel } from './hud.js';
-import { fmtClock } from './dom.js';
+import { announce, fmtClock } from './dom.js';
 
 export function hotspotDistance(view) {
   return Math.hypot(view.hotspot.x - view.player.x, view.hotspot.y - view.player.y);
@@ -70,10 +70,33 @@ export function computeHint(app) {
   return null;
 }
 
-/** Key for announcing a hint once while it applies. */
+/** Key for visible hint text (distance/clock changes refresh the card). */
 export function hintKey(hint) {
   if (!hint) return '';
   return `${hint.step}|${hint.title}|${hint.text}|${hint.open || ''}`;
+}
+
+/** Stable identity for screen-reader announcement: ignore ticking numbers and compass drift. */
+export function hintAnnounceKey(hint) {
+  if (!hint) return '';
+  return `${hint.step}|${hint.title}|${hint.open || ''}|${hint.text.replace(/\d+(?:\.\d+)?/g, '#').replace(/\b(?:N|NE|E|SE|S|SW|W|NW)\b/g, '·')}`;
+}
+
+/** Recompute the current hint; updates the card on any change but only announces meaningful variants. */
+export function refreshHint(app) {
+  if (app.screen !== 'world') return false;
+  const h = computeHint(app);
+  const k = hintKey(h);
+  if (k === app.hintKey) { app.hint = h; return false; }
+  app.hintKey = k; app.hint = h;
+  if (h) {
+    const ak = hintAnnounceKey(h);
+    if (ak !== app.hintAnnounceKey) {
+      app.hintAnnounceKey = ak;
+      announce(`Tip ${h.step + 1} of 6: ${h.title}. ${h.text}`);
+    }
+  }
+  return true;
 }
 
 export { phaseLabel };

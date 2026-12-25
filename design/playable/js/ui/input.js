@@ -208,7 +208,15 @@ export function createInput(app) {
     return { x: app.view.player.x, y: app.view.player.y };
   }
 
+  function cancelSheetDrag() {
+    if (!sheetDrag) return;
+    const d = sheetDrag; sheetDrag = null;
+    d.sheet.classList.remove('is-dragging');
+    if (d.sheet.isConnected) d.sheet.style.transform = '';
+  }
+
   function onPointerMove(e) {
+    if (sheetDrag && !sheetDrag.sheet.isConnected) cancelSheetDrag();
     if (sheetDrag && e.pointerId === sheetDrag.id) {
       sheetDrag.dy = Math.max(0, e.clientY - sheetDrag.startY);
       sheetDrag.sheet.style.transform = `translateY(${sheetDrag.dy}px)`;
@@ -248,6 +256,7 @@ export function createInput(app) {
     if (sheetDrag && e.pointerId === sheetDrag.id) {
       const d = sheetDrag; sheetDrag = null;
       d.sheet.classList.remove('is-dragging');
+      if (!d.sheet.isConnected) return;
       const dt = Math.max(1, performance.now() - d.t0), v = d.dy / dt;
       const dismiss = e.type === 'pointerup' && (d.dy >= d.sheet.offsetHeight * 0.3 || (d.dy > 44 && v > 0.55));
       if (dismiss) { app.closeSheet(); return; }
@@ -277,12 +286,7 @@ export function createInput(app) {
   }
 
   function onPointerCancel(e) {
-    if (sheetDrag && e.pointerId === sheetDrag.id) {
-      const d = sheetDrag; sheetDrag = null;
-      d.sheet.classList.remove('is-dragging'); d.sheet.style.transform = '';
-      app.invalidate('sheet-snap');
-      return;
-    }
+    if (sheetDrag && e.pointerId === sheetDrag.id) { cancelSheetDrag(); app.invalidate('sheet-snap'); }
     if (stick && stick.pointerId === e.pointerId) stickEnd(e);
     if (primary && primary.pointerId === e.pointerId) {
       const pr = primary; primary = null;
@@ -306,11 +310,16 @@ export function createInput(app) {
   app.root.addEventListener('pointermove', onPointerMove, { passive: false });
   app.root.addEventListener('pointerup', onPointerUp, { passive: false });
   app.root.addEventListener('pointercancel', onPointerCancel, { passive: false });
-  app.root.addEventListener('lostpointercapture', (e) => { if (primary && primary.pointerId === e.pointerId) releasePrimary(false, e); if (reelPointer === e.pointerId) { reelPointer = null; app.client.setReelDown(false); } if (stick && stick.pointerId === e.pointerId) stickEnd(e); }, true);
+  app.root.addEventListener('lostpointercapture', (e) => {
+    if (sheetDrag && sheetDrag.id === e.pointerId) { cancelSheetDrag(); app.invalidate('sheet-snap'); }
+    if (primary && primary.pointerId === e.pointerId) releasePrimary(false, e);
+    if (reelPointer === e.pointerId) { reelPointer = null; app.client.setReelDown(false); }
+    if (stick && stick.pointerId === e.pointerId) stickEnd(e);
+  }, true);
   app.root.addEventListener('wheel', onWheel, { passive: false });
 
   function isPrimaryContext(t) {
-    return !t || t === document.body || t.id === 'world' || (t.closest && (t.closest('[data-hud="primary"]') || t.closest('.hud')));
+    return !t || t === document.body || t.id === 'world' || (t.closest && !!t.closest('[data-hud="primary"]'));
   }
 
   function onKeyDown(e) {
@@ -321,7 +330,7 @@ export function createInput(app) {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
     const interactive = t && t.closest && t.closest('button, a[href], summary, [role="tab"], [role="switch"], [role="radio"]');
     const primaryCtx = isPrimaryContext(t);
-    if (interactive && !primaryCtx) return;
+    if (interactive && !primaryCtx && (e.code === 'Space' || e.code === 'Enter')) return;
 
     if (KEY_DIRS[e.code]) {
       e.preventDefault();

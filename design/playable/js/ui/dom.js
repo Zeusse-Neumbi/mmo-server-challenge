@@ -1,7 +1,7 @@
 // DOM, format and live-region helpers shared by the UI modules.
 import { icon } from './icons.js';
 export { icon };
-export { esc, utf8Bytes, clamp, fmtTime, fmtChits } from './util.js';
+export { esc, utf8Bytes, clamp, fmtTime, fmtChits, fmtTide } from './util.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -79,9 +79,10 @@ export function trapTab(e, root) {
   if (!list.length) { e.preventDefault(); return true; }
   const first = list[0], last = list[list.length - 1];
   const active = document.activeElement;
+  const idx = list.indexOf(active);
   if (e.shiftKey) {
-    if (active === first || !root.contains(active)) { e.preventDefault(); last.focus(); return true; }
-  } else if (active === last || !root.contains(active)) { e.preventDefault(); first.focus(); return true; }
+    if (idx <= 0) { e.preventDefault(); last.focus(); return true; }
+  } else if (idx === -1 || active === last) { e.preventDefault(); first.focus(); return true; }
   return false;
 }
 

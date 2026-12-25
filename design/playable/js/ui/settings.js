@@ -1,6 +1,6 @@
 // S12 Settings & Help — one scrollable paper sheet, no tabs.
 import { icon } from './icons.js';
-import { esc, fmtClock } from './dom.js';
+import { esc, fmtClock, fmtTide } from './dom.js';
 import { surface, scrim, sheetClock } from './surface.js';
 
 function sw(app, key, label, sub, disabled = false) {
@@ -48,19 +48,19 @@ export function render(app, sheet) {
     </div></section>
     <section class="set-sec" aria-labelledby="set-help"><h3 class="set-title" id="set-help">Help</h3><div class="set-card">
       <details class="howto" ${sheet.help ? 'open' : ''}><summary>How to play</summary><dl class="howto-list">${HOWTO.map(([k, txt]) => `<div><dt>${esc(k)}</dt><dd>${esc(txt)}</dd></div>`).join('')}</dl></details>
-      <div class="howto-foot"><button type="button" class="btn btn--secondary btn--block" data-act="replay-tips" data-fkey="replay-tips">${icon('refresh', 'ic ic--sm')} Replay tips</button><p class="helper">Closes this sheet and shows the first hint again.</p>
-      <button type="button" class="btn btn--secondary btn--block" style="margin-top:6px" data-act="describe" data-fkey="describe-btn">${icon('ear', 'ic ic--sm')} Hear surroundings</button><p class="helper">Reads the tide, Wake, hold and your place aloud.</p></div>
+      <div class="howto-foot"><button type="button" class="btn btn--secondary btn--block" data-act="replay-tips" data-fkey="replay-tips" ${fromJoin ? 'disabled aria-disabled="true"' : ''}>${icon('refresh', 'ic ic--sm')} Replay tips</button><p class="helper">${fromJoin ? 'Available once your watch starts.' : 'Closes this sheet and shows the first hint again.'}</p>
+      ${fromJoin ? '' : `<button type="button" class="btn btn--secondary btn--block" style="margin-top:6px" data-act="describe" data-fkey="describe-btn">${icon('ear', 'ic ic--sm')} Hear surroundings</button><p class="helper">Reads the tide, Wake, hold and your place aloud.</p>`}</div>
     </div></section>
     <section class="set-sec" aria-labelledby="set-about"><h3 class="set-title" id="set-about">About</h3><div class="set-card set-about">
       <div class="about-row"><span>Call sign</span><b>${esc(app.callSign)}</b></div>
-      <div class="about-row"><span>Tide</span><b>${fromJoin ? 'The Nine Reefs, 1956' : `Tide ${v.period + 1} · ${fmtClock(v.secondsToTurn)} to turn`}</b></div>
+      <div class="about-row"><span>Tide</span><b>${fromJoin ? 'The Nine Reefs, 1956' : `Tide ${fmtTide(v.period)} · ${fmtClock(v.secondsToTurn)} to turn`}</b></div>
       <p class="about-credits">Openwater: Tides of Titans. A Bureau of Titanology production, Station One, Coral Keys, the Nine Reefs, 1956.<br>No accounts. No purchases. Chits are play money.</p>
       <p class="helper">Sessions live in memory — refreshing starts a fresh watch. Only your call sign, settings and orientation hints are kept on this device.</p>
       ${fromJoin ? '' : `<button type="button" class="btn btn--ghost about-leave" data-act="leave-watch" data-fkey="leave-watch">Leave watch…</button>`}
       <p class="tiny meta" style="text-align:center">Playable slice v0.2 · local watch · 1,000 Wardens</p>
     </div></section>`;
   return scrim() + surface(device, {
-    label: 'Settings & Help', kicker: 'Bureau of Titanology · S-4', title: 'Settings & Help', chip: sheetClock(app), cls: 'sheet--page', body,
+    label: 'Settings & Help', kicker: 'Bureau of Titanology · S-4', title: 'Settings & Help', chip: fromJoin ? '' : sheetClock(app), cls: 'sheet--page', body,
   });
 }
 

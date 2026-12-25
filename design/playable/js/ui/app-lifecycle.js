@@ -69,11 +69,12 @@ async init() {
         else handleSimEvent(this, ev);
       });
       this.orientation = loadOrientation();
-      this.ui = { ...this.ui, radioDraft: '', radioErr: '', tbDraft: null, tbReview: false, tbResult: null, crateSel: null, callEdit: false, callDraft: '', callErr: '' };
+      this.ui = { ...this.ui, radioDraft: '', radioErr: '', tbDraft: null, tbReview: false, tbEdit: false, tbResult: null, crateSel: null, callEdit: false, callDraft: '', callErr: '', logFilter: 'all', chartSel: null, chartZoom: 1, _radioSeen: 0, _radioFresh: false };
       this.fx = []; this.toasts = []; this.toastCurrent = null; this.pendingCards = []; this.feed = [];
+      if (this.toastLayer) { this.toastLayer.innerHTML = ''; this.toastLayer.__html = ''; }
       this.sheet = null; this.dialog = null; this.ribbon = null; this.tagCard = null; this.tagReceipt = null;
       this.turnBanner = null; this.settleRibbon = null; this.pendingTurnAnnounce = null; this.lastFeedLine = null;
-      this.hint = null; this.hintKey = ''; this.caption = null; this.lastSlip = null; this.lastSell = null; this.lastBought = null; this.lastKept = null; this.glance = null; this.tideResult = null;
+      this.hint = null; this.hintKey = ''; this.hintAnnounceKey = ''; this.caption = null; this.lastSlip = null; this.lastSell = null; this.lastBought = null; this.lastKept = null; this.glance = null; this.tideResult = null;
       this._lastHudAt = 0; this._lastHintAt = 0; this._sheetFresh = false; this._dialogFresh = false;
     },
     showBoot() {
@@ -160,6 +161,7 @@ async init() {
       this.root.dataset.contrast = p.highContrast ? 'high' : 'normal';
       this.root.dataset.quality = p.quality;
       this.root.dataset.captions = p.captions ? 'on' : 'off';
+      if (!p.captions) this.caption = null;
       document.documentElement.dataset.motion = (p.reduceMotion || p.reducedVisuals) ? 'reduce' : 'normal';
       document.documentElement.dataset.hand = p.leftHanded ? 'left' : 'right';
       this.sound.setPrefs(p);

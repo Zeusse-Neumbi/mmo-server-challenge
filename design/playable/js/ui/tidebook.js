@@ -1,6 +1,6 @@
 // S10 Tidebook slip — live tenth-chit ledger, geometry odds, one slip per tide.
 import { icon } from './icons.js';
-import { esc, fmtChits, fmtClock } from './dom.js';
+import { esc, fmtChits, fmtClock, fmtTide } from './dom.js';
 import { surface, scrim, sheetClock, topLine } from './surface.js';
 
 const RULE = 'The tide turns to the atoll where the Wake surfaces. Odds come from the reef’s geometry, not the crowd.';
@@ -22,8 +22,8 @@ function poolBlock(app) {
     return `<p class="pool-line"><b>Wardens’ split:</b> ${parts} · as of ${fmtClock(glanceSeconds(app))}</p>
       <p class="pool-note">Only slips signed in this watch appear here. Crowd picks only — the reef’s geometry sets the odds.</p>`;
   }
-  return `<p class="pool-line"><b>Wardens’ split:</b> No slips posted yet.</p>
-    <p class="pool-note">Crowd picks only — the reef’s geometry sets the odds.</p>`;
+  return `<p class="pool-line"><b>Wardens’ split:</b> No chits on the Pool yet.</p>
+    <p class="pool-note">Crowd picks only — the reef’s geometry sets the odds. Only slips signed in this watch appear here.</p>`;
 }
 
 function candList(app, d, disabled) {
@@ -128,7 +128,7 @@ function review(app, d) {
 function receipt(app, slip, locked) {
   const returns = fmtChits(slip.returnsTenths);
   const body = `<div class="receipt ${locked ? 'is-locked' : ''}">
-    <div class="receipt-top"><div><div class="dossier-kicker">Tidebook slip · Tide 4,104</div><h3>${esc(slip.atollName || atollName(app, slip.atoll))}</h3></div>
+    <div class="receipt-top"><div><div class="dossier-kicker">Tidebook slip · Tide ${fmtTide(slip.period != null ? slip.period : app.view.period)}</div><h3>${esc(slip.atollName || atollName(app, slip.atoll))}</h3></div>
       <span class="stamp stamp--red stamp--lg">${locked ? 'LOCKED' : 'SLIP FILED'}</span></div>
     <div class="receipt-grid">
       <div><span>Stake</span><b>${chitWord(slip.stake)}</b></div><div><span>Pays</span><b>${Number(slip.multiplier).toFixed(2)}×</b></div>
@@ -145,7 +145,7 @@ function receipt(app, slip, locked) {
     };
   }
   const primary = `<div class="btn-pair"><button type="button" class="btn btn--secondary" data-act="tb-change" data-fkey="tb-change">Change slip</button><button type="button" class="btn btn--ghost" data-act="tb-tear" data-fkey="tb-tear">Tear up slip</button></div>`;
-  return { body, foot: footHtml(app, primary, '', app.view.tidebook.session.stakedChits, 'Change reopens the slip and replaces the old stake at signing; tear up returns it at once. Both close at 0:50.') };
+  return { body, foot: footHtml(app, primary, '', app.view.tidebook.session.stakedChits, 'Change refunds the stake and reopens this slip for editing; tear up returns it at once. Both close at 0:50.') };
 }
 
 function resultCard(app, ev) {
@@ -196,8 +196,9 @@ export function render(app) {
     inner = editor(app, d, false);
   }
   const curSlip = tb.slip && tb.slip.period === v.period ? tb.slip : null;
-  const stakedShown = tb.session.stakedChits + (curSlip ? curSlip.stake : 0);
-  if (inner.foot) inner.foot = inner.foot.replace(`Staked ${tb.session.stakedChits} chits this session.`, `Staked ${stakedShown} chits this session.`);
+  const stakedShown = tb.stakedShown != null ? tb.stakedShown : tb.session.stakedChits + (curSlip ? curSlip.stake : 0);
+  const withStaked = (html) => html.replace(/Staked [\d.]+ chits this session\./, `Staked ${stakedShown} chits this session.`);
+  if (inner.foot) inner.foot = withStaked(inner.foot);
   const chipClosed = v.phase === 'hush';
   const sec = Math.max(0, Math.ceil((app.data.gameplay.tidebook.lockTick - v.periodTick) / app.data.gameplay.world.tickHz));
   const clockLeft = chipClosed ? `Books closed · ${fmtClock(v.secondsToTurn)}` : `${fmtClock(Math.min(50, sec))} to close`;
@@ -206,7 +207,7 @@ export function render(app) {
     <span class="tb-balance"><b>${fmtChits(tb.balanceTenths)} chits</b><span class="tag tag--plain">Play money</span></span>
   </div>${inner.body}`;
   const overlay = surface(device, {
-    label: 'Tidebook', kicker: 'Form T-9 · Tide 4,104', title: 'Tidebook', cls: 'sheet--tall',
+    label: 'Tidebook', kicker: `Form T-9 · Tide ${fmtTide(v.period)}`, title: 'Tidebook', cls: 'sheet--tall',
     body, foot: inner.foot,
   });
   return scrim() + overlay;
@@ -228,6 +229,6 @@ export const actions = {
   'tb-back': (app) => { if (app.ui.tbEdit) { app.ui.tbEdit = false; app.ui.tbReview = false; } else app.ui.tbReview = false; },
   'tb-sign': (app) => { const d = draft(app); app.client.signSlip(Number(d.atoll), Number(d.stake)); app.ui.tbReview = false; app.ui.tbEdit = false; },
   'tb-tear': (app) => { app.client.tearSlip(); app.ui.tbDraft = { atoll: null, stake: 0 }; app.ui.tbReview = false; app.ui.tbEdit = false; },
-  'tb-change': (app) => { const s = app.view.tidebook.slip; if (!s) return; app.ui.tbDraft = { atoll: s.atoll, stake: s.stake }; app.ui.tbEdit = true; app.ui.tbReview = false; },
+  'tb-change': (app) => { const s = app.view.tidebook.slip; if (!s) return; app.ui.tbDraft = { atoll: s.atoll, stake: s.stake }; app.ui.tbEdit = true; app.ui.tbReview = false; app.client.tearSlip(); },
   'tb-next': (app) => { app.ui.tbResult = null; app.tideResult = null; app.ui.tbDraft = { atoll: null, stake: 0 }; app.ui.tbReview = false; app.ui.tbEdit = false; app.client.glance(); },
 };

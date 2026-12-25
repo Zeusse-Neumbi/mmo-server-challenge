@@ -231,3 +231,11 @@ html[data-motion="reduce"] .sheet { transition: none; }
 .hud--desktop .caption-line { bottom: 112px; left: 16px; }
 .forecast-pop { max-height: min(720px, calc(100dvh - 176px)); }
 .forecast-pop--phone { max-height: min(680px, calc(100dvh - 164px)); }
+
+/* Small phones: keep the popover above the fold and let the session card scroll. */
+.screen--narrow .forecast-pop--phone { max-height: calc(100dvh - 188px); }
+.sess-wrap { align-items: flex-start; overflow-y: auto; overscroll-behavior: contain; }
+.sess-card { margin: auto; flex: none; }
+
+/* Overlay slots keep unrelated HUD overlays untouched when one changes. */
+.ov-slot { display: contents; }

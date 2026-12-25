@@ -1,7 +1,7 @@
 // World HUD — mounted once per layout, patched in place from live state.
 import { icon } from './icons.js';
 import { bureauSeal } from './marks.js';
-import { esc, money, fmtClock, fmtLb, clamp } from './dom.js';
+import { esc, money, fmtClock, fmtLb, fmtTide, clamp } from './dom.js';
 
 const DIAL_C = 2 * Math.PI * 33;
 const PHASE_LABEL = { surfacing: 'Surfacing', open: 'Open water', lastcall: 'Last call', hush: 'The Hush' };
@@ -339,13 +339,20 @@ export function updateHud(app) {
     if (show) { wakeChip.className = 'wake-chip ' + (hush ? 'is-hush' : ''); setHTML(wakeChip, `<b>${hush ? 'TITAN DIVING' : 'THE WAKE · ' + esc(v.hotspot.atollName).toUpperCase()}</b><span>${hush ? `Tide turns in ${clockLabel(sec)}` : `${esc(v.titan.name)} · ${v.wakeCrowd} Wardens · ${distanceText(dist)} ${comp}`}</span>`); wakeChip.setAttribute('aria-label', `Wake at ${v.hotspot.atollName}, ${Math.round(dist)} metres ${comp}. Open Chart.`); }
   }
 
-  // crowd badge / fight ribbon
+  // crowd badge: sampled once at cast (or on hook) and fixed for the encounter
   const crowd = el(app, 'crowd');
   const nearWake = Math.hypot(p.x - v.hotspot.x, p.y - v.hotspot.y) <= app.data.gameplay.world.wakeCrowdRadius + 120;
-  const crowdShow = (fight || nearWake) && v.phase !== 'hush' && v.wakeCrowd >= 10;
+  const encounter = fight ? (v.fight && v.fight.wake ? v.fight.wake : { crowd: v.wakeCrowd, badge: null }) : (v.cast && v.cast.kind === 'titan' ? { crowd: v.cast.wakeCrowd, badge: v.cast.wakeBadge } : null);
+  const crowdCount = encounter ? encounter.crowd : v.wakeCrowd;
+  const crowdActive = !!(fight || (v.cast && v.cast.kind === 'titan'));
+  const crowdShow = crowdCount >= 10 && (crowdActive || (nearWake && v.phase !== 'hush'));
   if (crowd) {
     toggle(crowd, crowdShow);
-    if (crowdShow) { const wb = v.wakeCrowd >= 50 ? '+30% · Stampede' : '+15% · Wake'; setHTML(crowd, `${icon('wave', 'ic ic--sm')}<span>${v.wakeCrowd} at the Wake · ${wb}</span>`); }
+    if (crowdShow) {
+      const badge = encounter && encounter.badge !== undefined ? encounter.badge : (crowdCount >= 50 ? 'Stampede' : 'Wake');
+      const wb = badge === 'Stampede' ? '+30% · Stampede' : '+15% · Wake';
+      setHTML(crowd, `${icon('wave', 'ic ic--sm')}<span>${crowdCount} at the Wake · ${wb}</span>`);
+    }
   }
   const fv = app.client.getFightView ? app.client.getFightView() : null;
   updateFightUi(app, fv);
@@ -398,7 +405,7 @@ export function updateWorldSummary(app) {
   const comp = compass8(v.hotspot.x - p.x, v.hotspot.y - p.y);
   const fv = app.client.getFightView ? app.client.getFightView() : null;
   const state = fv ? `Fighting ${fv.heroName}${fv.isTitan ? ' (Titan)' : ''}, phase ${fv.phaseIndex + 1} of ${fv.phaseCount}, landing ${Math.round(fv.progress * 100)} percent.` : v.cast ? (v.cast.biting ? 'Bite! Hook now.' : 'Line out, waiting for a bite.') : p.moving ? 'Sailing.' : 'Idle.';
-  const text = `Tide ${v.period + 1}: ${phaseLabel(v.phase)}, ${v.secondsToTurn} seconds to the turn. Wake at ${v.hotspot.atollName}, ${dist} metres ${comp}. ${v.wakeCrowd} Wardens at the Wake. Hold ${p.holdCount} of ${p.holdCap}. Cash ${money(p.cashCents)}. Chits ${p.tidebook ? '' : ''}${v.tidebook.balanceTenths / 10} play money. ${v.titan.name} is up. ${state}`;
+  const text = `Tide ${fmtTide(v.period)}: ${phaseLabel(v.phase)}, ${v.secondsToTurn} seconds to the turn. Wake at ${v.hotspot.atollName}, ${dist} metres ${comp}. ${v.wakeCrowd} Wardens at the Wake. Hold ${p.holdCount} of ${p.holdCap}. Cash ${money(p.cashCents)}. Chits ${v.tidebook.balanceTenths / 10} play money. ${v.titan.name} is up. ${state}`;
   const sum = document.getElementById('world-summary');
   if (sum && sum.__text !== text) { sum.textContent = text; sum.__text = text; }
 }
@@ -450,9 +457,24 @@ export function updateFightUi(app, fv) {
   if (readout) readout.classList.toggle('is-danger', state === 'Snapping!');
 }
 
-export function setHudOverlays(app, html) {
+const OVERLAY_SLOTS = ['hint', 'banner', 'ribbon', 'caption', 'tag', 'receipt'];
+export function setHudOverlays(app, parts) {
   const host = el(app, 'overlays');
-  if (host && host.__html !== html) { host.innerHTML = html; host.__html = html; }
+  if (!host) return;
+  for (const key of OVERLAY_SLOTS) {
+    let slot = host.querySelector(`:scope > [data-ov="${key}"]`);
+    if (!slot) { slot = document.createElement('div'); slot.className = 'ov-slot'; slot.dataset.ov = key; host.appendChild(slot); }
+    const html = parts[key] || '';
+    if (key === 'hint' && html) {
+      const ex = slot.querySelector('.orient-card'), h = app.hint;
+      if (ex && h && ex.dataset.step === String(h.step) && ex.dataset.title === h.title && ex.dataset.open === (h.open || '')) {
+        const main = ex.querySelector('.orient-main');
+        if (main && main.textContent !== h.text) main.textContent = h.text;
+        continue;
+      }
+    }
+    if (slot.__html !== html) { slot.innerHTML = html; slot.__html = html; }
+  }
 }
 
 export function hudRootHtml(app) {

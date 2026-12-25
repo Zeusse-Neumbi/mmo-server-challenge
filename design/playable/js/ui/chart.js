@@ -1,7 +1,7 @@
 // S4 Archipelago Chart — live positions, Wake, candidates and Set course.
 import { icon } from './icons.js';
 import { crest } from './marks.js';
-import { esc, fmtClock } from './dom.js';
+import { esc, fmtClock, fmtTide } from './dom.js';
 import { surface, scrim, sheetClock } from './surface.js';
 import { nearestStation } from './hud.js';
 
@@ -75,7 +75,7 @@ function info(app) {
 function bodyHtml(app) {
   const v = app.view, z = app.sheet.zoom || 1;
   const hits = app.data.atolls.map((a) => `<button type="button" class="atoll-hit ${app.sheet.sel === a.index ? 'is-sel' : ''}" style="left:${(a.cx / W) * 100}%;top:${(a.cy / W) * 100}%" data-act="chart-sel" data-fkey="chart-atoll-${a.index}" data-atoll="${a.index}" aria-label="${esc(a.name)}, ${esc(a.station)}. Select for details." aria-pressed="${app.sheet.sel === a.index}"></button>`).join('');
-  const tools = `<div class="chart-tools-row" role="group" aria-label="Chart controls"><span class="chart-tools-label">Chart controls</span><button type="button" class="chart-tool" data-act="chart-zoom" data-z="out" aria-label="Zoom out" ${z <= 0.81 ? 'disabled' : ''}>−</button><button type="button" class="chart-tool" data-act="chart-zoom" data-z="in" aria-label="Zoom in" ${z >= 2.19 ? 'disabled' : ''}>+</button><button type="button" class="chart-tool" data-act="chart-zoom" data-z="fit" aria-label="Fit all">Fit all</button><button type="button" class="chart-tool" data-act="chart-zoom" data-z="me" aria-label="Centre on me">Centre on me</button></div>`;
+  const tools = `<div class="chart-tools-row" role="group" aria-label="Chart controls"><span class="chart-tools-label">Chart controls</span><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-out" data-z="out" aria-label="Zoom out" ${z <= 0.81 ? 'disabled' : ''}>−</button><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-in" data-z="in" aria-label="Zoom in" ${z >= 2.19 ? 'disabled' : ''}>+</button><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-fit" data-z="fit" aria-label="Fit all">Fit all</button><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-me" data-z="me" aria-label="Centre on me">Centre on me</button></div>`;
   const map = `<div class="chart-map-col">${tools}<div class="chart-map-wrap"><div class="chart-zoom-layer" style="--z:${z}">${mapSvg(app)}${hits}</div></div></div>`;
   const cands = v.tidebook.candidates || [];
   const candLine = `<p class="chart-cands"><b>Tidebook geometry:</b> ${v.phase === 'hush' ? 'Books closed for this tide.' : cands.map((c) => `${esc((app.data.atolls[c.atoll] || {}).name || '')} ${c.percent}% · pays ${Number(c.multiplier).toFixed(2)}×`).join(' · ')}</p>`;
@@ -88,15 +88,15 @@ export function render(app, sheet) {
   const device = app.layout === 'desktop' ? 'desktop' : 'phone';
   const v = app.view, hush = v.phase === 'hush';
   const { map, candLine, hint, sr } = bodyHtml(app);
-  const close = `<button type="button" class="icon-btn" data-act="close-sheet" aria-label="Close Chart">${icon('close')}</button>`;
+  const close = `<button type="button" class="icon-btn" data-act="close-sheet" data-fkey="sheet-close" aria-label="Close Chart">${icon('close')}</button>`;
   const legends = `<div class="chart-side-block"><div class="kicker">Legend</div>${legend()}</div>`;
   if (device === 'desktop') {
     return scrim() + `<section class="chart-dialog almanac grain" role="dialog" aria-modal="true" aria-label="Archipelago Chart">
-      <header class="chart-head"><div><div class="sh-kicker">Chart R-9 · Tide ${v.period + 1}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" data-autofocus style="font-size:28px">Archipelago Chart</h2></div><div class="sheet-head-r">${sheetClock(app)}${close}</div></header>
+      <header class="chart-head"><div><div class="sh-kicker">Chart R-9 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" data-autofocus style="font-size:28px">Archipelago Chart</h2></div><div class="sheet-head-r">${sheetClock(app)}${close}</div></header>
       <div class="chart-body">${map}<aside class="chart-side">${legends}${info(app)}${candLine}${hint}${sr}</aside></div></section>`;
   }
   return scrim() + `<section class="page-full almanac grain chart-page" role="dialog" aria-modal="true" aria-label="Archipelago Chart">
-    <header class="chart-head chart-head--phone"><div class="sh-top"><div class="row" style="gap:8px;min-width:0"><button type="button" class="icon-btn" data-act="close-sheet" aria-label="Close Chart">${icon('close')}</button><div style="min-width:0"><div class="sh-kicker">Chart R-9 · Tide ${v.period + 1}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" style="font-size:21px">Archipelago Chart</h2></div></div></div><div class="sh-meta">${sheetClock(app)}<span class="mono small">${hush ? 'The Hush' : fmtClock(v.secondsToTurn) + ' to turn'}</span></div></header>
+    <header class="chart-head chart-head--phone"><div class="sh-top"><div class="row" style="gap:8px;min-width:0"><button type="button" class="icon-btn" data-act="close-sheet" data-fkey="sheet-close" aria-label="Close Chart">${icon('close')}</button><div style="min-width:0"><div class="sh-kicker">Chart R-9 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" style="font-size:21px">Archipelago Chart</h2></div></div></div><div class="sh-meta">${sheetClock(app)}<span class="mono small">${hush ? 'The Hush' : fmtClock(v.secondsToTurn) + ' to turn'}</span></div></header>
     <div class="chart-page-body">${map}<div class="chart-tray">${info(app)}${candLine}${hint}<div class="chart-legend-tray"><div class="kicker">Legend</div>${legend()}</div>${sr}</div></div></section>`;
 }
 

@@ -1,7 +1,7 @@
 // Transient HUD overlays: onboarding hint, turn/settlement banner, catch ribbon,
 // tag card + receipt. Pure string builders from app state.
 import { icon } from './icons.js';
-import { esc, fmtChits } from './dom.js';
+import { esc, fmtChits, fmtTide } from './dom.js';
 
 const STAMP_NAMES = ['Sighted', 'Documented', 'Certified'];
 
@@ -39,7 +39,7 @@ function captionHtml(app, now) {
 function hintHtml(app, hint) {
   if (!hint) return '';
   const desktop = app.layout === 'desktop';
-  return `<div class="orient-card ${desktop ? 'orient-card--desktop' : ''}" role="note">
+  return `<div class="orient-card ${desktop ? 'orient-card--desktop' : ''}" role="note" data-step="${hint.step}" data-title="${esc(hint.title)}" data-open="${esc(hint.open || '')}">
     <div class="row row--between">
       <span class="kicker" style="color:var(--hud-brass)">Tip ${hint.step + 1} of 6 · ${esc(hint.title)}</span>
       <button type="button" class="link-btn" data-act="skip-tips">Skip tips</button>
@@ -77,7 +77,7 @@ function tagLoadingHtml(app) {
   const pb = ev.personalBestLb != null ? `${Number(ev.personalBestLb).toLocaleString('en-US', { maximumFractionDigits: 1 })} lb` : '—';
   return `<section class="tag-card ${desktop ? 'tag-card--desktop' : ''} almanac grain" role="region" aria-label="Tagged ${esc(titan.name)}">
     <div class="tag-card-top">
-      <div class="tc-head"><span class="kicker">Tag record · Tide 4,104</span><span class="tag">${esc(ev.bandName || 'Ordinary')} band</span></div>
+      <div class="tc-head"><span class="kicker">Tag record · Tide ${fmtTide(ev.period != null ? ev.period : app.view.period)}</span><span class="tag">${esc(ev.bandName || 'Ordinary')} band</span></div>
       <span class="tag-stamp">TAGGED</span>
     </div>
     <div class="tag-card-body">
@@ -114,14 +114,14 @@ export function renderHudOverlays(app, now) {
   } else if (app.turnBanner && now < app.turnBanner.until) {
     banner = `<div class="turn-banner ${app.layout === 'desktop' ? 'turn-banner--desktop' : ''}">${icon('bell')}<span><b>The tide turns</b> — ${esc(app.turnBanner.text)}</span></div>`;
   }
-  return [
-    hintHtml(app, app.hint),
+  return {
+    hint: hintHtml(app, app.hint),
     banner,
-    ribbonHtml(app),
-    captionHtml(app, now),
-    tagLoadingHtml(app),
-    tagReceiptHtml(app),
-  ].join('');
+    ribbon: ribbonHtml(app),
+    caption: captionHtml(app, now),
+    tag: tagLoadingHtml(app),
+    receipt: tagReceiptHtml(app),
+  };
 }
 
 export { STAMP_NAMES };

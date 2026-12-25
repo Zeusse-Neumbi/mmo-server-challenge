@@ -2,7 +2,7 @@
 // toasts and the per-frame pulse. Game truth stays in sim adapter.
 import { loadPrefs, saveOrientation } from '../store.js';
 import { createSound } from '../audio/sound.js';
-import { $, captureFocus, restoreFocus, trapTab, announce, esc, fmtClock } from './dom.js';
+import { $, captureFocus, restoreFocus, trapTab, announce, esc } from './dom.js';
 import * as hud from './hud.js';
 import { renderHudOverlays, captionText } from './hud-overlays.js';
 import * as join from './join.js';
@@ -13,13 +13,15 @@ import * as quartermaster from './quartermaster.js';
 import * as logbook from './logbook.js';
 import * as tidebook from './tidebook.js';
 import * as radio from './radio.js';
+import * as radioConfirm from './radio-confirm.js';
 import * as crate from './crate.js';
 import * as catchUI from './catch.js';
 import * as session from './session.js';
-import { computeHint, hintKey, hintStepIndex } from './hint.js';
+import { hintStepIndex, refreshHint as refreshHintFor } from './hint.js';
+import { patchSheetClock } from './sheet-live.js';
 import { coreActions, lifecycleMethods } from './app-lifecycle.js';
 const SHEET_MODULES = { settings, chart, forecast, quartermaster, log: logbook, tidebook, radio };
-const DIALOG_MODULES = { crate, catch: catchUI, session };
+const DIALOG_MODULES = { crate, catch: catchUI, session, radioDiscard: radioConfirm };
 const PREF_KEYS = ['sound', 'ambient', 'captions', 'haptics', 'reduceMotion', 'reducedVisuals', 'leftHanded', 'reelMode', 'stick', 'textSize', 'highContrast', 'quality', 'onscreen'];
 export function createApp({ root, data, seedOverride = null, debug = false }) {
   const app = {
@@ -69,13 +71,13 @@ function makeMethods() {
     },
     skipTips() {
       this.orientation.skipped = true; saveOrientation(this.orientation);
-      this.hint = null; this.hintKey = '';
+      this.hint = null; this.hintKey = ''; this.hintAnnounceKey = '';
       announce('Tips skipped. How to play stays in Settings and Help.');
       this.invalidate('skip-tips');
     },
     replayTips() {
       this.orientation.mask = 0; this.orientation.skipped = false; saveOrientation(this.orientation);
-      this.hintKey = '';
+      this.hintKey = ''; this.hintAnnounceKey = '';
       this.closeSheet();
       announce('Tips restarted.');
       this.invalidate('replay-tips');
@@ -120,14 +122,16 @@ function makeMethods() {
         this.sheet = { kind, help: opts.help === '1' || opts.help === true || opts.help === 'true', fromJoin: this.screen === 'join' };
       } else if (kind === 'quartermaster') {
         const tab = ['sell', 'launches', 'crates', 'gear'].includes(opts.tab) ? opts.tab : 'sell';
+        this.lastSell = null; this.lastBought = null; this.lastKept = null;
         this.sheet = { kind, tab };
       } else if (kind === 'log') {
         const tab = ['titans', 'sealife', 'tidebook', 'stations'].includes(opts.tab) ? opts.tab : 'titans';
         this.sheet = { kind, tab };
       } else if (kind === 'tidebook') {
         const slip = v.tidebook.slip && v.tidebook.slip.period === v.period ? v.tidebook.slip : null;
-        this.ui.tbDraft = slip ? { atoll: slip.atoll, stake: slip.stake } : { atoll: null, stake: 0 };
-        this.ui.tbReview = false; this.ui.tbResult = null; this.tideResult = null;
+        if (!this.ui.tbDraft) this.ui.tbDraft = slip ? { atoll: slip.atoll, stake: slip.stake } : { atoll: null, stake: 0 };
+        else if (slip) this.ui.tbDraft = { atoll: slip.atoll, stake: slip.stake };
+        this.ui.tbEdit = false; this.ui.tbReview = false; this.ui.tbResult = null; this.tideResult = null;
         this.sheet = { kind };
       } else if (kind === 'radio') {
         this.sheet = { kind, filter: 'all' };
@@ -140,8 +144,9 @@ function makeMethods() {
       if (kind === 'tidebook') this.client.glance();
       this.invalidate('open-sheet');
     },
-    closeSheet() {
+    closeSheet(force = false) {
       if (!this.sheet) return;
+      if (!force && this.sheet.kind === 'radio' && (this.ui.radioDraft || '').trim()) { if (!this.dialog) this.openDialog('radioDiscard'); return; }
       const closedKind = this.sheet.kind;
       this.sheet = null; this._sheetFresh = false;
       if (closedKind === 'radio') { this.ui.radioDraft = ''; this.ui.radioErr = ''; }
@@ -179,11 +184,18 @@ function makeMethods() {
       this.renderDialog();
       this.applyInert();
       this.invalidate('close-dialog');
-      if (kind === 'catch') { this.flushPendingCards(); this.restoreDialogFocus(); }
+      if (kind === 'catch') this.flushPendingCards();
+      if (!this.dialog) this.restoreDialogFocus();
     },
     restoreDialogFocus() {
+      if (this.dialog) return;
       const op = this._dialogOpener; this._dialogOpener = null;
-      if (this.sheet) { this.focusSheetStart(this.overlayRoot); return; }
+      if (this.sheet) {
+        this.focusSheetStart(this.overlayRoot);
+        const inp = this.overlayRoot.querySelector('[data-field="radio"]');
+        if (inp) { try { inp.focus({ preventScroll: true }); return; } catch (e) { /* noop */ } }
+        return;
+      }
       if (op && document.contains(op) && !op.closest('[inert]')) { try { op.focus({ preventScroll: true }); return; } catch (e) { /* noop */ } }
       const primary = this.hudRoot.querySelector('[data-hud="primary"]');
       if (primary && !primary.disabled) { try { primary.focus({ preventScroll: true }); } catch (e) { /* noop */ } }
@@ -249,30 +261,9 @@ function makeMethods() {
         wrap.classList.toggle('at-end', atEnd);
       });
     },
-    updateSheetClock() {
-      const v = this.view; if (!v) return;
-      const closed = v.phase === 'hush';
-      const time = v.secondsToTurn >= 60 ? '1:00' : `0:${String(v.secondsToTurn).padStart(2, '0')}`;
-      const text = closed ? `Tide 4,104 · books closed · ${time}` : `Tide 4,104 · ${time} · books open`;
-      this.root.querySelectorAll('[data-sheet-clock]').forEach((el) => {
-        if (el.__text !== text) { el.__text = text; el.textContent = text; }
-        const chip = el.closest('.tide-chip'); if (chip) chip.classList.toggle('is-closed', closed);
-      });
-      const tbc = this.overlayRoot && this.overlayRoot.querySelector('[data-tb-clock]');
-      if (tbc) { const left = Math.max(0, Math.min(50, Math.ceil((this.data.gameplay.tidebook.lockTick - v.periodTick) / this.data.gameplay.world.tickHz))); const txt = closed ? `Books closed · ${fmtClock(v.secondsToTurn)}` : `${fmtClock(left)} to close`; if (tbc.__text !== txt) { tbc.__text = txt; tbc.textContent = txt; } const chip = tbc.closest('.tb-topline'); if (chip) chip.classList.toggle('is-closed', closed); }
-      const rs = this.overlayRoot && this.overlayRoot.querySelector('[data-act="radio-send"]');
-      if (rs) { const draft = this.ui.radioDraft || ''; const bytes = new TextEncoder().encode(draft).length; const cool = Math.max(0, Math.ceil(((v.chatReadyTick || 0) - v.tick) / 20)); const dis = cool > 0 || !draft.trim() || bytes > 120; const label = cool > 0 ? `Wait ${cool} s` : 'Send'; if (rs.__label !== label) { rs.__label = label; rs.textContent = label; } if (rs.disabled !== dis) rs.disabled = dis; const h = this.overlayRoot.querySelector('[data-radio-cool]'); if (h) { const ht = cool > 0 ? `Send again in ${cool} s.` : 'Enter sends · 120 bytes max'; if (h.__text !== ht) { h.__text = ht; h.textContent = ht; } } }
-    },
+    updateSheetClock() { patchSheetClock(this); },
     // ── hint / onboarding ──────────────────────────────────────────────
-    refreshHint(now) {
-      if (this.screen !== 'world') return false;
-      const h = computeHint(this);
-      const k = hintKey(h);
-      if (k === this.hintKey) { this.hint = h; return false; }
-      this.hintKey = k; this.hint = h;
-      if (h) announce(`Tip ${h.step + 1} of 6: ${h.title}. ${h.text}`);
-      return true;
-    },
+    refreshHint() { return refreshHintFor(this); },
     checkProximity() {
       if (this.screen !== 'world' || !this.view) return;
       const mask = this.orientation.mask || 0;
@@ -427,6 +418,7 @@ function makeMethods() {
       if (e.key === 'Escape') {
         if (this.dialog) {
           if (this.dialog.kind === 'catch') { e.preventDefault(); this.closeDialog(false); }
+          else if (this.dialog.kind === 'radioDiscard') { e.preventDefault(); this.closeDialog(true); }
           return;
         }
         if (this.sheet) {
@@ -438,8 +430,8 @@ function makeMethods() {
       }
       // Enter in radio input (a sheet) or callsign input must work before modal guards.
       const t = e.target;
-      if (t && t.dataset && t.dataset.field === 'callsign' && e.key === 'Enter') { e.preventDefault(); this.runAction('join-use', t, e); return; }
-      if (t && t.dataset && t.dataset.field === 'radio' && e.key === 'Enter') { e.preventDefault(); this.runAction('radio-send', t, e); return; }
+      if (t && t.dataset && t.dataset.field === 'callsign' && e.key === 'Enter') { e.preventDefault(); if (!e.repeat) this.runAction('join-use', t, e); return; }
+      if (t && t.dataset && t.dataset.field === 'radio' && e.key === 'Enter') { e.preventDefault(); if (!e.repeat) this.runAction('radio-send', t, e); return; }
       if (this.dialog || this.sheet) return;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
       if (this.input) this.input.onKeyDown(e);

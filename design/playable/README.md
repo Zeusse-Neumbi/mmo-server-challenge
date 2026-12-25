@@ -30,7 +30,7 @@ thumbstick and one contextual verb button. No build step, no dependencies, no ne
 | Tidebook | `B` or ticket chip | Tidebook / ticket chip |
 | Radio / chat | `R`, `Enter` sends | Radio tab; Send lifts above the keyboard |
 | Settings & Help | `?` / gear | top-right buttons |
-| Hear surroundings | `I` | ear button (desktop) |
+| Hear surroundings | `I` | ear button (when shown), or Settings & Help |
 | Tide Forecast | `V` or the dial | tap the dial |
 
 Onboarding is six event-driven hints (Cast → Catch → Read the tide → Titan → Tidebook → Dock),
@@ -114,7 +114,7 @@ Default demo seed: **1**, which puts the first Wake at Tidebreaker — one atoll
 ## Tests
 
 ```bash
-node --test design/playable/tests/*.test.mjs        # 117 tests: engine ports, hotspot, fight parity, adapter contract, first-session E2E, UI hygiene
+node --test design/playable/tests/*.test.mjs        # 129 tests: engine ports, hotspot, fight parity, adapter contract, view, UI render, first-session E2E, UI hygiene
 ```
 
 Static checks: every `.js`/`.css` file is ≤ 500 lines; `bash scripts/check_file_limits.sh` passes

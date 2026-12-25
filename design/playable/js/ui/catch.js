@@ -1,6 +1,6 @@
 // S7 Catch Card — special catch record (new, personal best, trophy/record, epic+).
 import { icon } from './icons.js';
-import { esc, money, exactMoney, fmtLb } from './dom.js';
+import { esc, money, exactMoney, fmtLb, fmtTide } from './dom.js';
 import { sheetClock, tierChip } from './surface.js';
 import { fishSvg } from '../../art/fish/render.js';
 
@@ -15,12 +15,13 @@ export function render(app, dialog) {
   const wt = fmtLb(d.weightHundredths);
   let art = '';
   try { art = fishSvg(sp.name, { width: 230 }); } catch (e) { art = `<span class="fish-mark">${icon('fish', 'ic ic--xl')}</span>`; }
-  const badges = [];
-  if (flags.first) badges.push('<span class="tag tag--kelp">New species</span>');
-  if (flags.personalBest) badges.push('<span class="tag tag--brass">Personal best</span>');
-  if (d.band >= 1) badges.push(`<span class="tag tag--brass">${esc(d.bandName || (d.band === 2 ? 'Record band' : 'Trophy band'))}</span>`);
-  if (flags.record) badges.push('<span class="tag tag--red">Record class</span>');
-  if (isRelease) badges.push('<span class="tag">Release · $1/lb bounty</span>');
+  let tag = null;
+  if (flags.first) tag = ['tag--kelp', 'New species', 'New'];
+  else if (flags.record || d.band === 2) tag = ['tag--red', 'Record class', 'Record'];
+  else if (d.band === 1 || flags.trophy) tag = ['tag--brass', 'Trophy', 'Trophy'];
+  else if (flags.personalBest) tag = ['tag--brass', 'Personal best', 'Best'];
+  else if (sp.rarity >= 3) tag = ['tag--red', 'Legendary', 'Legendary'];
+  const badge = tag ? `<span class="tag ${tag[0]}">${tag[1]}</span>` : '';
   const valueBig = isRelease ? `Bounty +${exactMoney(d.bountyCents)}` : money(d.valueCents);
   const line = flags.first
     ? `<span class="tag tag--sea">New in your Captain’s Log</span> ${esc(sp.name)} is recorded in the Log.`
@@ -28,11 +29,11 @@ export function render(app, dialog) {
   const dex = d.dexRewardCents > 0 ? `<div class="inline-receipt" style="margin:0">${icon('check', 'ic ic--sm')} <span>Zone complete · ${esc(zone.name)} · +${money(d.dexRewardCents)}</span></div>` : '';
   return `<button type="button" class="dialog-scrim" data-act="close-dialog" tabindex="-1" aria-label="Close Catch Card"></button>
   <div class="dialog-center"><section class="catch-card ${desktop ? 'catch-card--desktop' : ''} almanac grain" role="dialog" aria-modal="true" aria-labelledby="cc-title">
-    <header class="cc-head"><div class="row row--between"><div><div class="sh-kicker">Form C-3 · Catch record · Tide ${app.view.period + 1}</div><h2 class="sh-title" id="cc-title" tabindex="-1" data-autofocus data-fkey="dialog-title">Catch Card</h2></div><button type="button" class="icon-btn" data-act="close-dialog" aria-label="Close Catch Card" tabindex="-1">${icon('close')}</button></div></header>
+    <header class="cc-head"><div class="row row--between"><div><div class="sh-kicker">Form C-3 · Catch record · Tide ${fmtTide(app.view.period)}</div><h2 class="sh-title" id="cc-title" tabindex="-1" data-autofocus data-fkey="dialog-title">Catch Card</h2></div><button type="button" class="icon-btn" data-act="close-dialog" aria-label="Close Catch Card" tabindex="-1">${icon('close')}</button></div></header>
     <div class="cc-meta">${sheetClock(app)}</div>
     <div class="cc-body">
-      <div class="cc-plate">${art}<span class="stamp stamp--kelp">${flags.first ? 'New' : flags.personalBest ? 'Best' : 'Logged'}</span></div>
-      <div class="cc-title-row"><div><h3 class="cc-species">${esc(sp.name)}</h3><div class="row" style="gap:6px;flex-wrap:wrap">${tierChip(rar.name)}${badges.join('')}</div></div><div class="cc-weight" aria-label="${wt} pounds"><b>${wt}</b><span>lb</span></div></div>
+      <div class="cc-plate">${art}<span class="stamp stamp--kelp">${tag ? tag[2] : 'Logged'}</span></div>
+      <div class="cc-title-row"><div><h3 class="cc-species">${esc(sp.name)}</h3><div class="row" style="gap:6px;flex-wrap:wrap">${tierChip(rar.name)}${badge}</div></div><div class="cc-weight" aria-label="${wt} pounds"><b>${wt}</b><span>lb</span></div></div>
       <p class="cc-newline">${line}</p>${dex}
       <div class="cc-facts">
         <div><span class="kicker">Value</span><b>${valueBig}</b><small>${isRelease ? 'no hold slot used' : `hold ${d.holdCount ?? app.view.player.holdCount} of ${d.holdCap ?? app.view.player.holdCap}`}</small></div>
