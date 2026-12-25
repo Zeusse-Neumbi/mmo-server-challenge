@@ -318,7 +318,7 @@ pub fn drain_or_wake(stats: &NetStats) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::udp::txqueue::TxQueueConfig;
+    use crate::udp::txqueue::{TxQueueConfig, DEFAULT_BLOCK_BYTES};
     use std::time::Duration;
 
     fn leak_queue(cfg: TxQueueConfig) -> &'static TxQueue {
@@ -326,7 +326,7 @@ mod tests {
     }
 
     fn small() -> TxQueueConfig {
-        TxQueueConfig { max_blocks: 8, max_queued_blocks: 8, block_bytes: 56_000 }
+        TxQueueConfig { max_blocks: 8, max_queued_blocks: 8, block_bytes: DEFAULT_BLOCK_BYTES }
     }
     fn wait_until(mut f: impl FnMut() -> bool) {
         for _ in 0..3000 {

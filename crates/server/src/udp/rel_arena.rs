@@ -61,7 +61,8 @@ impl RelArena {
 mod tests {
     use super::*;
     use std::collections::{BTreeMap, VecDeque};
-    use tide::udp::{parse_data, DGRAM_MAX};
+    use tide::udp::parse_data;
+    use crate::udp::STATE_SEG;
 
     #[test]
     fn lossy_delivery_preserves_order_and_exactly_once() {
@@ -86,7 +87,7 @@ mod tests {
             let mut pk = Packer::new(Vec::new(), (7, recv_next, tick, arena.next_seq())); arena.pack_due(tick, &mut pk);
             let (buf, segs) = pk.finish(); for k in 0..segs {
                 rng = rng.wrapping_mul(1664525).wrapping_add(1013904223); if (rng >> 16) % 3 == 0 { dropped_segs += 1; continue; }
-                for (seq, body) in parse_data(&buf[k * DGRAM_MAX..((k + 1) * DGRAM_MAX).min(buf.len())]).unwrap().rel {
+                for (seq, body) in parse_data(&buf[k * STATE_SEG..((k + 1) * STATE_SEG).min(buf.len())]).unwrap().rel {
                     if seq < recv_next { continue; }
                     if seq > recv_next { ooo.entry(seq).or_insert_with(|| body.to_vec()); continue; }
                     delivered.push(body.to_vec()); recv_next += 1; while let Some(b) = ooo.remove(&recv_next) { delivered.push(b); recv_next += 1; }
