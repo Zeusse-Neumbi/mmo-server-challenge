@@ -263,6 +263,7 @@ fn active_casts_lifecycle_join_cast_cancel_disconnect() {
     assert_eq!(w.active_casts, vec![slot]);
     w.remove_player(slot);
     assert!(w.active_casts.is_empty() && w.cast_idx[slot] == NONE);
+    assert_eq!(w.info_rows[slot].body_len(), 0, "disconnect clears stale InfoRow");
     w.add_player(2000, peer(), "reuse");
     let slot2 = *w.conn_slot.get(&2000).unwrap();
     assert_eq!(slot2, slot, "slot reused from the free pool");

@@ -280,6 +280,7 @@ impl World {
         }
         self.alive[slot] = false;
         self.ids[slot] = 0;
+        self.info_rows[slot] = InfoRow::default();
         self.next_event[slot] = NONE;
         self.chat_idx[slot] = NONE;
         let v = &mut self.views[slot];
