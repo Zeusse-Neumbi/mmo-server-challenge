@@ -13,6 +13,7 @@
 //!   --tx-mode M   inline (default) or sender: enqueue per-port TxBlocks; sender threads drain
 //!                 (the bench still drains locally)
 //!   TIDE_TX_BATCH / TIDE_TXQ_DEPTH  sender batch (64-128) / queued blocks per port (4-512)
+//!   TIDE_THP_OFF=0 / TIDE_PIN=0     keep THP on / disable SMT-spread worker pinning
 //!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default data/tidepool_terrain.txt;
 //!                 `none` = the open map. Pass the same file to tide-bot --terrain.
 
@@ -43,9 +44,13 @@ fn main() {
     };
 
     raise_fd_limit();
+    let tune = tide_server::sys_tune::init();
     rayon::ThreadPoolBuilder::new()
         .num_threads(workers)
         .thread_name(|i| format!("fan-{i}"))
+        .start_handler(move |idx| {
+            let _ = tune.pin_worker(idx);
+        })
         .build_global()
         .expect("rayon pool");
 
