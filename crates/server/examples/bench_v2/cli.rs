@@ -175,18 +175,18 @@ pub fn parse_from(raw: &[String]) -> Config {
     let inline = mode_sel == "inline-send";
     let (mut players, mut ticks, mut warmup, scenario) = match profile.as_str() {
         "smoke" => (2_000, if inline { 30 } else { 100 }, 10, "mixed"),
-        // 120 ticks after the converge jump is a transit window, not settled convergence (needs ~600+); labelled as such. A 700-tick run exceeds the 60 s quick cap on the 4-core host.
-        "quick" => (20_000, if inline { 60 } else { 120 }, 20, "converge"),
-        // Paced quick (plan 03): 20k, 120 ticks, bounded by the 90 s wall guard.
-        "paced" => (20_000, 120, 10, "converge"),
+        // 120 ticks after the converge jump is a transit window, not settled convergence (needs ~600+); labelled as such. A 700-tick run exceeds the 120 s quick cap on the 4-core host.
+        "quick" => (27_000, if inline { 60 } else { 120 }, 20, "converge"),
+        // Paced quick (plan 03): 27k, 120 ticks, bounded by the 90 s wall guard.
+        "paced" => (27_000, 120, 10, "converge"),
         // Full-path evidence rep (B4 gate): one 700-tick converge rep.
-        "standard" => (20_000, 700, 40, "converge"),
-        "custom" => (20_000, 200, 20, "mixed"),
+        "standard" => (27_000, 700, 40, "converge"),
+        "custom" => (27_000, 200, 20, "mixed"),
         other => bad(&format!("--profile must be smoke|quick|paced|standard|custom (got {other})")),
     };
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     let mut args = Args {
-        players, workers: cores.min(4), terrain: "data/tidepool_terrain.txt".into(), seed: 42,
+        players, workers: cores.min(4), terrain: "data/archipelago_terrain.txt".into(), seed: 42,
         ticks, warmup, scenario: scenario.into(), mode: mode_sel, tx_mode: "inline".into(), converge_nav: "direct".into(), json: false,
     };
     let (mut ports, mut allow_long) = (16usize, false);
@@ -255,7 +255,7 @@ pub fn parse_from(raw: &[String]) -> Config {
                 println!("            TickPacer and reports real wall tick/window peaks next to the offline model (120 ticks, 90 s cap)");
                 println!("workload    realistic (default, B8: timed User actions through the production handler");
                 println!("            + session ack/reliable policy) or legacy (pre-B8 synthetic workload).");
-                println!("Profiles are screening defaults (smoke/quick), not official evidence. quick = 20k x 120 converge-mix transit window");
+                println!("Profiles are screening defaults (smoke/quick), not official evidence. quick = 27k x 120 converge-mix transit window");
                 println!("(jump at tick 0, not settled convergence); use --profile custom --ticks 700 for a convergence window; inline-send");
                 println!("quick/smoke cap at 120/100 ticks unless --allow-long.");
                 std::process::exit(0);
@@ -375,7 +375,7 @@ mod tests {
         let c = parse_from(&argv(&["--pace"]));
         assert!(c.paced && c.args.mode == "inline-send" && c.pace_cap_s == 90, "--pace implies inline-send");
         let c = parse_from(&argv(&["--profile", "paced"]));
-        assert_eq!((c.args.players, c.args.ticks, c.args.warmup, c.args.scenario.as_str()), (20_000, 120, 10, "converge"));
+        assert_eq!((c.args.players, c.args.ticks, c.args.warmup, c.args.scenario.as_str()), (27_000, 120, 10, "converge"));
         assert!(c.paced && c.args.mode == "inline-send" && parse_from(&argv(&["--profile", "paced", "--allow-long"])).pace_cap_s == 900);
     }
 
