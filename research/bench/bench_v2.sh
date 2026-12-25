@@ -38,11 +38,11 @@ usage: bash research/bench/bench_v2.sh <command> [options] [-- <bench_v2 args>]
 
 commands (hard caps on the local 4-core host; --cap S overrides for tests):
   smoke     2k players, short mixed ticks; pack default          cap 5 s
-  quick     20k players, short converge screening window         cap 60 s
-  ab        ABBA paired verdict via cpu_ab.sh (3 blocks default)  cap 300 s
-  standard  20k x 700 converge evidence rep                       cap 600 s
+  quick     27k players, short converge screening window         cap 120 s
+  ab        ABBA paired verdict via cpu_ab.sh (3 blocks default)  cap 600 s
+  standard  27k x 700 converge evidence rep                       cap 600 s
   full      multi-seed/multi-period opt-in (needs --allow-long)  cap 3600 s
-  paced     real-wall paced full-send quick                      cap 90 s
+  paced     real-wall paced full-send quick                      cap 150 s
   help      this text
 
 options:
@@ -235,10 +235,10 @@ if [ "$SELF_TEST" = 0 ]; then
 case "$CMD" in
   help) usage; exit 0 ;;
   list-metrics) head -n 1 "$ROOT/research/cpu_results.csv" | tr ',' '\n'; exit 0 ;;
-  ab) DEF_CAP=300; [ "$MODE" = inline-send ] && DEF_CAP=360 ;;
+  ab) DEF_CAP=600; [ "$MODE" = inline-send ] && DEF_CAP=720 ;;
   smoke) PROFILE=${PROFILE:-smoke}; DEF_CAP=5 ;;
-  quick) PROFILE=${PROFILE:-quick}; DEF_CAP=60 ;;
-  paced) PROFILE=paced; [ "$MODE_SET" = 1 ] || MODE=inline-send; DEF_CAP=90 ;;
+  quick) PROFILE=${PROFILE:-quick}; DEF_CAP=120 ;;
+  paced) PROFILE=paced; [ "$MODE_SET" = 1 ] || MODE=inline-send; DEF_CAP=150 ;;
   standard) PROFILE=standard; DEF_CAP=600 ;;
   full)
     PROFILE=standard

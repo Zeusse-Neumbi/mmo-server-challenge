@@ -64,7 +64,7 @@ fn bad(f: &str) -> ! {
 
 fn parse_args() -> Args {
     let raw: Vec<String> = std::env::args().collect();
-    let mut a = Args { players: 20000, ticks: 100, warmup: 10, batch: 32, seed: 42, profile_scale: 850, profile: "steady".into(), json: false };
+    let mut a = Args { players: 27000, ticks: 100, warmup: 10, batch: 32, seed: 42, profile_scale: 850, profile: "steady".into(), json: false };
     let mut i = 1;
     while i < raw.len() {
         let val = |i: usize, raw: &Vec<String>| raw.get(i + 1).cloned().unwrap_or_else(|| bad(&raw[i][2..]));
