@@ -276,7 +276,7 @@ mod tests {
         let s = bench_support::new_session(7, "127.0.0.1:9".parse().unwrap(), 0);
         let mut view = View::default();
         let (net, rec, spans) = (NetStats::default(), vec![[0u8; tide::proto::STATE_RECORD]; 8], [(0u32, 4u32)]);
-        let out = StateOut { spans: &spans, rec: &rec, bob_frames: &[], tick: 0, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };
+        let out = StateOut { spans: &spans, edge: &[], rec: &rec, bob_frames: &[], tick: 0, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };
         send_tick(&s, &mut view.rel, &[], &[], &[1u8, 0, 0xA0], 10, &net, &out);
         let queued = bench_support::out_len(&view.rel).1 as u64;
         let mut wl = Workload::new(1, Rates { ack_age: (5, 5), ..Rates::default() }, &[], TerrainMap::open());

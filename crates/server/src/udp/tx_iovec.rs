@@ -1,7 +1,3 @@
-//! Whole-105-record zero-copy STATE TX straight from `grid.rec` + single contiguous flat remainder:
-//! full `PER`-record segments stage only a 30-byte header (`shared`) and stream `rec` with 2 iovecs;
-//! everything else packs into one contiguous worker buffer per client. `TIDE_TX_ZEROCOPY=0` forces
-//! `shares = 0` (pure flat single-buffer), `TIDE_TX_IOVEC=0` falls back to `Packer`.
 use super::{pack::{StateOut, MAX_SEGMENTS, STATE_SEG}, rel_arena::RelArena, session::Session, sockopt, tx::{self, SendScratch, MAX_SEGS}};
 #[cfg(feature = "bench")] use super::tx::{COUNTERS, FLUSH_SEND_MAX_NS};
 use crate::net::NetStats;
@@ -22,7 +18,6 @@ fn zerocopy_enabled() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
     *V.get_or_init(|| parse_zerocopy_enabled(std::env::var("TIDE_TX_ZEROCOPY").ok().as_deref()))
 }
-/// Runtime rollback + activation guard: legacy `Packer` when disabled, sender mode, or no sockets.
 pub(super) fn active() -> bool {
     cfg!(target_os = "linux") && iovec_enabled() && super::txmode::tx_mode() == super::txmode::TxMode::Inline && !super::session::sockets().is_empty()
 }
@@ -46,11 +41,9 @@ impl IovecBatch {
         self.sock = None; self.nmsgs = 0; self.has_shared = false; self.rec_ptr = std::ptr::null(); self.rec_len = 0;
     }
     pub(super) fn needs_flush(&self) -> bool { self.nmsgs >= FLUSH_MSGS || self.buf.len() >= FLUSH_BUF }
-    /// Stage one client tick; flush first on socket or `rec` base/length change.
     fn stage(&mut self, sock: usize, addr: SocketAddr, hdr: (u32, u32, u32, u32), arena: &mut RelArena, tick: u32, stats: &NetStats, out: &StateOut, zerocopy: bool) -> (u64, usize, u64) {
         self.stage_with(sock, addr, hdr, arena, tick, stats, out, zerocopy, &|b: &mut IovecBatch, stats: &NetStats| b.flush(stats))
     }
-    /// Stage with an explicit flush target (production resolves the port socket; tests bind local ones).
     #[allow(clippy::too_many_arguments)]
     fn stage_with<F: Fn(&mut IovecBatch, &NetStats) -> u64>(&mut self, sock: usize, addr: SocketAddr, hdr: (u32, u32, u32, u32), arena: &mut RelArena, tick: u32, stats: &NetStats, out: &StateOut, zerocopy: bool, flush: &F) -> (u64, usize, u64) {
         let (rec_ptr, rec_len) = (out.rec.as_ptr(), out.rec.len());
@@ -75,7 +68,7 @@ impl IovecBatch {
             let mut own = Own { buf: &mut self.buf, hdr, shares, own_at, seg_start: own_at, seg_len: 0, seg_open: false, nrel_at: 0, n: 0, own_segs: 0, state_at: usize::MAX, state_count: 0, state_tick: 0, trunc: 0, trunc_rel: 0 };
             arena.pack_due_with(tick, |seq, body| own.rel(seq, body));
             for &(a, b) in &self.rest { if a < b { own.state_span(out.tick, &out.rec[a as usize..b as usize]); } }
-            own.unrel(out.bob_frames); own.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer); own.finish()
+            own.state_edge(out.tick, out.rec, out.edge); own.unrel(out.bob_frames); own.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer); own.finish()
         };
         let total = shares + own_segs; debug_assert!((1..=MAX_SEGMENTS).contains(&total), "iovec packer exceeded 255 segments");
         let head_at = own_at - shares * HEAD;
@@ -84,13 +77,11 @@ impl IovecBatch {
         self.msgs.push(Msg { at: own_at, len: own_len, shared: (shared_start, self.shared.len()), own_segs: own_segs as u32, addr });
         self.nmsgs += total.div_ceil(MAX_SEGS); ((shares * STATE_SEG + own_len) as u64, trunc + trunc_rel, flush_ns)
     }
-    /// Flush staged segments on this worker's port socket; returns send ns (0 without bench).
     pub(super) fn flush(&mut self, stats: &NetStats) -> u64 {
         if self.msgs.is_empty() { return 0; }
         let idx = self.sock.unwrap_or(0);
         match super::session::sockets().get(idx) { Some(sock) => self.flush_to(sock, sockopt::socket_gso(idx), stats), None => { self.reset(); 0 } }
     }
-    /// Build a two-pass `mmsghdr` train (<=46 segments/message, <=93 iovecs/message), send, account.
     fn flush_to(&mut self, sock: &UdpSocket, gso: bool, stats: &NetStats) -> u64 {
         if self.msgs.is_empty() { return 0; }
         #[cfg(feature = "bench")] let t0 = std::time::Instant::now();
@@ -195,6 +186,16 @@ impl<'a> Own<'a> {
             self.buf.extend_from_slice(src); self.seg_len += k * STATE_RECORD; self.state_count += k as u32; recs = &recs[k..];
         }
     }
+    fn state_edge(&mut self, tick: u32, rec: &[[u8; STATE_RECORD]], mut ks: &[u32]) { debug_assert_eq!(self.buf.len(), self.seg_start + self.seg_len); let src = super::pack::rec_bytes(rec); if ks.is_empty() { return; } if !self.seg_open && !self.next_within(false) { self.trunc += ks.len(); return; }
+        while !ks.is_empty() {
+            if self.state_at == usize::MAX || self.state_tick != tick { self.flush_state(); if STATE_HDR + STATE_RECORD > self.room() && self.has_content() && !self.next_within(false) { self.trunc += ks.len(); return; } self.open_state(tick); }
+            let fit = self.room() / STATE_RECORD; if fit == 0 { if !self.next_within(false) { self.trunc += ks.len(); return; } continue; }
+            let (k, base) = (fit.min(ks.len()), self.seg_start + self.seg_len); let need = k * STATE_RECORD;
+            debug_assert_eq!(base, self.buf.len()); self.buf.reserve(need + 3);
+            unsafe { let sp = self.buf.spare_capacity_mut(); super::pack::gather(sp.as_mut_ptr().cast::<u8>(), sp.len(), src, &ks[..k]); self.buf.set_len(base + need); }
+            self.seg_len += need; self.state_count += k as u32; ks = &ks[k..];
+        }
+    }
     fn unrel(&mut self, frames: &[u8]) {
         debug_assert_eq!(self.buf.len(), self.seg_start + self.seg_len); self.flush_state(); let mut p = 0usize;
         while p + 2 <= frames.len() {
@@ -225,7 +226,6 @@ impl<'a> Own<'a> {
     }
 }
 
-/// Route one staged tick through `Tx.iovec`; returns packed bytes.
 pub(super) fn send_tick(s: &Session, arena: &mut RelArena, tick: u32, hdr: (u32, u32, u32, u32), stats: &NetStats, out: &StateOut) -> u64 {
     #[cfg(feature = "bench")] let t0 = std::time::Instant::now();
     tx::TX.with(|tx| {
@@ -253,7 +253,7 @@ mod tests {
     use std::{net::Ipv4Addr, time::Duration};
     use tide::{proto::{for_each_frame, S_BOBBERS, S_STATE, S_TICK_END}, udp::{parse_data, put_data_header, put_rel, ClientConn, K_ACCEPT, K_CHALLENGE}};
     fn out<'a>(tick: u32, spans: &'a [(u32, u32)], rec: &'a [[u8; STATE_RECORD]], bob: &'a [u8]) -> StateOut<'a> {
-        StateOut { spans, rec, bob_frames: bob, tick, move_seq: 3, x: 1.5, y: -2.5, state: 1, layer: 0 }
+        StateOut { spans, edge: &[], rec, bob_frames: bob, tick, move_seq: 3, x: 1.5, y: -2.5, state: 1, layer: 0 }
     }
     fn datagrams(b: &IovecBatch, rec: &[[u8; STATE_RECORD]]) -> Vec<Vec<u8>> {
         let mut out = Vec::new(); for m in &b.msgs {
@@ -300,12 +300,12 @@ mod tests {
     }
     #[test]
     fn matches_pack_reference_byte_for_byte_via_udp_client() {
-        let pool: Vec<[u8; STATE_RECORD]> = (0..28_000usize).map(|i| {
+        let pool: Vec<[u8; STATE_RECORD]> = (0..28_000usize + 5).map(|i| {
             let (mut r, v) = ([0u8; STATE_RECORD], (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             for (k, b) in r.iter_mut().enumerate() { *b = (v >> (k * 7 % 56)) as u8 ^ (i as u8).wrapping_add(k as u8); }
             r
         }).collect();
-        let (mut rng, mut saw_shared, mut saw_trunc, mut saw_tick_end) = (0x1234_5678u64, [false; 2], false, false);
+        let (mut rng, mut saw_shared, mut saw_trunc, mut saw_tick_end, mut saw_edge) = (0x1234_5678u64, [false; 2], false, false, false);
         let edge = [0usize, 1, 15, 16, 17, 30, 60, 104, 105, 106, 27_000, 210, 250, 500, 5_000];
         for i in 0..(200 + edge.len()) {
             let (tick, id) = (100 + i as u32, i as u32 + 1);
@@ -335,19 +335,19 @@ mod tests {
             if i % 5 == 0 {
                 for j in 0..1 + i % 3 { let blen = 17 + i % 40; let mut f = ((blen + 1) as u16).to_le_bytes().to_vec(); f.push(0xA0); f.extend(std::iter::repeat_n((i + j) as u8, blen)); rel_frames.push(f); }
             }
-            let o = out(tick, &spans, rec, &bob);
+            let en = match i % 9 { 0 => 0, 1 => 1, 2 => 7, 3 => 105, 4 => 106, 5 => 200, _ => (rng % 50) as usize }; let ek: Vec<u32> = (0..en).map(|j| ((i * 97 + j * 131) % 27_000) as u32).collect(); let mut o = out(tick, &spans, rec, &bob); o.edge = &ek;
             for (zi, zc) in [false, true].into_iter().enumerate() {
                 let mut arenas = [RelArena::default(), RelArena::default()];
                 if !rel_frames.is_empty() { for a in &mut arenas { a.enqueue(&[1u8, 0, 0xA0]); for f in &rel_frames { a.enqueue(f); } } }
                 let (hdr, addr) = ((id, 1, tick, arenas[0].next_seq()), SocketAddr::from((Ipv4Addr::LOCALHOST, 7000 + (i % 200) as u16)));
                 let mut pk = super::super::pack::Packer::new(Vec::new(), hdr);
-                arenas[1].pack_due(tick, &mut pk); pk.push_state_spans(o.tick, o.spans, o.rec); pk.unrel(o.bob_frames);
+                arenas[1].pack_due(tick, &mut pk); pk.push_state_spans(o.tick, o.spans, o.rec); pk.push_state_edge(o.tick, o.rec, o.edge); pk.unrel(o.bob_frames);
                 pk.push_tick_end(o.tick, o.move_seq, o.x, o.y, o.state, o.layer);
                 let trunc_pk = pk.truncated() + pk.truncated_rel();
                 let (ref_buf, ref_segs) = pk.finish();
                 let mut batch = IovecBatch::default(); let (total, trunc, _) = batch.stage(0, addr, hdr, &mut arenas[0], tick, &NetStats::default(), &o, zc);
                 let (msg, got) = (&batch.msgs[0], datagrams(&batch, o.rec)); let shares = msg.shared.1 - msg.shared.0;
-                if zc { saw_shared[zi] |= shares > 0; } else { assert_eq!(shares, 0); } saw_trunc |= trunc > 0;
+                if zc { saw_shared[zi] |= shares > 0; } else { assert_eq!(shares, 0); } saw_trunc |= trunc > 0; saw_edge |= !ek.is_empty();
                 assert_eq!(check_wire(&got, None), shares + msg.own_segs as usize);
                 assert_eq!((total as usize, trunc), (got.iter().map(Vec::len).sum::<usize>(), trunc_pk), "client {i} zc={zc}");
                 let mut cn = client(id, true); let sn = feed(&mut cn, &got); let mut cp = client(id, true); let sp = feed(&mut cp, &pk_ds(&ref_buf, ref_segs));
@@ -355,7 +355,7 @@ mod tests {
             }
         }
         assert!(!saw_shared[0] && saw_shared[1], "shared={saw_shared:?}");
-        assert!(saw_trunc && saw_tick_end, "trunc={saw_trunc} tick_end={saw_tick_end}");
+        assert!(saw_trunc && saw_tick_end && saw_edge, "trunc={saw_trunc} tick_end={saw_tick_end} edge={saw_edge}");
     }
     #[test]
     fn over_255_state_and_reliable_cap_truncate_and_defer() {

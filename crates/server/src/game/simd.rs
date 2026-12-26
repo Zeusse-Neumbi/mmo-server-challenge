@@ -250,14 +250,14 @@ pub(super) fn for_each_both_mask<F: FnMut(usize, usize, u32, u32)>(px: &[f32], p
     let n = px.len().min(py.len()).min(p4x.len()).min(p4y.len());
     #[cfg(target_arch = "x86_64")]
     {
-        if level() >= 1 && n >= 8 { unsafe { both_avx2(&px[..n], &py[..n], &p4x[..n], &p4y[..n], vx, vy, pvx, pvy, r2, &mut f) }; return; }
+        if level() >= 1 && n >= 8 { unsafe { both_mask_avx2(&px[..n], &py[..n], &p4x[..n], &p4y[..n], vx, vy, pvx, pvy, r2, &mut f) }; return; }
     }
     let mut i = 0usize;
     while i < n { let k = (n - i).min(8); let (mut mn, mut mp) = (0u32, 0u32); for j in 0..k { if in_disc(px[i + j], py[i + j], vx, vy, r2) { mn |= 1 << j; } if in_disc(p4x[i + j], p4y[i + j], pvx, pvy, r2) { mp |= 1 << j; } } f(i, k, mn, mp); i += k; }
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,popcnt")]
-unsafe fn both_avx2<F: FnMut(usize, usize, u32, u32)>(px: &[f32], py: &[f32], p4x: &[f32], p4y: &[f32], vx: f32, vy: f32, pvx: f32, pvy: f32, r2: f32, f: &mut F) {
+unsafe fn both_mask_avx2<F: FnMut(usize, usize, u32, u32)>(px: &[f32], py: &[f32], p4x: &[f32], p4y: &[f32], vx: f32, vy: f32, pvx: f32, pvy: f32, r2: f32, f: &mut F) {
     use std::arch::x86_64::*;
     // SAFETY (caller + dispatch): AVX2 present; equal slices, >= 8 lanes.
     unsafe {
@@ -268,6 +268,56 @@ unsafe fn both_avx2<F: FnMut(usize, usize, u32, u32)>(px: &[f32], py: &[f32], p4
         while i + 8 <= n { f(i, 8, disc(px, py, i, bx, by), disc(p4x, p4y, i, bpx, bpy)); i += 8; }
         if i < n { let k = n - i; let (mut mn, mut mp) = (0u32, 0u32); for j in 0..k { if in_disc(px[i + j], py[i + j], vx, vy, r2) { mn |= 1 << j; } if in_disc(p4x[i + j], p4y[i + j], pvx, pvy, r2) { mp |= 1 << j; } } f(i, k, mn, mp); }
     }
+}
+pub(super) const PAD: usize = 16;
+#[derive(Default)] pub struct List { pub(super) v: Vec<u32>, pub(super) n: usize }
+impl List {
+    #[inline] pub fn clear(&mut self) { self.n = 0; }
+    #[inline] fn room(&mut self, n: usize) { if self.v.len() < self.n + n { self.v.resize((self.n + n) * 2 + 256, 0); } }
+    #[inline] pub fn push(&mut self, x: u32) { self.room(1); self.v[self.n] = x; self.n += 1; }
+    #[inline] pub fn all(&self) -> &[u32] { &self.v[..self.n] }
+    #[inline] pub fn remove(&mut self, x: u32) { if let Some(b) = self.all().chunks(32).position(|b| b.iter().fold(false, |f, y| f | (*y == x))) { if let Some(i) = self.all()[b * 32..].iter().position(|y| *y == x) { self.n -= 1; self.v[b * 32 + i] = self.v[self.n]; } } }
+}
+pub(super) type Points<'a> = (&'a [f32], &'a [f32]); pub(super) type Circle = ((f32, f32), f32);
+#[inline] fn covers(p: Points, b: usize) -> bool { b + PAD <= p.0.len() && b + PAD <= p.1.len() }
+#[inline] fn upto(k: usize, b: usize) -> u16 { if b - k >= 16 { u16::MAX } else { (1 << (b - k)) - 1 } }
+static BITS: [[u32; 8]; 256] = { let (mut t, mut m) = ([[0u32; 8]; 256], 0); while m < 256 { let (mut i, mut n) = (0, 0); while i < 8 { if m >> i & 1 != 0 { t[m][n] = i; n += 1; } i += 1; } m += 1; } t };
+#[inline] fn append(out: &mut List, k: usize, m: u16) {
+    for (k, m) in [(k as u32, m & 255), (k as u32 + 8, m >> 8)] { for (d, i) in out.v[out.n..out.n + 8].iter_mut().zip(&BITS[m as usize]) { *d = k + i; } out.n += m.count_ones() as usize; }
+}
+#[inline] fn block(p: Points, k: usize, c: Circle) -> u16 { let mut m = 0u16; for i in 0..16 { if in_disc(p.0[k + i], p.1[k + i], c.0 .0, c.0 .1, c.1) { m |= 1 << i; } } m }
+#[inline] pub(super) fn hits(p: Points, a: usize, b: usize, c: Circle, out: &mut List) { only(p, a, b, c, true, out) }
+#[inline] pub(super) fn only(p: Points, a: usize, b: usize, c: Circle, want: bool, out: &mut List) {
+    if a >= b { return; } assert!(covers(p, b)); out.room(b - a + PAD); let flip = if want { 0 } else { u16::MAX };
+    #[cfg(target_arch = "x86_64")] if level() >= 1 { assert!(out.n + (b - a) + PAD <= out.v.len()); out.n += unsafe { only_avx2(p, a, b, c, flip, out.v.as_mut_ptr().add(out.n)) }; return; }
+    for k in (a..b).step_by(16) { append(out, k, (block(p, k, c) ^ flip) & upto(k, b)); }
+}
+#[inline] #[allow(clippy::too_many_arguments)] pub(super) fn both(now: Points, was: Points, a: usize, b: usize, c: Circle, d: Circle, here: &mut List, enters: &mut List, leaves: &mut List) {
+    if a >= b { return; } assert!(covers(now, b) && covers(was, b)); let need = b - a + PAD; here.room(need); enters.room(need); leaves.room(need);
+    #[cfg(target_arch = "x86_64")] if level() >= 1 {
+        assert!(here.n + need <= here.v.len() && enters.n + need <= enters.v.len() && leaves.n + need <= leaves.v.len());
+        let n = unsafe { both_avx2(now, was, a, b, c, d, [here.v.as_mut_ptr().add(here.n), enters.v.as_mut_ptr().add(enters.n), leaves.v.as_mut_ptr().add(leaves.n)]) };
+        here.n += n[0]; enters.n += n[1]; leaves.n += n[2]; return;
+    }
+    for k in (a..b).step_by(16) { let (n, w, live) = (block(now, k, c), block(was, k, d), upto(k, b)); append(here, k, n & live); append(enters, k, n & !w & live); append(leaves, k, w & !n & live); }
+}
+#[cfg(target_arch = "x86_64")] #[target_feature(enable = "avx2")] #[inline] unsafe fn put8(out: *mut u32, k: usize, m: u8) {
+    use std::arch::x86_64::*; let i = _mm256_loadu_si256(BITS[m as usize].as_ptr() as *const _);
+    _mm256_storeu_si256(out as *mut _, _mm256_add_epi32(_mm256_set1_epi32(k as i32), i));
+}
+#[cfg(target_arch = "x86_64")] #[target_feature(enable = "avx2,popcnt")] unsafe fn only_avx2(p: Points, a: usize, b: usize, c: Circle, flip: u16, out: *mut u32) -> usize {
+    let ((x, y), (mut k, mut n)) = ((p.0.as_ptr(), p.1.as_ptr()), (a, 0));
+    while k < b { let m = (in8(x.add(k), y.add(k), c) ^ flip as u8) & upto(k, b) as u8; put8(out.add(n), k, m); n += m.count_ones() as usize; k += 8; }
+    n
+}
+#[cfg(target_arch = "x86_64")] #[target_feature(enable = "avx2,popcnt")] unsafe fn both_avx2(now: Points, was: Points, a: usize, b: usize, c: Circle, d: Circle, out: [*mut u32; 3]) -> [usize; 3] {
+    let ((x, y, hx, hy), (mut k, mut n)) = ((now.0.as_ptr(), now.1.as_ptr(), was.0.as_ptr(), was.1.as_ptr()), (a, [0; 3]));
+    while k < b { let live = upto(k, b) as u8; let (i, w) = (in8(x.add(k), y.add(k), c) & live, in8(hx.add(k), hy.add(k), d) & live); for (j, m) in [i, i & !w, w & !i].into_iter().enumerate() { put8(out[j].add(n[j]), k, m); n[j] += m.count_ones() as usize; } k += 8; }
+    n
+}
+#[cfg(target_arch = "x86_64")] #[target_feature(enable = "avx2")] #[inline] unsafe fn in8(x: *const f32, y: *const f32, (c, r2): Circle) -> u8 {
+    use std::arch::x86_64::*; let (dx, dy) = (_mm256_sub_ps(_mm256_loadu_ps(x), _mm256_set1_ps(c.0)), _mm256_sub_ps(_mm256_loadu_ps(y), _mm256_set1_ps(c.1)));
+    _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_LE_OQ>(_mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy)), _mm256_set1_ps(r2))) as u8
 }
 /// 4-ahead viewer prefetch (Pass 2): warm v4 `views`/`players`/`xs`/`ys`, v2 `rel`; no-op off x86_64.
 #[inline(always)]

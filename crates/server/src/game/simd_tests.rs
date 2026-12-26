@@ -1,6 +1,6 @@
 //! Hoisted SIMD differential tests: bit-identical to scalar `dx*dx+dy*dy <= r2` (non-FMA), incl. boundary/FMA/NaN/+INF/tails.
 use super::history::{AOI2, box_far2, box_near2};
-use super::simd::{for_each_both_mask, for_each_disc_mask, level, mask_prev, masks_both, resolve_level};
+use super::simd::{both, for_each_both_mask, for_each_disc_mask, hits, level, mask_prev, masks_both, only, resolve_level, List, PAD};
 fn disc(x: f32, y: f32, cx: f32, cy: f32, r2: f32) -> bool { let dx = x - cx; let dy = y - cy; dx * dx + dy * dy <= r2 }
 fn fixture(n: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
     let (vx, vy) = (1000.0f32, 2000.0f32);
@@ -58,4 +58,29 @@ fn inf_sentinel_aabb_is_far_from_every_viewer() {
     // All-fresh cell AABB [+INF,-INF,+INF,-INF] reads as nowhere near (grid Step 5 skips +INF lanes).
     let ab = [f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY];
     assert_eq!(box_near2(ab[0], ab[1], ab[2], ab[3], 1000.0, 2000.0), f32::INFINITY); assert_eq!(box_far2(ab[0], ab[1], ab[2], ab[3], 1000.0, 2000.0), f32::INFINITY); assert!(box_near2(ab[0], ab[1], ab[2], ab[3], 1000.0, 2000.0) > AOI2);
+}
+
+#[test]
+fn put8_lists_match_scalar_all_lengths_and_boundaries() {
+    let (vx, vy, pvx, pvy, r) = (1000.0f32, 2000.0f32, 1030.0f32, 1970.0f32, 150.0f32);
+    let (c, d, r2) = (((vx, vy), r * r), ((pvx, pvy), r * r), r * r);
+    for n in 0..=64usize {
+        let mut t = [[0f32; 64 + PAD]; 4];
+        for i in 0..n + PAD {
+            if i >= n { t[0][i] = vx; t[1][i] = vy; t[2][i] = pvx; t[3][i] = pvy; continue; }
+            t[0][i] = vx + ((i * 37 % 301) as f32) - 150.0; t[1][i] = vy + ((i * 53 % 301) as f32) - 150.0;
+            t[2][i] = pvx + ((i * 29 % 301) as f32) - 150.0; t[3][i] = pvy + ((i * 61 % 301) as f32) - 150.0;
+        }
+        if n > 0 { t[0][0] = vx + r; t[1][0] = vy; } if n > 1 { t[0][1] = f32::NAN; } if n > 2 { t[0][2] = f32::INFINITY; }
+        if n > 3 { t[2][3] = pvx + r; t[3][3] = pvy; } if n > 4 { t[1][4] = f32::NAN; }
+        let (now, was) = ((&t[0][..n + PAD], &t[1][..n + PAD]), (&t[2][..n + PAD], &t[3][..n + PAD]));
+        let inn = |i: usize| disc(t[0][i], t[1][i], vx, vy, r2); let inp = |i: usize| disc(t[2][i], t[3][i], pvx, pvy, r2);
+        let want = |f: &dyn Fn(usize) -> bool| (0..n).filter(|&i| f(i)).map(|i| i as u32).collect::<Vec<u32>>();
+        let (mut a, mut e, mut l, mut iv) = (List::default(), List::default(), List::default(), List::default());
+        hits(now, 0, n, c, &mut a); assert_eq!(a.all(), want(&inn), "hits n={n}");
+        only(now, 0, n, c, false, &mut iv); assert_eq!(iv.all(), want(&|i| !inn(i)), "only n={n}");
+        a.clear(); both(now, was, 0, n, c, d, &mut a, &mut e, &mut l);
+        assert_eq!((a.all(), e.all(), l.all()), (want(&inn).as_slice(), want(&|i| inn(i) && !inp(i)).as_slice(), want(&|i| inp(i) && !inn(i)).as_slice()), "both n={n}");
+        assert!(a.all().iter().chain(e.all()).chain(l.all()).all(|&k| (k as usize) < n), "padded leak n={n}");
+    }
 }

@@ -439,7 +439,7 @@ mod tests {
     }
 
     fn empty_out(tick: u32) -> StateOut<'static> {
-        StateOut { spans: &[], rec: &[], bob_frames: &[], tick, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 }
+        StateOut { spans: &[], edge: &[], rec: &[], bob_frames: &[], tick, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 }
     }
 
     /// Sender mode keeps the inline reliable bookkeeping: a due message is

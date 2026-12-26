@@ -44,6 +44,7 @@ pub use aoi::build_view;
 #[cfg(feature = "bench")]
 pub use fanout::{FanSink, ProdSink};
 pub use info_table::InfoRow;
+pub use simd::List;
 pub use types::*;
 
 use crate::net::{IoHandle, NetStats, Peer};

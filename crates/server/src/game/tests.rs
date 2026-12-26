@@ -169,7 +169,8 @@ fn scan_view(w: &World, v: usize, view: &mut View, tl: &mut Tl, bcast: &Arc<Vec<
     let ctx = ctx_of(w, bcast);
     build_view(v, view, &ctx, tl);
     let enters = tl.enters.iter().map(|&k| w.grid.items[k as usize]).collect();
-    (enters, tl.leaves.clone(), tl.chat_from.clone(), tl.state_spans.clone(), tl.bobs.clone(), view.out.clone())
+    let mut spans = tl.state_spans.clone(); spans.extend(tl.edge_k.all().iter().map(|&k| (k, k + 1)));
+    (enters, tl.leaves.clone(), tl.chat_from.clone(), spans, tl.bobs.clone(), view.out.clone())
 }
 
 /// A chat far from the viewer flips the old global window (disabling the

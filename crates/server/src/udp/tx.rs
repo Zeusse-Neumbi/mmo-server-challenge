@@ -12,7 +12,6 @@ use std::sync::atomic::Ordering;
 #[cfg(feature = "bench")]
 use std::sync::atomic::AtomicU64;
 use std::sync::OnceLock;
-use tide::udp::split_frames;
 pub(super) mod sender;
 pub(crate) use sender::notify_work_available;
 /// Bench-only staging counters (Bench v2 B4/#83). Production runs the exact
@@ -357,12 +356,13 @@ pub fn send_packed_batch(sock: &UdpSocket, batch: &[(SocketAddr, Vec<u8>, usize)
 pub fn send_tick(s: &Session, arena: &mut RelArena, events: &[u8], bcast: &[std::sync::Arc<Vec<u8>>], rel: &[u8], tick: u32, stats: &NetStats, out: &StateOut) -> u64 {
     #[cfg(feature = "bench")]
     let bt = std::time::Instant::now();
+    arena.frames(events);
+    for b in bcast { arena.frame(b); }
+    arena.frames(rel);
+    arena.close();
+    if !arena.is_empty() { arena.prune_acked(s.peer_ack.load(Ordering::Acquire)); }
     let quiet = events.is_empty() && bcast.is_empty() && rel.is_empty() && arena.is_empty();
     if !quiet {
-        arena.prune_acked(s.peer_ack.load(Ordering::Acquire));
-        split_frames(events, |c| arena.enqueue(c));
-        for b in bcast { arena.enqueue(b); }
-        split_frames(rel, |c| arena.enqueue(c));
         if arena.backlog() > MAX_BACKLOG { // client stopped acking: drop it
             stats.slow_kicks.fetch_add(1, Ordering::Relaxed); s.kill.store(true, Ordering::Relaxed); return 0;
         }
@@ -386,6 +386,7 @@ pub fn send_tick(s: &Session, arena: &mut RelArena, events: &[u8], bcast: &[std:
     // Wire order inside the datagrams: reliable (packed above), then
     // STATE spans, bobber frames, TICK_END.
     pk.push_state_spans(out.tick, out.spans, out.rec);
+    pk.push_state_edge(out.tick, out.rec, out.edge);
     pk.unrel(out.bob_frames);
     pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
     let truncated = pk.truncated() + pk.truncated_rel();
@@ -448,7 +449,7 @@ mod tests;
 #[cfg(test)]
 mod quiet_tick_tests {
     use super::*;
-    fn out(tick: u32) -> StateOut<'static> { StateOut { spans: &[], rec: &[], bob_frames: &[], tick, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 } }
+    fn out(tick: u32) -> StateOut<'static> { StateOut { spans: &[], edge: &[], rec: &[], bob_frames: &[], tick, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 } }
     fn sess(id: u32, port: u16) -> Session {
         Session { id, addr: SocketAddr::from(([127, 0, 0, 1], port)), sock: 0, kill: Default::default(), peer_ack: std::sync::atomic::AtomicU32::new(1), recv_next: std::sync::atomic::AtomicU32::new(1) }
     }

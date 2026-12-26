@@ -22,7 +22,7 @@ use std::time::Instant;
 use tide::core::{core, HotspotPath};
 use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
-use tide::udp::{split_frames, DATA_HDR};
+use tide::udp::{DATA_HDR, REL_HDR};
 use tide_server::game::{build_view, FanCtx, Tl, World};
 use tide_server::net::NetStats;
 use tide_server::udp::{chunk_broadcast, enqueue, init_tx_queues, producer_wakeups, set_tx_mode, txq_snapshot, Packer, StateOut, TxMode, STATE_SEG};
@@ -294,6 +294,7 @@ fn main() {
                         let tl = &mut *tl.borrow_mut();
                         // SAFETY: see views_ptr note above.
                         let view = unsafe { &mut *(views_ptr as *mut tide_server::game::View).add(slot) };
+                        view.rel.begin_tick(&mut view.events, &bchunks, None);
                         let t_scan = sampled.then(Instant::now);
                         let nsent = build_view(slot, view, &ctx, tl);
                         if let Some(t) = t_scan { scan_l += t.elapsed().as_nanos() as u64; }
@@ -305,16 +306,17 @@ fn main() {
                         if args.mode == "cpu" {
                             let t_pack = sampled.then(Instant::now);
                             // No-Packer wire estimate (pre-2.4 cpu semantics):
-                            // frame bytes + REL_HDR per reliable frame.
-                            let rel_frames = (count_frames_light(&view.events) + count_frames_light(&tl.rel_buf)) as usize;
-                            let payload = view.events.len() + tl.rel_buf.len() + tl.bob_buf.len()
+                            // frame bytes + REL_HDR per reliable message.
+                            view.rel.close();
+                            let rel_len = view.rel.backlog() + view.rel.len() * REL_HDR;
+                            view.rel.prune_acked(view.rel.next_seq());
+                            let payload = view.events.len() + rel_len + tl.bob_buf.len()
                                 + nsent as usize * tide::proto::STATE_RECORD + 21 + bcast_arc.len()
-                                + rel_frames * 6 + DATA_HDR;
+                                + count_frames_light(&view.events) as usize * REL_HDR + DATA_HDR;
                             let dg = ((payload + STATE_SEG - 1) / STATE_SEG).max(1) as u64;
                             wl += payload as u64 + dg * 28;
                             dgl += dg;
                             if let Some(t) = t_pack { pack_l += t.elapsed().as_nanos() as u64; }
-                            view.events.clear();
                             return;
                         }
                         let t_pack = sampled.then(Instant::now);
@@ -328,12 +330,13 @@ fn main() {
                         };
                         buf.clear();
                         let id = ctx.ids[slot];
+                        view.rel.close();
+                        *seq = view.rel.next_seq();
                         let mut pk = Packer::new(buf, (id, 1, tick_no, *seq));
-                        split_frames(&view.events, |c| { pk.rel(*seq, c); *seq += 1; });
-                        for chunk in &bchunks { pk.rel(*seq, chunk); *seq += 1; }
-                        split_frames(&tl.rel_buf, |c| { pk.rel(*seq, c); *seq += 1; });
+                        view.rel.pack_due(tick_no, &mut pk);
                         let out = StateOut {
                             spans: &tl.state_spans,
+                            edge: &tl.edge_k.all(),
                             rec: &ctx.grid.rec,
                             bob_frames: &tl.bob_buf,
                             tick: tick_no,
@@ -344,9 +347,11 @@ fn main() {
                             layer: ctx.layers[slot],
                         };
                         pk.push_state_spans(out.tick, out.spans, out.rec);
+                        pk.push_state_edge(out.tick, out.rec, out.edge);
                         pk.unrel(out.bob_frames);
                         pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
                         let (buf, segs) = pk.finish();
+                        view.rel.prune_acked(view.rel.next_seq());
                         if let Some(t) = t_pack { pack_l += t.elapsed().as_nanos() as u64; }
                         let w = buf.len() as u64 + (segs as u64) * 28; // +28 IPv4/UDP header per datagram
                         wl += w;
@@ -370,7 +375,6 @@ fn main() {
                         } else {
                             *buf_slot = buf;
                         }
-                        view.events.clear();
                         view.out.clear();
                     });
                 }

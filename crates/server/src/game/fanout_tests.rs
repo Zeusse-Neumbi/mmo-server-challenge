@@ -94,7 +94,7 @@ fn fanout_fixture(n: usize, udp: bool, port: u16) -> World {
     w
 }
 /// Sequential walk of the same work units: reference for parallel schedule.
-fn walk(w: &mut World, bcast: &Arc<Vec<u8>>, mut f: impl FnMut(usize, &mut View, &FanCtx<'_>, &mut Tl, &Peer)) {
+fn walk(w: &mut World, bcast: &Arc<Vec<u8>>, bchunks: &[Arc<Vec<u8>>], mut f: impl FnMut(usize, &mut View, &FanCtx<'_>, &mut Tl, &Peer)) {
     build_work_units(&w.grid.cells, &w.grid.dirty, &mut w.grid.work_cells, &mut w.grid.work_units);
     let (units, items) = (w.grid.work_units.clone(), w.grid.items.clone());
     let mut views: Vec<View> = std::mem::take(&mut w.views);
@@ -105,8 +105,8 @@ fn walk(w: &mut World, bcast: &Arc<Vec<u8>>, mut f: impl FnMut(usize, &mut View,
         for k in a..b {
             let v = items[k as usize] as usize;
             if !ctx.alive[v] { continue; }
-            build_view(v, &mut views[v], &ctx, &mut tl);
-            f(v, &mut views[v], &ctx, &mut tl, &w.players[v].as_ref().unwrap().shared);
+            let view = &mut views[v]; if ctx.udp { let ack = if let Peer::Udp(s) = &w.players[v].as_ref().unwrap().shared { Some(s.peer_ack.load(Ordering::Acquire)) } else { None }; view.rel.begin_tick(&mut view.events, bchunks, ack); }
+            build_view(v, view, &ctx, &mut tl); f(v, view, &ctx, &mut tl, &w.players[v].as_ref().unwrap().shared);
         }
     }
     w.views = views;
@@ -143,22 +143,22 @@ fn fanout_udp_prod_sink_matches_sequential_send_tick() {
     let bchunks = chunk_broadcast(&bcast);
     let seq_stats = NetStats::default();
     let (mut total, mut spans, mut bobs, mut chat) = (0u64, false, false, false);
-    walk(&mut seq, &bcast, |v, view, ctx, tl, shared| {
+    walk(&mut seq, &bcast, &bchunks, |v, view, ctx, tl, shared| {
         spans |= !tl.state_spans.is_empty();
         bobs |= !tl.bob_buf.is_empty();
-        chat |= tl.rel_buf.windows(12).any(|x| x == b"hello fanout");
+        chat |= !tl.chat_from.is_empty();
         let Peer::Udp(s) = shared else { panic!("fixture peers are UDP") };
         let out = StateOut {
-            spans: &tl.state_spans, rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
+            spans: &tl.state_spans, edge: &tl.edge_k.all(), rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
             move_seq: ctx.move_seq[v], x: ctx.xs[v], y: ctx.ys[v], state: ctx.states[v], layer: ctx.layers[v],
         };
-        total += send_tick(s, &mut view.rel, &view.events, &bchunks, &tl.rel_buf, ctx.tick, &seq_stats, &out);
-        view.events.clear();
+        total += send_tick(s, &mut view.rel, &[], &[], &[], ctx.tick, &seq_stats, &out);
     });
     assert!(spans && bobs && chat, "fixture exercises spans, bobbers and chat");
     assert_eq!(par_wire.len(), 129, "one viewer was kicked");
     assert_eq!(par_wire, udp_wire(7500), "packed datagrams match the old UDP hand-off");
     assert_eq!(par_state, udp_state(&seq), "queued reliable frames match");
+    assert_eq!(par_state[3].0[0].1[2], tide::proto::S_WELCOME, "WELCOME before INFO");
     assert_eq!(par_total, total, "returned packed bytes match");
     let st = |s: &NetStats| (s.slow_kicks.load(Ordering::Relaxed), s.pack_truncated.load(Ordering::Relaxed), s.tx_drops.load(Ordering::Relaxed));
     assert_eq!(st(&par_stats), st(&seq_stats), "stats match");
@@ -216,7 +216,7 @@ fn fanout_tcp_outbox_matches_sequential_handoff() {
     let got = tcp_caps(&par);
     let bcast = Arc::new(std::mem::take(&mut seq.bcast));
     let mut total = 0u64;
-    walk(&mut seq, &bcast, |_, view, ctx, _, shared| {
+    walk(&mut seq, &bcast, &[], |_, view, ctx, _, shared| {
         let Peer::Tcp(sh) = shared else { panic!("fixture peers are TCP") };
         let mut o = sh.out.lock().unwrap();
         if o.bytes > MAX_BACKLOG { sh.kill.store(true, Ordering::Relaxed); }
@@ -367,7 +367,7 @@ fn steady_chunks_socket_exclusive_and_order_stable_across_ticks() {
 enum Ev { Deliver(usize), Flush(usize), Pace(u64) }
 struct RecSink { evs: Mutex<Vec<Ev>>, bytes: u64, pace: bool }
 impl FanSink for RecSink {
-    fn deliver(&self, v: usize, _view: &mut View, _peer: &Peer, _ctx: &FanCtx<'_>, _tl: &mut Tl, _b: &[Arc<Vec<u8>>]) -> u64 {
+    fn deliver(&self, v: usize, _view: &mut View, _peer: &Peer, _ctx: &FanCtx<'_>, _tl: &mut Tl) -> u64 {
         self.evs.lock().unwrap().push(Ev::Deliver(v));
         self.bytes
     }

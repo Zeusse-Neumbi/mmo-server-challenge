@@ -11,7 +11,7 @@ use tide::proto::*;
 /// (`0` = overflow escape sentinel for names whose frame exceeds 32 bytes).
 #[repr(C, align(32))]
 #[derive(Clone, Copy, Default)]
-pub struct InfoRow([u8; 32]);
+pub struct InfoRow(pub(crate) [u8; 32]);
 
 impl InfoRow {
     #[inline]

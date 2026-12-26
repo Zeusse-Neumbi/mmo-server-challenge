@@ -3,7 +3,7 @@
 
 use super::aoi::{Mode, Viewer};
 use super::history::*;
-use super::simd::{for_each_both_mask, for_each_disc_mask};
+use super::simd::{both, hits, only};
 use super::types::*;
 use std::sync::OnceLock;
 use tide::terrain::WORLD;
@@ -215,18 +215,19 @@ impl<'a> Viewer<'a> {
             if rb.row_has_bob[gy] || rb.row_has_jump[gy] { self.scan_chord_fallback_row(gy); continue; }
             match self.mode { Mode::First => self.chord_first(gy), Mode::Near => self.chord_near(gy), Mode::Survey => self.chord_survey(gy) }
         }
+        self.tl.edge_k.remove(self.self_k);
+        self.nsent += self.tl.edge_k.all().len() as u32;
     }
 
     fn first_sliver(&mut self, a: u32, b: u32) {
         if a >= b { return; }
         let (g, v, a8) = (self.c.grid, self.v, a as usize);
-        for_each_disc_mask(&g.px[a8..b as usize], &g.py[a8..b as usize], self.vx, self.vy, AOI2, |off, _len, mask| {
-            let mut m = mask; while m != 0 {
-                let kk = a8 + off + m.trailing_zeros() as usize; m &= m - 1;
-                let q = g.items[kk];
-                if q as usize != v { self.tl.enters.push(kk as u32); self.push_span(kk as u32, kk as u32 + 1); }
-            }
-        });
+        let s = self.tl.edge_k.all().len();
+        hits((&g.px, &g.py), a8, b as usize, ((self.vx, self.vy), AOI2), &mut self.tl.edge_k);
+        for i in s..self.tl.edge_k.all().len() {
+            let kk = self.tl.edge_k.all()[i];
+            if g.items[kk as usize] as usize != v { self.tl.enters.push(kk); }
+        }
     }
 
     fn chord_first(&mut self, gy: usize) {
@@ -241,14 +242,8 @@ impl<'a> Viewer<'a> {
     }
 
     fn near_sliver(&mut self, a: u32, b: u32) {
-        if a >= b { return; } let (g, a8) = (self.c.grid, a as usize);
-        for_each_disc_mask(&g.px[a8..b as usize], &g.py[a8..b as usize], self.vx, self.vy, NEAR2, |off, _len, mask| {
-            let mut m = mask; while m != 0 {
-                let kk = a8 + off + m.trailing_zeros() as usize; m &= m - 1;
-                let q = g.items[kk];
-                if q as usize != self.v { self.near_ent(kk as u32, q, g.gid[kk], g.fl[kk], g.join_tick[kk]); }
-            }
-        });
+        if a >= b { return; } let g = self.c.grid;
+        hits((&g.px, &g.py), a as usize, b as usize, ((self.vx, self.vy), NEAR2), &mut self.tl.edge_k);
     }
 
     fn fresh_enters(&mut self, lo: u32, hi: u32, r2: f32) {
@@ -269,48 +264,44 @@ impl<'a> Viewer<'a> {
         let (a, b, c, d) = spans(&self.c.grid.row_buckets, gy, self.vx, self.vy, NEAR, NEAR);
         if a >= d { return; }
         self.near_sliver(a, b);
-        if b < c { self.push_span_cell(b, c); self.fresh_enters(b, c, NEAR2); }
+        if b < c { self.push_span_cell(b, c); }
         self.near_sliver(c, d);
+        self.fresh_enters(a, d, NEAR2);
     }
 
     fn survey_only_prev(&mut self, a: u32, b: u32) {
         if a >= b { return; }
         let (g, v, a8) = (self.c.grid, self.v, a as usize);
-        for_each_disc_mask(&g.prev4_x[a8..b as usize], &g.prev4_y[a8..b as usize], self.pvx, self.pvy, AOI2, |off, _len, mask| {
-            let mut m = mask; while m != 0 {
-                let kk = a8 + off + m.trailing_zeros() as usize; m &= m - 1;
-                if g.items[kk] as usize != v { self.tl.leaves.push(g.gid[kk]); }
-            }
-        });
+        let mut out = std::mem::take(&mut self.tl.edge_l); out.clear();
+        only((&g.prev4_x, &g.prev4_y), a8, b as usize, ((self.pvx, self.pvy), AOI2), true, &mut out);
+        for &kk in out.all() { if g.items[kk as usize] as usize != v { self.tl.leaves.push(g.gid[kk as usize]); } }
+        self.tl.edge_l = out;
     }
 
     fn survey_only_not_prev(&mut self, a: u32, b: u32) {
-        if a >= b { return; } let (g, a8) = (self.c.grid, a as usize);
-        for_each_disc_mask(&g.prev4_x[a8..b as usize], &g.prev4_y[a8..b as usize], self.pvx, self.pvy, AOI2, |off, len, mask| {
-            let mut m = (!mask) & ((1u32 << len) - 1); while m != 0 {
-                let kk = a8 + off + m.trailing_zeros() as usize; m &= m - 1;
-                let (q, id, join) = (g.items[kk], g.gid[kk], g.join_tick[kk]);
-                if q as usize != self.v && (!spawned_after(join, self.prev_t, self.delta)
-                    || !entered_near(self.c, self.v, q as usize, id, join, self.tick))
-                { self.tl.enters.push(kk as u32); }
-            }
-        });
+        if a >= b { return; } let (g, v, a8) = (self.c.grid, self.v, a as usize);
+        let mut out = std::mem::take(&mut self.tl.edge_l); out.clear();
+        only((&g.prev4_x, &g.prev4_y), a8, b as usize, ((self.pvx, self.pvy), AOI2), false, &mut out);
+        for &kk in out.all() {
+            let (q, id, join) = (g.items[kk as usize], g.gid[kk as usize], g.join_tick[kk as usize]);
+            if q as usize != v && (!spawned_after(join, self.prev_t, self.delta)
+                || !entered_near(self.c, v, q as usize, id, join, self.tick))
+            { self.tl.enters.push(kk); }
+        }
+        self.tl.edge_l = out;
     }
 
     fn survey_both(&mut self, a: u32, b: u32) {
-        if a >= b { return; } let (g, a8) = (self.c.grid, a as usize);
-        for_each_both_mask(&g.px[a8..b as usize], &g.py[a8..b as usize], &g.prev4_x[a8..b as usize], &g.prev4_y[a8..b as usize],
-            self.vx, self.vy, self.pvx, self.pvy, AOI2, |off, _len, mn, mp| {
-                let mut todo = mn | mp; while todo != 0 {
-                    let (bit, kk) = (todo.trailing_zeros() as usize, a8 + off + todo.trailing_zeros() as usize);
-                    todo &= todo - 1; let (q, id) = (g.items[kk], g.gid[kk]);
-                    if (mn >> bit) & 1 == 1 {
-                        self.survey_in_ent(kk as u32, q, id, g.fl[kk], g.join_tick[kk], (mp >> bit) & 1 == 1);
-                    } else {
-                        self.survey_leave_ent(q, id, g.join_tick[kk], true);
-                    }
-                }
-            });
+        if a >= b { return; } let (g, v, a8) = (self.c.grid, self.v, a as usize);
+        let mut e = std::mem::take(&mut self.tl.edge_e); e.clear();
+        let mut l = std::mem::take(&mut self.tl.edge_l); l.clear();
+        both((&g.px, &g.py), (&g.prev4_x, &g.prev4_y), a8, b as usize, ((self.vx, self.vy), AOI2), ((self.pvx, self.pvy), AOI2), &mut self.tl.edge_k, &mut e, &mut l);
+        for &kk in l.all() { if g.items[kk as usize] as usize != v { self.tl.leaves.push(g.gid[kk as usize]); } }
+        for &kk in e.all() {
+            let (q, id, join) = (g.items[kk as usize], g.gid[kk as usize], g.join_tick[kk as usize]);
+            if q as usize != v && (!spawned_after(join, self.prev_t, self.delta) || !entered_near(self.c, v, q as usize, id, join, self.tick)) { self.tl.enters.push(kk); }
+        }
+        self.tl.edge_e = e; self.tl.edge_l = l;
     }
 
     fn chord_survey(&mut self, gy: usize) {
@@ -351,7 +342,7 @@ mod tests {
     fn result_of(w: &World, n: u32, tl: &Tl) -> (u32, Vec<u32>, Vec<u32>, Vec<u32>, Vec<(u32, (i8, i8))>) {
         let mut enters: Vec<u32> = tl.enters.iter().map(|&k| w.grid.gid[k as usize]).collect(); enters.sort_unstable();
         let mut leaves = tl.leaves.clone(); leaves.sort_unstable();
-        let mut states: Vec<u32> = tl.state_spans.iter().flat_map(|&(a, b)| (a..b).map(|k| w.grid.gid[k as usize])).collect(); states.sort_unstable();
+        let mut states: Vec<u32> = tl.state_spans.iter().flat_map(|&(a, b)| (a..b).map(|k| w.grid.gid[k as usize])).chain(tl.edge_k.all().iter().map(|&k| w.grid.gid[k as usize])).collect(); states.sort_unstable();
         let mut bobs = tl.bobs.clone(); bobs.sort_by_key(|&(id, bb)| (id, bb.0, bb.1));
         (n, enters, leaves, states, bobs)
     }

@@ -1,7 +1,7 @@
 //! Lock-free per-client reliable arena (#147): bytes + meta owned by `View`; RX publishes `peer_ack`.
-use super::pack::Packer;
-use super::session::{NEVER, RESEND_TICKS};
-use std::collections::VecDeque;
+use super::pack::{Packer, STATE_SEG}; use super::session::{NEVER, RESEND_TICKS};
+use crate::game::InfoRow; use std::collections::VecDeque; use tide::udp::{DATA_HDR, REL_HDR, REL_MAX};
+const REL_FIT: usize = STATE_SEG - DATA_HDR - REL_HDR;
 
 #[derive(Clone, Copy)] struct Meta { seq: u32, len: u32, sent_tick: u32 }
 
@@ -10,33 +10,74 @@ pub struct RelArena { // per-client reliable queue; chunk i at its meta offset f
     meta: VecDeque<Meta>,
     head: usize, tail: usize, next_seq: u32,
     due: u32, // earliest pending `sent_tick`; 0 = due now, NEVER = empty
+    open: usize, // start of the open pre-framed message; usize::MAX = none
 }
 
 impl Default for RelArena {
-    fn default() -> Self { Self { arena: Vec::new(), meta: VecDeque::new(), head: 0, tail: 0, next_seq: 1, due: NEVER } }
+    fn default() -> Self { Self { arena: Vec::new(), meta: VecDeque::new(), head: 0, tail: 0, next_seq: 1, due: NEVER, open: usize::MAX } }
 }
 
 impl RelArena {
     /// Drop `seq < ack`; compact once the dead prefix is >=4096 and >=half the arena.
     pub fn prune_acked(&mut self, ack: u32) {
+        if self.open != usize::MAX { return; } // never move or drop an open message
         while self.meta.front().is_some_and(|m| m.seq < ack) { self.head += self.meta.pop_front().unwrap().len as usize; }
-        if self.meta.is_empty() { self.head = 0; self.tail = 0; self.arena.clear(); self.due = NEVER; return; }
+        if self.meta.is_empty() { (self.head, self.tail, self.due) = (0, 0, NEVER); return; }
         if self.head >= 4096 && self.head * 2 >= self.tail {
             self.arena.copy_within(self.head..self.tail, 0);
-            self.tail -= self.head; self.head = 0; self.arena.truncate(self.tail);
+            self.tail -= self.head; self.head = 0;
         }
     }
+    /// Pre-route own events and broadcast chunks ahead of `build_view` (WELCOME before INFO).
+    pub fn begin_tick(&mut self, events: &mut Vec<u8>, bchunks: &[std::sync::Arc<Vec<u8>>], ack: Option<u32>) {
+        if let Some(a) = ack { self.prune_acked(a); }
+        self.frames(events);
+        events.clear();
+        for b in bchunks { self.frame(b); }
+    }
     pub fn enqueue(&mut self, bytes: &[u8]) { // callers split via `split_frames` (framing contract)
-        self.arena.extend_from_slice(bytes); self.tail += bytes.len();
-        self.meta.push_back(Meta { seq: self.next_seq, len: bytes.len() as u32, sent_tick: NEVER });
+        if self.open != usize::MAX { self.close(); } self.spare(REL_HDR + bytes.len());
+        let at = self.tail; self.arena[at..at + 4].copy_from_slice(&self.next_seq.to_le_bytes()); self.arena[at + 4..at + 6].copy_from_slice(&(bytes.len() as u16).to_le_bytes());
+        self.arena[at + REL_HDR..at + REL_HDR + bytes.len()].copy_from_slice(bytes); self.tail = at + REL_HDR + bytes.len();
+        self.meta.push_back(Meta { seq: self.next_seq, len: (REL_HDR + bytes.len()) as u32, sent_tick: NEVER });
         self.next_seq = self.next_seq.wrapping_add(1); self.due = 0;
     }
-    pub fn backlog(&self) -> usize { self.tail - self.head }
+    #[inline] fn spare(&mut self, n: usize) { if self.arena.len() < self.tail + n { self.arena.resize((self.tail + n) * 3 / 2 + 64, 0); } }
+    fn start(&mut self) { self.close(); self.open = self.tail; self.tail += REL_HDR; }
+    pub fn frame(&mut self, f: &[u8]) { if !f.is_empty() { self.frame_mut(f.len()).copy_from_slice(f); } }
+    pub fn frame_mut(&mut self, len: usize) -> &mut [u8] {
+        self.spare(REL_HDR + len); if self.open == usize::MAX || self.tail - self.open - REL_HDR + len > REL_MAX { self.start(); }
+        let at = self.tail; self.tail += len; &mut self.arena[at..at + len]
+    }
+    pub fn frames(&mut self, mut fs: &[u8]) { while fs.len() >= 2 { let len = 2 + u16::from_le_bytes([fs[0], fs[1]]) as usize; if len > fs.len() { break; } self.frame(&fs[..len]); fs = &fs[len..]; } }
+    pub fn close(&mut self) {
+        if self.open == usize::MAX { return; } let at = std::mem::replace(&mut self.open, usize::MAX); let body = self.tail - at - REL_HDR;
+        if body > REL_FIT { self.tail = at; return; }
+        self.arena[at..at + 4].copy_from_slice(&self.next_seq.to_le_bytes()); self.arena[at + 4..at + 6].copy_from_slice(&(body as u16).to_le_bytes());
+        self.meta.push_back(Meta { seq: self.next_seq, len: (body + REL_HDR) as u32, sent_tick: NEVER }); self.next_seq = self.next_seq.wrapping_add(1); self.due = 0;
+    }
+    pub fn infos(&mut self, rows: &[InfoRow], ks: &[u32], long: impl Fn(u32) -> Vec<u8>) -> u64 {
+        if ks.is_empty() { return 0; }
+        let need = |n: usize| n * 32 + (n * 32 / (REL_MAX - 31) + 2) * REL_HDR + 32; let n = ks.len(); self.spare(need(n));
+        let mut full = if self.open == usize::MAX { 0 } else { self.open + REL_HDR + REL_MAX }; let (mut tail, mut bytes) = (self.tail, 0usize);
+        for (i, &k) in ks.iter().enumerate() {
+            #[cfg(target_arch = "x86_64")]
+            if i + 8 < n { unsafe { std::arch::x86_64::_mm_prefetch(rows.as_ptr().wrapping_add(ks[i + 8] as usize) as *const i8, std::arch::x86_64::_MM_HINT_T0); } }
+            let row = &rows[k as usize].0; let len = u16::from_le_bytes([row[0], row[1]]) as usize + 2;
+            if tail + len > full || len == 2 {
+                self.tail = tail; if len == 2 { let f = long(k); self.frame(&f); bytes += f.len(); self.spare(need(n - i)); } else { self.start(); }
+                full = self.open + REL_HDR + REL_MAX; tail = self.tail; if len == 2 { continue; }
+            }
+            self.arena[tail..tail + 32].copy_from_slice(row); tail += len; bytes += len;
+        }
+        self.tail = tail; bytes as u64
+    }
+    pub fn backlog(&self) -> usize { (if self.open == usize::MAX { self.tail - self.head } else { self.open - self.head }) - self.meta.len() * REL_HDR }
     pub fn len(&self) -> usize { self.meta.len() }
     pub fn is_empty(&self) -> bool { self.meta.is_empty() }
     pub fn next_seq(&self) -> u32 { self.next_seq }
     pub fn due_resends(&self, tick: u32) -> usize { self.meta.iter().filter(|m| m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) >= RESEND_TICKS).count() }
-    pub fn reset(&mut self) { self.arena.clear(); self.meta.clear(); self.head = 0; self.tail = 0; self.next_seq = 1; self.due = NEVER; }
+    pub fn reset(&mut self) { self.arena.clear(); self.meta.clear(); self.head = 0; self.tail = 0; self.next_seq = 1; self.due = NEVER; self.open = usize::MAX; }
     fn has_due(&self, tick: u32) -> bool { // `due==0` (fresh/unsent) never skipped; NEVER only when empty
         !self.meta.is_empty() && (self.due == 0 || self.due == NEVER || tick.wrapping_sub(self.due) >= RESEND_TICKS)
     }
@@ -50,14 +91,14 @@ impl RelArena {
         for m in self.meta.iter_mut() {
             let len = m.len as usize;
             if m.sent_tick == NEVER || tick.wrapping_sub(m.sent_tick) >= RESEND_TICKS {
-                if emit(m.seq, &self.arena[off..off + len]) { m.sent_tick = tick; }
+                if emit(m.seq, &self.arena[off + REL_HDR..off + len]) { m.sent_tick = tick; }
             }
             off += len;
         }
         self.due = if self.meta.is_empty() { NEVER } else if self.meta.iter().any(|m| m.sent_tick == NEVER) { 0 } else { self.meta.iter().map(|m| m.sent_tick).max_by_key(|&st| tick.wrapping_sub(st)).unwrap() };
     }
     #[cfg(test)] pub(crate) fn snapshot(&self) -> Vec<(u32, Vec<u8>, u32)> {
-        let mut off = self.head; self.meta.iter().map(|m| { let b = self.arena[off..off + m.len as usize].to_vec(); off += m.len as usize; (m.seq, b, m.sent_tick) }).collect()
+        let mut off = self.head; self.meta.iter().map(|m| { let b = self.arena[off + REL_HDR..off + m.len as usize].to_vec(); off += m.len as usize; (m.seq, b, m.sent_tick) }).collect()
     }
 }
 
@@ -80,7 +121,7 @@ mod tests {
         // Compaction: pruning 149*48B (head>=4096, head*2>=tail) moves suffix to 0.
         let mut c = RelArena::default(); for i in 0..200u32 { c.enqueue(&vec![i as u8; 48]); }
         c.prune_acked(150); assert_eq!((c.head, c.snapshot()[0].clone()), (0, (150, vec![149u8; 48], NEVER)));
-        c.enqueue(&[0xAB; 48]); assert_eq!(c.arena.len(), c.tail, "enqueue appends at tail after compaction");
+        c.enqueue(&[0xAB; 48]); assert!(c.arena.len() >= c.tail, "enqueue appends at tail after compaction");
         assert_eq!(c.snapshot().last().unwrap(), &(201, vec![0xAB; 48], NEVER));
         // 500 frames over a lossy link: 33% segment drop (LCG), acks delayed 3 ticks.
         let frames: Vec<Vec<u8>> = (0..500u32).map(|i| { let mut f = (i + 1).to_le_bytes().to_vec(); f.resize(48, (i % 251) as u8); f }).collect();
