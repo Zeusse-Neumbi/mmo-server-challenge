@@ -208,11 +208,10 @@ impl super::World {
         // always restores ascending row-major (gy, cx) so adjacent cells
         // are contiguous in grid.rec: cross-cell push_span coalescing
         // (-20% pack_worker_ms at 20k) and tx_iovec Seg::Ext spans work
-        // in default Cells mode and for Steps 3b/5b.
+        // in both AOI modes and for the Row-Chord index.
         gr.dirty.sort_unstable();
-        // Steps 3b/5b stay gated on `use_rb` (default Cells skips them
-        // in production; `row_buckets` is opt-in).
-        let use_rb = cfg!(test) || super::row_buckets::aoi_mode() == super::row_buckets::AoiMode::RowBuckets;
+        // Row-chord index below is gated (explicit Cells skips it).
+        let use_rb = cfg!(test) || super::row_buckets::aoi_mode() == super::row_buckets::AoiMode::Chord;
 
         // Step 3: prefix-sum over dirty cells only, then scatter slots
         // (filling slot_to_grid, indexed by slot so sized to n). The
@@ -241,72 +240,6 @@ impl super::World {
                 meta.cursor += 1;
                 gr.items[at as usize] = i as u32;
                 gr.slot_to_grid[i] = at;
-            }
-        }
-
-        // Step 3b (V5-1.7): per-row ranges; sub-sort crowded
-        // rows into 3.125u sub-buckets in place (membership intact).
-        let mut row_len = [0u32; GRID];
-        let mut drow = [0u32; GRID + 1];
-        if use_rb {
-            let mut gy_cur = 0usize;
-            for (di, &cell) in gr.dirty.iter().enumerate() {
-                let gy = cell as usize / GRID;
-                while gy_cur < gy { gy_cur += 1; drow[gy_cur] = di as u32; }
-                row_len[gy] += gr.cells[cell as usize].len;
-            }
-            while gy_cur < GRID { gy_cur += 1; drow[gy_cur] = gr.dirty.len() as u32; }
-            let rb = &mut gr.row_buckets;
-            rb.row_off[0] = 0;
-            for gy in 0..GRID { rb.row_off[gy + 1] = rb.row_off[gy] + row_len[gy]; }
-            rb.row_fine_idx.fill(u16::MAX);
-            let mut fine_used = 0usize;
-            for gy in 0..GRID {
-                if row_len[gy] < super::row_buckets::ROW_CROWD { continue; }
-                if rb.fine_slots.len() <= fine_used { rb.fine_slots.push(vec![0; 3201]); }
-                let slot = fine_used;
-                fine_used += 1;
-                rb.row_fine_idx[gy] = slot as u16;
-                // One pass over the row's dirty cells (ascending
-                // cx): sub-sort each cell, fill gaps (empty cells
-                // repeat the running offset) and this cell's eight
-                // fine offsets from the same sub counts.
-                let fine = &mut rb.fine_slots[slot];
-                let mut next_cx = 0usize;
-                for &cell in &gr.dirty[drow[gy] as usize..drow[gy + 1] as usize] {
-                    let cx = cell as usize % GRID;
-                    let meta = &gr.cells[cell as usize];
-                    let (a, b) = (meta.off as usize, (meta.off + meta.len) as usize);
-                    let len = b - a;
-                    let sub = |q: u32| ((self.xs[q as usize] - cx as f32 * CELL) * 0.32).clamp(0.0, 7.0) as usize;
-                    let mut cnt = [0u32; 8];
-                    if len == 1 {
-                        cnt[sub(gr.items[a])] = 1;
-                    } else {
-                        rb.sort_tmp.resize(len, 0);
-                        for i in 0..len { rb.sort_tmp[i] = gr.items[a + i]; }
-                        for i in 0..len { cnt[sub(rb.sort_tmp[i])] += 1; }
-                    }
-                    for gcx in next_cx..cx { for s in 0..8 { fine[gcx * 8 + s] = a as u32; } }
-                    let mut acc = a as u32;
-                    for s in 0..8 { fine[cx * 8 + s] = acc; acc += cnt[s]; }
-                    next_cx = cx + 1;
-                    if len < 2 { continue; }
-                    let mut pos = [0u32; 8];
-                    let mut acc = 0u32;
-                    for s in 0..8 { pos[s] = acc; acc += cnt[s]; }
-                    rb.sort_out.resize(len, 0);
-                    for i in 0..len {
-                        let q = rb.sort_tmp[i];
-                        let s = sub(q);
-                        rb.sort_out[pos[s] as usize] = q;
-                        pos[s] += 1;
-                    }
-                    gr.items[a..b].copy_from_slice(&rb.sort_out[..len]);
-                    for i in a..b { gr.slot_to_grid[gr.items[i] as usize] = i as u32; }
-                }
-                for gcx in next_cx..GRID { for s in 0..8 { fine[gcx * 8 + s] = rb.row_off[gy + 1]; } }
-                fine[3200] = rb.row_off[gy + 1];
             }
         }
 
@@ -435,39 +368,7 @@ impl super::World {
             });
         }
 
-        // Step 5b (V5-1.7): sparse coarse summaries, O(dirty_cells)
-        // grouped by 100u bucket; empty buckets never touched/read.
-        if use_rb {
-            let rb = &mut gr.row_buckets;
-            for gy in 0..GRID {
-                if row_len[gy] == 0 || rb.row_fine_idx[gy] != u16::MAX { continue; }
-                rb.coarse_mask[gy] = [0; 2];
-                let (base, cbase) = (gy * 101, gy * 100);
-                let (mut cur, mut di) = (rb.row_off[gy], drow[gy] as usize);
-                let dend = drow[gy + 1] as usize;
-                while di < dend {
-                    let cb = (gr.dirty[di] as usize % GRID) >> 2;
-                    let (start, mut mj, mut cf) = (cur, 0u32, 0u8);
-                    let mut ab = [f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY];
-                    while di < dend && ((gr.dirty[di] as usize % GRID) >> 2) == cb {
-                        let cell = gr.dirty[di] as usize;
-                        cur += gr.cells[cell].len;
-                        mj = mj.max(gr.cell_max_join[cell]);
-                        cf |= gr.cell_fl[cell];
-                        let ca = gr.cell_prev4_aabb[cell];
-                        ab[0] = ab[0].min(ca[0]); ab[1] = ab[1].max(ca[1]);
-                        ab[2] = ab[2].min(ca[2]); ab[3] = ab[3].max(ca[3]);
-                        di += 1;
-                    }
-                    rb.coarse_off[base + cb] = start;
-                    rb.coarse_off[base + cb + 1] = cur;
-                    rb.coarse_mask[gy][cb >> 6] |= 1u64 << (cb & 63);
-                    rb.coarse_max_join[cbase + cb] = mj;
-                    rb.coarse_fl[cbase + cb] = cf;
-                    rb.coarse_prev4_aabb[cbase + cb] = ab;
-                }
-            }
-        }
+        if use_rb { gr.row_buckets.rebuild(&gr.dirty, &gr.cells, &gr.cell_fl, gr.items.len(), &gr.join_tick, &gr.px, &gr.py, &gr.prev4_x, &gr.prev4_y, tick0); }
     }
 }
 
