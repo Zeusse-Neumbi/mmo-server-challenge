@@ -60,7 +60,7 @@ bash scripts/check_bot_loopback.sh --mode check --count 200 --secs 60 --profile 
 ### Run the 27k benchmarks
 
 ```bash
-bash research/bench/bench_v2.sh
+bash research/bench/bench_v2.sh quick   # quick smoke run; use `standard` for the full 27k `converge` evidence run
 cargo run --release -p tide-server --features bench --example bench_fanout -- --scenario converge --mode pack --players 27000 --terrain data/archipelago_terrain.txt
 ```
 
@@ -74,8 +74,8 @@ cargo run --release -p tide-server --features bench --example bench_fanout -- --
 | Openwater v1 (upstream PR #13) | `openwest` | **11,500** | 5-min hold passed; ~53.5 KB/player/s avg |
 | Openwater v2 | `openwest` | **11,000** | Official 5-min hold on `d01b7f5`; best-proven rollback = v1 `3db025b` (11,500) |
 | Openwater v3 | Archipelago, 9-reef map | **19,000** | PR #13 run `49636474991` on `37d1723`; hold 19k pass p95 25 / p99 47 ms, vis 100%, ENA 0 |
-| V5.0 Stage 0 | Archipelago | **19,000** | Run `51745367559` on `b4010cd` |
-| **V5.2+** | **16-site Archipelago** | **Pending official run** | `19144fe` synced to PR #13 — pending official run |
+| V5.0 Stage 0 | Archipelago | **19,000** | Run `51745367559` on `b4010cd`; hold 19k p95 28 / p99 94 ms, 51,723 B/p/s, ENA 0 |
+| **V5.2+** | **16-site Archipelago** | **Pending official run** | Submission commit `110e3aa` on PR #13 (fork `19144fe`, synced and CI pending/running) — pending official AWS run |
 
 Official 20,000 on one `c6in.2xlarge` is not yet claimed. Local loopback numbers below are comparable only as same-session A/B deltas (shared kernel, no ENA/NIC effects).
 
@@ -113,7 +113,7 @@ Official 20,000 on one `c6in.2xlarge` is not yet claimed. Local loopback numbers
 | Run | Verdict | Jitter (p50/p95/p99) | Input rtt | Visibility | Errors |
 |---|---|---|---|---|---|
 | 200 players / 60 s | **CONFORMANT** | 1 / 2 / 3 ms | 45 / 49 ms | 100.000% | 0 wrong/late `USE` |
-| 6,000 players / 60 s | **PASS (6,000)** | 19 / 48 / 63 ms | — | 100.000% | 0 missed/drops, 0 `use_late`/`udp-tx-drops`, skipped 0 |
+| 6,000 players / 60 s | **PASS (6,000)** | 19 / 48 / 63 ms | 85 / 97 ms | 100.000% | 0 missed/drops, 0 `use_late`/`udp-tx-drops`, skipped 0 |
 
 ## Under the Hood — V5.2+ Engine Pillars
 
@@ -125,7 +125,7 @@ Full detail, invariants, env flags and the exact module map: [`ARCHITECTURE.md`]
 | **L2-resident Row-Chord AOI** | `TIDE_AOI=chord` (rollback: `cells`); contiguous row-bucket slices replace hash-set neighbour churn |
 | **Loop-hoisted non-FMA AVX2** | `prev4 = +INF` sentinel + 4-ahead viewer prefetch; distance test hoisted out of the inner loop, no FMA contraction surprises |
 | **Multi-span zero-copy `Seg::Ext`** | `STATE_SEG=1395`, 46-seg GSO, lock-free `RelArena`, 32-byte `InfoRow` — pack once per datagram, single copy |
-| **Cached round-robin steady chunks** | `TIDE_CHUNKS=32`, 1-pass 250 ms RX sweep, plus `sys_tune` + `sys_log` + `panic=abort` |
+| **Cached round-robin steady chunks** | `TIDE_CHUNKS=32`, 1-pass 250 ms RX sweep, plus `sys_tune` + `sys_log`; `panic = "abort"` is configured in the submission profile (`submissions/openwater-zeusse-neumbi/Cargo.toml` on branch `submission/openwater-zeusse-neumbi`, commit `110e3aa`), not in the workspace root `Cargo.toml` `[profile.release]` |
 
 ```mermaid
 flowchart LR
@@ -202,9 +202,11 @@ A warm, wry 1956 field-bureau fiction: a drowned bell tolls once every sixty sec
 
 ## Credits & Acknowledgments
 
-- **Arjay** (`@arjaythedev`) / Tidepool — the challenge, the frozen v1 core and the upstream baseline.
-- **PR #18 Subota** (`@aresrolls`), **PR #20 AGI** (`@Lionhearted1`), **PR #14 Stormfall** (`@WyattAu`) — peer entries whose engineering set the bar this fork measures itself against.
-- Early challenge peers: **PR #8 DOORBUSTER**, **PR #6 Ghost Town**, **PR #5 Starfall Meadow**, **PR #3 Hell Casino**.
+- **Arjay** (`@arjaythedev`) / Tidepool — the reference engine, the frozen v1 contract, the `tide-bot` referee, `tide-bridge`, and running the challenge.
+- **PR #18 Subota** (`@aresrolls`) — Row-Chord L2-resident prefix-sum AOI architecture, the `prev4 = +INF` sentinel eliminating `prev4_id`/`gid` loads, `STATE_SEG=1395` GSO segment framing, the pre-encoded 32-byte `InfoRow` table, THP disable + physical-core pinning (`sys_tune`), `/proc` telemetry (`sys_log`), and public AWS ENA throughput analysis.
+- **PR #20 AGI** (`@Lionhearted1`) — proving Rayon + 2 RX + single-thread sim scales cleanly to 27k–28k without TPC, loop-hoisted non-FMA AVX2 masks, 4-ahead viewer software prefetching, the `layer_all_open` fast movement path, and raising upstream [#21](https://github.com/arjaythedev/mmo-server-challenge/issues/21) for fair-play clarity.
+- **PR #14 Stormfall** (`@WyattAu`) — benchmark discipline, variance/attribution methodology, and kernel/pacing diagnostics.
+- **Early v1–v3 challenge peers** — **PR #8 DOORBUSTER**, **PR #6 Ghost Town**, **PR #5 Starfall Meadow**, and **PR #3 Hell Casino** (4-tick temporal-coherence AOI survey cadence and 150 u exit radius).
 
 ---
 

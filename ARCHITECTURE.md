@@ -22,7 +22,7 @@ player-facing overview & benchmarks: [`README.md`](README.md).
   bridge (WS↔UDP)   └──────────────┘                      │  → InfoRow / Seg::Ext GSO   │
                     same binary/code path                 └──────────────┬──────────────┘
                     for bots + humans                                    │ single-copy pack
-path                ┌──────────────┐                                     ▼
+                    ┌──────────────┐                                     ▼
                     │  sys_tune    │                        sendmmsg + UDP GSO → UDP 7000-7015
                     │  sys_log     │                        (16 ports, 46-seg blocks)
                     └──────────────┘
@@ -72,7 +72,7 @@ From upstream v1 (`docs/CORE.md`, `docs/PROTOCOL.md`, `data/core.json`):
 | Row-Chord AOI | L2-resident contiguous row-bucket slices; zero hot-loop hash-set churn (`game/row_buckets.rs`, `game/cells.rs`) | `TIDE_AOI=chord` (rollback: `cells`) |
 | Hoisted AVX2 | Loop-hoisted non-FMA AVX2 distance test, `prev4 = +INF` sentinel, 4-ahead viewer prefetch (`game/simd.rs`) | `TIDE_SIMD=avx2` (rollback: `scalar`) |
 | Zero-copy TX | Multi-span `Seg::Ext`, `STATE_SEG=1395`, 46-seg GSO blocks, lock-free `RelArena`, 32-byte `InfoRow`; iovec TX path | `TIDE_TX_IOVEC=1` (rollback: `0`) |
-| Steady work split | Cached round-robin steady chunks; 1-pass 250 ms RX sweep; `sys_tune` + `sys_log`; `panic=abort` | `TIDE_CHUNKS=32`, `TIDE_SPLIT=chunks` (rollback: `lpt`), `TIDE_REBASE_TICKS=20` |
+| Steady work split | Cached round-robin steady chunks; 1-pass 250 ms RX sweep; `sys_tune` + `sys_log`; `panic = "abort"` is configured in the submission profile (`submissions/openwater-zeusse-neumbi/Cargo.toml` on branch `submission/openwater-zeusse-neumbi`, commit `110e3aa`), not in the workspace root `Cargo.toml` `[profile.release]` | `TIDE_CHUNKS=32`, `TIDE_SPLIT=chunks` (rollback: `lpt`), `TIDE_REBASE_TICKS=20` |
 | Pacing / RX | Tick pacing and batched RX pacing, pinned threads, THP off | `TIDE_PACE_MS=0`, `TIDE_RX_PACE_MS=2`, `TIDE_RX_BATCH=256`, `TIDE_PIN=1`, `TIDE_THP_OFF=1`, `TIDE_SYS_LOG=1` |
 | Late-tick skip (opt-in, OFF) | Skip stale ticks under overload — **disabled pending upstream #21** | `TIDE_SKIP_LATE_TICKS=0` (default OFF) |
 
@@ -90,9 +90,15 @@ entries (comment only) and the gate exits 0. Line counts below are the actual
 | Area | Modules (`wc -l` at `19144fe`) |
 |---|---|
 | `crates/common/src/` | `archipelago.rs` 343 · `core.rs` 299 · `data.rs` 162 · `lib.rs` 16 · `proto.rs` 428 · `rng.rs` 61 · `rules.rs` 228 · `sim.rs` 238 · `terrain.rs` 319 |
+| `crates/common/src/map/` | `field.rs` 95 · `mod.rs` 168 · `parse.rs` 120 · `tests.rs` 90 · `validate.rs` 153 |
+| `crates/common/src/proto/` | `gate41_tests.rs` 85 |
+| `crates/common/src/udp/` | `client.rs` 317 · `client_tests.rs` 143 · `codec.rs` 123 · `mod.rs` 49 |
 | `crates/server/src/` | `lib.rs` 11 · `main.rs` 130 · `net.rs` 450 · `sys_log.rs` 183 · `sys_tune.rs` 216 |
 | `crates/server/src/game/` | `aoi.rs` 360 · `casts.rs` 30 · `cells.rs` 279 · `fanout.rs` 496 · `fanout_tests.rs` 500 · `fishing.rs` 442 · `gate41_tests.rs` 127 · `grid.rs` 404 · `history.rs` 174 · `info_table.rs` 157 · `mod.rs` 498 · `oracle_tests.rs` 359 · `pacing.rs` 348 · `row_buckets.rs` 357 · `ser.rs` 97 · `sim.rs` 463 · `simd.rs` 296 · `simd_tests.rs` 61 · `spawn.rs` 246 · `tests.rs` 469 · `types.rs` 446 |
 | `crates/server/src/udp/` | `bench_support.rs` 128 · `gate41_tests.rs` 120 · `mod.rs` 75 · `pack.rs` 337 · `rel_arena.rs` 104 · `rx.rs` 396 · `session.rs` 472 · `sockopt.rs` 289 · `tx.rs` 497 · `tx_iovec.rs` 462 · `txmode.rs` 494 · `txqueue.rs` 494 |
+| `crates/server/src/udp/tx/` | `sender.rs` 462 · `tests.rs` 85 |
+| `crates/server/src/udp/tx/sender/` | `wake.rs` 118 |
+| `crates/server/src/udp/txqueue/` | `batch.rs` 52 |
 | `crates/bridge/src/` | `main.rs` 221 (WS↔UDP proxy for core + `0xA0–0xFF`, serves `web/`) |
 | `web/` | `app.js`, `fish.js`, `sim.js`, `terrain.js`, `style.css`, `index.html` (+ `client/`, `fish/` subdirs) — zero-CDN modular client |
 | `research/` | `bench/*.sh|py` (each ≤500), `experiments/NNNN/README.md`, `plans/` |
