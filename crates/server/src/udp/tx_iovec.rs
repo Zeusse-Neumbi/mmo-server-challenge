@@ -191,8 +191,8 @@ impl<'a> Own<'a> {
             if self.state_at == usize::MAX || self.state_tick != tick { self.flush_state(); if STATE_HDR + STATE_RECORD > self.room() && self.has_content() && !self.next_within(false) { self.trunc += ks.len(); return; } self.open_state(tick); }
             let fit = self.room() / STATE_RECORD; if fit == 0 { if !self.next_within(false) { self.trunc += ks.len(); return; } continue; }
             let (k, base) = (fit.min(ks.len()), self.seg_start + self.seg_len); let need = k * STATE_RECORD;
-            self.buf.reserve(need + 3);
-            unsafe { let dst = std::slice::from_raw_parts_mut(self.buf.as_mut_ptr().add(base), need + 3); super::pack::gather(dst, src, &ks[..k]); self.buf.set_len(base + need); }
+            debug_assert_eq!(base, self.buf.len()); self.buf.reserve(need + 3);
+            unsafe { let sp = self.buf.spare_capacity_mut(); super::pack::gather(sp.as_mut_ptr().cast::<u8>(), sp.len(), src, &ks[..k]); self.buf.set_len(base + need); }
             self.seg_len += need; self.state_count += k as u32; ks = &ks[k..];
         }
     }

@@ -294,7 +294,7 @@ fn main() {
                         let tl = &mut *tl.borrow_mut();
                         // SAFETY: see views_ptr note above.
                         let view = unsafe { &mut *(views_ptr as *mut tide_server::game::View).add(slot) };
-                        view.rel.frames(&view.events); view.events.clear(); for chunk in &bchunks { view.rel.frame(chunk); }
+                        view.rel.begin_tick(&mut view.events, &bchunks, None);
                         let t_scan = sampled.then(Instant::now);
                         let nsent = build_view(slot, view, &ctx, tl);
                         if let Some(t) = t_scan { scan_l += t.elapsed().as_nanos() as u64; }

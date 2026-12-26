@@ -28,6 +28,13 @@ impl RelArena {
             self.tail -= self.head; self.head = 0;
         }
     }
+    /// Pre-route own events and broadcast chunks ahead of `build_view` (WELCOME before INFO).
+    pub fn begin_tick(&mut self, events: &mut Vec<u8>, bchunks: &[std::sync::Arc<Vec<u8>>], ack: Option<u32>) {
+        if let Some(a) = ack { self.prune_acked(a); }
+        self.frames(events);
+        events.clear();
+        for b in bchunks { self.frame(b); }
+    }
     pub fn enqueue(&mut self, bytes: &[u8]) { // callers split via `split_frames` (framing contract)
         if self.open != usize::MAX { self.close(); } self.spare(REL_HDR + bytes.len());
         let at = self.tail; self.arena[at..at + 4].copy_from_slice(&self.next_seq.to_le_bytes()); self.arena[at + 4..at + 6].copy_from_slice(&(bytes.len() as u16).to_le_bytes());

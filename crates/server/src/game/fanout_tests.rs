@@ -105,7 +105,7 @@ fn walk(w: &mut World, bcast: &Arc<Vec<u8>>, bchunks: &[Arc<Vec<u8>>], mut f: im
         for k in a..b {
             let v = items[k as usize] as usize;
             if !ctx.alive[v] { continue; }
-            let view = &mut views[v]; if ctx.udp { if let Peer::Udp(s) = &w.players[v].as_ref().unwrap().shared { view.rel.prune_acked(s.peer_ack.load(Ordering::Acquire)); } view.rel.frames(&view.events); view.events.clear(); for b in bchunks { view.rel.frame(b); } }
+            let view = &mut views[v]; if ctx.udp { let ack = if let Peer::Udp(s) = &w.players[v].as_ref().unwrap().shared { Some(s.peer_ack.load(Ordering::Acquire)) } else { None }; view.rel.begin_tick(&mut view.events, bchunks, ack); }
             build_view(v, view, &ctx, &mut tl); f(v, view, &ctx, &mut tl, &w.players[v].as_ref().unwrap().shared);
         }
     }
@@ -367,7 +367,7 @@ fn steady_chunks_socket_exclusive_and_order_stable_across_ticks() {
 enum Ev { Deliver(usize), Flush(usize), Pace(u64) }
 struct RecSink { evs: Mutex<Vec<Ev>>, bytes: u64, pace: bool }
 impl FanSink for RecSink {
-    fn deliver(&self, v: usize, _view: &mut View, _peer: &Peer, _ctx: &FanCtx<'_>, _tl: &mut Tl, _b: &[Arc<Vec<u8>>]) -> u64 {
+    fn deliver(&self, v: usize, _view: &mut View, _peer: &Peer, _ctx: &FanCtx<'_>, _tl: &mut Tl) -> u64 {
         self.evs.lock().unwrap().push(Ev::Deliver(v));
         self.bytes
     }

@@ -185,10 +185,10 @@ impl Schedule<'_> {
 }
 
 /// Per-viewer emit seam: called after `build_view` filled the view and the
-/// thread-local `Tl` scratch. `bchunks` is this tick's shared broadcast
-/// (already chunked). Returns the bytes attributed to the viewer.
+/// thread-local `Tl` scratch; `deliver_one` pre-routed `view.events` + `bchunks`
+/// into `view.rel` before `build_view`. Returns the bytes attributed to the viewer.
 pub trait FanSink: Sync {
-    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[Arc<Vec<u8>>]) -> u64;
+    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl) -> u64;
     /// Steady UDP schedule: called on the worker that finished a socket's
     /// chunk so its datagrams leave immediately instead of at the tick-end
     /// barrier. Default no-op (bench sinks flush via their own barrier).
@@ -230,7 +230,7 @@ impl FanSink for ProdSink<'_> {
     fn pace_active(&self) -> bool { self.pace.is_some_and(|p| p.active()) }
 
     #[inline]
-    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, _bchunks: &[Arc<Vec<u8>>]) -> u64 {
+    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl) -> u64 {
         match peer {
             Peer::Udp(s) => {
                 let out = crate::udp::StateOut {
@@ -282,7 +282,7 @@ pub(crate) fn deliver_one<S: FanSink>(sink: &S, v: usize, views_ptr: usize, play
     view.urgent_use = false;
     if !ctx.alive[v] { return 0; }
     let p = players[v].as_ref().unwrap(); if ctx.udp || matches!(&p.shared, Peer::Udp(_)) {
-        if let Peer::Udp(s) = &p.shared { view.rel.prune_acked(s.peer_ack.load(Ordering::Acquire)); } view.rel.frames(&view.events); view.events.clear(); for b in bchunks { view.rel.frame(b); }
+        let ack = if let Peer::Udp(s) = &p.shared { Some(s.peer_ack.load(Ordering::Acquire)) } else { None }; view.rel.begin_tick(&mut view.events, bchunks, ack);
     }
     TL.with(|tl| {
         let tl = &mut *tl.borrow_mut();
@@ -292,7 +292,7 @@ pub(crate) fn deliver_one<S: FanSink>(sink: &S, v: usize, views_ptr: usize, play
         #[cfg(feature = "bench")]
         if let Some(t) = t_scan { sink.on_scan(t.elapsed().as_nanos() as u64); }
         *seen += 1;
-        sink.deliver(v, view, &p.shared, ctx, tl, bchunks)
+        sink.deliver(v, view, &p.shared, ctx, tl)
     })
 }
 

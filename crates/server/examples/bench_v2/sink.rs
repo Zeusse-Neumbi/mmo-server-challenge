@@ -34,7 +34,7 @@ impl<'a> PackSink<'a> {
 }
 
 impl FanSink for PackSink<'_> {
-    fn deliver(&self, v: usize, view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, _bchunks: &[std::sync::Arc<Vec<u8>>]) -> u64 {
+    fn deliver(&self, v: usize, view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl) -> u64 {
         let sampled = SEEN.with(|s| { let n = s.get(); s.set(n + 1); n.is_multiple_of(SAMPLE_EVERY) });
         let mut buf = BUF.with(|b| b.take());
         buf.clear();
@@ -107,7 +107,7 @@ pub struct FullSendSink<'a> {
 }
 
 impl FanSink for FullSendSink<'_> {
-    fn deliver(&self, v: usize, view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, _bchunks: &[std::sync::Arc<Vec<u8>>]) -> u64 {
+    fn deliver(&self, v: usize, view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl) -> u64 {
         let sampled = SEEN.with(|s| { let n = s.get(); s.set(n + 1); n.is_multiple_of(SAMPLE_EVERY) });
         let t = sampled.then(Instant::now);
         let out = StateOut {
