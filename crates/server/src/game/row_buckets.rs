@@ -1,29 +1,26 @@
-//! V5-1.7 adaptive row buckets: crowded rows (`>= 200`) are
-//! sub-sorted into `3.125 u` fine buckets; sparse rows walk
-//! occupied `100 u` coarse buckets only. Population: `grid.rs`
-//! Steps 3b/5b. Bucket classification: shared helpers in `cells.rs`.
+//! V5-2.2c Row-Chord contiguous slice AOI (`TIDE_AOI=chord`): L2-resident
+//! `cell_start` prefix sum (400x400+1 u32 = 640 KB) built in `O(dirty)`,
+//! plus tiny `fresh_k` and `row_has_bob`; each row walks one contiguous
+//! `push_span_cell(b, c)` with loop-hoisted AVX2 on the slivers.
 
 use super::aoi::{Mode, Viewer};
 use super::history::*;
+use super::simd::{for_each_both_mask, for_each_disc_mask};
 use super::types::*;
 use std::sync::OnceLock;
+use tide::terrain::WORLD;
 
-/// Per-row entity count at/above which a row gets the fine sub-sort.
-pub const ROW_CROWD: u32 = 200;
-const FINE_LEN: usize = 3201; // 400 * 8 + 1
+const EPS: f32 = 0.05;
+const MOVED: f32 = 20.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AoiMode {
-    RowBuckets,
-    Cells,
-}
+pub enum AoiMode { Cells, Chord }
 
-/// Pure parser: `"row_buckets"` (trimmed, case-insensitive) -> `RowBuckets`;
-/// anything else / unset -> `Cells` (default; `row_buckets` is opt-in).
+/// `"cells"` -> `Cells`; `"chord"`/legacy `"row_buckets"`/unset -> `Chord`.
 pub fn parse_aoi_mode(raw: Option<&str>) -> AoiMode {
     match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("row_buckets") => AoiMode::RowBuckets,
-        _ => AoiMode::Cells,
+        Some("cells") => AoiMode::Cells,
+        _ => AoiMode::Chord,
     }
 }
 
@@ -33,141 +30,249 @@ pub fn aoi_mode() -> AoiMode {
     *M.get_or_init(|| parse_aoi_mode(std::env::var("TIDE_AOI").ok().as_deref()))
 }
 
-/// Row-bucket index on `Grid`, rewritten in place every tick by
-/// Steps 3b/5b (buffers grow once at warmup, never per tick).
+/// Row-chord index on `Grid`, rewritten in place every tick.
 pub struct RowBuckets {
-    pub(super) row_off: Vec<u32>, // [gy]..[gy+1] = row gy grid range
-    pub(super) row_fine_idx: Vec<u16>, // MAX = sparse/empty, else fine slot
-    pub(super) fine_slots: Vec<Vec<u32>>, // one 3201-entry array per slot
-    pub(super) coarse_mask: Vec<[u64; 2]>, // sparse occupied 100u buckets
-    pub(super) coarse_off: Vec<u32>, // gy*101+cb .. gy*101+cb+1
-    pub(super) coarse_max_join: Vec<u32>, // gy*100+cb, occupied only
-    pub(super) coarse_fl: Vec<u8>,
-    pub(super) coarse_prev4_aabb: Vec<[f32; 4]>,
-    pub(super) sort_tmp: Vec<u32>, pub(super) sort_out: Vec<u32>, // Step 3b scratch
+    pub(super) cell_start: Vec<u32>, // GRID*GRID+1 prefix offsets
+    pub(super) row_off: Vec<u32>,    // [gy]..[gy+1] = row gy grid range
+    pub(super) fresh_k: Vec<u32>,    // grid indices of spawns in last 4 ticks
+    pub(super) fresh_x: Vec<f32>, pub(super) fresh_y: Vec<f32>,
+    pub(super) row_has_bob: Vec<bool>, // len GRID
+    pub(super) row_has_jump: Vec<bool>, // moved >20u in 4 ticks (tests)
 }
 
 impl RowBuckets {
-    pub fn new() -> Self {
-        RowBuckets {
-            row_off: vec![0; GRID + 1], row_fine_idx: vec![u16::MAX; GRID], fine_slots: Vec::new(), coarse_mask: vec![[0; 2]; GRID],
-            coarse_off: vec![0; GRID * 101], coarse_max_join: vec![0; GRID * 100], coarse_fl: vec![0; GRID * 100],
-            coarse_prev4_aabb: vec![[0.0; 4]; GRID * 100], sort_tmp: Vec::new(), sort_out: Vec::new(),
+    pub fn new() -> Self { RowBuckets {
+        cell_start: vec![0; GRID * GRID + 1], row_off: vec![0; GRID + 1],
+        fresh_k: Vec::new(), fresh_x: Vec::new(), fresh_y: Vec::new(),
+        row_has_bob: vec![false; GRID], row_has_jump: vec![false; GRID],
+    } }
+
+    /// Prefix offsets from row-major `dirty` in `O(dirty)`, plus fresh/bob lists.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn rebuild(&mut self, dirty: &[u32], cells: &[CellMeta], cell_fl: &[u8], items_len: usize,
+        join_tick: &[u32], px: &[f32], py: &[f32], prev4_x: &[f32], prev4_y: &[f32], tick: u32) {
+        self.row_has_bob.fill(false); self.row_has_jump.fill(false);
+        self.row_off[0] = 0;
+        let (mut gy, mut di) = (0usize, 0usize);
+        while di < dirty.len() {
+            let (row, row_start) = (dirty[di] as usize / GRID, cells[dirty[di] as usize].off);
+            while gy < row { self.row_off[gy + 1] = row_start; gy += 1; }
+            let mut dj = di;
+            while dj < dirty.len() && dirty[dj] as usize / GRID == row { dj += 1; }
+            let (base, mut cur_col, mut cur_off) = (row * GRID, 0usize, row_start);
+            for &cell in &dirty[di..dj] {
+                let (c, cx) = (cell as usize, cell as usize % GRID);
+                let meta = &cells[c];
+                self.cell_start[base + cur_col..base + cx].fill(cur_off);
+                cur_off = meta.off + meta.len;
+                self.cell_start[base + cx] = meta.off; self.cell_start[base + cx + 1] = cur_off;
+                cur_col = cx + 1;
+                if cell_fl[c] & FL_BOB != 0 { self.row_has_bob[row] = true; }
+            }
+            self.cell_start[base + cur_col..base + GRID + 1].fill(cur_off);
+            self.row_off[row + 1] = cur_off;
+            (gy, di) = (row + 1, dj);
         }
+        while gy < GRID { self.row_off[gy + 1] = items_len as u32; gy += 1; }
+        self.fresh_k.clear(); self.fresh_x.clear(); self.fresh_y.clear();
+        let (cutoff, moved2) = (tick.wrapping_sub(4), (MOVED + EPS) * (MOVED + EPS));
+        for k in 0..items_len {
+            if spawned_after(join_tick[k], cutoff, 4) {
+                self.fresh_k.push(k as u32); self.fresh_x.push(px[k]); self.fresh_y.push(py[k]);
+            } else if tick >= 4 {
+                let (dx, dy) = (px[k] - prev4_x[k], py[k] - prev4_y[k]);
+                if dx * dx + dy * dy > moved2 { self.row_has_jump[cell_xy(px[k], py[k]).1] = true; }
+            }
+        }
+    }
+}
+
+/// Exact `(a, b, c, d)` slices for circle `(cx, cy, r)` row `gy`:
+/// `[a,d)` outer disc cells, `[b,c)` cells wholly inside `inner`.
+fn spans(rb: &RowBuckets, gy: usize, cx: f32, cy: f32, r: f32, inner: f32) -> (u32, u32, u32, u32) {
+    let (ry0, ry1) = (gy as f32 * CELL, (gy + 1) as f32 * CELL);
+    let (base, cs, empty) = (gy * GRID, &rb.cell_start, rb.cell_start[gy * GRID]);
+    let dy_n = if cy < ry0 { ry0 - cy } else if cy > ry1 { cy - ry1 } else { 0.0 };
+    if dy_n > r + EPS { return (empty, empty, empty, empty); }
+    let w = (r * r - dy_n * dy_n).max(0.0).sqrt();
+    let (xl, xr) = (cx - w - EPS, cx + w + EPS);
+    if xl > WORLD || xr < 0.0 { return (empty, empty, empty, empty); }
+    let olo = if xl <= 0.0 { 0 } else { ((xl / CELL) as usize).min(GRID - 1) };
+    let ohi = if xr >= WORLD { GRID - 1 } else { ((xr / CELL) as usize).min(GRID - 1) };
+    if olo > ohi { return (empty, empty, empty, empty); }
+    let (a, d) = (cs[base + olo], cs[base + ohi + 1]);
+    let (ri, dy_f) = (inner - EPS, (cy - ry0).abs().max((cy - ry1).abs()));
+    let inner_cols = if ri <= 0.0 || dy_f > ri { None } else {
+        let w = (ri * ri - dy_f * dy_f).max(0.0).sqrt();
+        let (l, rr) = (cx - w + EPS, cx + w - EPS);
+        if l > WORLD || rr < 0.0 || l > rr { None } else {
+            let lo = if l <= 0.0 { 0 } else { (l / CELL).ceil() as usize };
+            let hf = (rr / CELL).floor() - 1.0;
+            if hf < 0.0 || lo >= GRID { None } else {
+                let hi = (hf as usize).min(GRID - 1);
+                let (lo, hi) = (lo.max(olo), hi.min(ohi));
+                if lo <= hi { Some((lo, hi)) } else { None }
+            }
+        }
+    };
+    match inner_cols {
+        Some((ilo, ihi)) => (a, cs[base + ilo], cs[base + ihi + 1], d),
+        None => (a, a, a, d),
     }
 }
 
 impl<'a> Viewer<'a> {
-    /// One fine/coarse bucket `[a, b)` with box `[bx0,bx1]x[ry0,ry1]`
-    /// and its summary (`mj`/`fl`/`ab` of the enclosing 25u cell
-    /// when crowded, of the 100u bucket itself when sparse).
-    fn bucket(&mut self, a: u32, b: u32, bx0: f32, bx1: f32, ry0: f32, ry1: f32, mj: u32, fl: u8, ab: [f32; 4]) {
-        match self.mode {
-            Mode::First => self.bucket_first(a, b, bx0, bx1, ry0, ry1, fl),
-            Mode::Near => self.bucket_near(a, b, bx0, bx1, ry0, ry1, mj, fl),
-            Mode::Survey => self.bucket_survey(a, b, bx0, bx1, ry0, ry1, mj, fl, ab),
+    /// Exact `cells` row fallback for rare survey/chat/delta, bobber, or jump rows.
+    fn scan_cell_row(&mut self, gy: usize) {
+        let (g, leave_r) = (self.c.grid, AOI + 5.0 * self.delta as f32);
+        let row_range = |ccx: f32, ccy: f32, r: f32| -> (usize, usize) {
+            let (ry0, ry1) = (gy as f32 * CELL, (gy + 1) as f32 * CELL);
+            let dy = if ccy < ry0 { ry0 - ccy } else if ccy > ry1 { ccy - ry1 } else { 0.0 };
+            if dy > r { return (1, 0); }
+            let hw = (r * r - dy * dy).max(0.0).sqrt();
+            (cell_xy((ccx - hw).max(0.0), 0.0).0.saturating_sub(1), (cell_xy((ccx + hw).max(0.0), 0.0).0 + 1).min(GRID - 1))
+        };
+        let (r1, r2) = match self.mode {
+            Mode::First => (row_range(self.vx, self.vy, AOI), (1, 0)),
+            Mode::Near => (row_range(self.vx, self.vy, NEAR), (1, 0)),
+            Mode::Survey => (row_range(self.vx, self.vy, AOI), row_range(self.pvx, self.pvy, leave_r)),
+        };
+        let (lo, hi) = (r1.0.min(r2.0), r1.1.max(r2.1));
+        for cx in lo..=hi {
+            let cell = gy * GRID + cx;
+            if !((cx >= r1.0 && cx <= r1.1) || (cx >= r2.0 && cx <= r2.1)) || g.cells[cell].count(g.gen) == 0 { continue; }
+            match self.mode { Mode::First => self.cell_first(cx, gy), Mode::Near => self.cell_near(cx, gy), Mode::Survey => self.cell_survey(cx, gy) }
         }
     }
-    /// One `3.125u` fine bucket of a crowded row (sliver scans).
-    fn fine_bucket(&mut self, fine: &[u32], b: usize, gy: usize, ry0: f32) {
-        let (a, b2) = (fine[b], fine[b + 1]);
-        if a >= b2 { return; }
-        let g = self.c.grid;
-        let (cell, bx0) = (gy * GRID + (b >> 3), b as f32 * (CELL / 8.0));
-        self.bucket(a, b2, bx0, bx0 + CELL / 8.0, ry0, ry0 + CELL, g.cell_max_join[cell], g.cell_fl[cell], g.cell_prev4_aabb[cell]);
-    }
-    /// Single-pass chord walk: same Y rows / outer bounds as
-    /// the `cells` loop, over fine buckets (crowded) / coarse (sparse).
+
+    /// Single-pass Row-Chord scan: same Y rows/fallbacks as `cells`.
     pub(super) fn scan_rows(&mut self) {
-        let g = self.c.grid;
-        let rb = &g.row_buckets;
         let leave_r = AOI + 5.0 * self.delta as f32;
         let (ylo, yhi) = match self.mode {
             Mode::First => (self.vy - AOI, self.vy + AOI),
             Mode::Near => (self.vy - NEAR, self.vy + NEAR),
             Mode::Survey => ((self.vy - AOI).min(self.pvy - leave_r), (self.vy + AOI).max(self.pvy + leave_r)),
         };
-        let (_, cy0) = cell_xy(0.0, ylo.max(0.0));
-        let (_, cy1) = cell_xy(0.0, yhi.max(0.0));
-        let row_range = |ccx: f32, ccy: f32, r: f32, gy: usize| -> (usize, usize) {
-            let (ry0, ry1) = (gy as f32 * CELL, (gy + 1) as f32 * CELL);
-            let dy = if ccy < ry0 { ry0 - ccy } else if ccy > ry1 { ccy - ry1 } else { 0.0 };
-            if dy > r { return (1, 0); }
-            let hw = (r * r - dy * dy).sqrt();
-            (cell_xy((ccx - hw).max(0.0), 0.0).0.saturating_sub(1), (cell_xy((ccx + hw).max(0.0), 0.0).0 + 1).min(GRID - 1))
-        };
+        let (cy0, cy1) = (cell_xy(0.0, ylo.max(0.0)).1, cell_xy(0.0, yhi.max(0.0)).1);
+        if self.mode == Mode::Survey && (self.delta != 4 || self.tick < 4 || self.window_chat) {
+            for gy in cy0..=cy1 { self.scan_cell_row(gy); } return;
+        }
         for gy in cy0..=cy1 {
+            let rb = &self.c.grid.row_buckets;
             if rb.row_off[gy] >= rb.row_off[gy + 1] { continue; }
-            let (mut lo, mut hi, mut any) = (GRID, 0usize, false);
-            let discs: [(f32, f32, f32); 2] = match self.mode {
-                Mode::First => [(self.vx, self.vy, AOI), (0.0, 0.0, -1.0)],
-                Mode::Near => [(self.vx, self.vy, NEAR), (0.0, 0.0, -1.0)],
-                Mode::Survey => [(self.vx, self.vy, AOI), (self.pvx, self.pvy, leave_r)],
-            };
-            for &(ccx, ccy, r) in &discs {
-                if r < 0.0 { continue; }
-                let (l, h) = row_range(ccx, ccy, r, gy);
-                if l <= h { lo = lo.min(l); hi = hi.max(h); any = true; }
+            if rb.row_has_bob[gy] || rb.row_has_jump[gy] { self.scan_cell_row(gy); continue; }
+            match self.mode { Mode::First => self.chord_first(gy), Mode::Near => self.chord_near(gy), Mode::Survey => self.chord_survey(gy) }
+        }
+    }
+
+    fn first_sliver(&mut self, a: u32, b: u32) {
+        if a >= b { return; }
+        let (g, v, a8) = (self.c.grid, self.v, a as usize);
+        for_each_disc_mask(&g.px[a8..b as usize], &g.py[a8..b as usize], self.vx, self.vy, AOI2, |off, _len, mask| {
+            let mut m = mask; while m != 0 {
+                let kk = a8 + off + m.trailing_zeros() as usize; m &= m - 1;
+                let q = g.items[kk];
+                if q as usize != v { self.tl.enters.push(q); self.push_span(kk as u32, kk as u32 + 1); }
             }
-            if !any { continue; }
-            let ry0 = gy as f32 * CELL;
-            let fine_idx = rb.row_fine_idx[gy];
-            if fine_idx != u16::MAX {
-                let fine = &rb.fine_slots[fine_idx as usize];
-                let (b_lo, b_hi) = ((lo * 8).saturating_sub(1), ((hi + 1) * 8 + 1).min(FINE_LEN - 1));
-                // Exact wholly-interior 25u range for NOW disc (box_far2-shrunk).
-                let (r_now, r2_now) = match self.mode { Mode::Near => (NEAR, NEAR2), _ => (AOI, AOI2) };
-                let dy = (ry0 - self.vy).max(self.vy - (ry0 + CELL)).max(0.0);
-                let (mut cx_lo, mut cx_hi) = (lo, lo);
-                if dy <= r_now {
-                    let hw = (r_now * r_now - dy * dy).sqrt();
-                    cx_lo = cell_xy((self.vx - hw).max(0.0), 0.0).0;
-                    cx_hi = (cell_xy((self.vx + hw).max(0.0), 0.0).0 + 1).min(GRID);
-                    while cx_lo < cx_hi && box_far2(cx_lo as f32 * CELL, (cx_lo + 1) as f32 * CELL, ry0, ry0 + CELL, self.vx, self.vy) > r2_now { cx_lo += 1; }
-                    while cx_hi > cx_lo && box_far2((cx_hi - 1) as f32 * CELL, cx_hi as f32 * CELL, ry0, ry0 + CELL, self.vx, self.vy) > r2_now { cx_hi -= 1; }
-                    cx_lo = cx_lo.max(lo).max(b_lo.div_ceil(8));
-                    cx_hi = cx_hi.min(hi + 1).min(b_hi / 8);
-                }
-                // Three disjoint ranges: left sliver / interior
-                // 25u cells / right sliver (empty interior = full fine scan).
-                let (in_lo, in_hi) = if cx_lo < cx_hi { (cx_lo * 8, cx_hi * 8) } else { (b_hi, b_hi) };
-                for b in b_lo..in_lo.min(b_hi) { self.fine_bucket(fine, b, gy, ry0); }
-                if cx_lo < cx_hi {
-                    let (mut run_a, mut run_b, mut run_on) = (0u32, 0u32, false);
-                    for cx in cx_lo..cx_hi {
-                        let cell = gy * GRID + cx;
-                        let meta = &g.cells[cell];
-                        if meta.count(g.gen) == 0 { continue; }
-                        let (a, b) = (meta.off, meta.off + meta.len);
-                        let clean = match self.mode {
-                            Mode::First => g.cell_fl[cell] & FL_BOB == 0,
-                            Mode::Near => !spawned_after(g.cell_max_join[cell], self.prev_t, self.delta) && g.cell_fl[cell] & FL_BOBCHANGED == 0 && (!self.bob_always || g.cell_fl[cell] & FL_BOB == 0),
-                            Mode::Survey => self.delta == 4 && self.tick >= 4 && !spawned_after(g.cell_max_join[cell], self.prev_t, self.delta) && g.cell_fl[cell] & FL_BOB == 0 && box_far2(g.cell_prev4_aabb[cell][0], g.cell_prev4_aabb[cell][1], g.cell_prev4_aabb[cell][2], g.cell_prev4_aabb[cell][3], self.pvx, self.pvy) <= AOI2,
-                        };
-                        if clean {
-                            if self.mode == Mode::First { for &q in &g.items[a as usize..b as usize] { if q as usize != self.v { self.tl.enters.push(q); } } }
-                            if run_on && a == run_b { run_b = b; } else { if run_on { self.push_span_cell(run_a, run_b); } run_a = a; run_b = b; run_on = true; }
-                        } else {
-                            if run_on { self.push_span_cell(run_a, run_b); run_on = false; }
-                            self.bucket(a, b, cx as f32 * CELL, (cx + 1) as f32 * CELL, ry0, ry0 + CELL, g.cell_max_join[cell], g.cell_fl[cell], g.cell_prev4_aabb[cell]);
-                        }
-                    }
-                    if run_on { self.push_span_cell(run_a, run_b); }
-                }
-                for b in in_hi..b_hi { self.fine_bucket(fine, b, gy, ry0); }
-            } else {
-                let (cb_lo, cb_hi) = ((lo >> 2).saturating_sub(1), ((hi >> 2) + 1).min(99));
-                for cb in cb_lo..=cb_hi {
-                    if (rb.coarse_mask[gy][cb >> 6] >> (cb & 63)) & 1 == 0 { continue; }
-                    let base = gy * 101 + cb;
-                    let (a, b2) = (rb.coarse_off[base], rb.coarse_off[base + 1]);
-                    if a >= b2 { continue; }
-                    let idx = gy * 100 + cb;
-                    let bx0 = cb as f32 * (CELL * 4.0);
-                    self.bucket(a, b2, bx0, bx0 + CELL * 4.0, ry0, ry0 + CELL, rb.coarse_max_join[idx], rb.coarse_fl[idx], rb.coarse_prev4_aabb[idx]);
-                }
+        });
+    }
+
+    fn chord_first(&mut self, gy: usize) {
+        let (g, (a, b, c, d)) = (self.c.grid, spans(&self.c.grid.row_buckets, gy, self.vx, self.vy, AOI, AOI));
+        if a >= d { return; }
+        self.first_sliver(a, b);
+        if b < c {
+            for &q in &g.items[b as usize..c as usize] { if q as usize != self.v { self.tl.enters.push(q); } }
+            self.push_span_cell(b, c);
+        }
+        self.first_sliver(c, d);
+    }
+
+    fn near_sliver(&mut self, a: u32, b: u32) {
+        if a >= b { return; } let (g, a8) = (self.c.grid, a as usize);
+        for_each_disc_mask(&g.px[a8..b as usize], &g.py[a8..b as usize], self.vx, self.vy, NEAR2, |off, _len, mask| {
+            let mut m = mask; while m != 0 {
+                let kk = a8 + off + m.trailing_zeros() as usize; m &= m - 1;
+                let q = g.items[kk];
+                if q as usize != self.v { self.near_ent(kk as u32, q, g.gid[kk], g.fl[kk], g.join_tick[kk]); }
+            }
+        });
+    }
+
+    fn fresh_enters(&mut self, lo: u32, hi: u32, r2: f32) {
+        if lo >= hi || self.c.grid.row_buckets.fresh_k.is_empty() { return; }
+        let (g, rb) = (self.c.grid, &self.c.grid.row_buckets);
+        let (i0, i1) = (rb.fresh_k.partition_point(|&k| k < lo), rb.fresh_k.partition_point(|&k| k < hi));
+        for i in i0..i1 {
+            if !in_disc(rb.fresh_x[i], rb.fresh_y[i], self.vx, self.vy, r2) { continue; }
+            let kk = rb.fresh_k[i] as usize;
+            let (q, id, join) = (g.items[kk], g.gid[kk], g.join_tick[kk]);
+            if q as usize != self.v && spawned_after(join, self.prev_t, self.delta) && !self.known(q as usize, id, join, false) {
+                self.tl.enters.push(q);
             }
         }
+    }
+
+    fn chord_near(&mut self, gy: usize) {
+        let (a, b, c, d) = spans(&self.c.grid.row_buckets, gy, self.vx, self.vy, NEAR, NEAR);
+        if a >= d { return; }
+        self.near_sliver(a, b);
+        if b < c { self.push_span_cell(b, c); self.fresh_enters(b, c, NEAR2); }
+        self.near_sliver(c, d);
+    }
+
+    fn survey_only_prev(&mut self, a: u32, b: u32) {
+        if a >= b { return; }
+        let (g, v, a8) = (self.c.grid, self.v, a as usize);
+        for_each_disc_mask(&g.prev4_x[a8..b as usize], &g.prev4_y[a8..b as usize], self.pvx, self.pvy, AOI2, |off, _len, mask| {
+            let mut m = mask; while m != 0 {
+                let kk = a8 + off + m.trailing_zeros() as usize; m &= m - 1;
+                if g.items[kk] as usize != v { self.tl.leaves.push(g.gid[kk]); }
+            }
+        });
+    }
+
+    fn survey_only_not_prev(&mut self, a: u32, b: u32) {
+        if a >= b { return; } let (g, a8) = (self.c.grid, a as usize);
+        for_each_disc_mask(&g.prev4_x[a8..b as usize], &g.prev4_y[a8..b as usize], self.pvx, self.pvy, AOI2, |off, len, mask| {
+            let mut m = (!mask) & ((1u32 << len) - 1); while m != 0 {
+                let kk = a8 + off + m.trailing_zeros() as usize; m &= m - 1;
+                let (q, id, join) = (g.items[kk], g.gid[kk], g.join_tick[kk]);
+                if q as usize != self.v && (!spawned_after(join, self.prev_t, self.delta)
+                    || !entered_near(self.c, self.v, q as usize, id, join, self.tick))
+                { self.tl.enters.push(q); }
+            }
+        });
+    }
+
+    fn survey_both(&mut self, a: u32, b: u32) {
+        if a >= b { return; } let (g, a8) = (self.c.grid, a as usize);
+        for_each_both_mask(&g.px[a8..b as usize], &g.py[a8..b as usize], &g.prev4_x[a8..b as usize], &g.prev4_y[a8..b as usize],
+            self.vx, self.vy, self.pvx, self.pvy, AOI2, |off, _len, mn, mp| {
+                let mut todo = mn | mp; while todo != 0 {
+                    let (bit, kk) = (todo.trailing_zeros() as usize, a8 + off + todo.trailing_zeros() as usize);
+                    todo &= todo - 1; let (q, id) = (g.items[kk], g.gid[kk]);
+                    if (mn >> bit) & 1 == 1 {
+                        self.survey_in_ent(kk as u32, q, id, g.fl[kk], g.join_tick[kk], (mp >> bit) & 1 == 1);
+                    } else {
+                        self.survey_leave_ent(q, id, g.join_tick[kk], true);
+                    }
+                }
+            });
+    }
+
+    fn chord_survey(&mut self, gy: usize) {
+        let rb = &self.c.grid.row_buckets;
+        let ((a, b, c, d), (fa, sa, sb, fb)) = (spans(rb, gy, self.vx, self.vy, AOI, AOI), spans(rb, gy, self.pvx, self.pvy, AOI + MOVED, AOI - MOVED));
+        if a == d { self.survey_only_prev(fa, fb); return; }
+        self.survey_only_prev(fa, a);
+        self.survey_both(a, b);
+        self.survey_only_not_prev(b, c.min(sa));
+        if b < c { self.push_span_cell(b, c); }
+        self.survey_only_not_prev(b.max(sb), c);
+        self.fresh_enters(b.max(sa), c.min(sb), AOI2);
+        self.survey_both(c, d);
+        self.survey_only_prev(d, fb);
     }
 }
 
@@ -180,14 +285,15 @@ mod tests {
 
     #[test]
     fn parse_aoi_mode_table() {
-        assert_eq!(parse_aoi_mode(None), AoiMode::Cells);
+        assert_eq!(parse_aoi_mode(None), AoiMode::Chord);
         assert_eq!(parse_aoi_mode(Some("cells")), AoiMode::Cells);
         assert_eq!(parse_aoi_mode(Some("CELLS")), AoiMode::Cells);
-        assert_eq!(parse_aoi_mode(Some("bad")), AoiMode::Cells);
+        assert_eq!(parse_aoi_mode(Some("bad")), AoiMode::Chord);
         assert_eq!(parse_aoi_mode(Some("  Cells\t")), AoiMode::Cells);
-        assert_eq!(parse_aoi_mode(Some("row_buckets")), AoiMode::RowBuckets);
-        assert_eq!(parse_aoi_mode(Some("ROW_BUCKETS")), AoiMode::RowBuckets);
-        assert_eq!(parse_aoi_mode(Some("  Row_Buckets\t")), AoiMode::RowBuckets);
+        assert_eq!(parse_aoi_mode(Some("chord")), AoiMode::Chord);
+        assert_eq!(parse_aoi_mode(Some("  CHORD\t")), AoiMode::Chord);
+        assert_eq!(parse_aoi_mode(Some("row_buckets")), AoiMode::Chord);
+        assert_eq!(parse_aoi_mode(Some("  Row_Buckets\t")), AoiMode::Chord);
     }
 
     /// Differential proof vs `cells`: 2,000 uniform + 400-player
@@ -223,14 +329,15 @@ mod tests {
             w.encode_and_grid();
             if t == 0 {
                 assert!(w.grid.dirty.windows(2).all(|p| p[0] < p[1]), "dirty ascending (gy, cx)");
-                assert!(w.grid.row_buckets.row_fine_idx.iter().any(|&x| x != u16::MAX), "hotspot row crowded");
-                assert!(w.grid.row_buckets.row_fine_idx.iter().any(|&x| x == u16::MAX), "sparse rows present");
+                assert_eq!(w.grid.row_buckets.row_off[GRID], w.grid.items.len() as u32);
+                assert_eq!(*w.grid.row_buckets.cell_start.last().unwrap(), w.grid.items.len() as u32);
+                assert!(w.grid.row_buckets.row_off.windows(2).all(|p| p[0] <= p[1]), "row offsets monotonic");
             }
             for &v in &all {
                 if !w.alive[v] { continue; }
                 let saved = (w.views[v].phase, w.views[v].last_survey_tick, w.views[v].last_survey_x, w.views[v].last_survey_y);
                 let (mut keep, mut results) = (None, Vec::new());
-                for mode in [AoiMode::Cells, AoiMode::RowBuckets] {
+                for mode in [AoiMode::Cells, AoiMode::Chord] {
                     let mut view = View { phase: saved.0, last_survey_tick: saved.1, last_survey_x: saved.2, last_survey_y: saved.3, out: Vec::new(), events: Vec::new(), rel: Default::default(), urgent_use: false };
                     let mut tl = Tl::default();
                     let n = super::super::aoi::build_view_with_mode(v, &mut view, &ctx_of(&w, &bcast), &mut tl, mode);
@@ -242,7 +349,7 @@ mod tests {
                     if mode == AoiMode::Cells { keep = Some(view); }
                 }
                 w.views[v] = keep.unwrap();
-                assert_eq!(results[0], results[1], "tick {t} viewer {v} row-buckets diverge from cells");
+                assert_eq!(results[0], results[1], "tick {t} viewer {v} row-chord diverge from cells");
             }
             w.end_tick();
         }

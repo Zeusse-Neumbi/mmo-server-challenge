@@ -280,7 +280,7 @@ fn build_view_mode(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, aoi_: Aoi
         window_chat: mode == Mode::Survey && chat_in_view_window(c, v, prev_t, tick),
     };
 
-    if aoi_ == AoiMode::RowBuckets {
+    if aoi_ == AoiMode::Chord {
         vw.scan_rows();
     } else {
     let (_xlo, _xhi, ylo, yhi) = match mode {
