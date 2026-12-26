@@ -491,4 +491,8 @@ impl super::World {
     pub fn bench_fanout_with_sink<S: FanSink>(&mut self, sink: &S) -> u64 {
         self.fanout_with_sink(sink)
     }
+    /// Bench hook: run production `World::fanout` (incl. the steady-inline
+    /// flush-barrier skip) for real-socket integration tests.
+    #[cfg(feature = "bench")]
+    pub fn bench_fanout(&mut self, stats: &NetStats) -> u64 { self.fanout(stats) }
 }

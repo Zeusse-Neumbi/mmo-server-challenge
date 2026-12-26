@@ -425,11 +425,14 @@ fn steady_urgent_use_delivers_and_flushes_first_exact_once() {
     w.views = views;
 }
 #[test]
-fn steady_inline_fanout_leaves_no_queued_datagrams() {
+fn steady_fallback_without_sockets_leaves_no_queued_datagrams() {
+    // Guard fallback, NOT steady_inline=true: no sockets installed in lib
+    // tests (socket_count()==0), so World::fanout retains flush_workers.
     let _guard = QUEUE_LOCK.lock().unwrap();
     // Unique port range so parallel tests' queued datagrams are ignored.
     let mut w = fanout_fixture(32, true, 9100);
     w.udp = true;
+    for v in &mut w.views { v.urgent_use = true; }
     w.bcast = chat_frame(999, "steady-inline");
     let stats = NetStats::default();
     assert!(w.fanout(&stats) > 0);
