@@ -230,7 +230,7 @@ impl FanSink for ProdSink<'_> {
     fn pace_active(&self) -> bool { self.pace.is_some_and(|p| p.active()) }
 
     #[inline]
-    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[Arc<Vec<u8>>]) -> u64 {
+    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, _bchunks: &[Arc<Vec<u8>>]) -> u64 {
         match peer {
             Peer::Udp(s) => {
                 let out = crate::udp::StateOut {
@@ -245,9 +245,7 @@ impl FanSink for ProdSink<'_> {
                     state: ctx.states[v],
                     layer: ctx.layers[v],
                 };
-                let n = crate::udp::send_tick(s, &mut view.rel, &view.events, bchunks, &[], ctx.tick, self.stats, &out);
-                view.events.clear();
-                n
+                crate::udp::send_tick(s, &mut view.rel, &[], &[], &[], ctx.tick, self.stats, &out)
             }
             Peer::Tcp(sh) => {
                 // hand the bytes to the IO thread, in order: own events,
@@ -283,7 +281,9 @@ pub(crate) fn deliver_one<S: FanSink>(sink: &S, v: usize, views_ptr: usize, play
     let view = unsafe { &mut *(views_ptr as *mut View).add(v) };
     view.urgent_use = false;
     if !ctx.alive[v] { return 0; }
-    let p = players[v].as_ref().unwrap();
+    let p = players[v].as_ref().unwrap(); if ctx.udp || matches!(&p.shared, Peer::Udp(_)) {
+        if let Peer::Udp(s) = &p.shared { view.rel.prune_acked(s.peer_ack.load(Ordering::Acquire)); } view.rel.frames(&view.events); view.events.clear(); for b in bchunks { view.rel.frame(b); }
+    }
     TL.with(|tl| {
         let tl = &mut *tl.borrow_mut();
         #[cfg(feature = "bench")]

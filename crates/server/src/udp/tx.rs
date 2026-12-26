@@ -360,9 +360,9 @@ pub fn send_tick(s: &Session, arena: &mut RelArena, events: &[u8], bcast: &[std:
     for b in bcast { arena.frame(b); }
     arena.frames(rel);
     arena.close();
+    if !arena.is_empty() { arena.prune_acked(s.peer_ack.load(Ordering::Acquire)); }
     let quiet = events.is_empty() && bcast.is_empty() && rel.is_empty() && arena.is_empty();
     if !quiet {
-        arena.prune_acked(s.peer_ack.load(Ordering::Acquire));
         if arena.backlog() > MAX_BACKLOG { // client stopped acking: drop it
             stats.slow_kicks.fetch_add(1, Ordering::Relaxed); s.kill.store(true, Ordering::Relaxed); return 0;
         }

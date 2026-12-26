@@ -216,6 +216,7 @@ impl<'a> Viewer<'a> {
             match self.mode { Mode::First => self.chord_first(gy), Mode::Near => self.chord_near(gy), Mode::Survey => self.chord_survey(gy) }
         }
         self.tl.edge_k.remove(self.self_k);
+        self.nsent += self.tl.edge_k.all().len() as u32;
     }
 
     fn first_sliver(&mut self, a: u32, b: u32) {
@@ -225,7 +226,7 @@ impl<'a> Viewer<'a> {
         hits((&g.px, &g.py), a8, b as usize, ((self.vx, self.vy), AOI2), &mut self.tl.edge_k);
         for i in s..self.tl.edge_k.all().len() {
             let kk = self.tl.edge_k.all()[i];
-            if g.items[kk as usize] as usize != v { self.tl.enters.push(kk); self.nsent += 1; }
+            if g.items[kk as usize] as usize != v { self.tl.enters.push(kk); }
         }
     }
 
@@ -241,17 +242,8 @@ impl<'a> Viewer<'a> {
     }
 
     fn near_sliver(&mut self, a: u32, b: u32) {
-        if a >= b { return; } let (g, v, a8) = (self.c.grid, self.v, a as usize);
-        let s = self.tl.edge_k.all().len();
-        hits((&g.px, &g.py), a8, b as usize, ((self.vx, self.vy), NEAR2), &mut self.tl.edge_k);
-        for i in s..self.tl.edge_k.all().len() {
-            let kk = self.tl.edge_k.all()[i]; let (q, id, fl, join) = (g.items[kk as usize], g.gid[kk as usize], g.fl[kk as usize], g.join_tick[kk as usize]);
-            if q as usize == v { continue; }
-            let known = if spawned_after(join, self.prev_t, self.delta) { entered_near(self.c, v, q as usize, id, join, self.tick) || chat_introduced(self.c, v, id, self.prev_t, self.tick) } else { true };
-            if !known { self.tl.enters.push(kk); }
-            self.nsent += 1;
-            if !known || self.bob_always || fl & FL_CHANGED != 0 { self.bobber(fl, q as usize, id); }
-        }
+        if a >= b { return; } let g = self.c.grid;
+        hits((&g.px, &g.py), a as usize, b as usize, ((self.vx, self.vy), NEAR2), &mut self.tl.edge_k);
     }
 
     fn fresh_enters(&mut self, lo: u32, hi: u32, r2: f32) {
@@ -272,8 +264,9 @@ impl<'a> Viewer<'a> {
         let (a, b, c, d) = spans(&self.c.grid.row_buckets, gy, self.vx, self.vy, NEAR, NEAR);
         if a >= d { return; }
         self.near_sliver(a, b);
-        if b < c { self.push_span_cell(b, c); self.fresh_enters(b, c, NEAR2); }
+        if b < c { self.push_span_cell(b, c); }
         self.near_sliver(c, d);
+        self.fresh_enters(a, d, NEAR2);
     }
 
     fn survey_only_prev(&mut self, a: u32, b: u32) {
@@ -300,17 +293,13 @@ impl<'a> Viewer<'a> {
 
     fn survey_both(&mut self, a: u32, b: u32) {
         if a >= b { return; } let (g, v, a8) = (self.c.grid, self.v, a as usize);
-        let s = self.tl.edge_k.all().len();
         let mut e = std::mem::take(&mut self.tl.edge_e); e.clear();
         let mut l = std::mem::take(&mut self.tl.edge_l); l.clear();
         both((&g.px, &g.py), (&g.prev4_x, &g.prev4_y), a8, b as usize, ((self.vx, self.vy), AOI2), ((self.pvx, self.pvy), AOI2), &mut self.tl.edge_k, &mut e, &mut l);
-        for &kk in l.all() { let (q, id) = (g.items[kk as usize], g.gid[kk as usize]); self.survey_leave_ent(q, id, g.join_tick[kk as usize], true); }
-        for i in s..self.tl.edge_k.all().len() {
-            let kk = self.tl.edge_k.all()[i]; let (q, id) = (g.items[kk as usize], g.gid[kk as usize]);
-            if q as usize == v { continue; }
-            let in_prev = in_disc(g.prev4_x[kk as usize], g.prev4_y[kk as usize], self.pvx, self.pvy, AOI2);
-            self.survey_in_hit(kk, q, id, g.fl[kk as usize], g.join_tick[kk as usize], in_prev);
-            self.nsent += 1;
+        for &kk in l.all() { if g.items[kk as usize] as usize != v { self.tl.leaves.push(g.gid[kk as usize]); } }
+        for &kk in e.all() {
+            let (q, id, join) = (g.items[kk as usize], g.gid[kk as usize], g.join_tick[kk as usize]);
+            if q as usize != v && (!spawned_after(join, self.prev_t, self.delta) || !entered_near(self.c, v, q as usize, id, join, self.tick)) { self.tl.enters.push(kk); }
         }
         self.tl.edge_e = e; self.tl.edge_l = l;
     }

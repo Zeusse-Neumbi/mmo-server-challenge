@@ -294,6 +294,7 @@ fn main() {
                         let tl = &mut *tl.borrow_mut();
                         // SAFETY: see views_ptr note above.
                         let view = unsafe { &mut *(views_ptr as *mut tide_server::game::View).add(slot) };
+                        view.rel.frames(&view.events); view.events.clear(); for chunk in &bchunks { view.rel.frame(chunk); }
                         let t_scan = sampled.then(Instant::now);
                         let nsent = build_view(slot, view, &ctx, tl);
                         if let Some(t) = t_scan { scan_l += t.elapsed().as_nanos() as u64; }
@@ -316,7 +317,6 @@ fn main() {
                             wl += payload as u64 + dg * 28;
                             dgl += dg;
                             if let Some(t) = t_pack { pack_l += t.elapsed().as_nanos() as u64; }
-                            view.events.clear();
                             return;
                         }
                         let t_pack = sampled.then(Instant::now);
@@ -330,8 +330,6 @@ fn main() {
                         };
                         buf.clear();
                         let id = ctx.ids[slot];
-                        view.rel.frames(&view.events);
-                        for chunk in &bchunks { view.rel.frame(chunk); }
                         view.rel.close();
                         *seq = view.rel.next_seq();
                         let mut pk = Packer::new(buf, (id, 1, tick_no, *seq));
@@ -377,7 +375,6 @@ fn main() {
                         } else {
                             *buf_slot = buf;
                         }
-                        view.events.clear();
                         view.out.clear();
                     });
                 }

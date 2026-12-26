@@ -191,8 +191,8 @@ impl<'a> Own<'a> {
             if self.state_at == usize::MAX || self.state_tick != tick { self.flush_state(); if STATE_HDR + STATE_RECORD > self.room() && self.has_content() && !self.next_within(false) { self.trunc += ks.len(); return; } self.open_state(tick); }
             let fit = self.room() / STATE_RECORD; if fit == 0 { if !self.next_within(false) { self.trunc += ks.len(); return; } continue; }
             let (k, base) = (fit.min(ks.len()), self.seg_start + self.seg_len); let need = k * STATE_RECORD;
-            if need + 3 <= self.room() { self.buf.resize(base + need + 3, 0); super::pack::gather(&mut self.buf[base..base + need + 3], src, &ks[..k]); self.buf.truncate(base + need); }
-            else { let m = k - 1; if m > 0 { self.buf.resize(base + m * STATE_RECORD + 3, 0); super::pack::gather(&mut self.buf[base..base + m * STATE_RECORD + 3], src, &ks[..m]); self.buf.truncate(base + m * STATE_RECORD); } let off = ks[m] as usize * STATE_RECORD; self.buf.extend_from_slice(&src[off..off + STATE_RECORD]); }
+            self.buf.reserve(need + 3);
+            unsafe { let dst = std::slice::from_raw_parts_mut(self.buf.as_mut_ptr().add(base), need + 3); super::pack::gather(dst, src, &ks[..k]); self.buf.set_len(base + need); }
             self.seg_len += need; self.state_count += k as u32; ks = &ks[k..];
         }
     }
@@ -300,12 +300,12 @@ mod tests {
     }
     #[test]
     fn matches_pack_reference_byte_for_byte_via_udp_client() {
-        let pool: Vec<[u8; STATE_RECORD]> = (0..28_000usize).map(|i| {
+        let pool: Vec<[u8; STATE_RECORD]> = (0..28_000usize + 5).map(|i| {
             let (mut r, v) = ([0u8; STATE_RECORD], (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             for (k, b) in r.iter_mut().enumerate() { *b = (v >> (k * 7 % 56)) as u8 ^ (i as u8).wrapping_add(k as u8); }
             r
         }).collect();
-        let (mut rng, mut saw_shared, mut saw_trunc, mut saw_tick_end) = (0x1234_5678u64, [false; 2], false, false);
+        let (mut rng, mut saw_shared, mut saw_trunc, mut saw_tick_end, mut saw_edge) = (0x1234_5678u64, [false; 2], false, false, false);
         let edge = [0usize, 1, 15, 16, 17, 30, 60, 104, 105, 106, 27_000, 210, 250, 500, 5_000];
         for i in 0..(200 + edge.len()) {
             let (tick, id) = (100 + i as u32, i as u32 + 1);
@@ -335,19 +335,19 @@ mod tests {
             if i % 5 == 0 {
                 for j in 0..1 + i % 3 { let blen = 17 + i % 40; let mut f = ((blen + 1) as u16).to_le_bytes().to_vec(); f.push(0xA0); f.extend(std::iter::repeat_n((i + j) as u8, blen)); rel_frames.push(f); }
             }
-            let o = out(tick, &spans, rec, &bob);
+            let en = match i % 9 { 0 => 0, 1 => 1, 2 => 7, 3 => 105, 4 => 106, 5 => 200, _ => (rng % 50) as usize }; let ek: Vec<u32> = (0..en).map(|j| ((i * 97 + j * 131) % 27_000) as u32).collect(); let mut o = out(tick, &spans, rec, &bob); o.edge = &ek;
             for (zi, zc) in [false, true].into_iter().enumerate() {
                 let mut arenas = [RelArena::default(), RelArena::default()];
                 if !rel_frames.is_empty() { for a in &mut arenas { a.enqueue(&[1u8, 0, 0xA0]); for f in &rel_frames { a.enqueue(f); } } }
                 let (hdr, addr) = ((id, 1, tick, arenas[0].next_seq()), SocketAddr::from((Ipv4Addr::LOCALHOST, 7000 + (i % 200) as u16)));
                 let mut pk = super::super::pack::Packer::new(Vec::new(), hdr);
-                arenas[1].pack_due(tick, &mut pk); pk.push_state_spans(o.tick, o.spans, o.rec); pk.unrel(o.bob_frames);
+                arenas[1].pack_due(tick, &mut pk); pk.push_state_spans(o.tick, o.spans, o.rec); pk.push_state_edge(o.tick, o.rec, o.edge); pk.unrel(o.bob_frames);
                 pk.push_tick_end(o.tick, o.move_seq, o.x, o.y, o.state, o.layer);
                 let trunc_pk = pk.truncated() + pk.truncated_rel();
                 let (ref_buf, ref_segs) = pk.finish();
                 let mut batch = IovecBatch::default(); let (total, trunc, _) = batch.stage(0, addr, hdr, &mut arenas[0], tick, &NetStats::default(), &o, zc);
                 let (msg, got) = (&batch.msgs[0], datagrams(&batch, o.rec)); let shares = msg.shared.1 - msg.shared.0;
-                if zc { saw_shared[zi] |= shares > 0; } else { assert_eq!(shares, 0); } saw_trunc |= trunc > 0;
+                if zc { saw_shared[zi] |= shares > 0; } else { assert_eq!(shares, 0); } saw_trunc |= trunc > 0; saw_edge |= !ek.is_empty();
                 assert_eq!(check_wire(&got, None), shares + msg.own_segs as usize);
                 assert_eq!((total as usize, trunc), (got.iter().map(Vec::len).sum::<usize>(), trunc_pk), "client {i} zc={zc}");
                 let mut cn = client(id, true); let sn = feed(&mut cn, &got); let mut cp = client(id, true); let sp = feed(&mut cp, &pk_ds(&ref_buf, ref_segs));
@@ -355,7 +355,7 @@ mod tests {
             }
         }
         assert!(!saw_shared[0] && saw_shared[1], "shared={saw_shared:?}");
-        assert!(saw_trunc && saw_tick_end, "trunc={saw_trunc} tick_end={saw_tick_end}");
+        assert!(saw_trunc && saw_tick_end && saw_edge, "trunc={saw_trunc} tick_end={saw_tick_end} edge={saw_edge}");
     }
     #[test]
     fn over_255_state_and_reliable_cap_truncate_and_defer() {

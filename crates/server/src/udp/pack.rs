@@ -206,7 +206,12 @@ impl Packer {
             if self.state_at == usize::MAX || self.state_tick != tick { self.flush_state(); if STATE_HDR + STATE_RECORD > self.room() && self.has_content() && !self.next_within(CONTENT_SEGMENTS) { self.truncated += ks.len(); return; } self.open_state(tick); }
             let fit = self.state_fit(); if fit == 0 { if !self.next_within(CONTENT_SEGMENTS) { self.truncated += ks.len(); return; } continue; }
             let (k, base) = (fit.min(ks.len()), self.buf.len()); let need = k * STATE_RECORD;
-            self.buf.resize(base + need + 3, 0); gather(&mut self.buf[base..base + need + 3], src, &ks[..k]); self.buf.truncate(base + need);
+            self.buf.reserve(need + 3);
+            unsafe {
+                let dst = std::slice::from_raw_parts_mut(self.buf.as_mut_ptr().add(base), need + 3);
+                gather(dst, src, &ks[..k]);
+                self.buf.set_len(base + need);
+            }
             self.state_count += k as u32; ks = &ks[k..];
         }
     }
