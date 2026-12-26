@@ -80,6 +80,7 @@ fn split_mode() -> SplitMode {
     static V: OnceLock<SplitMode> = OnceLock::new();
     *V.get_or_init(|| parse_split_mode(std::env::var("TIDE_SPLIT").ok().as_deref()))
 }
+pub(crate) fn split_is_lpt() -> bool { split_mode() == SplitMode::Lpt }
 
 fn chunk_count() -> usize {
     static V: OnceLock<usize> = OnceLock::new();
@@ -435,7 +436,7 @@ impl super::World {
         } else {
             // LPT work units: occupied cells sorted by occupancy, densest
             // first, split to bounded (≤UNIT_MAX) viewer ranges.
-            build_work_units(&self.grid.cells, &self.grid.dirty, &mut self.grid.work_cells, &mut self.grid.work_units);
+            super::grid_chord::chord_work_units(&mut self.grid);
             Schedule::Lpt { items: &self.grid.items, ranges: &self.grid.work_units[..] }
         };
 

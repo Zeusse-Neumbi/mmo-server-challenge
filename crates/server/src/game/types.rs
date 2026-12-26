@@ -186,6 +186,7 @@ pub struct Grid {
     pub gid: Vec<u32>, // player id
     pub fl: Vec<u8>,   // FL_* flags for this tick
     pub rec: Vec<[u8; STATE_RECORD]>, // packed STATE record per k
+    pub info_rows: Vec<InfoRow>, // grid-order INFO rows per k
     pub slot_to_grid: Vec<u32>,       // per slot: its grid-order index k
     /// Grid-order position/id at `tick - 4` (Phase 2.3 `prev4` fast
     /// path; all zero when `tick < 4`).
@@ -259,6 +260,7 @@ impl Grid {
             gid: Vec::new(),
             fl: Vec::new(),
             rec: Vec::new(),
+            info_rows: Vec::new(),
             slot_to_grid: Vec::new(),
             prev4_x: Vec::new(),
             prev4_y: Vec::new(),
