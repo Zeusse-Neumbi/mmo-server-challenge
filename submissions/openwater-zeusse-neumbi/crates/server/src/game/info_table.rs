@@ -11,7 +11,7 @@ use tide::proto::*;
 /// (`0` = overflow escape sentinel for names whose frame exceeds 32 bytes).
 #[repr(C, align(32))]
 #[derive(Clone, Copy, Default)]
-pub struct InfoRow([u8; 32]);
+pub struct InfoRow(pub(crate) [u8; 32]);
 
 impl InfoRow {
     #[inline]
@@ -39,8 +39,8 @@ impl InfoRow {
 }
 
 /// Emit all `S_INFO` frames for `enters` in order, preferring the pre-encoded
-/// 32-byte row copy and prefetching 8 entries ahead on x86_64.
-pub fn emit_enters(out: &mut Vec<u8>, enters: &[u32], info_rows: &[InfoRow], ids: &[u32], names: &[String]) {
+/// 32-byte grid-order row copy and prefetching 8 entries ahead on x86_64.
+pub fn emit_enters_grid(out: &mut Vec<u8>, enters: &[u32], info_rows: &[InfoRow], items: &[u32], ids: &[u32], names: &[String]) {
     out.reserve(enters.len().saturating_mul(32));
     for (idx, &q) in enters.iter().enumerate() {
         #[cfg(target_arch = "x86_64")]
@@ -70,6 +70,7 @@ pub fn emit_enters(out: &mut Vec<u8>, enters: &[u32], info_rows: &[InfoRow], ids
                 continue;
             }
         }
+        let q = items[q] as usize;
         let a = begin(out, S_INFO);
         out.u32(ids[q]).str(&names[q]);
         end(out, a);
@@ -112,7 +113,7 @@ mod tests {
                 assert_eq!(row.0, [0u8; 32]);
             }
             let mut got = Vec::new();
-            emit_enters(&mut got, &[0], std::slice::from_ref(&row), &[id], std::slice::from_ref(name));
+            emit_enters_grid(&mut got, &[0], std::slice::from_ref(&row), &[0], &[id], std::slice::from_ref(name));
             assert_eq!(got, expected, "emit mismatch for name len {}", name.len());
         }
         // Exact 23 vs 24 boundary.
@@ -146,12 +147,13 @@ mod tests {
         for &q in &enters {
             expected.extend_from_slice(&wire(ids[q as usize], &names[q as usize]));
         }
+        let items: Vec<u32> = (0..lens.len() as u32).collect();
         let mut got = Vec::new();
-        emit_enters(&mut got, &enters, &rows, &ids, &names);
+        emit_enters_grid(&mut got, &enters, &rows, &items, &ids, &names);
         assert_eq!(got, expected);
         // Empty enter list is a no-op.
         let mut empty = Vec::new();
-        emit_enters(&mut empty, &[], &rows, &ids, &names);
+        emit_enters_grid(&mut empty, &[], &rows, &items, &ids, &names);
         assert!(empty.is_empty());
     }
 }

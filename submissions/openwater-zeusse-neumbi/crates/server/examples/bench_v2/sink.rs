@@ -6,7 +6,6 @@
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
-use tide::udp::split_frames;
 use tide_server::game::{FanCtx, FanSink, Tl, View};
 use tide_server::net::{NetStats, Peer};
 use tide_server::udp::{Packer, Session, StateOut};
@@ -35,38 +34,34 @@ impl<'a> PackSink<'a> {
 }
 
 impl FanSink for PackSink<'_> {
-    fn deliver(&self, v: usize, view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[std::sync::Arc<Vec<u8>>]) -> u64 {
+    fn deliver(&self, v: usize, view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl) -> u64 {
         let sampled = SEEN.with(|s| { let n = s.get(); s.set(n + 1); n.is_multiple_of(SAMPLE_EVERY) });
-        let mut seq = self.seqs[v].load(Ordering::Relaxed);
         let mut buf = BUF.with(|b| b.take());
         buf.clear();
-        // send_tick stamps the header with next_seq AFTER queuing; count first.
-        let mut next = seq + bchunks.len() as u32;
-        split_frames(&view.events, |_| next += 1);
-        split_frames(&tl.rel_buf, |_| next += 1);
+        view.rel.close();
+        let next = view.rel.next_seq();
+        self.seqs[v].store(next, Ordering::Relaxed);
         let t = sampled.then(Instant::now); // pack timer excludes the pre-scan above
         let mut pk = Packer::new(buf, (ctx.ids[v], 1, ctx.tick, next));
-        let mut put = |c: &[u8]| { if pk.rel(seq, c) { seq += 1; } };
-        split_frames(&view.events, &mut put);
-        for chunk in bchunks { put(chunk); }
-        split_frames(&tl.rel_buf, &mut put);
-        self.seqs[v].store(seq, Ordering::Relaxed);
+        view.rel.pack_due(ctx.tick, &mut pk);
         let out = StateOut {
-            spans: &tl.state_spans, rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
+            spans: &tl.state_spans, edge: &tl.edge_k.all(), rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
             move_seq: ctx.move_seq[v], x: ctx.xs[v], y: ctx.ys[v], state: ctx.states[v], layer: ctx.layers[v],
         };
         pk.push_state_spans(out.tick, out.spans, out.rec);
+        pk.push_state_edge(out.tick, out.rec, out.edge);
         pk.unrel(out.bob_frames);
         pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
         let (trunc, trunc_rel) = (pk.truncated() as u64, pk.truncated_rel() as u64);
         let (buf, segs) = pk.finish();
+        view.rel.prune_acked(view.rel.next_seq());
         let payload = buf.len() as u64;
         let wire = payload + segs as u64 * 28; // +28 IPv4/UDP header per datagram
         self.st.payload.fetch_add(payload, Ordering::Relaxed);
         self.st.wire.fetch_add(wire, Ordering::Relaxed);
         self.st.segs.fetch_add(segs as u64, Ordering::Relaxed);
         self.st.truncated.fetch_add(trunc, Ordering::Relaxed); self.st.truncated_rel.fetch_add(trunc_rel, Ordering::Relaxed);
-        let nsent: u32 = tl.state_spans.iter().map(|&(a, b)| b - a).sum();
+        let nsent: u32 = tl.state_spans.iter().map(|&(a, b)| b - a).sum::<u32>() + tl.edge_k.all().len() as u32;
         self.st.neigh.fetch_add(nsent as u64, Ordering::Relaxed);
         self.st.neigh_max.fetch_max(nsent, Ordering::Relaxed);
         self.st.viewers.fetch_add(1, Ordering::Relaxed);
@@ -77,7 +72,6 @@ impl FanSink for PackSink<'_> {
             self.st.pack_n.fetch_add(1, Ordering::Relaxed);
         }
         BUF.with(|b| *b.borrow_mut() = buf);
-        view.events.clear();
         view.out.clear();
         wire
     }
@@ -113,17 +107,16 @@ pub struct FullSendSink<'a> {
 }
 
 impl FanSink for FullSendSink<'_> {
-    fn deliver(&self, v: usize, view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[std::sync::Arc<Vec<u8>>]) -> u64 {
+    fn deliver(&self, v: usize, view: &mut View, _peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl) -> u64 {
         let sampled = SEEN.with(|s| { let n = s.get(); s.set(n + 1); n.is_multiple_of(SAMPLE_EVERY) });
         let t = sampled.then(Instant::now);
         let out = StateOut {
-            spans: &tl.state_spans, rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
+            spans: &tl.state_spans, edge: &tl.edge_k.all(), rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
             move_seq: ctx.move_seq[v], x: ctx.xs[v], y: ctx.ys[v], state: ctx.states[v], layer: ctx.layers[v],
         };
-        let n = tide_server::udp::send_tick(&self.sessions[v], &mut view.rel, &view.events, bchunks, &tl.rel_buf, ctx.tick, self.net, &out);
-        view.events.clear();
+        let n = tide_server::udp::send_tick(&self.sessions[v], &mut view.rel, &[], &[], &[], ctx.tick, self.net, &out);
         self.st.queued.fetch_add(n, Ordering::Relaxed);
-        let nsent: u32 = tl.state_spans.iter().map(|&(a, b)| b - a).sum();
+        let nsent: u32 = tl.state_spans.iter().map(|&(a, b)| b - a).sum::<u32>() + tl.edge_k.all().len() as u32;
         self.st.neigh.fetch_add(nsent as u64, Ordering::Relaxed);
         self.st.neigh_max.fetch_max(nsent, Ordering::Relaxed);
         self.st.viewers.fetch_add(1, Ordering::Relaxed);

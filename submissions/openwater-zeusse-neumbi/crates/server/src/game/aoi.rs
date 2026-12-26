@@ -108,7 +108,7 @@ impl<'a> Viewer<'a> {
             true
         };
         if !known {
-            self.tl.enters.push(q);
+            self.tl.enters.push(k);
         }
         self.push_span(k, k + 1);
         if !known || self.bob_always || fl & FL_CHANGED != 0 {
@@ -118,15 +118,23 @@ impl<'a> Viewer<'a> {
 
     /// Survey candidate known to be `in_now` (cell fully inside AOI).
     #[inline(always)]
-    pub(super) fn survey_in_ent(&mut self, k: u32, q: u32, id: u32, fl: u8, join: u32, in_prev: bool) {
+    pub(super) fn survey_in_hit(&mut self, k: u32, q: u32, id: u32, fl: u8, join: u32, in_prev: bool) {
         if q as usize == self.v {
             return;
         }
         if !self.known(q as usize, id, join, in_prev) {
-            self.tl.enters.push(q);
+            self.tl.enters.push(k);
         }
-        self.push_span(k, k + 1);
         self.bobber(fl, q as usize, id);
+    }
+
+    #[inline(always)]
+    pub(super) fn survey_in_ent(&mut self, k: u32, q: u32, id: u32, fl: u8, join: u32, in_prev: bool) {
+        if q as usize == self.v {
+            return;
+        }
+        self.survey_in_hit(k, q, id, fl, join, in_prev);
+        self.push_span(k, k + 1);
     }
 
     /// Survey candidate known to be outside AOI now (LEAVE ring).
@@ -187,7 +195,7 @@ impl<'a> Viewer<'a> {
                         Mode::Near => in_disc(sx, sy, self.vx, self.vy, NEAR2),
                     };
                     if !known_before && !scanned {
-                        self.tl.enters.push(q as u32);
+                        self.tl.enters.push(k as u32);
                         self.push_span(k as u32, k as u32 + 1);
                         self.bobber(g.fl[k], q, id);
                     }
@@ -232,7 +240,7 @@ fn build_view_mode(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, aoi_: Aoi
     tl.chat_from.clear();
     tl.state_spans.clear();
     tl.bobs.clear();
-    tl.rel_buf.clear();
+    tl.edge_k.clear();
     tl.bob_buf.clear();
     view.out.clear();
 

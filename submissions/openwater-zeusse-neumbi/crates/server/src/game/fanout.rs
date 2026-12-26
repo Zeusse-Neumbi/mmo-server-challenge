@@ -9,12 +9,10 @@
 //! [`World::fanout`] is a thin call with [`ProdSink`], which reproduces the
 //! previous inline UDP/TCP delivery exactly.
 //!
-//! V5-1.5 (#150): the default UDP schedule is steady socket-exclusive
-//! chunks (`TIDE_SPLIT=chunks`, `TIDE_CHUNKS=32`): each viewer keeps the
-//! same chunk and relative order across ticks while alive, and a worker
-//! flushes a socket as soon as its chunk is done. `TIDE_SPLIT=lpt`
-//! restores the density-sorted schedule below; TCP and bench worlds
-//! (whose peers carry no UDP socket) always use it.
+//! V5-1.5 (#150): default UDP schedule is steady socket-exclusive chunks
+//! (`TIDE_SPLIT=chunks`, `TIDE_CHUNKS=256`): each viewer keeps the same chunk
+//! and relative order across ticks while alive, and a worker flushes a socket
+//! as soon as its chunk is done. `TIDE_SPLIT=lpt` restores density-sorted LPT.
 
 use super::aoi::build_view;
 use super::types::*;
@@ -50,11 +48,7 @@ pub(crate) fn build_work_units(cells: &[CellMeta], dirty: &[u32], work_cells: &m
     for &cell in work_cells.iter() {
         let meta = &cells[cell as usize];
         let (mut s0, b0) = (meta.off, meta.off + meta.len);
-        while s0 < b0 {
-            let e0 = (s0 + UNIT_MAX as u32).min(b0);
-            units.push((s0, e0));
-            s0 = e0;
-        }
+        while s0 < b0 { let e0 = (s0 + UNIT_MAX as u32).min(b0); units.push((s0, e0)); s0 = e0; }
     }
 }
 
@@ -76,16 +70,17 @@ pub(crate) fn parse_split_mode(raw: Option<&str>) -> SplitMode {
     }
 }
 
-/// Pure `TIDE_CHUNKS` parsing: unset/unparsable falls back to 32, the
-/// accepted range is clamped to `1..=64`.
+/// Pure `TIDE_CHUNKS` parsing: unset/unparsable falls back to 256
+/// (16 chunks/socket on 16 ports), clamped to `1..=512`.
 pub(crate) fn parse_chunks(raw: Option<&str>) -> usize {
-    raw.and_then(|s| s.trim().parse().ok()).unwrap_or(32).clamp(1, 64)
+    raw.and_then(|s| s.trim().parse().ok()).unwrap_or(256).clamp(1, 512)
 }
 
 fn split_mode() -> SplitMode {
     static V: OnceLock<SplitMode> = OnceLock::new();
     *V.get_or_init(|| parse_split_mode(std::env::var("TIDE_SPLIT").ok().as_deref()))
 }
+pub(crate) fn split_is_lpt() -> bool { split_mode() == SplitMode::Lpt }
 
 fn chunk_count() -> usize {
     static V: OnceLock<usize> = OnceLock::new();
@@ -99,7 +94,7 @@ fn chunk_count() -> usize {
 /// sockets share a chunk. Every range is `(start, len)` into the flat layout.
 fn steady_ranges(sock_lens: &[usize], nchunks: usize) -> Vec<(u32, u32)> {
     let ports = sock_lens.len().max(1);
-    let chunks_n = nchunks.clamp(1, 64);
+    let chunks_n = nchunks.clamp(1, 512);
     let (base, rem) = (chunks_n / ports, chunks_n % ports);
     let mut offs = Vec::with_capacity(ports + 1);
     offs.push(0u32);
@@ -190,10 +185,10 @@ impl Schedule<'_> {
 }
 
 /// Per-viewer emit seam: called after `build_view` filled the view and the
-/// thread-local `Tl` scratch. `bchunks` is this tick's shared broadcast
-/// (already chunked). Returns the bytes attributed to the viewer.
+/// thread-local `Tl` scratch; `deliver_one` pre-routed `view.events` + `bchunks`
+/// into `view.rel` before `build_view`. Returns the bytes attributed to the viewer.
 pub trait FanSink: Sync {
-    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[Arc<Vec<u8>>]) -> u64;
+    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl) -> u64;
     /// Steady UDP schedule: called on the worker that finished a socket's
     /// chunk so its datagrams leave immediately instead of at the tick-end
     /// barrier. Default no-op (bench sinks flush via their own barrier).
@@ -235,11 +230,12 @@ impl FanSink for ProdSink<'_> {
     fn pace_active(&self) -> bool { self.pace.is_some_and(|p| p.active()) }
 
     #[inline]
-    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[Arc<Vec<u8>>]) -> u64 {
+    fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl) -> u64 {
         match peer {
             Peer::Udp(s) => {
                 let out = crate::udp::StateOut {
                     spans: &tl.state_spans,
+                    edge: &tl.edge_k.all(),
                     rec: &ctx.grid.rec,
                     bob_frames: &tl.bob_buf,
                     tick: ctx.tick,
@@ -249,9 +245,7 @@ impl FanSink for ProdSink<'_> {
                     state: ctx.states[v],
                     layer: ctx.layers[v],
                 };
-                let n = crate::udp::send_tick(s, &mut view.rel, &view.events, bchunks, &tl.rel_buf, ctx.tick, self.stats, &out);
-                view.events.clear();
-                n
+                crate::udp::send_tick(s, &mut view.rel, &[], &[], &[], ctx.tick, self.stats, &out)
             }
             Peer::Tcp(sh) => {
                 // hand the bytes to the IO thread, in order: own events,
@@ -285,8 +279,11 @@ pub(crate) fn deliver_one<S: FanSink>(sink: &S, v: usize, views_ptr: usize, play
     // SAFETY: same disjoint-slot invariant as the fan-out loop: each slot
     // appears exactly once in the schedule and each chunk runs once.
     let view = unsafe { &mut *(views_ptr as *mut View).add(v) };
+    view.urgent_use = false;
     if !ctx.alive[v] { return 0; }
-    let p = players[v].as_ref().unwrap();
+    let p = players[v].as_ref().unwrap(); if ctx.udp || matches!(&p.shared, Peer::Udp(_)) {
+        let ack = if let Peer::Udp(s) = &p.shared { Some(s.peer_ack.load(Ordering::Acquire)) } else { None }; view.rel.begin_tick(&mut view.events, bchunks, ack);
+    }
     TL.with(|tl| {
         let tl = &mut *tl.borrow_mut();
         #[cfg(feature = "bench")]
@@ -295,7 +292,7 @@ pub(crate) fn deliver_one<S: FanSink>(sink: &S, v: usize, views_ptr: usize, play
         #[cfg(feature = "bench")]
         if let Some(t) = t_scan { sink.on_scan(t.elapsed().as_nanos() as u64); }
         *seen += 1;
-        sink.deliver(v, view, &p.shared, ctx, tl, bchunks)
+        sink.deliver(v, view, &p.shared, ctx, tl)
     })
 }
 
@@ -303,12 +300,27 @@ fn udp_sock(players: &[Option<Player>], v: usize) -> Option<usize> {
     match players[v].as_ref().map(|p| &p.shared) { Some(Peer::Udp(s)) => Some(s.sock), _ => None }
 }
 
-/// Execute one steady chunk `[a, a+len)` of `viewers`: Pass 1 delivers
-/// `urgent_use` viewers immediately (flush on socket switch / pass end, no
-/// pacing); Pass 2 delivers the rest byte-paced. Returns bytes delivered.
+/// Execute one steady chunk `[a, a+len)` of `viewers`. Unpaced: single pass
+/// in order (flush on socket switch / chunk end). Paced: Pass 1 delivers
+/// `urgent_use` viewers first, Pass 2 delivers the rest byte-paced.
 #[allow(unused_variables)]
 pub(crate) fn exec_steady_chunk<S: FanSink>(sink: &S, viewers: &[u32], a: usize, len: usize, views_ptr: usize, players: &[Option<Player>], ctx: &FanCtx<'_>, bchunks: &[Arc<Vec<u8>>], seen: &mut u64, scan_every: u64) -> u64 {
     let mut local = 0u64;
+    if !sink.pace_active() {
+        let mut prev_sock: Option<usize> = None;
+        for k in a..a + len {
+            let v = viewers[k] as usize;
+            if !ctx.alive[v] { continue; }
+            super::simd::prefetch_viewer(viewers, k, a + len, views_ptr, players, ctx);
+            if let Some(sock) = udp_sock(players, v) {
+                if prev_sock.is_some_and(|p| p != sock) { sink.flush_socket(prev_sock.unwrap()); }
+                prev_sock = Some(sock);
+            }
+            local += deliver_one(sink, v, views_ptr, players, ctx, bchunks, seen, scan_every);
+        }
+        if let Some(sock) = prev_sock { sink.flush_socket(sock); }
+        return local;
+    }
     let mut urgent_pos: Vec<usize> = Vec::new();
     let mut prev_sock: Option<usize> = None;
     for k in a..a + len {
@@ -365,12 +377,17 @@ impl super::World {
         let pace = super::pacing::TxPace::new(self.tick_start, self.last_tick_bytes, super::pacing::pace_ms());
         let n = self.fanout_with_sink(&ProdSink { stats, pace: Some(&pace) });
         self.last_tick_bytes = n;
+        // After fanout_with_sink (it refreshes `steady.ok`): every steady chunk
+        // already flushed each socket on switch/chunk-end, so the barrier is
+        // redundant. `socket_count()>0`: without installed sockets flush_socket
+        // is a no-op stub (tests), where the barrier still accounts/drains.
+        let steady_inline = self.udp && crate::udp::tx_mode() == crate::udp::TxMode::Inline && split_mode() == SplitMode::Chunks && self.steady.ok && crate::udp::socket_count() > 0;
         if self.udp {
             if crate::udp::tx_mode() == crate::udp::TxMode::Sender {
                 // E2.3/E2.4a: no broadcast flush barrier; coalesced sender wake
                 // when sender threads run, else the local-drain stub (bench).
                 crate::udp::drain_or_wake(stats);
-            } else {
+            } else if !steady_inline {
                 crate::udp::flush_workers(stats);
             }
         }
@@ -420,33 +437,16 @@ impl super::World {
         } else {
             // LPT work units: occupied cells sorted by occupancy, densest
             // first, split to bounded (≤UNIT_MAX) viewer ranges.
-            build_work_units(&self.grid.cells, &self.grid.dirty, &mut self.grid.work_cells, &mut self.grid.work_units);
+            super::grid_chord::chord_work_units(&mut self.grid);
             Schedule::Lpt { items: &self.grid.items, ranges: &self.grid.work_units[..] }
         };
 
         let ctx = FanCtx {
-            tick: self.tick,
-            alive: &self.alive,
-            ids: &self.ids,
-            xs: &self.xs,
-            ys: &self.ys,
-            states: &self.states,
-            layers: &self.layers,
-            move_seq: &self.move_seq,
-            names: &self.names,
-            info_rows: &self.info_rows,
-            chat_idx: &self.chat_idx,
-            chats: &self.chats,
-            bob: &self.bob,
-            grid: &self.grid,
-            bcast: &bcast,
-            udp: self.udp,
-            hist_x: &self.hist_x,
-            hist_y: &self.hist_y,
-            hist_id: &self.hist_id,
-            join_tick: &self.join_tick,
-            dead_ring: &self.dead_ring,
-            chat_ring: &self.chat_ring,
+            tick: self.tick, alive: &self.alive, ids: &self.ids, xs: &self.xs, ys: &self.ys,
+            states: &self.states, layers: &self.layers, move_seq: &self.move_seq, names: &self.names,
+            info_rows: &self.info_rows, chat_idx: &self.chat_idx, chats: &self.chats, bob: &self.bob,
+            grid: &self.grid, bcast: &bcast, udp: self.udp, hist_x: &self.hist_x, hist_y: &self.hist_y,
+            hist_id: &self.hist_id, join_tick: &self.join_tick, dead_ring: &self.dead_ring, chat_ring: &self.chat_ring,
         };
         let players = &self.players;
         let views = ViewSlice(self.views.as_mut_ptr());
@@ -493,4 +493,8 @@ impl super::World {
     pub fn bench_fanout_with_sink<S: FanSink>(&mut self, sink: &S) -> u64 {
         self.fanout_with_sink(sink)
     }
+    /// Bench hook: run production `World::fanout` (incl. the steady-inline
+    /// flush-barrier skip) for real-socket integration tests.
+    #[cfg(feature = "bench")]
+    pub fn bench_fanout(&mut self, stats: &NetStats) -> u64 { self.fanout(stats) }
 }

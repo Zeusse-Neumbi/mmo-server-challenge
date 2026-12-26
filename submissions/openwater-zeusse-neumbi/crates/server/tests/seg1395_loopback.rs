@@ -19,7 +19,7 @@ fn loopback_fifty_segments_split_into_two_messages() {
     // 49 full STATE segments + 103 records and S_TICK_END in segment 50 = 50 total.
     let rec = vec![[5u8; STATE_RECORD]; 49 * 105 + 103];
     let spans = [(0u32, rec.len() as u32)];
-    let out = StateOut { spans: &spans, rec: &rec, bob_frames: &[], tick: 10, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };
+    let out = StateOut { spans: &spans, edge: &[], rec: &rec, bob_frames: &[], tick: 10, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };
     let before = bench_send();
     let bytes = send_tick(&s, &mut arena, &[], &[], &[], 10, &net, &out);
     assert!(bytes > 46 * STATE_SEG as u64, "fixture must exceed one 46-segment slice");

@@ -1,4 +1,4 @@
-# Openwater V5.2+ — 16-Site Archipelago Reef Fishing MMO
+# Openwater V5.3 — 16-Site Archipelago Reef Fishing MMO
 
 A 100% bot-identical, action-reply fishing MMO on the frozen v1 core
 contract (`data/core.json` is byte-identical to the upstream contract):
@@ -26,23 +26,31 @@ other at 20 Hz without missing a visibility check.
   nearby boats and bobbers, fish fights, shop and chat in plain modular
   JS/CSS — **zero CDN dependencies**.
 
-## Engine highlights (V5.2+)
+## Engine highlights (V5.3)
 
-- **L2-resident Row-Chord AOI** (`TIDE_AOI=chord`, rollback
-  `TIDE_AOI=cells`) with `cell_start` prefix sum, `fresh_k` /
-  `row_has_bob`, and a single-pass chord scan.
-- **Loop-hoisted non-FMA AVX2 perimeter/mask dispatch**
-  (`TIDE_SIMD=avx2`, rollback `scalar`), `prev4 = +INF` sentinel, and
+- **Single-pass adaptive Row-Chord AOI** (`TIDE_AOI=chord`, rollback
+  `TIDE_AOI=cells`): `3.125u` fine buckets on crowded rows
+  (`>=200`/row) and `100u` loose buckets on quiet rows, grid-order
+  `Grid.info_rows` with `+8`-ahead prefetch, metadata-free fallbacks,
+  and `PAD=16` / `REC_SLACK=5` padded tails.
+- **Branchless AVX2 `put8` & flat edge gather** (`TIDE_SIMD=avx2`,
+  rollback `scalar`): compile-time `BITS` LUT, non-FMA
+  `only_avx2`/`both_avx2` kernels, flat `edge_k` sliver records with
+  shared raw-pointer 16-byte `gather`, `prev4 = +INF` sentinel, and
   4-ahead viewer software prefetch.
-- **Multi-span zero-copy `Seg::Ext`** (`EXT_MIN_RECORDS=16`) TX iovec
-  (`TIDE_TX_IOVEC=1`, rollback `0`), `STATE_SEG=1395` / 46-segment UDP
-  GSO framing, and `UIO_MAXIOV` guard.
-- **Lock-free per-client `RelArena`**, pre-encoded 32-byte `InfoRow`
-  table with prefetch.
-- **Cached round-robin steady chunks** (`TIDE_CHUNKS=32`, rollback `16`
-  or `TIDE_SPLIT=lpt`), `pace_active` 64 KiB flush gate, `layer_all_open`
-  fast movement path, `urgent_use` two-pass delivery (`TIDE_PACE_MS=0`
-  default).
+- **Whole-105-record zero-copy STATE TX** (`TIDE_TX_ZEROCOPY=1`,
+  rollback `0`; `TIDE_TX_IOVEC=1`, rollback `0`) + single contiguous
+  flat buffer remainder, `FLUSH_MSGS=64` / `FLUSH_BUF=256 KiB`,
+  `STATE_SEG=1395` / 46-segment UDP GSO, and greedy `rel_reserve`
+  reliable-starvation guard.
+- **Direct-to-`RelArena` reliable framing**
+  (`frame`/`frame_mut`/`infos`/`frames`/`close`/`begin_tick`) with
+  `WELCOME`-first pre-routing and lock-free per-client delivery.
+- **256 cached round-robin steady chunks** (`TIDE_CHUNKS=256`, clamp
+  `1..=512`, rollback `32` or `TIDE_SPLIT=lpt`), unpaced single-pass
+  `exec_steady_chunk`, skipped redundant `flush_workers` barrier in
+  steady-inline mode, `layer_all_open` fast movement path, and
+  `TIDE_PACE_MS=0` default.
 - **Crowd-aware rotated Halton spawns** (`600u` clearance, `250u`
   corridor exclusion, up to 8 legal candidates scored by `±12`-cell live
   grid; `TIDE_SPAWN=uniform|beach` rollback).
@@ -53,12 +61,12 @@ other at 20 Hz without missing a visibility check.
   rollback), **`sys_log`** (Linux `/proc` telemetry every 5 s,
   `TIDE_SYS_LOG=0` rollback), `panic = "abort"` in submission
   `Cargo.toml`.
-- **`setup.sh` is sysctl-only** (`128 MiB` socket buffers,
-  `netdev_max_backlog=250000`, `netdev_budget=600`,
-  `netdev_budget_usecs=8000`, `dev_weight=128`, `dev_weight_tx_bias=2`,
-  `netdev_tstamp_prequeue=0`, `udp_mem`); **`build.sh`** builds with
-  `-C target-cpu=native` plus a safe checksum-keyed PGO fallback and
-  `--locked`.
+- **`setup.sh` is sysctl-only** (verbose output for AWS `setup.log`:
+  `128 MiB` socket buffers, `netdev_max_backlog=250000`,
+  `netdev_budget=600`, `netdev_budget_usecs=8000`, `dev_weight=128`,
+  `dev_weight_tx_bias=2`, `netdev_tstamp_prequeue=0`, `udp_mem`);
+  **`build.sh`** builds with `-C target-cpu=native` plus a safe
+  checksum-keyed PGO fallback and `--locked`.
 
 ## Fair play & compliance
 

@@ -93,7 +93,8 @@ fn chat_speaker_delivered_on_near_tick() {
         assert_eq!(view.last_survey_tick, NONE, "fresh viewer has not surveyed");
         build_view(v, &mut view, &ctx, &mut tl);
         assert_eq!(view.last_survey_tick, 0, "first tick is a full survey");
-        assert_eq!(tl.enters, vec![q as u32], "first survey introduces the speaker");
+        let got: Vec<u32> = tl.enters.iter().map(|&k| w.grid.items[k as usize]).collect();
+        assert_eq!(got, vec![q as u32], "first survey introduces the speaker");
         w.views[v] = view;
     }
     w.end_tick(); // tick 1; v's phase is 0, so tick 1 is a near tick
@@ -167,7 +168,9 @@ fn chat_window_is_exact_per_viewer() {
 fn scan_view(w: &World, v: usize, view: &mut View, tl: &mut Tl, bcast: &Arc<Vec<u8>>) -> (Vec<u32>, Vec<u32>, Vec<u32>, Vec<(u32, u32)>, Vec<(u32, (i8, i8))>, Vec<u8>) {
     let ctx = ctx_of(w, bcast);
     build_view(v, view, &ctx, tl);
-    (tl.enters.clone(), tl.leaves.clone(), tl.chat_from.clone(), tl.state_spans.clone(), tl.bobs.clone(), view.out.clone())
+    let enters = tl.enters.iter().map(|&k| w.grid.items[k as usize]).collect();
+    let mut spans = tl.state_spans.clone(); spans.extend(tl.edge_k.all().iter().map(|&k| (k, k + 1)));
+    (enters, tl.leaves.clone(), tl.chat_from.clone(), spans, tl.bobs.clone(), view.out.clone())
 }
 
 /// A chat far from the viewer flips the old global window (disabling the

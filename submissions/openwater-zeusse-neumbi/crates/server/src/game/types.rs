@@ -4,6 +4,7 @@
 //! Split from the former monolithic `game.rs` (Step 02, Issue #4 PR1).
 
 use super::InfoRow;
+use super::simd::List;
 use super::row_buckets::RowBuckets;
 use crate::net::Peer;
 use std::cell::RefCell;
@@ -186,6 +187,7 @@ pub struct Grid {
     pub gid: Vec<u32>, // player id
     pub fl: Vec<u8>,   // FL_* flags for this tick
     pub rec: Vec<[u8; STATE_RECORD]>, // packed STATE record per k
+    pub info_rows: Vec<InfoRow>, // grid-order INFO rows per k
     pub slot_to_grid: Vec<u32>,       // per slot: its grid-order index k
     /// Grid-order position/id at `tick - 4` (Phase 2.3 `prev4` fast
     /// path; all zero when `tick < 4`).
@@ -213,7 +215,7 @@ pub struct Grid {
     /// Alive players with a bobber in the water this tick.
     pub active_bobbers: usize,
     /// V5-1.7 row-bucket index (fine/coarse buckets + summaries),
-    /// rebuilt in place by `encode_and_grid` Steps 3b/5b.
+    /// rebuilt in place by `encode_and_grid` Steps 1-5.
     pub row_buckets: RowBuckets,
 }
 
@@ -259,6 +261,7 @@ impl Grid {
             gid: Vec::new(),
             fl: Vec::new(),
             rec: Vec::new(),
+            info_rows: Vec::new(),
             slot_to_grid: Vec::new(),
             prev4_x: Vec::new(),
             prev4_y: Vec::new(),
@@ -402,15 +405,13 @@ thread_local! {
 /// per-entity spans) — STATE records are copied exactly once.
 #[derive(Default)]
 pub struct Tl {
-    pub enters: Vec<u32>, // slots owed an INFO frame this tick
+    pub enters: Vec<u32>, // grid-order indices k owed an INFO frame this tick
     pub leaves: Vec<u32>,  // ids owed a LEAVE frame this tick
     pub chat_from: Vec<u32>,
     pub state_spans: Vec<(u32, u32)>,
+    pub edge_k: List, // ragged sliver STATE records (grid-order k), self removed at scan end
+    pub(super) edge_e: List, pub(super) edge_l: List, // SIMD scratch lists
     pub bobs: Vec<(u32, (i8, i8))>,
-    /// Serialized reliable frames (INFO/LEAVE/CHAT) for UDP; for TCP
-    /// `build_view` writes the full wire stream into `view.out` and
-    /// leaves this empty.
-    pub rel_buf: Vec<u8>,
     /// Serialized S_BOBBERS frames for the UDP unreliable tail.
     pub bob_buf: Vec<u8>,
 }
