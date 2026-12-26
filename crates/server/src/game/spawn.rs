@@ -43,10 +43,35 @@ impl super::World {
         self.archipelago_spawn_with_mode(spawn_mode())
     }
 
+    /// Live crowd count in the `±12`-cell (`300 u`) square around `(x, y)`,
+    /// clamped to the grid. Reads `grid.cells` as last rebuilt by
+    /// `encode_and_grid` (stale/empty generations count as 0).
+    pub(crate) fn crowd_near_box(&self, x: f32, y: f32) -> u32 {
+        let (cx, cy) = cell_xy(x, y);
+        let x0 = cx.saturating_sub(12);
+        let y0 = cy.saturating_sub(12);
+        let x1 = (cx + 12).min(GRID - 1);
+        let y1 = (cy + 12).min(GRID - 1);
+        let gen = self.grid.gen;
+        let mut total = 0u32;
+        for gy in y0..=y1 {
+            for gx in x0..=x1 {
+                total += self.grid.cells[gy * GRID + gx].count(gen);
+            }
+        }
+        total
+    }
+
     pub(crate) fn archipelago_spawn_with_mode(&mut self, mode: SpawnMode) -> (f64, f64) {
         if mode == SpawnMode::Uniform {
             return self.uniform_spawn();
         }
+        // Halton: score up to 8 legal candidates by live crowd and keep
+        // the quietest (short-circuit on 0). Beach keeps first-legal.
+        let crowd_aware = mode == SpawnMode::Halton;
+        let mut best: Option<(f64, f64)> = None;
+        let mut best_crowd = u32::MAX;
+        let mut legal_seen = 0u32;
         for _ in 0..4096 {
             self.spawn.seq = self.spawn.seq.wrapping_add(1);
             let ux = (halton(self.spawn.seq, 2) + self.spawn.off_x).fract();
@@ -59,8 +84,25 @@ impl super::World {
                 && arch::nearest_atoll(x, y).1 >= arch::SPAWN_CLEARANCE
                 && !arch::in_corridor(x, y)
             {
-                return (x, y);
+                if !crowd_aware {
+                    return (x, y);
+                }
+                let crowd = self.crowd_near_box(xf, yf);
+                if crowd == 0 {
+                    return (x, y);
+                }
+                legal_seen += 1;
+                if crowd < best_crowd {
+                    best_crowd = crowd;
+                    best = Some((x, y));
+                }
+                if legal_seen >= 8 {
+                    break;
+                }
             }
+        }
+        if let Some(p) = best {
+            return p;
         }
         let cell = self.spawn_cells[self.rng.below(self.spawn_cells.len() as u32) as usize];
         let (cx, cy) = (cell % GRID as u32, cell / GRID as u32);
@@ -145,6 +187,52 @@ mod tests {
         let (x, y) = w.archipelago_spawn_with_mode(SpawnMode::Halton);
         assert!(w.map.allowed_at(x as f32, y as f32, terrain::LAYER_FOOT));
         assert!(w.spawn_cells.iter().any(|&cell| centre(cell) == (x, y)));
+    }
+    #[test]
+    fn halton_crowd_aware_picks_quieter_candidate() {
+        use crate::game::tests::peer;
+        let mut w = World::new_seeded(42, arch::archipelago_map());
+        let mut slots = Vec::new();
+        for i in 0..24u32 {
+            let slot = w.alive.len();
+            w.add_player(6000 + i, peer(), "crowd");
+            slots.push(slot);
+        }
+        // Peek (without consuming) the next legal Halton candidates,
+        // replicating the f32 rounding in `archipelago_spawn_with_mode`.
+        let mut cands = Vec::new();
+        let mut seq = w.spawn.seq;
+        for _ in 0..4096 {
+            seq = seq.wrapping_add(1);
+            let ux = (halton(seq, 2) + w.spawn.off_x).fract();
+            let uy = (halton(seq, 3) + w.spawn.off_y).fract();
+            let xf = (ux * arch::WORLD_U) as f32;
+            let yf = (uy * arch::WORLD_U) as f32;
+            let (x, y) = (xf as f64, yf as f64);
+            if legal(&w, x, y) {
+                cands.push((x, y));
+                if cands.len() == 8 {
+                    break;
+                }
+            }
+        }
+        assert!(cands.len() >= 2, "need at least 2 legal candidates, got {}", cands.len());
+        let first = cands[0];
+        // Seed the whole crowd on the first candidate's cell.
+        for &s in &slots {
+            w.xs[s] = first.0 as f32;
+            w.ys[s] = first.1 as f32;
+        }
+        w.encode_and_grid();
+        assert_eq!(w.crowd_near_box(first.0 as f32, first.1 as f32), slots.len() as u32);
+        // Clamped box at the corner must not panic or over-count.
+        assert!(w.crowd_near_box(0.0, 0.0) <= slots.len() as u32);
+        let (x, y) = w.archipelago_spawn_with_mode(SpawnMode::Halton);
+        assert!(legal(&w, x, y), "crowd-aware spawn must stay legal");
+        assert!(
+            w.crowd_near_box(x as f32, y as f32) < w.crowd_near_box(first.0 as f32, first.1 as f32),
+            "crowd-aware Halton must pick a quieter candidate than the crowded first one"
+        );
     }
     #[test]
     fn uniform_rollback_produces_legal_spawns() {
