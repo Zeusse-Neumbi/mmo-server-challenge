@@ -57,7 +57,9 @@ impl IovecBatch {
         let mut flush_ns = 0u64;
         if !self.msgs.is_empty() && (self.sock != Some(sock) || (self.has_shared && (self.rec_ptr != rec_ptr || self.rec_len != rec_len))) { flush_ns = flush(self, stats); }
         self.sock = Some(sock); let shared_start = self.shared.len(); self.rest.clear();
-        for &(mut a, b) in out.spans { if zerocopy { while a < b && a + PER as u32 <= b && self.shared.len() - shared_start < CONTENT_SEGMENTS { self.shared.push(a as usize); a += PER as u32; } } if a < b { self.rest.push((a, b)); } }
+        let rel_reserve = if arena.is_empty() { 0 } else { arena.len().min((2 * (arena.backlog() + arena.len() * REL_HDR)) / (STATE_SEG - DATA_HDR) + 1).min(CONTENT_SEGMENTS) };
+        let max_shared = CONTENT_SEGMENTS - rel_reserve;
+        for &(mut a, b) in out.spans { if zerocopy { while a < b && a + PER as u32 <= b && self.shared.len() - shared_start < max_shared { self.shared.push(a as usize); a += PER as u32; } } if a < b { self.rest.push((a, b)); } }
         let shares = self.shared.len() - shared_start;
         if shares > 0 {
             if !self.has_shared { self.rec_ptr = rec_ptr; self.rec_len = rec_len; self.has_shared = true; }
@@ -70,7 +72,7 @@ impl IovecBatch {
         }
         let own_at = self.buf.len();
         let (own_segs, own_len, trunc, trunc_rel) = {
-            let mut own = Own { buf: &mut self.buf, hdr, shares, own_at, seg_start: 0, seg_len: 0, seg_open: false, nrel_at: 0, n: 0, own_segs: 0, state_at: usize::MAX, state_count: 0, state_tick: 0, trunc: 0, trunc_rel: 0 };
+            let mut own = Own { buf: &mut self.buf, hdr, shares, own_at, seg_start: own_at, seg_len: 0, seg_open: false, nrel_at: 0, n: 0, own_segs: 0, state_at: usize::MAX, state_count: 0, state_tick: 0, trunc: 0, trunc_rel: 0 };
             arena.pack_due_with(tick, |seq, body| own.rel(seq, body));
             for &(a, b) in &self.rest { if a < b { own.state_span(out.tick, &out.rec[a as usize..b as usize]); } }
             own.unrel(out.bob_frames); own.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer); own.finish()
@@ -161,7 +163,7 @@ struct Own<'a> {
 impl<'a> Own<'a> {
     fn room(&self) -> usize { if self.seg_open { STATE_SEG - self.seg_len } else { 0 } } fn has_content(&self) -> bool { self.seg_open && self.seg_len > DATA_HDR }
     fn open(&mut self) {
-        let at = self.buf.len(); self.buf.resize(at + DATA_HDR, 0); write_data_hdr(&mut self.buf[at..], self.hdr, (self.shares + self.own_segs) as u8);
+        let at = self.buf.len(); let mut h = [0u8; DATA_HDR]; write_data_hdr(&mut h, self.hdr, (self.shares + self.own_segs) as u8); self.buf.extend_from_slice(&h);
         self.seg_start = at; self.seg_len = DATA_HDR; self.seg_open = true; self.nrel_at = at + 19; self.n = 0; self.state_at = usize::MAX; self.state_count = 0; self.own_segs += 1;
     }
     fn flush_state(&mut self) {
@@ -173,50 +175,49 @@ impl<'a> Own<'a> {
         if self.seg_open { self.flush_state(); set_nrel(&mut self.buf[..], self.nrel_at, self.n); let end = self.seg_start + STATE_SEG; if self.buf.len() < end { self.buf.resize(end, 0); } } self.open(); true
     }
     fn rel(&mut self, seq: u32, body: &[u8]) -> bool {
-        self.flush_state(); let need = REL_HDR + body.len();
+        debug_assert_eq!(self.buf.len(), self.seg_start + self.seg_len); self.flush_state(); let need = REL_HDR + body.len();
         if (!self.seg_open || (need > self.room() && self.has_content())) && !self.next_within(false) { self.trunc_rel += 1; return false; }
-        let at = self.seg_start + self.seg_len; self.buf.resize(at + need, 0); let dst = &mut self.buf[at..at + need];
-        dst[0..4].copy_from_slice(&seq.to_le_bytes()); dst[4..6].copy_from_slice(&(body.len() as u16).to_le_bytes()); dst[6..].copy_from_slice(body); self.seg_len += need; self.n += 1; true
+        let mut h = [0u8; REL_HDR]; h[0..4].copy_from_slice(&seq.to_le_bytes()); h[4..6].copy_from_slice(&(body.len() as u16).to_le_bytes());
+        self.buf.extend_from_slice(&h); self.buf.extend_from_slice(body); self.seg_len += need; self.n += 1; true
     }
     fn open_state(&mut self, tick: u32) {
-        let at = self.seg_start + self.seg_len; self.buf.resize(at + STATE_HDR, 0); let s = &mut self.buf[at..at + STATE_HDR];
-        s[2] = tide::proto::S_STATE; s[3..7].copy_from_slice(&tick.to_le_bytes()); s[0..2].fill(0); s[7..9].fill(0); self.state_at = at; self.state_tick = tick; self.state_count = 0; self.seg_len += STATE_HDR;
+        let at = self.seg_start + self.seg_len; let mut s = [0u8; STATE_HDR]; s[2] = tide::proto::S_STATE; s[3..7].copy_from_slice(&tick.to_le_bytes());
+        self.buf.extend_from_slice(&s); self.state_at = at; self.state_tick = tick; self.state_count = 0; self.seg_len += STATE_HDR;
     }
     fn state_span(&mut self, tick: u32, mut recs: &[[u8; STATE_RECORD]]) {
-        if recs.is_empty() { return; } if !self.seg_open && !self.next_within(false) { self.trunc += recs.len(); return; }
+        debug_assert_eq!(self.buf.len(), self.seg_start + self.seg_len); if recs.is_empty() { return; } if !self.seg_open && !self.next_within(false) { self.trunc += recs.len(); return; }
         while !recs.is_empty() {
             if self.state_at == usize::MAX || self.state_tick != tick {
                 self.flush_state(); if STATE_HDR + STATE_RECORD > self.room() && self.has_content() && !self.next_within(false) { self.trunc += recs.len(); return; } self.open_state(tick);
             }
             let fit = self.room() / STATE_RECORD; if fit == 0 { if !self.next_within(false) { self.trunc += recs.len(); return; } continue; }
-            let k = fit.min(recs.len()); let at = self.seg_start + self.seg_len; let src = unsafe { std::slice::from_raw_parts(recs.as_ptr() as *const u8, k * STATE_RECORD) };
-            self.buf.resize(at + k * STATE_RECORD, 0); self.buf[at..at + k * STATE_RECORD].copy_from_slice(src); self.seg_len += k * STATE_RECORD; self.state_count += k as u32; recs = &recs[k..];
+            let k = fit.min(recs.len()); let src = unsafe { std::slice::from_raw_parts(recs.as_ptr() as *const u8, k * STATE_RECORD) };
+            self.buf.extend_from_slice(src); self.seg_len += k * STATE_RECORD; self.state_count += k as u32; recs = &recs[k..];
         }
     }
     fn unrel(&mut self, frames: &[u8]) {
-        self.flush_state(); let mut p = 0usize;
+        debug_assert_eq!(self.buf.len(), self.seg_start + self.seg_len); self.flush_state(); let mut p = 0usize;
         while p + 2 <= frames.len() {
             let len = 2 + u16::from_le_bytes([frames[p], frames[p + 1]]) as usize; let f = &frames[p..p + len]; p += len;
             if !self.seg_open && !self.next_within(false) { self.trunc += if f[2] == tide::proto::S_STATE { (f.len() - STATE_HDR) / STATE_RECORD } else { 1 }; continue; }
-            if len <= self.room() { let at = self.seg_start + self.seg_len; self.buf.resize(at + len, 0); self.buf[at..at + len].copy_from_slice(f); self.seg_len += len; continue; }
+            if len <= self.room() { self.buf.extend_from_slice(f); self.seg_len += len; continue; }
             if f[2] == tide::proto::S_STATE {
                 let tick = u32::from_le_bytes([f[3], f[4], f[5], f[6]]); let mut recs = &f[STATE_HDR..];
                 while !recs.is_empty() {
                     if !self.seg_open && !self.next_within(false) { self.trunc += recs.len() / STATE_RECORD; break; }
                     let fit = self.room().saturating_sub(STATE_HDR) / STATE_RECORD; if fit == 0 { if !self.next_within(false) { self.trunc += recs.len() / STATE_RECORD; break; } continue; }
-                    let k = fit.min(recs.len() / STATE_RECORD); let at = self.seg_start + self.seg_len; let total = STATE_HDR + k * STATE_RECORD; self.buf.resize(at + total, 0);
-                    let dst = &mut self.buf[at..at + total]; dst[0..2].copy_from_slice(&((total - 2) as u16).to_le_bytes()); dst[2] = tide::proto::S_STATE;
-                    dst[3..7].copy_from_slice(&tick.to_le_bytes()); dst[7..9].copy_from_slice(&(k as u16).to_le_bytes()); dst[9..].copy_from_slice(&recs[..k * STATE_RECORD]);
-                    self.seg_len += total; recs = &recs[k * STATE_RECORD..];
+                    let k = fit.min(recs.len() / STATE_RECORD); let total = STATE_HDR + k * STATE_RECORD;
+                    let mut h = [0u8; STATE_HDR]; h[0..2].copy_from_slice(&((total - 2) as u16).to_le_bytes()); h[2] = tide::proto::S_STATE; h[3..7].copy_from_slice(&tick.to_le_bytes()); h[7..9].copy_from_slice(&(k as u16).to_le_bytes());
+                    self.buf.extend_from_slice(&h); self.buf.extend_from_slice(&recs[..k * STATE_RECORD]); self.seg_len += total; recs = &recs[k * STATE_RECORD..];
                 }
             } else if self.has_content() && !self.next_within(false) { self.trunc += 1; }
-            else { if self.has_content() && len > self.room() { self.trunc += 1; continue; } let at = self.seg_start + self.seg_len; self.buf.resize(at + len, 0); self.buf[at..at + len].copy_from_slice(f); self.seg_len += len; }
+            else { if self.has_content() && len > self.room() { self.trunc += 1; continue; } self.buf.extend_from_slice(f); self.seg_len += len; }
         }
     }
     fn push_tick_end(&mut self, tick: u32, move_seq: u32, x: f32, y: f32, state: u8, layer: u8) {
-        self.flush_state(); if (!self.seg_open || (21 > self.room() && self.has_content())) && !self.next_within(true) { self.trunc += 1; return; }
-        let at = self.seg_start + self.seg_len; self.buf.resize(at + 21, 0); let d = &mut self.buf[at..at + 21]; d[0..2].copy_from_slice(&19u16.to_le_bytes()); d[2] = tide::proto::S_TICK_END; d[3..7].copy_from_slice(&tick.to_le_bytes()); d[7..11].copy_from_slice(&move_seq.to_le_bytes());
-        d[11..15].copy_from_slice(&x.to_le_bytes()); d[15..19].copy_from_slice(&y.to_le_bytes()); d[19] = state; d[20] = layer; self.seg_len += 21;
+        debug_assert_eq!(self.buf.len(), self.seg_start + self.seg_len); self.flush_state(); if (!self.seg_open || (21 > self.room() && self.has_content())) && !self.next_within(true) { self.trunc += 1; return; }
+        let mut d = [0u8; 21]; d[0..2].copy_from_slice(&19u16.to_le_bytes()); d[2] = tide::proto::S_TICK_END; d[3..7].copy_from_slice(&tick.to_le_bytes()); d[7..11].copy_from_slice(&move_seq.to_le_bytes());
+        d[11..15].copy_from_slice(&x.to_le_bytes()); d[15..19].copy_from_slice(&y.to_le_bytes()); d[19] = state; d[20] = layer; self.buf.extend_from_slice(&d); self.seg_len += 21;
     }
     fn finish(mut self) -> (usize, usize, usize, usize) {
         self.flush_state(); if self.seg_open { set_nrel(&mut self.buf[..], self.nrel_at, self.n); } debug_assert!(self.seg_open && self.own_segs > 0);
@@ -268,11 +269,11 @@ mod tests {
         let total = ds.len(); assert!((1..=MAX_SEGMENTS).contains(&total)); for (i, d) in ds.iter().enumerate() { let p = parse_data(d).unwrap(); assert_eq!((p.seg as usize, p.nseg as usize), (i, total)); assert!(if i + 1 < total { d.len() == STATE_SEG } else { d.len() >= DATA_HDR && d.len() <= STATE_SEG }); }
         if let Some(e) = expect { assert_eq!(ds.iter().flatten().copied().collect::<Vec<u8>>().as_slice(), e); } total
     }
-    fn client(session: u32) -> ClientConn {
+    fn client(session: u32, marker: bool) -> ClientConn {
         let (mut c, mut s) = (ClientConn::new(7), Vec::new());
         let mut d = vec![K_CHALLENGE]; d.extend_from_slice(&7u64.to_le_bytes()); d.extend_from_slice(&99u64.to_le_bytes()); c.on_datagram(&d, &mut s);
         let mut d = vec![K_ACCEPT]; d.extend_from_slice(&7u64.to_le_bytes()); d.extend_from_slice(&session.to_le_bytes()); c.on_datagram(&d, &mut s);
-        let mut d = Vec::new(); let at = put_data_header(&mut d, session, 1, 0, 2, 0, 1); put_rel(&mut d, 1, b"\x01\x00\xA0"); set_nrel(&mut d, at, 1); c.on_datagram(&d, &mut s); c
+        if marker { let mut d = Vec::new(); let at = put_data_header(&mut d, session, 1, 0, 2, 0, 1); put_rel(&mut d, 1, b"\x01\x00\xA0"); set_nrel(&mut d, at, 1); c.on_datagram(&d, &mut s); } c
     }
     fn feed(c: &mut ClientConn, ds: &[Vec<u8>]) -> Vec<u8> { let mut s = Vec::new(); for d in ds { assert!(c.on_datagram(d, &mut s)); } s }
     struct Parts { rel: Vec<Vec<u8>>, state: Vec<[u8; STATE_RECORD]>, bob: Vec<Vec<u8>>, end: Option<Vec<u8>> }
@@ -305,7 +306,7 @@ mod tests {
             r
         }).collect();
         let (mut rng, mut saw_shared, mut saw_trunc, mut saw_tick_end) = (0x1234_5678u64, [false; 2], false, false);
-        let edge = [0usize, 1, 15, 16, 17, 30, 60, 104, 105, 106, 210, 250, 500, 5_000, 27_000];
+        let edge = [0usize, 1, 15, 16, 17, 30, 60, 104, 105, 106, 27_000, 210, 250, 500, 5_000];
         for i in 0..(200 + edge.len()) {
             let (tick, id) = (100 + i as u32, i as u32 + 1);
             let n = match i % 8 { 0 => 0, 1 => 1, 2 => 37, 3 => 105, 4 => 106, 5 => 500, 6 => 5_000, _ => if i == 199 { 27_000 } else { (rng % 300 + 1) as usize } };
@@ -331,7 +332,7 @@ mod tests {
                 for k in 0..blen { bob.push((i + j + k) as u8); }
             }
             let mut rel_frames = Vec::new();
-            if i % 5 == 0 && !(i >= 200 && edge[i - 200] == 27_000) {
+            if i % 5 == 0 {
                 for j in 0..1 + i % 3 { let blen = 17 + i % 40; let mut f = ((blen + 1) as u16).to_le_bytes().to_vec(); f.push(0xA0); f.extend(std::iter::repeat_n((i + j) as u8, blen)); rel_frames.push(f); }
             }
             let o = out(tick, &spans, rec, &bob);
@@ -349,7 +350,7 @@ mod tests {
                 if zc { saw_shared[zi] |= shares > 0; } else { assert_eq!(shares, 0); } saw_trunc |= trunc > 0;
                 assert_eq!(check_wire(&got, None), shares + msg.own_segs as usize);
                 assert_eq!((total as usize, trunc), (got.iter().map(Vec::len).sum::<usize>(), trunc_pk), "client {i} zc={zc}");
-                let mut cn = client(id); let sn = feed(&mut cn, &got); let mut cp = client(id); let sp = feed(&mut cp, &pk_ds(&ref_buf, ref_segs));
+                let mut cn = client(id, true); let sn = feed(&mut cn, &got); let mut cp = client(id, true); let sp = feed(&mut cp, &pk_ds(&ref_buf, ref_segs));
                 let (pn, pp) = (parts(&sn, tick), parts(&sp, tick)); saw_tick_end |= pn.end.is_some() && pp.end.is_some(); same(pn, pp, tick);
             }
         }
@@ -367,14 +368,16 @@ mod tests {
         for zc in [false, true] {
             let mut batch = IovecBatch::default(); let (total, trunc, _) = batch.stage(0, addr, hdr, &mut RelArena::default(), tick, &stats, &o, zc);
             assert_eq!((total as usize, trunc), (ref_buf.len(), 330)); let ds = datagrams(&batch, &rec); assert_eq!(check_wire(&ds, Some(&ref_buf)), 255);
-            let mut cn = client(7); let sn = feed(&mut cn, &ds); let mut cp = client(7); let sp = feed(&mut cp, &pk_ds(&ref_buf, ref_segs));
+            let mut cn = client(7, true); let sn = feed(&mut cn, &ds); let mut cp = client(7, true); let sp = feed(&mut cp, &pk_ds(&ref_buf, ref_segs));
             assert_eq!(parts(&sn, tick).state.len(), 254 * 105); same(parts(&sn, tick), parts(&sp, tick), tick);
         }
         let mut arena = RelArena::default(); arena.enqueue(&[1u8, 0, 0xA0]); let mut batch = IovecBatch::default();
         let (_, trunc, _) = batch.stage(0, addr, hdr, &mut arena, tick, &stats, &o, true); assert_eq!(trunc, 331);
-        let snap = arena.snapshot(); assert_eq!(snap.len(), 1); assert_ne!(snap[0].2, tick);
+        let snap = arena.snapshot(); assert!(snap.len() == 1 && snap[0].2 == tick);
         let ds = datagrams(&batch, &rec); assert_eq!(check_wire(&ds, None), 255);
-        let mut cn = client(7); let sn = feed(&mut cn, &ds); let pn = parts(&sn, tick); assert!(pn.rel.is_empty() && pn.end.is_some() && pn.state.len() == 254 * 105);
+        let mut pa = RelArena::default(); pa.enqueue(&[1u8, 0, 0xA0]); let mut pk = super::super::pack::Packer::new(Vec::new(), hdr); pa.pack_due(tick, &mut pk); pk.push_state_spans(tick, o.spans, o.rec); pk.push_tick_end(tick, o.move_seq, o.x, o.y, o.state, o.layer); let (rb, rs) = pk.finish();
+        let mut cn = client(7, false); let sn = feed(&mut cn, &ds); let pn = parts(&sn, tick); assert!(pn.rel.len() == 1 && pn.end.is_some() && pn.state.len() == 253 * 105 + 104);
+        let mut cp = client(7, false); let sp = feed(&mut cp, &pk_ds(&rb, rs)); same(pn, parts(&sp, tick), tick);
     }
     #[test]
     fn reliable_burst_past_cap_defers_unmarked() {
@@ -390,7 +393,7 @@ mod tests {
             assert_eq!((trunc, total as usize), (46, ref_buf.len())); let snap = a.snapshot(); assert_eq!(snap.len(), 300);
             assert!(snap[..254].iter().all(|m| m.2 == tick) && snap[254..].iter().all(|m| m.2 != tick));
             let ds = datagrams(&batch, &[]); assert_eq!(check_wire(&ds, Some(&ref_buf)), 254);
-            let mut cn = client(9); let sn = feed(&mut cn, &ds); let mut cp = client(9); let sp = feed(&mut cp, &pk_ds(&ref_buf, ref_segs));
+            let mut cn = client(9, true); let sn = feed(&mut cn, &ds); let mut cp = client(9, true); let sp = feed(&mut cp, &pk_ds(&ref_buf, ref_segs));
             same(parts(&sn, tick), parts(&sp, tick), tick);
         }
     }
