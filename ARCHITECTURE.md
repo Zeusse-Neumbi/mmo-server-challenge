@@ -1,4 +1,4 @@
-# Architecture — Openwater V5.2+
+# Architecture — Openwater V5.3
 
 System design for a ≥20,000-player hold on one AWS `c6in.2xlarge`
 (8 vCPU Ice Lake, 16 GB, 12.5 Gbps ENA, stock Ubuntu 24.04 kernel networking).
@@ -16,11 +16,11 @@ player-facing overview & benchmarks: [`README.md`](README.md).
 
 ```
                     ┌──────────────┐   batched inputs    ┌─────────────────────────────┐
-  tide-bot ────────▶│  RX threads  │────────────────────▶│  game tick (20 Hz)          │
-  (bots)            │  epoll +     │  1-pass 250 ms sweep │  sim → grid → Row-Chord AOI │
-  browser ──▶ tide- │  recvmmsg ×2 │                      │  → hoisted AVX2 (+INF)      │
-  bridge (WS↔UDP)   └──────────────┘                      │  → InfoRow / Seg::Ext GSO   │
-                    same binary/code path                 └──────────────┬──────────────┘
+  tide-bot ────────▶│  RX threads  │────────────────────▶│  game tick (20 Hz)               │
+  (bots)            │  epoll +     │  1-pass 250 ms sweep │  sim → adaptive grid (3.125/100) │
+  browser ──▶ tide- │  recvmmsg ×2 │                      │  → Row-Chord AOI → AVX2 put8     │
+  bridge (WS↔UDP)   └──────────────┘                      │  → Direct RelArena / ZC GSO      │
+                    same binary/code path                 └──────────────┬───────────────────┘
                     for bots + humans                                    │ single-copy pack
                     ┌──────────────┐                                     ▼
                     │  sys_tune    │                        sendmmsg + UDP GSO → UDP 7000-7015
@@ -64,38 +64,36 @@ From upstream v1 (`docs/CORE.md`, `docs/PROTOCOL.md`, `data/core.json`):
   The opt-in late-tick skip path (`19144fe`) ships disabled; it must not be enabled in
   official runs until that ruling lands.
 
-## V5.2+ engine pillars & runtime flags
+## V5.3 engine pillars & runtime flags
 
 | Pillar | Design | Runtime flag(s) / rollback |
 |---|---|---|
 | 16-site spawns | 4×4 Archipelago (10,000×10,000, 3,000u jumps); crowd-aware rotated Halton spawns pick uncrowded candidates | `TIDE_SPAWN=halton` (rollback: `uniform`) |
-| Row-Chord AOI | L2-resident contiguous row-bucket slices; zero hot-loop hash-set churn (`game/row_buckets.rs`, `game/cells.rs`) | `TIDE_AOI=chord` (rollback: `cells`) |
-| Hoisted AVX2 | Loop-hoisted non-FMA AVX2 distance test, `prev4 = +INF` sentinel, 4-ahead viewer prefetch (`game/simd.rs`) | `TIDE_SIMD=avx2` (rollback: `scalar`) |
-| Zero-copy TX | Multi-span `Seg::Ext`, `STATE_SEG=1395`, 46-seg GSO blocks, lock-free `RelArena`, 32-byte `InfoRow`; iovec TX path | `TIDE_TX_IOVEC=1` (rollback: `0`) |
-| Steady work split | Cached round-robin steady chunks; 1-pass 250 ms RX sweep; `sys_tune` + `sys_log`; `panic = "abort"` is configured in the submission profile (`submissions/openwater-zeusse-neumbi/Cargo.toml` on branch `submission/openwater-zeusse-neumbi`, commit `110e3aa`), not in the workspace root `Cargo.toml` `[profile.release]` | `TIDE_CHUNKS=256` (clamped `1..=512`, rollback: `32`), `TIDE_SPLIT=chunks` (rollback: `lpt`), `TIDE_REBASE_TICKS=20` |
+| Adaptive Row-Chord AOI | Single-pass `3.125u` (`>=200`/row) / `100u` buckets, grid-order `Grid.info_rows` with +8-ahead prefetch, `PAD=16`/`REC_SLACK=5` padded tails (`game/grid_chord.rs`, `game/row_buckets.rs`, `game/cells.rs`) | `TIDE_AOI=chord` (rollback: `cells`) |
+| AVX2 `put8` + edge gather | Compile-time `BITS` LUT, non-FMA `only_avx2`/`both_avx2`, flat `edge_k` sliver records with raw-pointer 16-byte `gather`, `prev4 = +INF` sentinel, 4-ahead viewer prefetch (`game/simd.rs`, `udp/pack.rs`) | `TIDE_SIMD=avx2` (rollback: `scalar`) |
+| Zero-copy TX & direct `RelArena` | Whole-105-record zero-copy STATE + single contiguous flat buffer remainder, `FLUSH_MSGS=64`/`FLUSH_BUF=256 KiB`, `STATE_SEG=1395`/46-seg GSO, `rel_reserve` starvation guard, direct-to-`RelArena` framing with `WELCOME`-first `begin_tick` (`udp/tx_iovec.rs`, `udp/rel_arena.rs`) | `TIDE_TX_ZEROCOPY=1` (rollback: `0`), `TIDE_TX_IOVEC=1` (rollback: `0`) |
+| Steady work split | 256 cached round-robin steady chunks, unpaced single-pass `exec_steady_chunk`, skipped redundant `flush_workers` barrier in steady-inline mode; 1-pass 250 ms RX sweep; `sys_tune` + `sys_log`; `panic = "abort"` is configured in the submission profile (`submissions/openwater-zeusse-neumbi/Cargo.toml` on branch `submission/openwater-zeusse-neumbi`, commit `9ff7f23`), not in the workspace root `Cargo.toml` `[profile.release]` | `TIDE_CHUNKS=256` (clamped `1..=512`, rollback: `32`), `TIDE_SPLIT=chunks` (rollback: `lpt`), `TIDE_REBASE_TICKS=20` |
 | Pacing / RX | Tick pacing and batched RX pacing, pinned threads, THP off | `TIDE_PACE_MS=0`, `TIDE_RX_PACE_MS=2`, `TIDE_RX_BATCH=256`, `TIDE_PIN=1`, `TIDE_THP_OFF=1`, `TIDE_SYS_LOG=1` |
 | Late-tick skip (opt-in, OFF) | Skip stale ticks under overload — **disabled pending upstream #21** | `TIDE_SKIP_LATE_TICKS=0` (default OFF) |
 
-Every optimisation above is an A/B-proven, flag-gated change with a same-binary
-rollback path; wire output is held byte-identical (`0.00%` drift in the recorded
-27k `converge` A/B runs — see `README.md`).
+Every optimisation above has a same-binary rollback path (except unconditional direct `RelArena` framing, covered by differential/conformance tests); exact wire/neighbor parity is verified across test suites and `bench_v2` runs (see `README.md`).
 
 ## Module layout (current, every file ≤ 500 lines)
 
 Enforced by `scripts/check_file_limits.sh` + `.file-size-allowlist` (see
 `CONTRIBUTING.md`). **0 allowlisted God-files**: `.file-size-allowlist` has no
 entries (comment only) and the gate exits 0. Line counts below are the actual
-`wc -l` counts at `19144fe`.
+`wc -l` counts at `93dedd9`.
 
-| Area | Modules (`wc -l` at `19144fe`) |
+| Area | Modules (`wc -l` at `93dedd9`) |
 |---|---|
 | `crates/common/src/` | `archipelago.rs` 343 · `core.rs` 299 · `data.rs` 162 · `lib.rs` 16 · `proto.rs` 428 · `rng.rs` 61 · `rules.rs` 228 · `sim.rs` 238 · `terrain.rs` 319 |
 | `crates/common/src/map/` | `field.rs` 95 · `mod.rs` 168 · `parse.rs` 120 · `tests.rs` 90 · `validate.rs` 153 |
 | `crates/common/src/proto/` | `gate41_tests.rs` 85 |
 | `crates/common/src/udp/` | `client.rs` 317 · `client_tests.rs` 143 · `codec.rs` 123 · `mod.rs` 49 |
 | `crates/server/src/` | `lib.rs` 11 · `main.rs` 130 · `net.rs` 450 · `sys_log.rs` 183 · `sys_tune.rs` 216 |
-| `crates/server/src/game/` | `aoi.rs` 360 · `casts.rs` 30 · `cells.rs` 279 · `fanout.rs` 496 · `fanout_tests.rs` 500 · `fishing.rs` 442 · `gate41_tests.rs` 127 · `grid.rs` 404 · `history.rs` 174 · `info_table.rs` 157 · `mod.rs` 498 · `oracle_tests.rs` 359 · `pacing.rs` 348 · `row_buckets.rs` 357 · `ser.rs` 97 · `sim.rs` 463 · `simd.rs` 296 · `simd_tests.rs` 61 · `spawn.rs` 246 · `tests.rs` 469 · `types.rs` 446 |
-| `crates/server/src/udp/` | `bench_support.rs` 128 · `gate41_tests.rs` 120 · `mod.rs` 75 · `pack.rs` 337 · `rel_arena.rs` 104 · `rx.rs` 396 · `session.rs` 472 · `sockopt.rs` 289 · `tx.rs` 497 · `tx_iovec.rs` 462 · `txmode.rs` 494 · `txqueue.rs` 494 |
+| `crates/server/src/game/` | `aoi.rs` 368 · `casts.rs` 30 · `cells.rs` 279 · `fanout.rs` 500 · `fanout_tests.rs` 500 · `fishing.rs` 442 · `gate41_tests.rs` 127 · `grid.rs` 421 · `grid_chord.rs` 89 · `history.rs` 174 · `info_table.rs` 159 · `mod.rs` 500 · `oracle_tests.rs` 359 · `pacing.rs` 348 · `row_buckets.rs` 445 · `ser.rs` 120 · `sim.rs` 463 · `simd.rs` 346 · `simd_tests.rs` 86 · `spawn.rs` 269 · `tests.rs` 472 · `types.rs` 447 |
+| `crates/server/src/udp/` | `bench_support.rs` 128 · `gate41_tests.rs` 120 · `mod.rs` 75 · `pack.rs` 359 · `rel_arena.rs` 145 · `rx.rs` 396 · `session.rs` 472 · `sockopt.rs` 289 · `tx.rs` 498 · `tx_iovec.rs` 500 · `txmode.rs` 494 · `txqueue.rs` 494 |
 | `crates/server/src/udp/tx/` | `sender.rs` 462 · `tests.rs` 85 |
 | `crates/server/src/udp/tx/sender/` | `wake.rs` 118 |
 | `crates/server/src/udp/txqueue/` | `batch.rs` 52 |
@@ -147,7 +145,7 @@ Consequences by construction:
 - **Zero hot-path CPU cost**: no per-tick gameplay calls, per-viewer extension
   fan-out, or join snapshots unless a human client explicitly asks (action-reply).
 - **Frozen-core safety**: movement, tick, AOI, hotspot-jump and conformance rules
-  are untouched, so the V5.2+ engine keeps its measured behaviour whether or not
+  are untouched, so the V5.3 engine keeps its measured behaviour whether or not
   the gameplay layer is present.
 - **Canon migration**: prototype visuals were authored on the earlier 9-reef map
   and are being adapted onto the live 16-site Archipelago map as the vertical

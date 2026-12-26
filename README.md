@@ -64,7 +64,7 @@ bash research/bench/bench_v2.sh quick   # quick smoke run; use `standard` for th
 cargo run --release -p tide-server --features bench --example bench_fanout -- --scenario converge --mode pack --players 27000 --terrain data/archipelago_terrain.txt
 ```
 
-## Benchmark Progression & V5.2+ Proof
+## Benchmark Progression & V5.3 Proof
 
 ### Official AWS `c6in.2xlarge` scores (the only scores that count)
 
@@ -75,66 +75,70 @@ cargo run --release -p tide-server --features bench --example bench_fanout -- --
 | Openwater v2 | `openwest` | **11,000** | Official 5-min hold on `d01b7f5`; best-proven rollback = v1 `3db025b` (11,500) |
 | Openwater v3 | Archipelago, 9-reef map | **19,000** | PR #13 run `49636474991` on `37d1723`; hold 19k pass p95 25 / p99 47 ms, vis 100%, ENA 0 |
 | V5.0 Stage 0 | Archipelago | **19,000** | Run `51745367559` on `b4010cd`; hold 19k p95 28 / p99 94 ms, 51,723 B/p/s, ENA 0 |
-| **V5.2+** | **16-site Archipelago** | **Pending official run** | Submission commit `110e3aa` on PR #13 (fork `19144fe`, synced and CI pending/running) — pending official AWS run |
+| V5.2+ | 16-site Archipelago | **22,000** | Run `51920094023` on `110e3aa` (ramp 24,000); hold p50 6 / p95 13 / p99 18 ms, vis 100%, 0 drops; 23k missed on p99 118 ms only |
+| **V5.3** | **16-site Archipelago** | **Pending official run** | Submission commit `9ff7f23` on PR #13 (fork `93dedd9`) — pending official AWS run |
 
-Official 20,000 on one `c6in.2xlarge` is not yet claimed. Local loopback numbers below are comparable only as same-session A/B deltas (shared kernel, no ENA/NIC effects).
+V5.2+ reached **22,000** official hold (**24,000** ramp); V5.3 (`9ff7f23`) is pending its official run. Local loopback numbers below are comparable only as same-session A/B deltas (shared kernel, no ENA/NIC effects).
 
-### Verified local A/B proof on `19144fe`
+### Verified local proof on `93dedd9` (V5.3)
 
-> **Local proof only** — 4-core laptop, `powersave` governor, `bench_fanout`/loopback. These are **not official AWS scores**; they show same-host, same-seed deltas against the named baselines.
+> **Local proof only** — 4-core laptop, `powersave` governor, `RUSTFLAGS="-C target-cpu=native"`. These are **not official AWS scores**. On the final idle `pack` run, `powersave` boosted to `3.9–4.1 GHz` (`load1 0.45–0.58`, `51–53°C`); compare `work_worker_ms`, user CPU, and live `6k` hold ratios alongside raw `tot50`.
 
-**27k `converge`, `pack` mode — ABBA vs `v5.2-green` (`6dd8b45`, 6/6 pairs, `0.00%` wire drift, `12,894,622,634` exact bytes):**
+**27k `converge`, `pack` mode (default 120 ticks, 20 warmup):**
 
-| Metric (p50) | Before | After | Delta |
-|---|---:|---:|---:|
-| `total_tick_ms_p50` | 29.296 ms | 21.733 ms | **−25.82%** |
-| `fanout_pack_ms_p50` | 26.782 ms | 19.023 ms | **−28.97%** |
-| `scan_worker_ms_p50` | 83.738 ms | 48.635 ms | **−41.92%** |
-| `sim_ms_p50` | 0.487 ms | 0.190 ms | **−60.98%** |
+| Metric (p50) | `v5.2-green` (`6dd8b45`) | V5.2 (`19144fe`) | V5.3 (`93dedd9`) | Delta vs `19144fe` |
+|---|---:|---:|---:|---:|
+| `total_tick_ms_p50` | 29.296–30.99 ms | 21.733 ms | **10.020–10.345 ms** | **−53.2%** |
+| `fanout_pack_ms_p50` | 26.78–28.40 ms | 19.023 ms | **8.721–9.069 ms** | **−53.2%** |
+| `scan_worker_ms_p50` | 83.738–88.04 ms | 48.635 ms | **20.685–20.867 ms** | **−57.3%** |
+| `grid_ms_p50` | 1.911–1.953 ms | 2.479 ms | **1.064–1.067 ms** | **−57.0%** |
+| `sim_ms_p50` | 0.487 ms | 0.190 ms | **0.122–0.123 ms** | **−35.5%** |
+| `work_worker_ms` | 13,280–13,991 | 9,601 | **5,050.9–5,077.2** | **−47.3%** |
 
-**27k `converge`, `inline-send` mode (4 pairs, `0.00%` wire drift):**
+Wire bytes: `12,894,572,989` vs `12,894,622,634` (`−49,645 B`, `−0.00038%` over `12.89 GB`).
 
-| Metric (p50) | Before | After | Delta |
-|---|---:|---:|---:|
-| `pack_worker_ms_p50` | 28.268 ms | 24.294 ms | **−14.06%** |
-| `scan_worker_ms_p50` | 133.796 ms | 78.231 ms | **−41.53%** |
-| `total_tick_ms_p50` | 139.155 ms | 127.030 ms | **−8.71%** |
+**24k / 27k `inline-send` (4 cores, 1 port, 25 ticks, `0` server drops):**
 
-**20k `steady` evolution (same-binary comparisons where noted):**
+| Workload | `tot50` (ms) | `grid` (ms) | `scan` (ms) | `pack` (ms) | `user` (s) | `sys` (s) | `RSS` (MiB) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `24k steady` (`19144fe`) | 66.95–67.82 | 2.09–2.25 | 71.5–73.2 | 18.0–18.8 | 3.88–3.99 | 5.12–5.21 | — |
+| `24k steady` (`93dedd9`) | **39.02–39.18** | **0.92–0.95** | **27.43–28.25** | **7.30–7.37** | **1.92** | **3.75–3.77** | 1,154.6–1,154.7 |
+| `24k converge` (`19144fe`) | 54.88–56.38 | 2.26–2.36 | 40.8–42.3 | 12.7–12.8 | 2.77–2.85 | 4.78–4.82 | — |
+| `24k converge` (`93dedd9`) | **33.91–50.32** | **0.98–1.14** | **15.37–23.84** | **5.78–8.35** | **1.51–2.01** | **3.30–4.72** | 931.8–932.1 |
+| `27k converge` (`93dedd9`) | **53.82–57.11** | **1.25–1.29** | **24.44–25.75** | **9.30–9.70** | **2.38–2.46** | **5.60–5.83** | 1,164.6 |
 
-| Stage | Tick p50 | Wire | Note |
-|---|---:|---:|---|
-| Stage 1 (9-site) | 49.42 ms | 118,960 B/p/s | Pre-16-site baseline |
-| Stage 2 (16-site) | 20.03 ms | 79,771 B/p/s | 16-site Archipelago |
-| V5.2+ Row-Chord | **19.74 ms** | **79,622 B/p/s** | vs `cells` 27.92 ms on same binary (**−29.3%**) |
+*`RelArena` RSS note:* `bench_v2` spikes to `~932–1,165 MiB` when spawning all `24k–27k` players on tick 0 simultaneously; live `tide-server` measured **`21.3 MiB`** at `3,500p` and **`30.8 MiB`** at `6,000p`.
 
-**Tier-2 `tide-bot` release loopback** (`taskset -c 0-1` server, `2-3` bot; local laptop, not AWS):
+**Tier-2 `tide-bot` release loopback** (`taskset -c 0-1` server, `2-3` bot, 16 ports; local laptop, not AWS):
 
-| Run | Verdict | Jitter (p50/p95/p99) | Input rtt | Visibility | Errors |
+| Run | Verdict | Jitter (p50/p95/p99) | Input rtt | Visibility | Server / errors |
 |---|---|---|---|---|---|
-| 200 players / 60 s | **CONFORMANT** | 1 / 2 / 3 ms | 45 / 49 ms | 100.000% | 0 wrong/late `USE` |
-| 6,000 players / 60 s | **PASS (6,000)** | 19 / 48 / 63 ms | 85 / 97 ms | 100.000% | 0 missed/drops, 0 `use_late`/`udp-tx-drops`, skipped 0 |
+| `200p / 60s` (`93dedd9`) | **CONFORMANT** | **1 / 1 / 2 ms** | **45 / 45 ms** | 100.000% (38,063) | `0/1,859` wrong/late `USE`, `0` violations |
+| `200p / 60s` (`9ff7f23` `./run.sh`) | **CONFORMANT** | **1 / 2 / 2 ms** | **45 / 46 ms** | 100.000% (26,843) | `0/1,746` wrong/late `USE`, `0` violations, `skipped 0` |
+| `3,500p / 20s` instant (`93dedd9`, 2 reps) | **PASS** | **5–6 / 12 / 13–14 ms** | 59 / 65–66 ms | 100.000% | `grid 0.45–0.47 ms`, `skew 0.03–0.11 ms`, `late 0`, `VmHWM 21.3 MiB` |
+| `6,000p / 60s` converged (`19144fe`) | PASS (6,000) | 19 / 48 / 63 ms | 85 / 97 ms | 100.000% (4.50M) | `late 78`, `fanout 36.66 ms`, `grid 1.14 ms`, `u 47.4%` |
+| `6,000p / 60s` converged (`93dedd9`) | **PASS (6,000, 88% near)** | **12 / 23 / 27 ms** | **75 / 82 ms** | 100.000% (4.71M) | **`late 0`**, **`fanout 32.46 ms`**, **`grid 0.68 ms`**, **`u 29.7%`**, `0` drops/`use_late`, `skipped 0` |
 
-## Under the Hood — V5.2+ Engine Pillars
+## Under the Hood — V5.3 Engine Pillars
 
 Full detail, invariants, env flags and the exact module map: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 | Pillar | What it does |
 |---|---|
 | **16-site 4×4 Archipelago + crowd-aware rotated Halton spawns** | Spawns sample rotated Halton candidates and pick uncrowded ones, so convergence load is real but not a single-cell pile-up artifact |
-| **L2-resident Row-Chord AOI** | `TIDE_AOI=chord` (rollback: `cells`); contiguous row-bucket slices replace hash-set neighbour churn |
-| **Loop-hoisted non-FMA AVX2** | `prev4 = +INF` sentinel + 4-ahead viewer prefetch; distance test hoisted out of the inner loop, no FMA contraction surprises |
-| **Multi-span zero-copy `Seg::Ext`** | `STATE_SEG=1395`, 46-seg GSO, lock-free `RelArena`, 32-byte `InfoRow` — pack once per datagram, single copy |
-| **Cached round-robin steady chunks** | `TIDE_CHUNKS=256` (rollback: `TIDE_CHUNKS=32`), 1-pass 250 ms RX sweep, plus `sys_tune` + `sys_log`; `panic = "abort"` is configured in the submission profile (`submissions/openwater-zeusse-neumbi/Cargo.toml` on branch `submission/openwater-zeusse-neumbi`, commit `110e3aa`), not in the workspace root `Cargo.toml` `[profile.release]` |
+| **Adaptive Row-Chord AOI + grid-order `InfoRow`** | Single-pass `3.125u` (`>=200`/row) / `100u` buckets (`TIDE_AOI=chord`, rollback: `cells`), grid-order `Grid.info_rows` with +8-ahead prefetch, `PAD=16`/`REC_SLACK=5` padded tails |
+| **Branchless AVX2 `put8` + flat `edge_k` gather** | Compile-time `BITS` LUT, non-FMA `only_avx2`/`both_avx2`, raw-pointer 16-byte `gather`, `prev4 = +INF` sentinel, and 4-ahead viewer prefetch (`TIDE_SIMD=avx2`, rollback: `scalar`) |
+| **Whole-105-record zero-copy TX + direct `RelArena`** | `TIDE_TX_ZEROCOPY=1` (rollback: `0`), single contiguous flat buffer remainder, `FLUSH_MSGS=64`/`FLUSH_BUF=256 KiB`, `STATE_SEG=1395`/46-seg GSO, `rel_reserve` starvation guard, direct-to-`RelArena` framing with `WELCOME`-first `begin_tick` |
+| **256 cached steady chunks + host tuning** | `TIDE_CHUNKS=256` (clamp `1..=512`, rollback: `32`), unpaced single-pass `exec_steady_chunk`, skipped redundant `flush_workers` barrier in steady-inline mode, 1-pass 250 ms RX sweep, `sys_tune` + `sys_log`; `panic = "abort"` is configured in the submission profile (`submissions/openwater-zeusse-neumbi/Cargo.toml` on branch `submission/openwater-zeusse-neumbi`, commit `9ff7f23`), not in the workspace root `Cargo.toml` `[profile.release]` |
 
 ```mermaid
 flowchart LR
     RX["2-thread RX<br/>epoll + recvmmsg"] --> TICK["20 Hz tick"]
     TICK --> SIM["sim"]
-    SIM --> GRID["grid"]
-    GRID --> AOI["Row-Chord AOI"]
-    AOI --> SIMD["Hoisted AVX2<br/>prev4 = +INF"]
-    SIMD --> TX["InfoRow / Seg::Ext<br/>GSO pack"]
+    SIM --> GRID["adaptive grid<br/>3.125u / 100u"]
+    GRID --> AOI["Row-Chord AOI<br/>grid-order InfoRow"]
+    AOI --> SIMD["AVX2 put8 (+INF)<br/>flat edge_k gather"]
+    SIMD --> TX["Direct RelArena<br/>Zero-Copy GSO"]
     TX --> PORTS["UDP TX<br/>16 ports"]
     WEB["browser via tide-bridge"] --> RX
     TX --> WEB
@@ -182,7 +186,7 @@ A warm, wry 1956 field-bureau fiction: a drowned bell tolls once every sixty sec
 - **Zero bot special-casing**: identical binary, config and code path for bots and humans.
 - **Action-reply extensions only**: replies go to the actor; no continuous unsolicited extension streams (~0 B/player/s budget).
 - **Normal kernel networking only**: `epoll`, `recvmmsg`, `sendmmsg`, UDP GSO; `setup.sh` is sysctl-only.
-- **Disclosure — `TIDE_SKIP_LATE_TICKS=0` (OFF by default, unset in `run.sh`) pending maintainer ruling on [`arjaythedev/mmo-server-challenge#21`](https://github.com/arjaythedev/mmo-server-challenge/issues/21).** The opt-in tick-skip path exists in the code (`19144fe`) but ships disabled; enabling it waits on that upstream ruling.
+- **Disclosure — `TIDE_SKIP_LATE_TICKS=0` (OFF by default, unset in `run.sh`) pending maintainer ruling on [`arjaythedev/mmo-server-challenge#21`](https://github.com/arjaythedev/mmo-server-challenge/issues/21).** The opt-in tick-skip path exists in the code (`93dedd9`, added in `19144fe`) but ships disabled; enabling it waits on that upstream ruling.
 
 ## Repository Layout & Contributing
 
