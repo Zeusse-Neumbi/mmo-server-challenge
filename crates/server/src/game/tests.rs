@@ -4,12 +4,12 @@
 
 use super::aoi::build_view;
 use super::types::*;
-use crate::net::{ConnShared, Outbox, Peer};
+use crate::net::{ConnShared, NetStats, Outbox, Peer, Seg};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tide::archipelago::archipelago_map;
 use tide::map::TerrainMap;
-use tide::proto::{for_each_frame, S_CHAT, S_FEED, S_HOTSPOT, S_INFO, S_RESULT, S_WALLET, S_WORLD};
+use tide::proto::{for_each_frame, S_CHAT, S_FEED, S_HOTSPOT, S_INFO, S_LEAVE, S_RESULT, S_WALLET, S_WORLD};
 
 pub(super) fn peer() -> Peer {
     Peer::Tcp(Arc::new(ConnShared { out: Mutex::new(Outbox::default()), kill: AtomicBool::new(false) }))
@@ -382,4 +382,88 @@ fn gen_wrap_restarts_at_one_and_counts_both_cells() {
     let mut want = vec![w.ids[s[0]], w.ids[s[1]]];
     want.sort_unstable();
     assert_eq!(ids, want, "both players present exactly once in grid order");
+}
+
+/// Skipped survey tick: tick 4 is the phase-0 viewer's survey tick; skipping
+/// it (history row recorded, bcast/events preserved, no encode/fanout) makes
+/// tick 5 a catch-up survey with delta == 5. Exact `in_prev_hist` from the
+/// tick-0 ring row must deliver the entrant's INFO and the leaver's LEAVE
+/// exactly once, with no duplicate for the stayer.
+#[test]
+fn skipped_survey_tick_catches_up_with_delta_five() {
+    let (mut w, s) = world_with(4);
+    let (v, entrant, leaver, stayer) = (s[0], s[1], s[2], s[3]);
+    assert_eq!(w.views[v].phase, 0, "tick 4 is this viewer's survey tick");
+    // 5 u/tick trajectories from the tick-0 survey: entrant 160u -> 135u
+    // (outside AOI -> inside), leaver 140u -> 165u (inside -> outside).
+    let ex = [5160.0, 5155.0, 5150.0, 5145.0, 5140.0, 5135.0];
+    let lx = [5140.0, 5145.0, 5150.0, 5155.0, 5160.0, 5165.0];
+    let (bcast_mark, event_mark): (Vec<u8>, Vec<u8>) = (b"tick4-bcast".to_vec(), b"tick4-event".to_vec());
+    let bcast = Arc::new(Vec::new());
+    let mut tl = Tl::default();
+    for t in 0..=5u32 {
+        assert_eq!(w.tick, t);
+        for slot in s.iter() { w.xs[*slot] = 5000.0; w.ys[*slot] = 5000.0; }
+        w.xs[entrant] = ex[t as usize];
+        w.xs[leaver] = lx[t as usize];
+        w.xs[stayer] = 5040.0;
+        if t == 4 {
+            w.bcast = bcast_mark.clone();
+            w.views[v].events.extend_from_slice(&event_mark);
+            w.chat_ring[4].push((999, 0.0, 0.0)); // stale snapshot from 8 ticks ago
+            let events_before = w.views[v].events.clone();
+            super::pacing::skip_tick(&mut w); // record_history_row + tick += 1, no encode/fanout
+            assert_eq!(w.tick, 5);
+            assert_eq!(w.hist_x[4][entrant], ex[4], "skipped tick still records history");
+            assert_eq!(w.hist_id[4][leaver], w.ids[leaver]);
+            assert!(w.chat_ring[4].is_empty(), "stale chat snapshot must not leak");
+            assert_eq!(w.bcast, bcast_mark, "bcast preserved for tick 5");
+            assert_eq!(w.views[v].events, events_before, "events preserved for tick 5");
+            continue;
+        }
+        w.encode_and_grid();
+        if t < 5 {
+            let mut view = std::mem::take(&mut w.views[v]);
+            let got = scan_view(&w, v, &mut view, &mut tl, &bcast);
+            w.views[v] = view;
+            if t == 0 {
+                let mut enters = got.0;
+                enters.sort_unstable();
+                let mut want = vec![leaver as u32, stayer as u32];
+                want.sort_unstable();
+                assert_eq!(enters, want, "first survey introduces only in-AOI players");
+                assert!(got.1.is_empty());
+            } else {
+                assert!(got.0.is_empty() && got.1.is_empty(), "near ticks {t} owe no INFO/LEAVE, got enters {:?} leaves {:?}", got.0, got.1);
+            }
+            w.end_tick();
+            continue;
+        }
+        // Tick 5: catch-up survey (delta == 5) delivers the preserved buffers.
+        assert_eq!(w.bcast, bcast_mark);
+        assert!(w.views[v].events.windows(event_mark.len()).any(|x| x == &event_mark[..]), "events survive encode");
+        assert_eq!(w.views[v].last_survey_tick, 0);
+        w.fanout(&NetStats::default());
+        assert_eq!(w.views[v].last_survey_tick, 5, "off-phase catch-up survey at delta 5");
+        let Peer::Tcp(sh) = &w.players[v].as_ref().unwrap().shared else { panic!("fixture peers are TCP") };
+        let segs: Vec<Vec<u8>> = sh.out.lock().unwrap().segs.iter().map(|seg| match seg {
+            Seg::Own(b) => b.clone(),
+            Seg::Shared(a) => (**a).clone(),
+        }).collect();
+        assert!(segs.iter().any(|b| b.windows(event_mark.len()).any(|x| x == &event_mark[..])), "tick-4 events delivered");
+        assert!(segs.iter().any(|b| b.as_slice() == &bcast_mark[..]), "tick-4 bcast delivered as shared seg");
+        let (mut infos, mut leaves) = (Vec::new(), Vec::new());
+        for seg in &segs {
+            let _ = for_each_frame(seg, |op, body| {
+                if op == S_INFO && body.len() >= 4 { infos.push(u32::from_le_bytes(body[0..4].try_into().unwrap())); }
+                if op == S_LEAVE && body.len() >= 6 {
+                    let n = u16::from_le_bytes(body[4..6].try_into().unwrap()) as usize;
+                    for i in 0..n { leaves.push(u32::from_le_bytes(body[6 + 4 * i..10 + 4 * i].try_into().unwrap())); }
+                }
+                true
+            });
+        }
+        assert_eq!(infos, vec![w.ids[entrant]], "entrant INFO exactly once");
+        assert_eq!(leaves, vec![w.ids[leaver]], "leaver LEAVE exactly once");
+    }
 }

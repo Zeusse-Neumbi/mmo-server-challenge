@@ -25,6 +25,27 @@ use rayon::prelude::*;
 use tide::proto::STATE_RECORD;
 
 impl super::World {
+    /// Write this tick's history row standalone (post-movement positions;
+    /// dead slots record id 0). Only the rare skipped-tick branch calls it:
+    /// `encode_and_grid` keeps its fused Step 1 write for cache locality.
+    /// Also clears this tick's chat bucket so a stale snapshot from 8 ticks
+    /// ago can never leak into a later survey's chat window.
+    pub fn record_history_row(&mut self) {
+        let n = self.alive.len();
+        let hm = (self.tick as usize) & HIST_MASK;
+        for m in 0..HIST_LEN {
+            if self.hist_x[m].len() < n { self.hist_x[m].resize(n, 0.0); }
+            if self.hist_y[m].len() < n { self.hist_y[m].resize(n, 0.0); }
+            if self.hist_id[m].len() < n { self.hist_id[m].resize(n, 0); }
+        }
+        for i in 0..n {
+            self.hist_x[hm][i] = self.xs[i];
+            self.hist_y[hm][i] = self.ys[i];
+            self.hist_id[hm][i] = if self.alive[i] { self.ids[i] } else { 0 };
+        }
+        self.chat_ring[hm].clear();
+    }
+
     pub fn encode_and_grid(&mut self) {
         let n = self.alive.len();
         // The unchecked/prefetch accesses below (and the raw-pointer
