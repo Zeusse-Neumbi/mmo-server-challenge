@@ -221,15 +221,9 @@ fn main() {
 
         let bcast_arc = Arc::new(std::mem::take(&mut world.bcast));
         let bchunks = if args.mode == "cpu" { Vec::new() } else { chunk_broadcast(&bcast_arc) };
-        world.grid.work_cells.clear();
-        world.grid.work_cells.extend_from_slice(&world.grid.dirty);
-        {
-            let cells = &world.grid.cells;
-            world
-                .grid
-                .work_cells
-                .par_sort_unstable_by_key(|&c| std::cmp::Reverse(cells[c as usize].len));
-        }
+        let views_ptr = world.views.as_mut_ptr() as usize;
+        let units_ref = world.work_units();
+        let (units_ptr, units_len) = (units_ref.as_ptr(), units_ref.len());
         let ctx = FanCtx {
             tick: tick_no,
             alive: &world.alive,
@@ -269,13 +263,12 @@ fn main() {
         let (scan_a, pack_a, send_a, sampled_a) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
         let nm_a = AtomicU32::new(0);
         let cursor = AtomicUsize::new(0);
-        let units: &[u32] = &world.grid.work_cells;
         let items: &[u32] = &world.grid.items;
-        let cells_meta = &world.grid.cells;
-        // SAFETY: grid.items is a permutation of the alive slots, cell
+        // SAFETY: grid.items is a permutation of the alive slots, work
         // units partition it and are claimed once via the cursor, so
-        // views/seqs/pack_bufs slot accesses below are disjoint.
-        let views_ptr = world.views.as_mut_ptr() as usize;
+        // views/seqs/pack_bufs slot accesses below are disjoint; work_units
+        // is immutable until the next tick.
+        let units: &[(u32, u32)] = unsafe { std::slice::from_raw_parts(units_ptr, units_len) };
         let seqs_ptr = seqs.as_mut_ptr() as usize;
         let bufs_ptr = pack_bufs.as_mut_ptr() as usize;
         let null_sock_ref = &null_sock;
@@ -288,8 +281,7 @@ fn main() {
                 if i >= units.len() {
                     break;
                 }
-                let meta = &cells_meta[units[i] as usize];
-                let (a, b) = (meta.off, meta.off + meta.len);
+                let (a, b) = units[i];
                 for k in a..b {
                     let slot = items[k as usize] as usize;
                     if !ctx.alive[slot] {

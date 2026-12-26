@@ -108,7 +108,7 @@ impl<'a> Viewer<'a> {
             true
         };
         if !known {
-            self.tl.enters.push(q);
+            self.tl.enters.push(k);
         }
         self.push_span(k, k + 1);
         if !known || self.bob_always || fl & FL_CHANGED != 0 {
@@ -123,7 +123,7 @@ impl<'a> Viewer<'a> {
             return;
         }
         if !self.known(q as usize, id, join, in_prev) {
-            self.tl.enters.push(q);
+            self.tl.enters.push(k);
         }
         self.push_span(k, k + 1);
         self.bobber(fl, q as usize, id);
@@ -187,7 +187,7 @@ impl<'a> Viewer<'a> {
                         Mode::Near => in_disc(sx, sy, self.vx, self.vy, NEAR2),
                     };
                     if !known_before && !scanned {
-                        self.tl.enters.push(q as u32);
+                        self.tl.enters.push(k as u32);
                         self.push_span(k as u32, k as u32 + 1);
                         self.bobber(g.fl[k], q, id);
                     }

@@ -18,6 +18,7 @@ mod cells;
 mod fanout;
 mod fishing;
 mod grid;
+mod grid_chord;
 mod history;
 mod info_table;
 pub mod pacing;

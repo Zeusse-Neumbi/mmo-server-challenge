@@ -13,9 +13,9 @@ impl<'a> Viewer<'a> {
             return;
         }
         if box_far2(bx0, bx1, ry0, ry1, self.vx, self.vy) <= AOI2 && fl & FL_BOB == 0 {
-            for &q in &g.items[a as usize..b as usize] {
-                if q as usize != self.v {
-                    self.tl.enters.push(q);
+            for k in a as usize..b as usize {
+                if g.items[k] as usize != self.v {
+                    self.tl.enters.push(k as u32);
                 }
             }
             self.push_span_cell(a, b);
@@ -31,7 +31,7 @@ impl<'a> Viewer<'a> {
             let kk = k as usize;
             unsafe {
                 if in_disc(*g.px.get_unchecked(kk), *g.py.get_unchecked(kk), self.vx, self.vy, AOI2) {
-                    self.tl.enters.push(q);
+                    self.tl.enters.push(k);
                     self.push_span(k, k + 1);
                     self.bobber(*g.fl.get_unchecked(kk), q as usize, *g.gid.get_unchecked(kk));
                 }
@@ -130,7 +130,7 @@ impl<'a> Viewer<'a> {
             if fast_prev && !self.window_chat {
                 // Hoisted prev-disc scan: `!in_prev` lanes are the rare new entrants.
                 super::simd::for_each_disc_mask(&g.prev4_x[a8..b8], &g.prev4_y[a8..b8], self.pvx, self.pvy, AOI2, |off, len, mask| {
-                    let mut m = (!mask) & ((1u32 << len) - 1); while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let q = g.items[a8 + off + bit]; if q as usize != self.v { self.tl.enters.push(q); } }
+                    let mut m = (!mask) & ((1u32 << len) - 1); while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let kk = a8 + off + bit; let q = g.items[kk]; if q as usize != self.v { self.tl.enters.push(kk as u32); } }
                 });
                 return;
             }
@@ -149,7 +149,7 @@ impl<'a> Viewer<'a> {
                         self.in_prev_hist(q as usize, id)
                     };
                     if !in_prev && (!self.window_chat || !self.known(q as usize, id, *g.join_tick.get_unchecked(kk), false)) {
-                        self.tl.enters.push(q);
+                        self.tl.enters.push(kk as u32);
                     }
                 }
             }
@@ -218,7 +218,7 @@ impl<'a> Viewer<'a> {
                             // Full-now chunk, old-gen, no bobbers: known
                             // == in_prev, so one span + `mn & !mp` enters.
                             self.push_span_cell(a + off as u32, a + (off + len) as u32);
-                            let mut m = mn & !mp; while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let q = g.items[a8 + off + bit]; if q as usize != self.v { self.tl.enters.push(q); } }
+                            let mut m = mn & !mp; while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let kk = a8 + off + bit; let q = g.items[kk]; if q as usize != self.v { self.tl.enters.push(kk as u32); } }
                             return;
                         }
                         let mut todo = mn | mp;

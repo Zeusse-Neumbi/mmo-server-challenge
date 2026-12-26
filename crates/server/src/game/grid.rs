@@ -47,7 +47,13 @@ impl super::World {
     }
 
     pub fn encode_and_grid(&mut self) {
+        self.encode_grid(super::row_buckets::aoi_mode());
+    }
+    #[cfg(test)]
+    pub(crate) fn encode_and_grid_mode(&mut self, mode: super::row_buckets::AoiMode) { self.encode_grid(mode); }
+    fn encode_grid(&mut self, mode: super::row_buckets::AoiMode) {
         let n = self.alive.len();
+        let build_cells = mode == super::row_buckets::AoiMode::Cells || !self.udp || super::fanout::split_is_lpt();
         // The unchecked/prefetch accesses below (and the raw-pointer
         // fused pass) require every slot array to cover all n slots,
         // as the lockstep pushes in add_player maintain. Assert it so
@@ -62,6 +68,7 @@ impl super::World {
                 && self.bob.len() >= n
                 && self.changed.len() >= n
                 && self.chat_idx.len() >= n
+                && self.info_rows.len() >= n
                 && self.grid.cells.len() >= GRID * GRID
                 // Step 5 raw-writes these three (public fields): a
                 // caller that shrinks any of them must panic here,
@@ -75,6 +82,7 @@ impl super::World {
         // positions) before anything reads `tick - 4`. Sequential over
         // slots; dead slots record id 0 so stale occupants never match.
         let tick0 = self.tick;
+        let t4m = (tick0.wrapping_sub(4) as usize) & HIST_MASK;
         let hm = (tick0 as usize) & HIST_MASK;
         for m in 0..HIST_LEN {
             // Per-row checks: the rows are public, so one shortened
@@ -113,6 +121,7 @@ impl super::World {
         gr.dirty.clear();
         gr.chat_speakers.clear();
         gr.active_bobbers = 0;
+        if !build_cells { gr.row_buckets.chord_begin(n); }
 
         // Step 1: serial slot pass — changed flags, slot_cell, chat
         // speakers, active bobbers. All slot arrays have length n
@@ -153,6 +162,7 @@ impl super::World {
             }
             let (cx, cy) = cell_xy(x, y);
             let cell = (cy * GRID + cx) as u32;
+            if !build_cells { gr.row_buckets.chord_note(i, cy, x, self.bob[i] != (0, 0)); }
             if has_chats && self.chat_idx[i] != NONE {
                 gr.chat_speakers.push((i, x, y, cell));
                 self.chat_ring[hm].push((self.ids[i], x, y));
@@ -170,6 +180,7 @@ impl super::World {
             // scanning every speaker per viewer.
             gr.chat_speakers.sort_unstable_by_key(|s| s.3);
         }
+        if !build_cells { self.encode_chord(n, nalive, tick0, t4m); return; }
 
         // Step 2: parallel counting by cell range. Worker t owns cells
         // [t*range, (t+1)*range) of the 160k grid, scans the slot_cell
@@ -242,7 +253,6 @@ impl super::World {
         // writes into three cell-indexed arrays per player plus
         // history-ring gathers, a measurable part of the 0020
         // grid_ms regression (0.77 -> ~1.5 ms).
-        let t4m = (tick0.wrapping_sub(4) as usize) & HIST_MASK;
         let mut off = 0u32;
         for &c in &gr.dirty {
             let meta = &mut gr.cells[c as usize];
@@ -271,6 +281,7 @@ impl super::World {
         gr.gid.resize(nalive, 0);
         gr.fl.resize(nalive, 0);
         gr.rec.resize(nalive, [0; STATE_RECORD]);
+        gr.info_rows.resize(nalive, super::InfoRow::default());
         gr.prev4_x.resize(nalive, 0.0);
         gr.prev4_y.resize(nalive, 0.0);
         gr.prev4_id.resize(nalive, 0);
@@ -278,6 +289,7 @@ impl super::World {
         let tick = self.tick;
         let (ids, xs, ys, states, changed, bob, joins) =
             (&self.ids, &self.xs, &self.ys, &self.states, &self.changed, &self.bob, &self.join_tick);
+        let info = &self.info_rows;
         let (empty_f, empty_u): (&[f32], &[u32]) = (&[], &[]);
         let (hist4x, hist4y, hist4id): (&[f32], &[f32], &[u32]) = if tick >= 4 {
             (&self.hist_x[t4m], &self.hist_y[t4m], &self.hist_id[t4m])
@@ -296,6 +308,7 @@ impl super::World {
         let p4y_ptr = gr.prev4_y.as_mut_ptr() as usize;
         let p4id_ptr = gr.prev4_id.as_mut_ptr() as usize;
         let join_ptr = gr.join_tick.as_mut_ptr() as usize;
+        let info_ptr = gr.info_rows.as_mut_ptr() as usize;
         let has_p4 = tick >= 4;
         gr.items
             .par_iter()
@@ -307,6 +320,7 @@ impl super::World {
                     *px_ptr_as(px_ptr, k) = *xs.get_unchecked(q);
                     *px_ptr_as(py_ptr, k) = *ys.get_unchecked(q);
                     *px_ptr_as(gid_ptr, k) = id;
+                    *(info_ptr as *mut super::InfoRow).add(k) = *info.get_unchecked(q);
                     let r = rec_ptr_as(rec_ptr, k);
                     std::ptr::copy_nonoverlapping(id.to_le_bytes().as_ptr(), r, 4);
                     std::ptr::copy_nonoverlapping(xs.get_unchecked(q).to_le_bytes().as_ptr(), r.add(4), 4);
