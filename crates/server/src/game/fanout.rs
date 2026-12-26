@@ -235,6 +235,7 @@ impl FanSink for ProdSink<'_> {
             Peer::Udp(s) => {
                 let out = crate::udp::StateOut {
                     spans: &tl.state_spans,
+                    edge: &tl.edge_k.all(),
                     rec: &ctx.grid.rec,
                     bob_frames: &tl.bob_buf,
                     tick: ctx.tick,
@@ -244,7 +245,7 @@ impl FanSink for ProdSink<'_> {
                     state: ctx.states[v],
                     layer: ctx.layers[v],
                 };
-                let n = crate::udp::send_tick(s, &mut view.rel, &view.events, bchunks, &tl.rel_buf, ctx.tick, self.stats, &out);
+                let n = crate::udp::send_tick(s, &mut view.rel, &view.events, bchunks, &[], ctx.tick, self.stats, &out);
                 view.events.clear();
                 n
             }

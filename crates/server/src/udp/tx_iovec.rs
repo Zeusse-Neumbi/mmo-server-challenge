@@ -1,7 +1,3 @@
-//! Whole-105-record zero-copy STATE TX straight from `grid.rec` + single contiguous flat remainder:
-//! full `PER`-record segments stage only a 30-byte header (`shared`) and stream `rec` with 2 iovecs;
-//! everything else packs into one contiguous worker buffer per client. `TIDE_TX_ZEROCOPY=0` forces
-//! `shares = 0` (pure flat single-buffer), `TIDE_TX_IOVEC=0` falls back to `Packer`.
 use super::{pack::{StateOut, MAX_SEGMENTS, STATE_SEG}, rel_arena::RelArena, session::Session, sockopt, tx::{self, SendScratch, MAX_SEGS}};
 #[cfg(feature = "bench")] use super::tx::{COUNTERS, FLUSH_SEND_MAX_NS};
 use crate::net::NetStats;
@@ -22,7 +18,6 @@ fn zerocopy_enabled() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
     *V.get_or_init(|| parse_zerocopy_enabled(std::env::var("TIDE_TX_ZEROCOPY").ok().as_deref()))
 }
-/// Runtime rollback + activation guard: legacy `Packer` when disabled, sender mode, or no sockets.
 pub(super) fn active() -> bool {
     cfg!(target_os = "linux") && iovec_enabled() && super::txmode::tx_mode() == super::txmode::TxMode::Inline && !super::session::sockets().is_empty()
 }
@@ -46,11 +41,9 @@ impl IovecBatch {
         self.sock = None; self.nmsgs = 0; self.has_shared = false; self.rec_ptr = std::ptr::null(); self.rec_len = 0;
     }
     pub(super) fn needs_flush(&self) -> bool { self.nmsgs >= FLUSH_MSGS || self.buf.len() >= FLUSH_BUF }
-    /// Stage one client tick; flush first on socket or `rec` base/length change.
     fn stage(&mut self, sock: usize, addr: SocketAddr, hdr: (u32, u32, u32, u32), arena: &mut RelArena, tick: u32, stats: &NetStats, out: &StateOut, zerocopy: bool) -> (u64, usize, u64) {
         self.stage_with(sock, addr, hdr, arena, tick, stats, out, zerocopy, &|b: &mut IovecBatch, stats: &NetStats| b.flush(stats))
     }
-    /// Stage with an explicit flush target (production resolves the port socket; tests bind local ones).
     #[allow(clippy::too_many_arguments)]
     fn stage_with<F: Fn(&mut IovecBatch, &NetStats) -> u64>(&mut self, sock: usize, addr: SocketAddr, hdr: (u32, u32, u32, u32), arena: &mut RelArena, tick: u32, stats: &NetStats, out: &StateOut, zerocopy: bool, flush: &F) -> (u64, usize, u64) {
         let (rec_ptr, rec_len) = (out.rec.as_ptr(), out.rec.len());
@@ -75,7 +68,7 @@ impl IovecBatch {
             let mut own = Own { buf: &mut self.buf, hdr, shares, own_at, seg_start: own_at, seg_len: 0, seg_open: false, nrel_at: 0, n: 0, own_segs: 0, state_at: usize::MAX, state_count: 0, state_tick: 0, trunc: 0, trunc_rel: 0 };
             arena.pack_due_with(tick, |seq, body| own.rel(seq, body));
             for &(a, b) in &self.rest { if a < b { own.state_span(out.tick, &out.rec[a as usize..b as usize]); } }
-            own.unrel(out.bob_frames); own.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer); own.finish()
+            own.state_edge(out.tick, out.rec, out.edge); own.unrel(out.bob_frames); own.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer); own.finish()
         };
         let total = shares + own_segs; debug_assert!((1..=MAX_SEGMENTS).contains(&total), "iovec packer exceeded 255 segments");
         let head_at = own_at - shares * HEAD;
@@ -84,13 +77,11 @@ impl IovecBatch {
         self.msgs.push(Msg { at: own_at, len: own_len, shared: (shared_start, self.shared.len()), own_segs: own_segs as u32, addr });
         self.nmsgs += total.div_ceil(MAX_SEGS); ((shares * STATE_SEG + own_len) as u64, trunc + trunc_rel, flush_ns)
     }
-    /// Flush staged segments on this worker's port socket; returns send ns (0 without bench).
     pub(super) fn flush(&mut self, stats: &NetStats) -> u64 {
         if self.msgs.is_empty() { return 0; }
         let idx = self.sock.unwrap_or(0);
         match super::session::sockets().get(idx) { Some(sock) => self.flush_to(sock, sockopt::socket_gso(idx), stats), None => { self.reset(); 0 } }
     }
-    /// Build a two-pass `mmsghdr` train (<=46 segments/message, <=93 iovecs/message), send, account.
     fn flush_to(&mut self, sock: &UdpSocket, gso: bool, stats: &NetStats) -> u64 {
         if self.msgs.is_empty() { return 0; }
         #[cfg(feature = "bench")] let t0 = std::time::Instant::now();
@@ -195,6 +186,16 @@ impl<'a> Own<'a> {
             self.buf.extend_from_slice(src); self.seg_len += k * STATE_RECORD; self.state_count += k as u32; recs = &recs[k..];
         }
     }
+    fn state_edge(&mut self, tick: u32, rec: &[[u8; STATE_RECORD]], mut ks: &[u32]) { debug_assert_eq!(self.buf.len(), self.seg_start + self.seg_len); let src = super::pack::rec_bytes(rec); if ks.is_empty() { return; } if !self.seg_open && !self.next_within(false) { self.trunc += ks.len(); return; }
+        while !ks.is_empty() {
+            if self.state_at == usize::MAX || self.state_tick != tick { self.flush_state(); if STATE_HDR + STATE_RECORD > self.room() && self.has_content() && !self.next_within(false) { self.trunc += ks.len(); return; } self.open_state(tick); }
+            let fit = self.room() / STATE_RECORD; if fit == 0 { if !self.next_within(false) { self.trunc += ks.len(); return; } continue; }
+            let (k, base) = (fit.min(ks.len()), self.seg_start + self.seg_len); let need = k * STATE_RECORD;
+            if need + 3 <= self.room() { self.buf.resize(base + need + 3, 0); super::pack::gather(&mut self.buf[base..base + need + 3], src, &ks[..k]); self.buf.truncate(base + need); }
+            else { let m = k - 1; if m > 0 { self.buf.resize(base + m * STATE_RECORD + 3, 0); super::pack::gather(&mut self.buf[base..base + m * STATE_RECORD + 3], src, &ks[..m]); self.buf.truncate(base + m * STATE_RECORD); } let off = ks[m] as usize * STATE_RECORD; self.buf.extend_from_slice(&src[off..off + STATE_RECORD]); }
+            self.seg_len += need; self.state_count += k as u32; ks = &ks[k..];
+        }
+    }
     fn unrel(&mut self, frames: &[u8]) {
         debug_assert_eq!(self.buf.len(), self.seg_start + self.seg_len); self.flush_state(); let mut p = 0usize;
         while p + 2 <= frames.len() {
@@ -225,7 +226,6 @@ impl<'a> Own<'a> {
     }
 }
 
-/// Route one staged tick through `Tx.iovec`; returns packed bytes.
 pub(super) fn send_tick(s: &Session, arena: &mut RelArena, tick: u32, hdr: (u32, u32, u32, u32), stats: &NetStats, out: &StateOut) -> u64 {
     #[cfg(feature = "bench")] let t0 = std::time::Instant::now();
     tx::TX.with(|tx| {
@@ -253,7 +253,7 @@ mod tests {
     use std::{net::Ipv4Addr, time::Duration};
     use tide::{proto::{for_each_frame, S_BOBBERS, S_STATE, S_TICK_END}, udp::{parse_data, put_data_header, put_rel, ClientConn, K_ACCEPT, K_CHALLENGE}};
     fn out<'a>(tick: u32, spans: &'a [(u32, u32)], rec: &'a [[u8; STATE_RECORD]], bob: &'a [u8]) -> StateOut<'a> {
-        StateOut { spans, rec, bob_frames: bob, tick, move_seq: 3, x: 1.5, y: -2.5, state: 1, layer: 0 }
+        StateOut { spans, edge: &[], rec, bob_frames: bob, tick, move_seq: 3, x: 1.5, y: -2.5, state: 1, layer: 0 }
     }
     fn datagrams(b: &IovecBatch, rec: &[[u8; STATE_RECORD]]) -> Vec<Vec<u8>> {
         let mut out = Vec::new(); for m in &b.msgs {

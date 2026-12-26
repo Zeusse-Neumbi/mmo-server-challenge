@@ -403,6 +403,9 @@ impl super::World {
             });
         }
 
+        let pad_n = nalive + super::row_buckets::PAD;
+        for v in [&mut gr.px, &mut gr.py, &mut gr.prev4_x, &mut gr.prev4_y] { v.resize(pad_n, f32::INFINITY); v[nalive..pad_n].fill(f32::INFINITY); }
+        gr.rec.resize(nalive + super::row_buckets::REC_SLACK, [0u8; STATE_RECORD]);
         if use_rb { gr.row_buckets.rebuild(&gr.dirty, &gr.cells, &gr.cell_fl, gr.items.len(), &gr.join_tick, &gr.px, &gr.py, &gr.prev4_x, &gr.prev4_y, tick0); }
     }
 }

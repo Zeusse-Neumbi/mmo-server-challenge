@@ -28,7 +28,7 @@ fn send_tick_lock_resend_ack_branch() {
     let net = NetStats::default();
     let rec = vec![[0u8; STATE_RECORD]; 8];
     let spans = [(0u32, 4u32)];
-    let out = StateOut { spans: &spans, rec: &rec, bob_frames: &[], tick: 10, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };
+    let out = StateOut { spans: &spans, edge: &[], rec: &rec, bob_frames: &[], tick: 10, move_seq: 0, x: 0.0, y: 0.0, state: 0, layer: 0 };
     let rel = [1u8, 0, 0xA0]; // one reliable Ext frame
     let segs0 = bench_send().segments;
     let t0 = 10;

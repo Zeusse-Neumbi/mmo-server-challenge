@@ -146,13 +146,13 @@ fn fanout_udp_prod_sink_matches_sequential_send_tick() {
     walk(&mut seq, &bcast, |v, view, ctx, tl, shared| {
         spans |= !tl.state_spans.is_empty();
         bobs |= !tl.bob_buf.is_empty();
-        chat |= tl.rel_buf.windows(12).any(|x| x == b"hello fanout");
+        chat |= !tl.chat_from.is_empty();
         let Peer::Udp(s) = shared else { panic!("fixture peers are UDP") };
         let out = StateOut {
-            spans: &tl.state_spans, rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
+            spans: &tl.state_spans, edge: &tl.edge_k.all(), rec: &ctx.grid.rec, bob_frames: &tl.bob_buf, tick: ctx.tick,
             move_seq: ctx.move_seq[v], x: ctx.xs[v], y: ctx.ys[v], state: ctx.states[v], layer: ctx.layers[v],
         };
-        total += send_tick(s, &mut view.rel, &view.events, &bchunks, &tl.rel_buf, ctx.tick, &seq_stats, &out);
+        total += send_tick(s, &mut view.rel, &view.events, &bchunks, &[], ctx.tick, &seq_stats, &out);
         view.events.clear();
     });
     assert!(spans && bobs && chat, "fixture exercises spans, bobbers and chat");

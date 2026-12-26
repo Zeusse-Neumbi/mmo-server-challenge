@@ -4,6 +4,7 @@
 //! Split from the former monolithic `game.rs` (Step 02, Issue #4 PR1).
 
 use super::InfoRow;
+use super::simd::List;
 use super::row_buckets::RowBuckets;
 use crate::net::Peer;
 use std::cell::RefCell;
@@ -408,11 +409,9 @@ pub struct Tl {
     pub leaves: Vec<u32>,  // ids owed a LEAVE frame this tick
     pub chat_from: Vec<u32>,
     pub state_spans: Vec<(u32, u32)>,
+    pub edge_k: List, // ragged sliver STATE records (grid-order k), self removed at scan end
+    pub(super) edge_e: List, pub(super) edge_l: List, // SIMD scratch lists
     pub bobs: Vec<(u32, (i8, i8))>,
-    /// Serialized reliable frames (INFO/LEAVE/CHAT) for UDP; for TCP
-    /// `build_view` writes the full wire stream into `view.out` and
-    /// leaves this empty.
-    pub rel_buf: Vec<u8>,
     /// Serialized S_BOBBERS frames for the UDP unreliable tail.
     pub bob_buf: Vec<u8>,
 }

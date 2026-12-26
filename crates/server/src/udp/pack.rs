@@ -31,6 +31,7 @@ const CONTENT_SEGMENTS: usize = MAX_SEGMENTS - 1;
 pub struct StateOut<'a> {
     /// Contiguous grid-order ranges `[a, b)` into `rec`.
     pub spans: &'a [(u32, u32)],
+    pub edge: &'a [u32], // ragged single grid-order indices into `rec`
     pub rec: &'a [[u8; STATE_RECORD]],
     /// Pre-serialized S_BOBBERS frames (may be empty).
     pub bob_frames: &'a [u8],
@@ -41,6 +42,16 @@ pub struct StateOut<'a> {
     pub state: u8,
     pub layer: u8,
 }
+
+#[inline] pub(super) fn gather(dst: &mut [u8], src: &[u8], ks: &[u32]) {
+    if ks.is_empty() { return; }
+    let last = ks.iter().fold(0, |m, &k| m.max(k)) as usize;
+    assert!(last * STATE_RECORD + 16 <= src.len() && ks.len() * STATE_RECORD + 3 <= dst.len());
+    let (mut to, from) = (dst.as_mut_ptr(), src.as_ptr());
+    // SAFETY: k <= last keeps the 16-byte read in src; i*13+16 <= len*13+3 keeps the write in dst.
+    for &k in ks { unsafe { std::ptr::copy_nonoverlapping(from.add(k as usize * STATE_RECORD), to, 16); to = to.add(STATE_RECORD); } }
+}
+#[inline] pub(super) fn rec_bytes(rec: &[[u8; STATE_RECORD]]) -> &[u8] { unsafe { std::slice::from_raw_parts(rec.as_ptr() as *const u8, rec.len() * STATE_RECORD) } } // SAFETY: contiguous records
 
 /// Packs one client's tick into STATE_SEG-byte segments of one buffer.
 pub struct Packer {
@@ -187,6 +198,16 @@ impl Packer {
             if a < b {
                 self.push_state_slice(tick, &rec[a as usize..b as usize]);
             }
+        }
+    }
+    pub fn push_state_edge(&mut self, tick: u32, rec: &[[u8; STATE_RECORD]], mut ks: &[u32]) {
+        if ks.is_empty() { return; } let src = rec_bytes(rec);
+        while !ks.is_empty() {
+            if self.state_at == usize::MAX || self.state_tick != tick { self.flush_state(); if STATE_HDR + STATE_RECORD > self.room() && self.has_content() && !self.next_within(CONTENT_SEGMENTS) { self.truncated += ks.len(); return; } self.open_state(tick); }
+            let fit = self.state_fit(); if fit == 0 { if !self.next_within(CONTENT_SEGMENTS) { self.truncated += ks.len(); return; } continue; }
+            let (k, base) = (fit.min(ks.len()), self.buf.len()); let need = k * STATE_RECORD;
+            self.buf.resize(base + need + 3, 0); gather(&mut self.buf[base..base + need + 3], src, &ks[..k]); self.buf.truncate(base + need);
+            self.state_count += k as u32; ks = &ks[k..];
         }
     }
     pub fn push_tick_end(&mut self, tick: u32, move_seq: u32, x: f32, y: f32, state: u8, layer: u8) {
