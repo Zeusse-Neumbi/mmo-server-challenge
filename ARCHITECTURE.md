@@ -1,25 +1,38 @@
-# Architecture — Openwater v3
+# Architecture — Openwater V5.2+
 
 System design for a ≥20,000-player hold on one AWS `c6in.2xlarge`
-(8 vCPU, 16 GB, 12.5 Gbps ENA, Ubuntu 24.04, stock kernel networking).
-Frozen contract: [`docs/CORE.md`](docs/CORE.md) · wire format: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
+(8 vCPU Ice Lake, 16 GB, 12.5 Gbps ENA, stock Ubuntu 24.04 kernel networking).
+Frozen contract: [`docs/CORE.md`](docs/CORE.md) · wire format: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) ·
+player-facing overview & benchmarks: [`README.md`](README.md).
+
+![Live playable Openwater Archipelago client (join screen)](docs/images/archipelago-live.png)
+
+> The capture above is the **live playable 16-site Archipelago client** (`web/`). The upcoming
+> *Openwater: Tides of Titans* preview screens in `README.md` are a separate gameplay layer,
+> prototyped on the earlier 9-reef canon and being adapted onto the 16-site map; see
+> [Upcoming gameplay host seam](#upcoming-gameplay-host-seam-tides-of-titans).
 
 ## System overview
 
 ```
-                 ┌─────────────┐   UDP 7000-7015    ┌──────────────────┐
-  tide-bot ─────▶│  RX threads │──────────────────▶│  game tick (20 Hz)│
-  (bots)         │ epoll +     │  batched inputs     │  sim → grid → AOI │
-                 │ recvmmsg ×2 │                     │  → pack (GSO)     │
-  browser ──▶ tide-bridge ────▶│                   └────────┬─────────┘
-  (WebSocket)    (WS↔UDP)      └──────────────────┘          │ 1 pack / datagram
-                                          ▲                   ▼
-                                   same binary/code    sendmmsg + UDP GSO
-                                   path for bots+humans  (single copy)
+                    ┌──────────────┐   batched inputs    ┌─────────────────────────────┐
+  tide-bot ────────▶│  RX threads  │────────────────────▶│  game tick (20 Hz)          │
+  (bots)            │  epoll +     │  1-pass 250 ms sweep │  sim → grid → Row-Chord AOI │
+  browser ──▶ tide- │  recvmmsg ×2 │                      │  → hoisted AVX2 (+INF)      │
+  bridge (WS↔UDP)   └──────────────┘                      │  → InfoRow / Seg::Ext GSO   │
+                    same binary/code path                 └──────────────┬──────────────┘
+                    for bots + humans                                    │ single-copy pack
+                    ┌──────────────┐                                     ▼
+                    │  sys_tune    │                        sendmmsg + UDP GSO → UDP 7000-7015
+                    │  sys_log     │                        (16 ports, 46-seg blocks)
+                    └──────────────┘
 ```
 
-One shared 10,000×10,000 world, no shards/instances visible to players. Work may be
-split across threads/processes internally; players must never be able to tell.
+One shared 10,000×10,000 world with the 16-site 4×4 Archipelago, no shards/instances
+visible to players. Work may be split across threads internally (RX threads, cached
+round-robin steady chunks, scan/pack workers); players must never be able to tell.
+`sys_tune` applies host tuning at startup and `sys_log` provides the structured,
+low-overhead logging path — neither is on the per-player hot path.
 
 ## Frozen v1 core/protocol invariants (never break)
 
@@ -29,7 +42,8 @@ From upstream v1 (`docs/CORE.md`, `docs/PROTOCOL.md`, `data/core.json`):
 - 20 ticks/s; tick counter starts at 0; `TICK_END` every tick for every player.
 - AOI: everyone within 150 u, nobody beyond 155 u; ≤50 u every tick, 50–155 u at
   least every 4th tick.
-- Hotspot: seeded point jumping 3,000 u every 60 s (bots crowd it — the load case).
+- Hotspot: seeded point jumping 3,000 u every 60 s, axis-aligned on the Archipelago
+  (bots crowd it — the load case).
 - `USE`: server-decided, 20-tick cooldown (`REJECT 15`); odds from `data/core.json`.
 - `LAYER`: map check (`REJECT 16`) before lock check (`REJECT 17`); layer < 4.
 - Datagrams ≤ 1,400 bytes; malformed core frame ⇒ drop that client.
@@ -45,38 +59,60 @@ From upstream v1 (`docs/CORE.md`, `docs/PROTOCOL.md`, `data/core.json`):
 - **Normal kernel networking only**: `epoll`, `recvmmsg`, `sendmmsg`, UDP GSO allowed;
   no AF_XDP, DPDK, raw sockets, packet-building eBPF, custom kernels, `tc fq` on ENA.
   `setup.sh` is sysctl-only.
+- **`TIDE_SKIP_LATE_TICKS=0` (OFF by default, unset in `run.sh`) pending maintainer
+  ruling on [`arjaythedev/mmo-server-challenge#21`](https://github.com/arjaythedev/mmo-server-challenge/issues/21).**
+  The opt-in late-tick skip path (`19144fe`) ships disabled; it must not be enabled in
+  official runs until that ruling lands.
 
-## Target engine design (v3 pillars)
+## V5.2+ engine pillars & runtime flags
 
-| Pillar | Design | Replaces (v2 debt) |
+| Pillar | Design | Runtime flag(s) / rollback |
 |---|---|---|
-| AOI | True zero-set `prev4`: four previous-tick neighbour sets, zero hot-loop allocation | L3-thrashing `view.set` hash table |
-| Grid | Dirty-cell counting sort → contiguous grid records; only dirty cells rebuilt | Slow serial grid rebuild |
-| TX | Direct single-copy packing + UDP GSO; pack once per datagram, send batched | Per-recipient copies, peak-spike fan-out |
-| RX | 2-thread `epoll`/`recvmmsg`, pinned, batched | `--senders 2`/`batch=8` regressions reverted |
-| Game | Archipelago 9-reef map (`free 3 / hotspot 2`, 100% open L0), action-reply fishing | Mandatory-boat `openwest` hotspot crowding |
+| 16-site spawns | 4×4 Archipelago (10,000×10,000, 3,000u jumps); crowd-aware rotated Halton spawns pick uncrowded candidates | `TIDE_SPAWN=halton` (rollback: `uniform`) |
+| Row-Chord AOI | L2-resident contiguous row-bucket slices; zero hot-loop hash-set churn (`game/row_buckets.rs`, `game/cells.rs`) | `TIDE_AOI=chord` (rollback: `cells`) |
+| Hoisted AVX2 | Loop-hoisted non-FMA AVX2 distance test, `prev4 = +INF` sentinel, 4-ahead viewer prefetch (`game/simd.rs`) | `TIDE_SIMD=avx2` (rollback: `scalar`) |
+| Zero-copy TX | Multi-span `Seg::Ext`, `STATE_SEG=1395`, 46-seg GSO blocks, lock-free `RelArena`, 32-byte `InfoRow`; iovec TX path | `TIDE_TX_IOVEC=1` (rollback: `0`) |
+| Steady work split | Cached round-robin steady chunks; 1-pass 250 ms RX sweep; `sys_tune` + `sys_log`; `panic = "abort"` is configured in the submission profile (`submissions/openwater-zeusse-neumbi/Cargo.toml` on branch `submission/openwater-zeusse-neumbi`, commit `110e3aa`), not in the workspace root `Cargo.toml` `[profile.release]` | `TIDE_CHUNKS=32`, `TIDE_SPLIT=chunks` (rollback: `lpt`), `TIDE_REBASE_TICKS=20` |
+| Pacing / RX | Tick pacing and batched RX pacing, pinned threads, THP off | `TIDE_PACE_MS=0`, `TIDE_RX_PACE_MS=2`, `TIDE_RX_BATCH=256`, `TIDE_PIN=1`, `TIDE_THP_OFF=1`, `TIDE_SYS_LOG=1` |
+| Late-tick skip (opt-in, OFF) | Skip stale ticks under overload — **disabled pending upstream #21** | `TIDE_SKIP_LATE_TICKS=0` (default OFF) |
 
-## Module layout (target: every file ≤ 500 lines)
+Every optimisation above is an A/B-proven, flag-gated change with a same-binary
+rollback path; wire output is held byte-identical (`0.00%` drift in the recorded
+27k `converge` A/B runs — see `README.md`).
+
+## Module layout (current, every file ≤ 500 lines)
 
 Enforced by `scripts/check_file_limits.sh` + `.file-size-allowlist` (see
-`CONTRIBUTING.md`). Legacy oversized files are allowlisted temporarily and split as
-they are touched; new code must land ≤500 lines from day one.
+`CONTRIBUTING.md`). **0 allowlisted God-files**: `.file-size-allowlist` has no
+entries (comment only) and the gate exits 0. Line counts below are the actual
+`wc -l` counts at `19144fe`.
 
-| Area | Modules (target ≤500 lines each) |
+| Area | Modules (`wc -l` at `19144fe`) |
 |---|---|
-| `crates/common` | `core` (movement/terrain step), `proto` (frames), `udp` (transport), `map`/`terrain`, `sim`, `rules`, `data`, `rng` |
-| `crates/server` | `main` (wiring/threads), `game` (tick/sim/AOI), `net`/`udp` (RX/TX, GSO) — split `game.rs`/`udp.rs`/`bot shard.rs` first |
-| `crates/bot` | `main`, `shard`, `nav`, `metrics` |
-| `crates/bridge` | `main` (WS↔UDP proxy for core + `0xA0–0xFF`) |
-| `web/` | `app.js` (split first), `fish.js`, `sim.js`, `terrain.js`, `style.css`, `index.html` |
-| `research/` | `bench/*.sh|py` (≤500 each), `experiments/NNNN/README.md`, `plans/` |
-| `scripts/` | `dev.sh`, `check_file_limits.sh` |
+| `crates/common/src/` | `archipelago.rs` 343 · `core.rs` 299 · `data.rs` 162 · `lib.rs` 16 · `proto.rs` 428 · `rng.rs` 61 · `rules.rs` 228 · `sim.rs` 238 · `terrain.rs` 319 |
+| `crates/common/src/map/` | `field.rs` 95 · `mod.rs` 168 · `parse.rs` 120 · `tests.rs` 90 · `validate.rs` 153 |
+| `crates/common/src/proto/` | `gate41_tests.rs` 85 |
+| `crates/common/src/udp/` | `client.rs` 317 · `client_tests.rs` 143 · `codec.rs` 123 · `mod.rs` 49 |
+| `crates/server/src/` | `lib.rs` 11 · `main.rs` 130 · `net.rs` 450 · `sys_log.rs` 183 · `sys_tune.rs` 216 |
+| `crates/server/src/game/` | `aoi.rs` 360 · `casts.rs` 30 · `cells.rs` 279 · `fanout.rs` 496 · `fanout_tests.rs` 500 · `fishing.rs` 442 · `gate41_tests.rs` 127 · `grid.rs` 404 · `history.rs` 174 · `info_table.rs` 157 · `mod.rs` 498 · `oracle_tests.rs` 359 · `pacing.rs` 348 · `row_buckets.rs` 357 · `ser.rs` 97 · `sim.rs` 463 · `simd.rs` 296 · `simd_tests.rs` 61 · `spawn.rs` 246 · `tests.rs` 469 · `types.rs` 446 |
+| `crates/server/src/udp/` | `bench_support.rs` 128 · `gate41_tests.rs` 120 · `mod.rs` 75 · `pack.rs` 337 · `rel_arena.rs` 104 · `rx.rs` 396 · `session.rs` 472 · `sockopt.rs` 289 · `tx.rs` 497 · `tx_iovec.rs` 462 · `txmode.rs` 494 · `txqueue.rs` 494 |
+| `crates/server/src/udp/tx/` | `sender.rs` 462 · `tests.rs` 85 |
+| `crates/server/src/udp/tx/sender/` | `wake.rs` 118 |
+| `crates/server/src/udp/txqueue/` | `batch.rs` 52 |
+| `crates/bridge/src/` | `main.rs` 221 (WS↔UDP proxy for core + `0xA0–0xFF`, serves `web/`) |
+| `web/` | `app.js`, `fish.js`, `sim.js`, `terrain.js`, `style.css`, `index.html` (+ `client/`, `fish/` subdirs) — zero-CDN modular client |
+| `research/` | `bench/*.sh|py` (each ≤500), `experiments/NNNN/README.md`, `plans/` |
+| `scripts/` | `dev.sh`, `sync_submission.sh`, `check_file_limits.sh`, `check_pr_size.sh`, `check_bot_loopback.sh` |
 
-## Dual-branch isolation
+`crates/bot/` (`tide-bot`) is the load generator/referee; it is deliberately not
+counted in the table above because the ≤500-line gate covers every tracked source
+file repo-wide regardless (see `CONTRIBUTING.md`).
+
+## Dual-branch isolation & submission sync
 
 | Branch | Contents | Rules |
 |---|---|---|
-| `origin/main` (this fork) | Engine, bot, bridge, web, `research/`, governance, CI | PR-only, protected; ≤500-line gate on every PR |
+| `origin/main` (this fork) | Engine, bot, bridge, web, `research/`, governance, CI | PR-only, protected; ≤500-line gate and ≤500 code-LOC PR gate on every PR |
 | `origin/submission/openwater-zeusse-neumbi` | Self-contained copy under `submissions/openwater-zeusse-neumbi/` (`install/build/run.sh`, `web/`, `terrain.txt`, sources) | Upstream PR #13 diff must touch **only** that folder relative to upstream `main`; no `research/`, no root `crates/`, no `target/` |
 
 Promotion flow: experiment in `research/` → land on fork `main` → sync the
@@ -85,8 +121,42 @@ AWS benchmark → audit artifacts back into `research/` (`results.csv`, `INDEX.m
 `SESSION.md`). If the submission branch and fork `main` diverge in engine code, the
 submissions copy is regenerated from `main`, never hand-patched in two places.
 
+Sync tooling (`scripts/sync_submission.sh`):
+
+| Flag | Effect |
+|---|---|
+| `--dry-run` | Report MISSING/DIFFER/EXTRA drift without writing (report only; `--verify` gates) |
+| `--verify` | Exit 1 on any drift, then run `scripts/check_file_limits.sh` |
+| `--check-isolation [BASE]` | Exit 0 only if every change vs `BASE...HEAD` (default `origin/main`) is under `submissions/openwater-zeusse-neumbi/` |
+
+## Upcoming gameplay host seam (*Tides of Titans*)
+
+The next vertical slice — *Openwater: Tides of Titans* (60 s Titans at the Wake,
+the Tidebook chit market, Quartermaster's Table, phone-first HUD; previewed in
+`README.md`) — is designed to live **outside the engine hot path** behind a thin
+host seam. The assumed host primitives are only: current tick, hotspot
+(x, y, radius), player position/layer, count of players near a point, core `USE`
+balance, actor-only reliable frames, nearby-viewer frames, and the free extension
+flag bits. All game rules, timers, wire extensions, story and UI live in a separate
+gameplay layer; shared world visuals derive client-side from seed/tick/hotspot.
+
+Consequences by construction:
+
+- **Zero bot wire cost**: bots never send extension messages, and official bot runs
+  add no extension bytes (~0 B/player/s budget unchanged).
+- **Zero hot-path CPU cost**: no per-tick gameplay calls, per-viewer extension
+  fan-out, or join snapshots unless a human client explicitly asks (action-reply).
+- **Frozen-core safety**: movement, tick, AOI, hotspot-jump and conformance rules
+  are untouched, so the V5.2+ engine keeps its measured behaviour whether or not
+  the gameplay layer is present.
+- **Canon migration**: prototype visuals were authored on the earlier 9-reef map
+  and are being adapted onto the live 16-site Archipelago map as the vertical
+  slice lands; until then the preview images must not be read as the live client.
+
 ## References
 
+- [`README.md`](README.md) — playable game, quick start, benchmark proof, *Tides of Titans* preview
 - [`docs/CORE.md`](docs/CORE.md), [`docs/PROTOCOL.md`](docs/PROTOCOL.md), [`PRD.md`](PRD.md)
 - [`docs/UPSTREAM_CHALLENGE.md`](docs/UPSTREAM_CHALLENGE.md) — upstream README verbatim
 - [`research/plans/README.md`](research/plans/README.md) — five-step plan, exit gates
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Issue → Branch → PR workflow, gates
