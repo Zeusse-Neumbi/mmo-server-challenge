@@ -368,8 +368,10 @@ impl super::World {
                     *px_ptr_as(fl_ptr, k) = f;
                     *px_ptr_as(join_ptr, k) = *joins.get_unchecked(q);
                     if has_p4 {
-                        *px_ptr_as(p4x_ptr, k) = *hist4x.get_unchecked(q);
-                        *px_ptr_as(p4y_ptr, k) = *hist4y.get_unchecked(q);
+                        // +INF sentinel: fresh lanes are never in the prev disc (no id loads in SIMD).
+                        let (x4, y4) = if *hist4id.get_unchecked(q) == id { (*hist4x.get_unchecked(q), *hist4y.get_unchecked(q)) } else { (f32::INFINITY, f32::INFINITY) };
+                        *px_ptr_as(p4x_ptr, k) = x4;
+                        *px_ptr_as(p4y_ptr, k) = y4;
                         *px_ptr_as(p4id_ptr, k) = *hist4id.get_unchecked(q);
                     }
                 }
@@ -416,17 +418,11 @@ impl super::World {
                         if has_p4 {
                             let xp = *p4x_g.get_unchecked(k);
                             let yp = *p4y_g.get_unchecked(k);
-                            if xp < x0 {
-                                x0 = xp;
-                            }
-                            if xp > x1 {
-                                x1 = xp;
-                            }
-                            if yp < y0 {
-                                y0 = yp;
-                            }
-                            if yp > y1 {
-                                y1 = yp;
+                            if xp.is_finite() && yp.is_finite() {
+                                if xp < x0 { x0 = xp; }
+                                if xp > x1 { x1 = xp; }
+                                if yp < y0 { y0 = yp; }
+                                if yp > y1 { y1 = yp; }
                             }
                         }
                     }

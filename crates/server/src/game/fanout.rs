@@ -331,6 +331,7 @@ pub(crate) fn exec_steady_chunk<S: FanSink>(sink: &S, viewers: &[u32], a: usize,
         if ui < urgent_pos.len() && urgent_pos[ui] == k { ui += 1; continue; }
         let v = viewers[k] as usize;
         if !ctx.alive[v] { continue; }
+        super::simd::prefetch_viewer(viewers, k, a + len, views_ptr, players, ctx);
         let sock = udp_sock(players, v);
         if let (Some(prev), Some(sock)) = (prev_sock, sock) {
             if prev != sock {

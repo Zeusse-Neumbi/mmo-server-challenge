@@ -29,6 +29,8 @@ mod spawn;
 mod types;
 
 #[cfg(test)]
+mod simd_tests;
+#[cfg(test)]
 mod gate41_tests;
 #[cfg(test)]
 mod fanout_tests;
