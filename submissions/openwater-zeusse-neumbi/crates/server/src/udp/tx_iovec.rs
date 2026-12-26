@@ -6,7 +6,7 @@ use crate::net::NetStats;
 use std::{net::{SocketAddr, UdpSocket}, os::fd::AsRawFd, sync::{atomic::Ordering, OnceLock}};
 use tide::{proto::STATE_RECORD, udp::{put_data_header, put_rel, set_nrel, DATA_HDR, NSEG_AT, REL_HDR}};
 const STATE_HDR: usize = 9;
-const CONTENT_SEGMENTS: usize = MAX_SEGMENTS - 1; const EXT_RECORDS: usize = 105;
+const CONTENT_SEGMENTS: usize = MAX_SEGMENTS - 1; const EXT_MIN_RECORDS: usize = 16;
 const FLUSH_MSGS: usize = 64; const FLUSH_BUF: usize = 256 * 1024; const FLUSH_ENTRIES: usize = 1024;
 const _: () = assert!(MAX_SEGS * 2 <= libc::UIO_MAXIOV as usize);
 fn parse_iovec_enabled(raw: Option<&str>) -> bool { raw.map(str::trim) != Some("0") }
@@ -64,9 +64,11 @@ impl IovecBatch {
         for c in &self.clients {
             let (is_v6, addr_idx) = self.sc.stage_addr(&c.addr); let mut left = c.n as usize;
             while left > 0 {
-                let (k, iov0, mut iovn, mut prev) = (left.min(MAX_SEGS), self.sc.iovs.len(), 0usize, None::<(u32, u32)>);
-                for _ in 0..k {
-                    let cnt = self.seg_counts[seg_i] as usize; seg_i += 1;
+                let (iov0, mut iovn, mut prev, mut k) = (self.sc.iovs.len(), 0usize, None::<(u32, u32)>, 0usize);
+                while k < left.min(MAX_SEGS) {
+                    let cnt = self.seg_counts[seg_i] as usize;
+                    if iovn > 0 && iovn + cnt > libc::UIO_MAXIOV as usize { break; }
+                    seg_i += 1; k += 1;
                     for _ in 0..cnt {
                         match self.segs[entry] {
                             Seg::Buf { off, len } => {
@@ -90,7 +92,8 @@ impl IovecBatch {
             }
         }
         let nmsgs = self.descs.len();
-        self.sc.msgs.clear(); self.sc.cmsgs.clear(); self.sc.cmsgs.resize(nmsgs, [0u64; 4]);
+        self.sc.msgs.clear();
+        if !gso { self.sc.cmsgs.clear(); self.sc.cmsgs.resize(nmsgs, [0u64; 4]); }
         for mi in 0..nmsgs {
             let (is_v6, ai) = self.sc.addr_idx[mi]; let mut h: libc::msghdr = unsafe { std::mem::zeroed() };
             let (name, nlen) = if is_v6 {
@@ -126,48 +129,51 @@ impl IovecBatch {
 
 struct Stage<'a> {
     b: &'a mut IovecBatch, hdr: (u32, u32, u32, u32), segs: usize, cur: usize, nrel_at: usize, n: u16,
+    seg_buf_start: usize, seg_iov_cnt: usize, seg_len: usize,
     state_at: usize, state_count: u32, state_tick: u32, trunc: usize, trunc_rel: usize,
 }
 impl<'a> Stage<'a> {
     fn new(b: &'a mut IovecBatch, hdr: (u32, u32, u32, u32)) -> Self {
-        let mut s = Stage { b, hdr, segs: 0, cur: 0, nrel_at: 0, n: 0, state_at: usize::MAX, state_count: 0, state_tick: 0, trunc: 0, trunc_rel: 0 };
+        let mut s = Stage { b, hdr, segs: 0, cur: 0, nrel_at: 0, n: 0, seg_buf_start: 0, seg_iov_cnt: 0, seg_len: 0,
+            state_at: usize::MAX, state_count: 0, state_tick: 0, trunc: 0, trunc_rel: 0 };
         s.b.hdr_offs.clear(); s.open(); s
     }
     fn open(&mut self) {
-        self.cur = self.b.buf.len(); let (s, a, t, r) = self.hdr;
+        self.cur = self.b.buf.len(); self.seg_buf_start = self.cur; self.seg_iov_cnt = 0; let (s, a, t, r) = self.hdr;
         self.nrel_at = put_data_header(&mut self.b.buf, s, a, t, r, self.segs as u8, 0); self.b.hdr_offs.push(self.cur as u32); self.n = 0; self.segs += 1;
+        self.seg_len = DATA_HDR;
     }
-    fn room(&self) -> usize { STATE_SEG - (self.b.buf.len() - self.cur) }
-    fn has_content(&self) -> bool { self.b.buf.len() - self.cur > DATA_HDR }
+    fn room(&self) -> usize { STATE_SEG - self.seg_len }
+    fn has_content(&self) -> bool { self.seg_len > DATA_HDR }
     fn flush_state(&mut self) {
         if self.state_at == usize::MAX { return; }
         let (body, at) = ((7 + self.state_count as usize * STATE_RECORD) as u16, self.state_at);
         self.b.buf[at..at + 2].copy_from_slice(&body.to_le_bytes()); self.b.buf[at + 7..at + 9].copy_from_slice(&(self.state_count as u16).to_le_bytes());
         self.state_at = usize::MAX; self.state_count = 0;
     }
+    /// Flush the b.buf piece collected for the open segment as one `Seg::Buf`.
+    fn flush_seg_buf(&mut self) {
+        let len = self.b.buf.len() - self.seg_buf_start;
+        if len > 0 { self.b.segs.push(Seg::Buf { off: self.seg_buf_start as u32, len: len as u32 }); self.seg_iov_cnt += 1; }
+        self.seg_buf_start = self.b.buf.len();
+    }
     fn close_plain(&mut self) {
-        self.flush_state(); set_nrel(&mut self.b.buf, self.nrel_at, self.n); self.b.buf.resize(self.cur + STATE_SEG, 0);
-        self.b.segs.push(Seg::Buf { off: self.cur as u32, len: STATE_SEG as u32 }); self.b.seg_counts.push(1);
+        self.flush_state(); set_nrel(&mut self.b.buf, self.nrel_at, self.n);
+        debug_assert!(self.seg_len <= STATE_SEG, "segment overflow");
+        self.b.buf.resize(self.b.buf.len() + STATE_SEG.saturating_sub(self.seg_len), 0);
+        self.flush_seg_buf(); self.b.seg_counts.push(self.seg_iov_cnt as u8);
     }
     fn next(&mut self) { self.close_plain(); self.open(); }
     fn next_within(&mut self, limit: usize) -> bool { if self.segs >= limit { return false; } self.next(); true }
     fn rel(&mut self, seq: u32, body: &[u8]) -> bool {
         self.flush_state();
         if REL_HDR + body.len() > self.room() && self.has_content() && !self.next_within(CONTENT_SEGMENTS) { self.trunc_rel += 1; return false; }
-        put_rel(&mut self.b.buf, seq, body); self.n += 1; true
+        put_rel(&mut self.b.buf, seq, body); self.seg_len += REL_HDR + body.len(); self.n += 1; true
     }
     fn open_state(&mut self, tick: u32) {
         self.state_at = self.b.buf.len(); self.state_tick = tick; self.state_count = 0;
         self.b.buf.extend_from_slice(&[0, 0, tide::proto::S_STATE]); self.b.buf.extend_from_slice(&tick.to_le_bytes()); self.b.buf.extend_from_slice(&0u16.to_le_bytes());
-    }
-    fn is_empty_seg(&self) -> bool { self.state_at == usize::MAX && self.n == 0 && !self.has_content() }
-    fn ext_segment(&mut self, tick: u32, rec: &[[u8; STATE_RECORD]]) {
-        debug_assert_eq!(rec.len(), EXT_RECORDS); debug_assert_eq!(self.b.buf.len() - self.cur, DATA_HDR); set_nrel(&mut self.b.buf, self.nrel_at, self.n);
-        self.b.buf.extend_from_slice(&((7 + EXT_RECORDS * STATE_RECORD) as u16).to_le_bytes());
-        self.b.buf.extend_from_slice(&[tide::proto::S_STATE]); self.b.buf.extend_from_slice(&tick.to_le_bytes()); self.b.buf.extend_from_slice(&(EXT_RECORDS as u16).to_le_bytes());
-        self.b.segs.push(Seg::Buf { off: self.cur as u32, len: (DATA_HDR + STATE_HDR) as u32 });
-        self.b.segs.push(Seg::Ext { ptr: rec.as_ptr() as *const u8, len: (EXT_RECORDS * STATE_RECORD) as u32 });
-        self.b.seg_counts.push(2); self.b.has_ext = true; self.open();
+        self.seg_len += STATE_HDR;
     }
     fn copy_state(&mut self, tick: u32, recs: &[[u8; STATE_RECORD]]) -> (usize, bool) {
         if self.state_at == usize::MAX || self.state_tick != tick {
@@ -177,21 +183,25 @@ impl<'a> Stage<'a> {
         }
         let fit = self.room() / STATE_RECORD;
         if fit == 0 { if !self.next_within(CONTENT_SEGMENTS) { self.trunc += recs.len(); return (0, true); } return (0, false); }
-        let k = fit.min(recs.len()); let bytes = unsafe { std::slice::from_raw_parts(recs.as_ptr() as *const u8, k * STATE_RECORD) };
-        self.b.buf.extend_from_slice(bytes); self.state_count += k as u32; (k, false)
+        let k = fit.min(recs.len());
+        if k >= EXT_MIN_RECORDS {
+            self.flush_seg_buf();
+            self.b.segs.push(Seg::Ext { ptr: recs.as_ptr() as *const u8, len: (k * STATE_RECORD) as u32 });
+            self.seg_iov_cnt += 1; self.seg_len += k * STATE_RECORD; self.state_count += k as u32; self.b.has_ext = true;
+            return (k, false);
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(recs.as_ptr() as *const u8, k * STATE_RECORD) };
+        self.b.buf.extend_from_slice(bytes); self.seg_len += k * STATE_RECORD; self.state_count += k as u32; (k, false)
     }
     fn push_span(&mut self, tick: u32, recs: &[[u8; STATE_RECORD]]) {
         let mut cur = 0usize;
-        while cur < recs.len() {
-            if self.is_empty_seg() && recs.len() - cur >= EXT_RECORDS && self.segs < CONTENT_SEGMENTS { self.ext_segment(tick, &recs[cur..cur + EXT_RECORDS]); cur += EXT_RECORDS; continue; }
-            let (k, stop) = self.copy_state(tick, &recs[cur..]); if stop { break; } cur += k;
-        }
+        while cur < recs.len() { let (k, stop) = self.copy_state(tick, &recs[cur..]); if stop { break; } cur += k; }
     }
     fn unrel(&mut self, frames: &[u8]) {
         self.flush_state(); let mut p = 0usize;
         while p + 2 <= frames.len() {
             let len = 2 + u16::from_le_bytes([frames[p], frames[p + 1]]) as usize; let f = &frames[p..p + len]; p += len;
-            if len <= self.room() { self.b.buf.extend_from_slice(f); continue; }
+            if len <= self.room() { self.b.buf.extend_from_slice(f); self.seg_len += len; continue; }
             if f[2] == tide::proto::S_STATE {
                 let tick = u32::from_le_bytes([f[3], f[4], f[5], f[6]]); let mut recs = &f[STATE_HDR..];
                 while !recs.is_empty() {
@@ -201,9 +211,10 @@ impl<'a> Stage<'a> {
                     self.b.buf.extend_from_slice(&((1 + 4 + 2 + k * STATE_RECORD) as u16).to_le_bytes());
                     self.b.buf.extend_from_slice(&[tide::proto::S_STATE]); self.b.buf.extend_from_slice(&tick.to_le_bytes()); self.b.buf.extend_from_slice(&(k as u16).to_le_bytes());
                     self.b.buf.extend_from_slice(&recs[..k * STATE_RECORD]); recs = &recs[k * STATE_RECORD..];
+                    self.seg_len += STATE_HDR + k * STATE_RECORD;
                 }
             } else if self.has_content() && !self.next_within(CONTENT_SEGMENTS) { self.trunc += 1; }
-            else { if self.has_content() && len > self.room() { self.trunc += 1; continue; } self.b.buf.extend_from_slice(f); }
+            else { if self.has_content() && len > self.room() { self.trunc += 1; continue; } self.b.buf.extend_from_slice(f); self.seg_len += len; }
         }
     }
     fn push_tick_end(&mut self, tick: u32, move_seq: u32, x: f32, y: f32, state: u8, layer: u8) {
@@ -212,10 +223,12 @@ impl<'a> Stage<'a> {
         self.b.buf.extend_from_slice(&19u16.to_le_bytes()); self.b.buf.extend_from_slice(&[tide::proto::S_TICK_END]);
         self.b.buf.extend_from_slice(&tick.to_le_bytes()); self.b.buf.extend_from_slice(&move_seq.to_le_bytes());
         self.b.buf.extend_from_slice(&x.to_le_bytes()); self.b.buf.extend_from_slice(&y.to_le_bytes()); self.b.buf.extend_from_slice(&[state, layer]);
+        self.seg_len += 21;
     }
     fn finish(mut self, addr: SocketAddr) -> (usize, usize) {
         self.flush_state(); set_nrel(&mut self.b.buf, self.nrel_at, self.n);
-        let len = self.b.buf.len() - self.cur; self.b.segs.push(Seg::Buf { off: self.cur as u32, len: len as u32 }); self.b.seg_counts.push(1);
+        self.flush_seg_buf();
+        if self.seg_iov_cnt > 0 { self.b.seg_counts.push(self.seg_iov_cnt as u8); }
         let segs = self.segs.min(MAX_SEGMENTS); debug_assert_eq!(segs, self.segs, "iovec packer exceeded 255 segments");
         for &off in &self.b.hdr_offs { self.b.buf[off as usize + NSEG_AT] = segs as u8; }
         self.b.clients.push(ClientSpan { addr, n: segs as u32 }); self.b.nmsgs += segs.div_ceil(MAX_SEGS);
@@ -280,17 +293,19 @@ mod tests {
             r
         }).collect();
         let (mut rng, mut ext_segs, mut saw_trunc, mut saw_trunc_rel, mut saw_tick_end) = (0x1234_5678u64, 0usize, false, false, false);
-        for i in 0..200usize {
+        let edge = [1usize, 15, 16, 17, 30, 60, 104, 105, 106, 250];
+        for i in 0..210usize {
             let (tick, id) = (100 + i as u32, i as u32 + 1);
             let n = match i % 8 { 0 => 0, 1 => 1, 2 => 37, 3 => 105, 4 => 106, 5 => 500, 6 => 5_000, _ => if i == 199 { 27_000 } else { (rng % 300 + 1) as usize } };
             let mut spans = Vec::new();
-            if n > 0 {
+            if i >= 200 { let l = edge[i - 200] as u32; spans.push((0, l)); spans.push((1000, 1000 + l)); }
+            else if n > 0 {
                 if n > 2_000 || i % 4 == 0 { spans.push((0, n as u32)); }
                 else {
                     let (mut cur, mut rem) = (0usize, n);
                     while rem > 0 {
                         rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                        let take = ((rng >> 33) as usize % 200 + 1).min(rem);
+                        let take = ((rng >> 33) as usize % 250 + 1).min(rem);
                         let off = cur + ((rng >> 20) as usize % 3);
                         spans.push((off as u32, (off + take) as u32)); cur = off + take; rem -= take;
                     }
@@ -333,6 +348,34 @@ mod tests {
             saw_tick_end |= got.iter().any(|s| s.windows(3).any(|w| w == [19, 0, tide::proto::S_TICK_END]));
         }
         assert!(ext_segs > 0 && saw_trunc && saw_trunc_rel && saw_tick_end, "ext={ext_segs} trunc={saw_trunc}/{saw_trunc_rel} tick_end={saw_tick_end}");
+    }
+    #[test]
+    fn ext_inside_nonempty_segment_and_multi_ext_per_segment() {
+        let rec: Vec<[u8; STATE_RECORD]> = (0..1400usize).map(|i| [(i.wrapping_mul(37) % 251) as u8; STATE_RECORD]).collect();
+        let tick = 77u32; let mut frames = Vec::new();
+        for (op, len) in [(tide::proto::S_INFO, 24usize), (tide::proto::S_LEAVE, 10usize)] {
+            frames.extend_from_slice(&((len + 1) as u16).to_le_bytes()); frames.push(op); frames.extend(std::iter::repeat_n(0x5A, len));
+        }
+        let spans = [(0u32, 30u32), (30, 60), (60, 90), (90, 105)];
+        let o = out(tick, &spans, &rec, &[]);
+        let (mut r1, mut r2) = (RelArena::default(), RelArena::default());
+        r1.enqueue(&frames); r2.enqueue(&frames);
+        let hdr = (9, 1, tick, r2.next_seq());
+        let mut pk = super::super::pack::Packer::new(Vec::new(), hdr);
+        r2.pack_due(tick, &mut pk); pk.push_state_spans(o.tick, o.spans, o.rec); pk.push_tick_end(o.tick, o.move_seq, o.x, o.y, o.state, o.layer);
+        let (ref_buf, ref_segs) = pk.finish();
+        let mut batch = IovecBatch::default();
+        let (total, trunc, _) = batch.stage(0, SocketAddr::from((Ipv4Addr::LOCALHOST, 7000)), hdr, &mut r1, tick, &NetStats::default(), &o);
+        assert_eq!((total as usize, trunc), (ref_buf.len(), 0));
+        let got = reconstruct(&batch); assert_eq!(got.len(), ref_segs);
+        for (k, seg) in got.iter().enumerate() {
+            let (a, b) = if k + 1 == ref_segs { ((ref_segs - 1) * STATE_SEG, ref_buf.len()) } else { (k * STATE_SEG, (k + 1) * STATE_SEG) };
+            assert_eq!(seg.as_slice(), &ref_buf[a..b], "segment {k}");
+        }
+        assert!(matches!(batch.segs[0], Seg::Buf { len, .. } if len as usize > DATA_HDR + STATE_HDR), "segment 0 holds reliable INFO/LEAVE frames");
+        let first = batch.seg_counts[0] as usize;
+        let exts = batch.segs[..first].iter().filter(|s| matches!(s, Seg::Ext { .. })).count();
+        assert_eq!(exts, 3, "segment 0 already holds reliable frames but still packs 3 Seg::Ext spans");
     }
     #[test]
     fn loopback_multiiovec_fifty_segments() {

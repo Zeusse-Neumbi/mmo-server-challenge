@@ -250,7 +250,10 @@ fn build_view_mode(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, aoi_: Aoi
         "build_view: grid payload arrays shorter than items"
     );
     let first = view.last_survey_tick == NONE;
-    let survey = first || (tick & 3) as u8 == view.phase;
+    // Catch-up: a skipped survey tick (opt-in tick skip) makes the next
+    // tick survey even off-phase, so delta grows by one (5) instead of
+    // leaving the view stale until the next phase slot.
+    let survey = first || (tick & 3) as u8 == view.phase || tick.wrapping_sub(view.last_survey_tick) >= SURVEY_EVERY;
     let mode = if first {
         Mode::First
     } else if survey {
@@ -260,7 +263,7 @@ fn build_view_mode(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, aoi_: Aoi
     };
     let prev_t = if first { tick } else { view.last_survey_tick };
     let delta = if first { 0 } else { tick.wrapping_sub(prev_t) };
-    debug_assert!(first || (1..=SURVEY_EVERY).contains(&delta), "survey delta {delta} out of ring range");
+    debug_assert!(first || (1..HIST_LEN as u32).contains(&delta), "survey delta {delta} out of ring range");
 
     let mut vw = Viewer {
         c,
@@ -280,7 +283,7 @@ fn build_view_mode(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, aoi_: Aoi
         window_chat: mode == Mode::Survey && chat_in_view_window(c, v, prev_t, tick),
     };
 
-    if aoi_ == AoiMode::RowBuckets {
+    if aoi_ == AoiMode::Chord {
         vw.scan_rows();
     } else {
     let (_xlo, _xhi, ylo, yhi) = match mode {

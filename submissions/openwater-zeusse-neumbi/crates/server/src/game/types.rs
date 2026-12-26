@@ -75,7 +75,6 @@ pub(super) fn bobber_gate() -> bool {
     *V.get_or_init(|| std::env::var("TIDE_BOBBER_GATE").map(|s| s != "0").unwrap_or(true))
 }
 pub(super) const NEAR: f32 = 50.0;
-pub(super) const FAR_EVERY: u32 = 4;
 pub(super) const CELL: f32 = 25.0;
 pub(super) const GRID: usize = (WORLD / CELL) as usize; // 400
 // Each row of cells is scanned only across the width of the AOI_KEEP circle
@@ -223,7 +222,6 @@ pub(super) const LEAVE_UDP_IDS: usize = 300;
 
 pub(super) const FL_CHANGED: u8 = 1; // state byte changed: send to every viewer this tick
 pub(super) const FL_BOB: u8 = 2; // bobber in the water (bob[q] != (0,0) this tick)
-pub(super) const FL_DUE: u8 = 4; // this player's 5 Hz far-ring turn
 /// Cell-level only (`Grid.cell_fl`): some entity in the cell has both
 /// FL_BOB and FL_CHANGED, so a near-tick bulk copy would drop its
 /// bobber update and must fall back to the per-entity loop.
@@ -297,6 +295,18 @@ pub(crate) struct ZoneFrenzy {
     pub(crate) next_start: u32,
 }
 
+/// Cached steady UDP partition (V5-2.1a): rebuilt only when player
+/// membership, socket count or chunk count changes.
+#[derive(Default)]
+pub(crate) struct SteadyCache {
+    pub(crate) viewers: Vec<u32>,
+    pub(crate) ranges: Vec<(u32, u32)>,
+    pub(crate) dirty: bool,
+    pub(crate) ok: bool,
+    pub(crate) ports: usize,
+    pub(crate) nchunks: usize,
+}
+
 pub struct World {
     pub tick: u32,
     pub(crate) rng: SplitMix64,
@@ -345,6 +355,8 @@ pub struct World {
     // world
     /// core terrain: which layers may stand in each cell (data/tidepool_terrain.txt)
     pub map: TerrainMap,
+    /// Whether every cell allows layer `l` (fast `step_pos` movement path).
+    pub(crate) layer_all_open: [bool; 4],
     /// cells allowing layer 0 (for guaranteed-legal uniform spawns, exp 0006)
     pub spawn_cells: Vec<u32>,
     /// Deterministic rotated Halton spawn state for Archipelago mode (Issue #156).
@@ -372,6 +384,10 @@ pub struct World {
     /// simulate() skips cosmetic work (minimap rebuild) while set.
     pub(crate) shed_now: bool,
     pub(crate) last_tick_bytes: u64,
+    /// Cached steady UDP fan-out partition (see `SteadyCache`).
+    pub(crate) steady: SteadyCache,
+    /// Last tick's per-worker fan-out busy time, `(max, avg, min)` ms.
+    pub(crate) fan_busy: (f64, f64, f64),
     pub(crate) tick_start: std::time::Instant,
 }
 

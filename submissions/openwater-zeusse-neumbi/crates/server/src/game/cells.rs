@@ -63,6 +63,15 @@ impl<'a> Viewer<'a> {
             return;
         }
         let (a8, b8) = (a as usize, b as usize);
+        // Hoisted near scan (old-gen, no bobber-change): known lanes only, no bobber frame can fire.
+        if !spawned_after(mj, self.prev_t, self.delta) && fl & FL_BOBCHANGED == 0 && (!self.bob_always || fl & FL_BOB == 0) {
+            super::simd::for_each_disc_mask(&g.px[a8..b8], &g.py[a8..b8], self.vx, self.vy, NEAR2, |off, len, mask| {
+                if mask == 0 { return; }
+                if mask == (1u32 << len) - 1 { self.push_span_cell(a + off as u32, a + (off + len) as u32); return; }
+                let mut m = mask; while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let kk = a8 + off + bit; if g.items[kk] as usize != self.v { self.push_span(kk as u32, kk as u32 + 1); } }
+            });
+            return;
+        }
         // SAFETY: equal-length grid-order slices (see cell_first).
         for (i, &q) in g.items[a8..b8].iter().enumerate() {
             let kk = a8 + i;
@@ -104,7 +113,6 @@ impl<'a> Viewer<'a> {
         if near_now2 > AOI2 && prev_skip {
             return; // SKIP: nobody in now, nobody was in at prev_t
         }
-        let len = b - a;
         let far_now2 = box_far2(bx0, bx1, ry0, ry1, self.vx, self.vy);
         if fast_prev && far_now2 <= AOI2 && !spawned_after(mj, self.prev_t, self.delta) && fl & FL_BOB == 0 {
             if box_far2(ab[0], ab[1], ab[2], ab[3], self.pvx, self.pvy) <= AOI2 {
@@ -119,6 +127,13 @@ impl<'a> Viewer<'a> {
             // (`!in_prev`, plus chat-introduced in chat windows)
             // needs the per-entity prev4 test.
             self.push_span_cell(a, b);
+            if fast_prev && !self.window_chat {
+                // Hoisted prev-disc scan: `!in_prev` lanes are the rare new entrants.
+                super::simd::for_each_disc_mask(&g.prev4_x[a8..b8], &g.prev4_y[a8..b8], self.pvx, self.pvy, AOI2, |off, len, mask| {
+                    let mut m = (!mask) & ((1u32 << len) - 1); while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let q = g.items[a8 + off + bit]; if q as usize != self.v { self.tl.enters.push(q); } }
+                });
+                return;
+            }
             // SAFETY: equal-length grid-order slices (see cell_first).
             for (i, &q) in g.items[a8..b8].iter().enumerate() {
                 let kk = a8 + i;
@@ -144,43 +159,10 @@ impl<'a> Viewer<'a> {
             // LEAVE_RING: prev4 test only.
             // SAFETY: equal-length grid-order slices (see cell_first).
             if fast_prev && !self.window_chat && !spawned_after(mj, self.prev_t, self.delta) {
-                // Old-gen + no chats: known == in_prev exactly.
-                if super::simd::level() > 0 && len >= 8 {
-                    // Phase 2.6 LEAVE_ONLY vector path: non-FMA prev
-                    // masks (bit-identical to scalar, see simd.rs);
-                    // emits only for mask lanes, in lane order.
-                    let (p4xs, p4ys) = (&g.prev4_x[a8..b8], &g.prev4_y[a8..b8]);
-                    let (p4ids, gids) = (&g.prev4_id[a8..b8], &g.gid[a8..b8]);
-                    let mut i = 0usize;
-                    while i < p4xs.len() {
-                        let (n, mut mp) = super::simd::mask_prev(&p4xs[i..], &p4ys[i..], &p4ids[i..], &gids[i..], self.pvx, self.pvy, AOI2);
-                        while mp != 0 {
-                            let bit = mp.trailing_zeros() as usize;
-                            mp &= mp - 1;
-                            let kk = a8 + i + bit;
-                            let q = g.items[kk];
-                            if q as usize != self.v {
-                                self.tl.leaves.push(gids[i + bit]);
-                            }
-                        }
-                        i += n;
-                    }
-                } else {
-                    for (i, &q) in g.items[a8..b8].iter().enumerate() {
-                        if q as usize == self.v {
-                            continue;
-                        }
-                        let kk = a8 + i;
-                        unsafe {
-                            let id = *g.gid.get_unchecked(kk);
-                            if *g.prev4_id.get_unchecked(kk) == id
-                                && in_disc(*g.prev4_x.get_unchecked(kk), *g.prev4_y.get_unchecked(kk), self.pvx, self.pvy, AOI2)
-                            {
-                                self.tl.leaves.push(id);
-                            }
-                        }
-                    }
-                }
+                // Old-gen + no chats: known == in_prev; mask lanes are the owed LEAVEs.
+                super::simd::for_each_disc_mask(&g.prev4_x[a8..b8], &g.prev4_y[a8..b8], self.pvx, self.pvy, AOI2, |off, _len, mask| {
+                    let mut m = mask; while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let kk = a8 + off + bit; let q = g.items[kk]; if q as usize != self.v { self.tl.leaves.push(g.gid[kk]); } }
+                });
             } else if fast_prev {
                 for (i, &q) in g.items[a8..b8].iter().enumerate() {
                     let kk = a8 + i;
@@ -226,40 +208,34 @@ impl<'a> Viewer<'a> {
             // PARTIAL_PERIMETER: exact both-disc test.
             // SAFETY: equal-length grid-order slices (see cell_first).
             if fast_prev {
-                if super::simd::level() > 0 && len >= 8 && !self.window_chat {
-                    // Phase 2.6 PARTIAL_PERIMETER vector path: both-disc
-                    // masks computed 8/16 lanes at a time (non-FMA,
-                    // bit-identical to scalar); per-lane emit logic is
-                    // exactly the scalar loop's, driven by mask bits.
-                    // `!window_chat` is load-bearing: a chat-introduced
-                    // entity can sit outside BOTH discs yet still be
-                    // owed a LEAVE via `chat_introduced` in the scalar
-                    // `survey_leave_ent` — mask-union lanes would skip
-                    // it, so chat windows take the scalar loop (as the
-                    // LEAVE_ONLY branch above already does).
-                    let (pxs, pys) = (&g.px[a8..b8], &g.py[a8..b8]);
-                    let (p4xs, p4ys) = (&g.prev4_x[a8..b8], &g.prev4_y[a8..b8]);
-                    let (p4ids, gids) = (&g.prev4_id[a8..b8], &g.gid[a8..b8]);
-                    let mut i = 0usize;
-                    while i < pxs.len() {
-                        let (n, mn, mp) =
-                            super::simd::masks_both(&pxs[i..], &pys[i..], &p4xs[i..], &p4ys[i..], &p4ids[i..], &gids[i..], self.vx, self.vy, self.pvx, self.pvy, AOI2);
+                if !self.window_chat {
+                    // Hoisted both-disc scan; per-lane emit logic is the
+                    // scalar loop's, driven by mask bits. `!window_chat` is
+                    // load-bearing (chat-introduced LEAVEs outside both discs).
+                    super::simd::for_each_both_mask(&g.px[a8..b8], &g.py[a8..b8], &g.prev4_x[a8..b8], &g.prev4_y[a8..b8], self.vx, self.vy, self.pvx, self.pvy, AOI2, |off, len, mn, mp| {
+                        if mn == 0 && mp == 0 { return; }
+                        if mn == (1u32 << len) - 1 && !spawned_after(mj, self.prev_t, self.delta) && fl & FL_BOB == 0 {
+                            // Full-now chunk, old-gen, no bobbers: known
+                            // == in_prev, so one span + `mn & !mp` enters.
+                            self.push_span_cell(a + off as u32, a + (off + len) as u32);
+                            let mut m = mn & !mp; while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let q = g.items[a8 + off + bit]; if q as usize != self.v { self.tl.enters.push(q); } }
+                            return;
+                        }
                         let mut todo = mn | mp;
                         while todo != 0 {
                             let bit = todo.trailing_zeros() as usize;
                             todo &= todo - 1;
-                            let kk = a8 + i + bit;
+                            let kk = a8 + off + bit;
                             let q = g.items[kk];
-                            let id = gids[i + bit];
+                            let id = g.gid[kk];
                             let (fl, join) = unsafe { (*g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk)) };
                             if (mn >> bit) & 1 == 1 {
-                                self.survey_in_ent(a + (i + bit) as u32, q, id, fl, join, (mp >> bit) & 1 == 1);
+                                self.survey_in_ent(a + (off + bit) as u32, q, id, fl, join, (mp >> bit) & 1 == 1);
                             } else {
                                 self.survey_leave_ent(q, id, join, true);
                             }
                         }
-                        i += n;
-                    }
+                    });
                 } else {
                     for (i, &q) in g.items[a8..b8].iter().enumerate() {
                         let kk = a8 + i;

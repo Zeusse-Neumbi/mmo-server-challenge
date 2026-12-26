@@ -45,6 +45,7 @@ fn main() {
 
     raise_fd_limit();
     let tune = tide_server::sys_tune::init();
+    tide_server::sys_log::spawn();
     rayon::ThreadPoolBuilder::new()
         .num_threads(workers)
         .thread_name(|i| format!("fan-{i}"))

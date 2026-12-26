@@ -10,7 +10,7 @@
 //! previous inline UDP/TCP delivery exactly.
 //!
 //! V5-1.5 (#150): the default UDP schedule is steady socket-exclusive
-//! chunks (`TIDE_SPLIT=chunks`, `TIDE_CHUNKS=16`): each viewer keeps the
+//! chunks (`TIDE_SPLIT=chunks`, `TIDE_CHUNKS=32`): each viewer keeps the
 //! same chunk and relative order across ticks while alive, and a worker
 //! flushes a socket as soon as its chunk is done. `TIDE_SPLIT=lpt`
 //! restores the density-sorted schedule below; TCP and bench worlds
@@ -76,10 +76,10 @@ pub(crate) fn parse_split_mode(raw: Option<&str>) -> SplitMode {
     }
 }
 
-/// Pure `TIDE_CHUNKS` parsing: unset/unparsable falls back to 16, the
+/// Pure `TIDE_CHUNKS` parsing: unset/unparsable falls back to 32, the
 /// accepted range is clamped to `1..=64`.
 pub(crate) fn parse_chunks(raw: Option<&str>) -> usize {
-    raw.and_then(|s| s.trim().parse().ok()).unwrap_or(16).clamp(1, 64)
+    raw.and_then(|s| s.trim().parse().ok()).unwrap_or(32).clamp(1, 64)
 }
 
 fn split_mode() -> SplitMode {
@@ -92,51 +92,72 @@ fn chunk_count() -> usize {
     *V.get_or_init(|| parse_chunks(std::env::var("TIDE_CHUNKS").ok().as_deref()))
 }
 
-/// Steady partition (#150): order `(slot, sock)` pairs by socket, then by
-/// ascending slot inside each socket, and cut the result into fixed chunks
-/// derived only from the socket index — so with `nchunks == nports` each
-/// socket owns exactly one chunk, with more chunks a socket is subdivided
-/// into balanced contiguous ranges, and with fewer, consecutive sockets
-/// are grouped. Returns the flattened slot order plus `(start, len)`
-/// chunk ranges into it; every input slot appears exactly once, and a
-/// viewer's chunk/relative order does not depend on other sockets.
+/// Socket-grouped chunk ranges: `sock_lens[s]` viewers on socket `s` in the
+/// flat viewer layout. With `nchunks >= ports` each socket subdivides and
+/// ranges are emitted socket-interleaved (part 0 of each socket, then part
+/// 1, ...) so adjacent workers never share a socket; otherwise consecutive
+/// sockets share a chunk. Every range is `(start, len)` into the flat layout.
+fn steady_ranges(sock_lens: &[usize], nchunks: usize) -> Vec<(u32, u32)> {
+    let ports = sock_lens.len().max(1);
+    let chunks_n = nchunks.clamp(1, 64);
+    let (base, rem) = (chunks_n / ports, chunks_n % ports);
+    let mut offs = Vec::with_capacity(ports + 1);
+    offs.push(0u32);
+    for &l in sock_lens { offs.push(offs[offs.len() - 1] + l as u32); }
+    let mut ranges = Vec::new();
+    if chunks_n >= ports {
+        let mut parts: Vec<Vec<(u32, u32)>> = vec![Vec::new(); ports];
+        for sock in 0..ports {
+            let (a, b) = (offs[sock], offs[sock + 1]);
+            let len = (b - a) as usize;
+            if len == 0 { continue; }
+            let first = sock * base + sock.min(rem);
+            let splits = base + usize::from(sock < rem);
+            let (mut run_start, mut prev) = (a, None);
+            for p in 0..len {
+                let id = first + p * splits / len;
+                if prev.is_some_and(|q| q != id) {
+                    parts[sock].push((run_start, a + p as u32 - run_start));
+                    run_start = a + p as u32;
+                }
+                prev = Some(id);
+            }
+            parts[sock].push((run_start, b - run_start));
+        }
+        for p in 0..parts.iter().map(Vec::len).max().unwrap_or(0) {
+            for part in &parts {
+                if let Some(&r) = part.get(p) { ranges.push(r); }
+            }
+        }
+    } else {
+        let (mut run_start, mut end, mut prev) = (0u32, 0u32, None::<usize>);
+        for (sock, &len) in sock_lens.iter().enumerate() {
+            if len == 0 { continue; }
+            let id = sock * chunks_n / ports;
+            if prev.is_some_and(|q| q != id) {
+                ranges.push((run_start, end - run_start));
+                run_start = end;
+            }
+            prev = Some(id);
+            end += len as u32;
+        }
+        if prev.is_some() { ranges.push((run_start, end - run_start)); }
+    }
+    ranges
+}
+
+/// Steady partition (#150, V5-2.1a): order `(slot, sock)` pairs by socket,
+/// then ascending slot inside each socket, and cut the flat result into
+/// [`steady_ranges`] chunks.
+#[cfg(test)]
 pub(crate) fn steady_chunks(pairs: &[(u32, usize)], nports: usize, nchunks: usize) -> (Vec<u32>, Vec<(u32, u32)>) {
     let mut sorted: Vec<(u32, usize)> = pairs.to_vec();
     sorted.sort_unstable_by_key(|&(slot, sock)| (sock, slot));
+    let ports = nports.max(sorted.iter().map(|&(_, sock)| sock + 1).max().unwrap_or(0)).max(1);
+    let mut lens = vec![0usize; ports];
+    for &(_, sock) in &sorted { lens[sock] += 1; }
     let slots: Vec<u32> = sorted.iter().map(|&(slot, _)| slot).collect();
-    let max_sock = sorted.iter().map(|&(_, sock)| sock).max().unwrap_or(0);
-    let ports = nports.max(max_sock + 1).max(1);
-    let chunks_n = nchunks.clamp(1, 64);
-    let (base, rem) = (chunks_n / ports, chunks_n % ports);
-    let subdivide = chunks_n >= ports;
-    let mut chunks: Vec<(u32, u32)> = Vec::new();
-    let (mut run_start, mut prev) = (0usize, None::<usize>);
-    let mut i = 0;
-    while i < sorted.len() {
-        let sock = sorted[i].1;
-        let mut j = i + 1;
-        while j < sorted.len() && sorted[j].1 == sock {
-            j += 1;
-        }
-        // Chunk id of this socket's viewer at run position `p` of `len`:
-        // subdivided per socket when chunks cover all ports, otherwise the
-        // whole socket lands in one chunk shared with its neighbours.
-        let (len, first) = (j - i, sock * base + sock.min(rem));
-        let splits = base + usize::from(sock < rem);
-        for p in 0..len {
-            let id = if subdivide { first + p * splits / len } else { sock * chunks_n / ports };
-            if prev.is_some_and(|q| q != id) {
-                chunks.push((run_start as u32, (i + p - run_start) as u32));
-                run_start = i + p;
-            }
-            prev = Some(id);
-        }
-        i = j;
-    }
-    if prev.is_some() {
-        chunks.push((run_start as u32, (sorted.len() - run_start) as u32));
-    }
-    (slots, chunks)
+    (slots, steady_ranges(&lens, nchunks))
 }
 
 /// Claimed-work schedule: LPT ranges into grid order, or steady ranges
@@ -180,6 +201,8 @@ pub trait FanSink: Sync {
     /// Byte-paced TX smoothing hook (steady UDP Pass 2): called after a
     /// socket flush with the bytes queued since the last pace/flush.
     fn pace_bytes(&self, _bytes: u64) {}
+    /// Whether TX byte pacing is enabled (gates the 64 KiB mid-chunk flush).
+    fn pace_active(&self) -> bool { false }
     /// Bench v2: sample stride for `build_view` (scan) timing; 0 = untimed.
     #[cfg(feature = "bench")]
     fn scan_sample_every(&self) -> u64 { 0 }
@@ -208,6 +231,8 @@ impl FanSink for ProdSink<'_> {
             if let Some(p) = self.pace { p.on_flush(bytes); }
         }
     }
+
+    fn pace_active(&self) -> bool { self.pace.is_some_and(|p| p.active()) }
 
     #[inline]
     fn deliver(&self, v: usize, view: &mut View, peer: &Peer, ctx: &FanCtx<'_>, tl: &mut Tl, bchunks: &[Arc<Vec<u8>>]) -> u64 {
@@ -306,6 +331,7 @@ pub(crate) fn exec_steady_chunk<S: FanSink>(sink: &S, viewers: &[u32], a: usize,
         if ui < urgent_pos.len() && urgent_pos[ui] == k { ui += 1; continue; }
         let v = viewers[k] as usize;
         if !ctx.alive[v] { continue; }
+        super::simd::prefetch_viewer(viewers, k, a + len, views_ptr, players, ctx);
         let sock = udp_sock(players, v);
         if let (Some(prev), Some(sock)) = (prev_sock, sock) {
             if prev != sock {
@@ -318,7 +344,7 @@ pub(crate) fn exec_steady_chunk<S: FanSink>(sink: &S, viewers: &[u32], a: usize,
         local += bytes;
         if let Some(sock) = sock {
             unflushed += bytes;
-            if unflushed >= super::pacing::PACE_STEP_BYTES {
+            if sink.pace_active() && unflushed >= super::pacing::PACE_STEP_BYTES {
                 sink.flush_socket(sock);
                 sink.pace_bytes(unflushed);
                 unflushed = 0;
@@ -360,30 +386,42 @@ impl super::World {
         let bcast = Arc::new(std::mem::take(&mut self.bcast));
         let bchunks = if self.udp { crate::udp::chunk_broadcast(&bcast) } else { Vec::new() };
 
-        // Steady schedule (#150): alive UDP viewers in ascending slot order,
-        // partitioned by socket into `TIDE_CHUNKS` fixed chunks. Any alive
-        // non-UDP viewer (TCP/bench peer) falls back to LPT below.
-        let steady = (self.udp && split_mode() == SplitMode::Chunks).then(|| {
-            let mut pairs = Vec::new();
-            for (v, (alive, p)) in self.alive.iter().zip(&self.players).enumerate() {
-                if !alive {
-                    continue;
+        // Steady schedule (#150, V5-2.1a): cached socket-grouped partition,
+        // rebuilt O(N) only when membership, socket count or chunks change;
+        // any alive non-UDP viewer flips `ok` off and falls back to LPT.
+        if self.udp && split_mode() == SplitMode::Chunks {
+            let (nports, nchunks) = (crate::udp::socket_count(), chunk_count());
+            if self.steady.dirty || self.steady.ports != nports || self.steady.nchunks != nchunks {
+                let c = &mut self.steady;
+                c.viewers.clear();
+                c.ranges.clear();
+                let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); nports.max(1)];
+                let mut ok = true;
+                for v in 0..self.alive.len() {
+                    if !self.alive[v] { continue; }
+                    match self.players[v].as_ref().map(|p| &p.shared) {
+                        Some(Peer::Udp(s)) => {
+                            if buckets.len() <= s.sock { buckets.resize_with(s.sock + 1, Vec::new); }
+                            buckets[s.sock].push(v as u32);
+                        }
+                        _ => { ok = false; break; }
+                    }
                 }
-                match p.as_ref().map(|p| &p.shared) {
-                    Some(Peer::Udp(s)) => pairs.push((v as u32, s.sock)),
-                    _ => return None,
+                if ok {
+                    let lens: Vec<usize> = buckets.iter().map(Vec::len).collect();
+                    for b in &buckets { c.viewers.extend_from_slice(b); }
+                    c.ranges = steady_ranges(&lens, nchunks);
                 }
+                (c.ok, c.dirty, c.ports, c.nchunks) = (ok, false, nports, nchunks);
             }
-            Some(steady_chunks(&pairs, crate::udp::socket_count(), chunk_count()))
-        }).flatten();
-        let schedule = match &steady {
-            Some((viewers, ranges)) => Schedule::Steady { viewers, ranges },
-            None => {
-                // LPT work units: occupied cells sorted by occupancy, densest
-                // first, split to bounded (≤UNIT_MAX) viewer ranges.
-                build_work_units(&self.grid.cells, &self.grid.dirty, &mut self.grid.work_cells, &mut self.grid.work_units);
-                Schedule::Lpt { items: &self.grid.items, ranges: &self.grid.work_units[..] }
-            }
+        }
+        let schedule = if self.udp && split_mode() == SplitMode::Chunks && self.steady.ok {
+            Schedule::Steady { viewers: &self.steady.viewers, ranges: &self.steady.ranges }
+        } else {
+            // LPT work units: occupied cells sorted by occupancy, densest
+            // first, split to bounded (≤UNIT_MAX) viewer ranges.
+            build_work_units(&self.grid.cells, &self.grid.dirty, &mut self.grid.work_cells, &mut self.grid.work_units);
+            Schedule::Lpt { items: &self.grid.items, ranges: &self.grid.work_units[..] }
         };
 
         let ctx = FanCtx {
@@ -414,20 +452,17 @@ impl super::World {
         let views = ViewSlice(self.views.as_mut_ptr());
         let views_ptr = views.0 as usize;
         let cursor = AtomicUsize::new(0);
-        let total = AtomicU64::new(0);
-        let nworkers = rayon::current_num_threads().max(1);
         #[cfg(feature = "bench")]
         let scan_every = sink.scan_sample_every();
         #[cfg(not(feature = "bench"))]
         let scan_every = 0u64;
+        let (total, nworkers) = (AtomicU64::new(0), rayon::current_num_threads().max(1));
+        let busy_ns: [AtomicU64; 64] = std::array::from_fn(|_| AtomicU64::new(0));
         (0..nworkers * TASKS_PER_WORKER).into_par_iter().for_each(|_| {
-            let mut local = 0u64;
-            let mut seen = 0u64;
+            let (t0, mut local, mut seen) = (std::time::Instant::now(), 0u64, 0u64);
             loop {
                 let i = cursor.fetch_add(1, Ordering::Relaxed);
-                if i >= schedule.len() {
-                    break;
-                }
+                if i >= schedule.len() { break; }
                 let (a, len) = schedule.range(i);
                 match &schedule {
                     Schedule::Steady { viewers, .. } => {
@@ -437,7 +472,6 @@ impl super::World {
                         for k in a..a + len {
                             let v = schedule.slot(k);
                             if !ctx.alive[v] { continue; }
-                            // SAFETY: disjoint-slot invariant (see `deliver_one`).
                             { let view = unsafe { &mut *(views_ptr as *mut View).add(v) }; view.urgent_use = false; }
                             local += deliver_one(sink, v, views_ptr, players, &ctx, &bchunks, &mut seen, scan_every);
                         }
@@ -445,7 +479,11 @@ impl super::World {
                 }
             }
             total.fetch_add(local, Ordering::Relaxed);
+            busy_ns[rayon::current_thread_index().unwrap_or(0).min(63)].fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
         });
+        let (mut max_ns, mut min_ns, mut sum_ns) = (0u64, u64::MAX, 0u64);
+        for a in busy_ns.iter().take(nworkers.min(64)) { let ns = a.load(Ordering::Relaxed); max_ns = max_ns.max(ns); min_ns = min_ns.min(ns); sum_ns += ns; }
+        self.fan_busy = (max_ns as f64 / 1e6, sum_ns as f64 / nworkers.min(64).max(1) as f64 / 1e6, (if min_ns == u64::MAX { 0 } else { min_ns }) as f64 / 1e6);
         total.into_inner()
     }
 

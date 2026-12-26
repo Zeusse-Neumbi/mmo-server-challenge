@@ -29,6 +29,8 @@ mod spawn;
 mod types;
 
 #[cfg(test)]
+mod simd_tests;
+#[cfg(test)]
 mod gate41_tests;
 #[cfg(test)]
 mod fanout_tests;
@@ -109,6 +111,7 @@ impl World {
             conn_slot: HashMap::new(),
             pending: HashMap::new(),
             spawn_cells: map.cells.iter().enumerate().filter(|(_, c)| *c & 1 == 1).map(|(i, _)| i as u32).collect(),
+            layer_all_open: std::array::from_fn(|l| !map.cells.is_empty() && map.cells.iter().all(|&c| (c >> l) & 1 == 1)),
             map,
             grid: Grid::new(),
             stock: vec![1.0; STOCK_GRID * STOCK_GRID],
@@ -127,6 +130,8 @@ impl World {
             udp: false,
             shed_now: false,
             last_tick_bytes: 0,
+            steady: SteadyCache { dirty: true, ..Default::default() },
+            fan_busy: (0.0, 0.0, 0.0),
             tick_start: Instant::now(),
         }
     }
@@ -198,6 +203,7 @@ impl World {
             }
         }
         self.alive[slot] = true;
+        self.steady.dirty = true;
         self.cast_idx[slot] = NONE;
         self.ids[slot] = id;
         self.xs[slot] = x as f32;
@@ -286,6 +292,7 @@ impl World {
             self.conn_slot.remove(&p.conn);
         }
         self.alive[slot] = false;
+        self.steady.dirty = true;
         self.ids[slot] = 0;
         self.info_rows[slot] = InfoRow::default();
         self.next_event[slot] = NONE;
@@ -301,8 +308,10 @@ impl World {
 
 
     pub fn end_tick(&mut self) {
-        for i in 0..self.chat_idx.len() {
-            self.chat_idx[i] = NONE;
+        if !self.chats.is_empty() {
+            for i in 0..self.chat_idx.len() {
+                self.chat_idx[i] = NONE;
+            }
         }
         self.chats.clear();
         self.bcast.clear();
@@ -352,7 +361,7 @@ struct Prof {
     grid: Duration,
     fan: Duration,
     worst: Duration,
-    late: u64,
+    late: u64, skipped: u64,
     bytes: u64,
 }
 
@@ -402,6 +411,7 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
     #[cfg(target_os = "linux")]
     let mono0 = mono_timespec();
     let mut pacer = pacing::TickPacer::production(start);
+    let mut skipper = pacing::TickSkipper::production(); eprintln!("{}", pacing::tick_skip_startup_line(&skipper));
     let mut prof = Prof::default();
     let mut last_report = Instant::now();
     let mut shed_next = false;
@@ -412,38 +422,42 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
         w.sweep_pending();
         w.shed_now = shed_next && shed_on();
         w.simulate();
+        let tick_skipped = skipper.should_skip(pacer.behind(t0));
+        if tick_skipped { pacing::skip_tick(&mut w); prof.skipped += 1; }
         let t1 = Instant::now();
-        w.encode_and_grid();
-        let t2 = Instant::now();
-        let bytes = w.fanout(&stats);
-        if w.udp {
-            // Phase 2.5: UDP RX threads roll rate-limit windows lazily
-            // from CURRENT_TICK — no per-tick wake/scan of all sessions.
-            // Publish tick+1 so the FIRST boundary advances the
-            // generation past the initial 0 (sessions that connected
-            // and sent during startup get their counters reset after
-            // fanout 0, exactly like the old tick_flush did).
-            crate::udp::CURRENT_TICK.store(w.tick.wrapping_add(1), Ordering::Relaxed);
-        } else {
-            for io in &ios {
-                io.tick_flush();
+        if !tick_skipped {
+            w.encode_and_grid();
+            let t2 = Instant::now();
+            let bytes = w.fanout(&stats);
+            if w.udp {
+                // Phase 2.5: UDP RX threads roll rate-limit windows lazily
+                // from CURRENT_TICK — no per-tick wake/scan of all sessions.
+                // Publish tick+1 so the FIRST boundary advances the
+                // generation past the initial 0 (sessions that connected
+                // and sent during startup get their counters reset after
+                // fanout 0, exactly like the old tick_flush did).
+                crate::udp::CURRENT_TICK.store(w.tick.wrapping_add(1), Ordering::Relaxed);
+            } else {
+                for io in &ios {
+                    io.tick_flush();
+                }
             }
-        }
-        w.end_tick();
-        let t3 = Instant::now();
+            w.end_tick();
+            let t3 = Instant::now();
 
-        prof.ticks += 1;
-        prof.sim += t1 - t0;
-        prof.grid += t2 - t1;
-        prof.fan += t3 - t2;
-        prof.worst = prof.worst.max(t3 - t0);
-        prof.bytes += bytes;
+            prof.ticks += 1;
+            prof.sim += t1 - t0;
+            prof.grid += t2 - t1;
+            prof.fan += t3 - t2;
+            prof.worst = prof.worst.max(t3 - t0);
+            prof.bytes += bytes;
+        }
 
         if last_report.elapsed() >= Duration::from_secs(5) {
             let n = prof.ticks.max(1) as u32;
             let secs = last_report.elapsed().as_secs_f64();
             eprintln!(
-                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | conns +{} -{} slow-kicks {} udp-tx-drops {}",
+                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | conns +{} -{} slow-kicks {} udp-tx-drops {} | busy max/avg/min {:.2}/{:.2}/{:.2}ms | skipped {}",
                 w.tick,
                 w.online,
                 (prof.sim / n).as_secs_f64() * 1e3,
@@ -457,6 +471,9 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
                 stats.closed.load(Ordering::Relaxed),
                 stats.slow_kicks.load(Ordering::Relaxed),
                 stats.tx_drops.load(Ordering::Relaxed),
+                w.fan_busy.0,
+                w.fan_busy.1,
+                w.fan_busy.2, prof.skipped,
             );
             prof = Prof::default();
             last_report = Instant::now();
