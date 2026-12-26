@@ -208,8 +208,7 @@ impl IoThread {
     pub(super) fn close(&mut self, addr: SocketAddr, sock_local: usize, say_bye: bool) {
         if let Some(l) = self.sessions.remove(&(addr, sock_local)) {
             if say_bye {
-                let mut d = vec![K_BYE];
-                d.extend_from_slice(&l.s.id.to_le_bytes());
+                let mut d = [0u8; 5]; d[0] = K_BYE; d[1..5].copy_from_slice(&l.s.id.to_le_bytes());
                 self.reply(l.sock_local, addr, &d);
             }
             l.s.kill.store(true, Ordering::Relaxed);
@@ -226,9 +225,7 @@ impl IoThread {
         match d[0] {
             K_HELLO if d.len() >= HELLO_MIN => {
                 let nonce = u64at(1);
-                let mut r = vec![K_CHALLENGE];
-                r.extend_from_slice(&nonce.to_le_bytes());
-                r.extend_from_slice(&self.cookie(addr, nonce, self.epoch()).to_le_bytes());
+                let mut r = [0u8; 17]; r[0] = K_CHALLENGE; r[1..9].copy_from_slice(&nonce.to_le_bytes()); r[9..17].copy_from_slice(&self.cookie(addr, nonce, self.epoch()).to_le_bytes());
                 self.reply(sock_local, addr, &r);
             }
             K_CONNECT if d.len() >= 17 => {
@@ -240,9 +237,7 @@ impl IoThread {
                 if let Some(l) = self.sessions.get(&(addr, sock_local)) {
                     if l.nonce == nonce {
                         // our ACCEPT was lost: say it again
-                        let mut r = vec![K_ACCEPT];
-                        r.extend_from_slice(&nonce.to_le_bytes());
-                        r.extend_from_slice(&l.s.id.to_le_bytes());
+                        let mut r = [0u8; 13]; r[0] = K_ACCEPT; r[1..9].copy_from_slice(&nonce.to_le_bytes()); r[9..13].copy_from_slice(&l.s.id.to_le_bytes());
                         self.reply(sock_local, addr, &r);
                         return;
                     }
@@ -264,9 +259,7 @@ impl IoThread {
                 );
                 self.stats.accepted.fetch_add(1, Ordering::Relaxed);
                 self.inbox.push(NetEv::Open { conn, shared: Peer::Udp(s) });
-                let mut r = vec![K_ACCEPT];
-                r.extend_from_slice(&nonce.to_le_bytes());
-                r.extend_from_slice(&id.to_le_bytes());
+                let mut r = [0u8; 13]; r[0] = K_ACCEPT; r[1..9].copy_from_slice(&nonce.to_le_bytes()); r[9..13].copy_from_slice(&id.to_le_bytes());
                 self.reply(sock_local, addr, &r);
             }
             K_DATA => {
@@ -289,7 +282,11 @@ impl IoThread {
                 let conn = l.conn;
                 let mut ok = l.bytes <= MAX_BYTES_PER_TICK;
                 let mut count = 0u32;
-                l.s.peer_ack.fetch_max(data.ack, Ordering::Release); let prev_recv = l.recv_next;
+                // Single-writer: only this RX thread ever writes `peer_ack`.
+                if data.ack > l.s.peer_ack.load(Ordering::Relaxed) {
+                    l.s.peer_ack.store(data.ack, Ordering::Release);
+                }
+                let prev_recv = l.recv_next;
                 for (seq, body) in data.rel {
                     if seq < l.recv_next { continue; }
                     if seq > l.recv_next { if l.ooo.len() < 64 { l.ooo.entry(seq).or_insert_with(|| body.to_vec()); } continue; }
@@ -429,5 +426,47 @@ mod tests {
         other.hash(&mut h2);
         assert_ne!(h1.finish(), h2.finish());
         assert!(th.sessions.remove(&(copy, 0)).is_some());
+    }
+
+    fn data_dgram_ack(session_id: u32, seq: u32, ack: u32) -> Vec<u8> {
+        let mut d = Vec::new();
+        let at = put_data_header(&mut d, session_id, ack, 0, 0, 0, 0);
+        set_nrel(&mut d, at, 1);
+        put_rel(&mut d, seq, &EXT_FRAME);
+        d
+    }
+
+    #[test]
+    fn peer_ack_stays_monotonic() {
+        let (mut th, addr) = test_thread();
+        for (seq, ack, want) in [(1, 5, 5), (2, 3, 5), (3, 5, 5), (4, 7, 7)] {
+            th.on_datagram(&data_dgram_ack(43, seq, ack), addr, 0);
+            assert_eq!(th.sessions[&(addr, 0)].s.peer_ack.load(Ordering::Relaxed), want, "ack {ack} must not regress peer_ack");
+        }
+    }
+
+    #[test]
+    fn handshake_replies_match_wire_format() {
+        let (mut th, _) = test_thread();
+        let recv_sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        recv_sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let addr = recv_sock.local_addr().unwrap();
+        let mut buf = [0u8; 32];
+        let mut hello = vec![0u8; 32]; hello[0] = K_HELLO; hello[1..9].copy_from_slice(&9u64.to_le_bytes());
+        th.on_datagram(&hello, addr, 0);
+        let (n, _) = recv_sock.recv_from(&mut buf).unwrap();
+        assert_eq!((n, buf[0]), (17, K_CHALLENGE));
+        assert_eq!(u64::from_le_bytes(buf[1..9].try_into().unwrap()), 9);
+        let mut conn = vec![0u8; 17]; conn[0] = K_CONNECT; conn[1..9].copy_from_slice(&9u64.to_le_bytes()); conn[9..17].copy_from_slice(&th.cookie(addr, 9, th.epoch()).to_le_bytes());
+        th.on_datagram(&conn, addr, 0);
+        let (n, _) = recv_sock.recv_from(&mut buf).unwrap();
+        assert_eq!((n, buf[0]), (13, K_ACCEPT));
+        assert_eq!(u64::from_le_bytes(buf[1..9].try_into().unwrap()), 9);
+        let id = u32::from_le_bytes(buf[9..13].try_into().unwrap());
+        assert_eq!(th.sessions[&(addr, 0)].s.id, id);
+        th.close(addr, 0, true);
+        let (n, _) = recv_sock.recv_from(&mut buf).unwrap();
+        let mut want = [0u8; 5]; want[0] = K_BYE; want[1..5].copy_from_slice(&id.to_le_bytes());
+        assert_eq!(&buf[..n], &want);
     }
 }
