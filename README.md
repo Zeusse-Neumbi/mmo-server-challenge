@@ -125,7 +125,7 @@ Full detail, invariants, env flags and the exact module map: [`ARCHITECTURE.md`]
 | **L2-resident Row-Chord AOI** | `TIDE_AOI=chord` (rollback: `cells`); contiguous row-bucket slices replace hash-set neighbour churn |
 | **Loop-hoisted non-FMA AVX2** | `prev4 = +INF` sentinel + 4-ahead viewer prefetch; distance test hoisted out of the inner loop, no FMA contraction surprises |
 | **Multi-span zero-copy `Seg::Ext`** | `STATE_SEG=1395`, 46-seg GSO, lock-free `RelArena`, 32-byte `InfoRow` — pack once per datagram, single copy |
-| **Cached round-robin steady chunks** | `TIDE_CHUNKS=32`, 1-pass 250 ms RX sweep, plus `sys_tune` + `sys_log`; `panic = "abort"` is configured in the submission profile (`submissions/openwater-zeusse-neumbi/Cargo.toml` on branch `submission/openwater-zeusse-neumbi`, commit `110e3aa`), not in the workspace root `Cargo.toml` `[profile.release]` |
+| **Cached round-robin steady chunks** | `TIDE_CHUNKS=256` (rollback: `TIDE_CHUNKS=32`), 1-pass 250 ms RX sweep, plus `sys_tune` + `sys_log`; `panic = "abort"` is configured in the submission profile (`submissions/openwater-zeusse-neumbi/Cargo.toml` on branch `submission/openwater-zeusse-neumbi`, commit `110e3aa`), not in the workspace root `Cargo.toml` `[profile.release]` |
 
 ```mermaid
 flowchart LR

@@ -12,25 +12,19 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use tide::map::TerrainMap;
 use tide::proto::{begin, end, Put, S_CHAT};
-
+/// Serializes tests that globally drain rayon-worker TX queues (`take_queued`).
+static QUEUE_LOCK: Mutex<()> = Mutex::new(());
 fn meta(len: u32, off: u32) -> CellMeta { CellMeta { len, off, ..CellMeta::default() } }
-
 fn units(cells: &[CellMeta], dirty: &[u32]) -> Vec<(u32, u32)> {
-    let (mut wc, mut units) = (Vec::new(), Vec::new());
-    build_work_units(cells, dirty, &mut wc, &mut units);
+    let (mut wc, mut units) = (Vec::new(), Vec::new()); build_work_units(cells, dirty, &mut wc, &mut units);
     units
 }
-
 #[test]
 fn work_units_split_dense_first_gap_free() {
     // Cells of 1/63/64/65/500 viewers plus an empty cell, shuffled dirty order.
     let lens = [1u32, 63, 64, 65, 500, 0];
     let (mut cells, mut offs, mut off) = (Vec::new(), Vec::new(), 100u32);
-    for &l in &lens {
-        cells.push(meta(l, off));
-        offs.push(off);
-        off += l;
-    }
+    for &l in &lens { cells.push(meta(l, off)); offs.push(off); off += l; }
     let mut dirty: Vec<u32> = (0..lens.len() as u32).rev().collect();
     let us = units(&cells, &dirty);
     // Dense-first: 500 -> 8 units (7x64 + 52), 65 -> 64+1, 64, 63, 1; empty none.
@@ -48,18 +42,12 @@ fn work_units_split_dense_first_gap_free() {
     dirty.reverse();
     assert_eq!(us, units(&cells, &dirty));
 }
-
 #[test]
 fn work_units_equal_cells_cover_exactly_once() {
-    // Equal-size cells: the sort key has no tie-breaker, so tie order is
-    // unspecified. Assert determinism per input, per-cell coverage and the
-    // size multiset instead of a global order the unstable sort may vary.
+    // Equal cells: no tie-breaker, so assert determinism, coverage, sizes.
     let lens = [1u32, 64, 1, 64, 1];
     let (mut cells, mut off) = (Vec::new(), 0u32);
-    for &l in &lens {
-        cells.push(meta(l, off));
-        off += l;
-    }
+    for &l in &lens { cells.push(meta(l, off)); off += l; }
     let dirty: Vec<u32> = (0..lens.len() as u32).collect();
     assert_eq!(units(&cells, &dirty), units(&cells, &dirty), "same input, same units");
     for shift in 0..dirty.len() {
@@ -78,15 +66,12 @@ fn work_units_equal_cells_cover_exactly_once() {
     }
 }
 fn chat_frame(id: u32, text: &str) -> Vec<u8> {
-    let mut f = Vec::new();
-    let at = begin(&mut f, S_CHAT);
+    let mut f = Vec::new(); let at = begin(&mut f, S_CHAT);
     f.u32(id).str(text);
-    end(&mut f, at);
-    f
+    end(&mut f, at); f
 }
-/// Deterministic fixture: 130 players on a 20-wide lattice, five encoded
-/// ticks so history/prev4 rows are populated, then a final encode with a
-/// chat and bobbers so the parity comparisons are not vacuous.
+/// Deterministic fixture: `n` players on a lattice, five encoded ticks,
+/// then a final encode with chat/bobbers so comparisons are not vacuous.
 fn fanout_fixture(n: usize, udp: bool, port: u16) -> World {
     let mut w = World::new_seeded(42, TerrainMap::open());
     for i in 0..n {
@@ -108,8 +93,7 @@ fn fanout_fixture(n: usize, udp: bool, port: u16) -> World {
     w.encode_and_grid();
     w
 }
-/// Sequential walk of the same work units with the same `build_view`/`Tl`
-/// state: the reference for the parallel production schedule.
+/// Sequential walk of the same work units: reference for parallel schedule.
 fn walk(w: &mut World, bcast: &Arc<Vec<u8>>, mut f: impl FnMut(usize, &mut View, &FanCtx<'_>, &mut Tl, &Peer)) {
     build_work_units(&w.grid.cells, &w.grid.dirty, &mut w.grid.work_cells, &mut w.grid.work_units);
     let (units, items) = (w.grid.work_units.clone(), w.grid.items.clone());
@@ -140,6 +124,7 @@ fn udp_wire(base: u16) -> Vec<(usize, Vec<u8>, usize)> {
 }
 #[test]
 fn fanout_udp_prod_sink_matches_sequential_send_tick() {
+    let _guard = QUEUE_LOCK.lock().unwrap();
     let (mut par, mut seq) = (fanout_fixture(130, true, 7000), fanout_fixture(130, true, 7500));
     let bcast = chat_frame(999, "broadcast");
     for w in [&mut par, &mut seq] {
@@ -206,8 +191,7 @@ fn tcp_caps(w: &World) -> Vec<TcpCap> {
         Peer::Tcp(sh) => Some(tcp_cap(v, sh)),
         Peer::Udp(_) => None,
     }).collect();
-    caps.sort_by_key(|c| c.v);
-    caps
+    caps.sort_by_key(|c| c.v); caps
 }
 type Residual = (usize, Vec<u8>, Vec<u8>, u32, f32, f32);
 fn residual(w: &World) -> Vec<Residual> {
@@ -254,8 +238,7 @@ fn fanout_tcp_outbox_matches_sequential_handoff() {
     assert_eq!(par_total, total, "returned bytes match");
     assert_eq!(residual(&par), residual(&seq), "residual views match");
     assert!(par.views.iter().all(|x| x.out.is_empty() && x.events.is_empty()), "out/events buffers replaced");
-    // Non-vacuity: the slow-kick boundary really fired, segment kinds are
-    // kept, and the self event went out as own bytes.
+    // Non-vacuity: slow-kick boundary fired, kinds kept, self event sent.
     assert_eq!(got.len(), 130);
     assert!(got[OVER].kill, "backlog over the cap kicks");
     assert!(!got[EDGE].kill, "exactly at the cap does not kick");
@@ -263,7 +246,6 @@ fn fanout_tcp_outbox_matches_sequential_handoff() {
     assert!(got.iter().any(|c| c.segs.iter().any(|&(shared, _)| shared)), "shared broadcast segment");
     assert!(got[2].segs.iter().any(|(own, b)| !own && b == &event), "self events handed off");
 }
-
 #[test]
 fn split_env_parsing_defaults_and_clamps() {
     assert_eq!(parse_split_mode(None), SplitMode::Chunks);
@@ -271,25 +253,19 @@ fn split_env_parsing_defaults_and_clamps() {
     assert_eq!(parse_split_mode(Some("LPT")), SplitMode::Lpt);
     assert_eq!(parse_split_mode(Some("chunks")), SplitMode::Chunks);
     assert_eq!(parse_split_mode(Some("bad")), SplitMode::Chunks);
-    assert_eq!(parse_chunks(None), 32);
+    assert_eq!(parse_chunks(None), 256);
     assert_eq!(parse_chunks(Some("0")), 1);
-    assert_eq!(parse_chunks(Some("128")), 64);
-    assert_eq!(parse_chunks(Some("16")), 16);
-    assert_eq!(parse_chunks(Some("8")), 8);
-    assert_eq!(parse_chunks(Some("bad")), 32);
+    assert_eq!(parse_chunks(Some("999")), 512);
+    assert_eq!(parse_chunks(Some("bad")), 256);
+    assert_eq!(parse_chunks(Some("64")), 64);
+    assert_eq!(parse_chunks(Some("512")), 512);
 }
-
 /// Interleaved alive viewers over `nports` sockets: slot `i` talks to
 /// socket `i % nports`, so neighbours land on different sockets.
-fn steady_pairs(n: u32, nports: usize) -> Vec<(u32, usize)> {
-    (0..n).map(|i| (i, i as usize % nports)).collect()
-}
-
+fn steady_pairs(n: u32, nports: usize) -> Vec<(u32, usize)> { (0..n).map(|i| (i, i as usize % nports)).collect() }
 fn chunk_sock_sets(pairs: &[(u32, usize)], slots: &[u32], ranges: &[(u32, u32)]) -> Vec<Vec<usize>> {
-    let sock_of: std::collections::HashMap<u32, usize> = pairs.iter().copied().collect();
-    ranges.iter().map(|&(a, l)| slots[a as usize..(a + l) as usize].iter().map(|s| sock_of[s]).collect()).collect()
+    let sock_of: std::collections::HashMap<u32, usize> = pairs.iter().copied().collect(); ranges.iter().map(|&(a, l)| slots[a as usize..(a + l) as usize].iter().map(|s| sock_of[s]).collect()).collect()
 }
-
 fn assert_steady_coverage(pairs: &[(u32, usize)], slots: &[u32], ranges: &[(u32, u32)]) {
     let mut got = slots.to_vec();
     got.sort_unstable();
@@ -306,7 +282,6 @@ fn assert_steady_coverage(pairs: &[(u32, usize)], slots: &[u32], ranges: &[(u32,
     }
     assert_eq!(next as usize, slots.len(), "chunks cover the schedule exactly");
 }
-
 #[test]
 fn steady_chunks_cover_every_viewer_once_and_group_sockets() {
     // Reversed input proves the partition itself orders by (socket, slot).
@@ -337,8 +312,16 @@ fn steady_chunks_cover_every_viewer_once_and_group_sockets() {
         let run = &slots[a as usize..(a + l) as usize];
         assert!(run.windows(2).all(|w| w[0] < w[1]), "ascending slot order inside chunk");
     }
+    // 256 chunks over 16 sockets (16 viewers/socket): 16 interleaved
+    // sub-chunks per socket, gap-free and covering everyone exactly once.
+    let pairs256 = steady_pairs(256, 16);
+    let (slots, ranges) = steady_chunks(&pairs256, 16, 256);
+    assert_steady_coverage(&pairs256, &slots, &ranges);
+    assert_eq!(ranges.len(), 256, "16 sockets x 16-way subdivision");
+    let sets = chunk_sock_sets(&pairs256, &slots, &ranges);
+    assert!(sets.windows(2).all(|w| w[0][0] != w[1][0]), "256-chunk schedule interleaves sockets");
+    assert!(sets.iter().all(|set| set.iter().all(|&s| s == set[0])), "256-chunks stay socket-exclusive");
 }
-
 #[test]
 fn steady_chunks_socket_exclusive_and_order_stable_across_ticks() {
     let tick1 = steady_pairs(64, 16);
@@ -392,7 +375,6 @@ impl FanSink for RecSink {
     fn pace_bytes(&self, bytes: u64) { self.evs.lock().unwrap().push(Ev::Pace(bytes)); }
     fn pace_active(&self) -> bool { self.pace }
 }
-
 #[test]
 fn steady_urgent_use_delivers_and_flushes_first_exact_once() {
     // Slots 0..4 share sock 0, slots 4..6 share sock 1.
@@ -429,16 +411,36 @@ fn steady_urgent_use_delivers_and_flushes_first_exact_once() {
     delivered.sort_unstable();
     assert_eq!(delivered, (0..6).collect::<Vec<_>>(), "every alive viewer exactly once");
     assert!(views.iter().all(|v| !v.urgent_use), "urgent flags cleared");
-    // Pacing off: no 64 KiB mid-chunk flush; only switch/end flushes remain.
+    // Pacing off: single pass in order (urgents NOT pulled first), no pace
+    // calls, only switch/end flushes; urgent_use still cleared per viewer.
+    views[2].urgent_use = true;
+    views[5].urgent_use = true;
     let sink = RecSink { evs: Mutex::new(Vec::new()), bytes: 40_000, pace: false };
     exec_steady_chunk(&sink, &viewers, 0, viewers.len(), views_ptr, &w.players, &ctx, &[], &mut seen, 0);
     assert_eq!(*sink.evs.lock().unwrap(), vec![
-        Ev::Deliver(0), Ev::Deliver(1), Ev::Deliver(2), Ev::Deliver(3), Ev::Flush(0), Ev::Pace(160_000),
-        Ev::Deliver(4), Ev::Deliver(5), Ev::Flush(1), Ev::Pace(80_000),
+        Ev::Deliver(0), Ev::Deliver(1), Ev::Deliver(2), Ev::Deliver(3), Ev::Flush(0),
+        Ev::Deliver(4), Ev::Deliver(5), Ev::Flush(1),
     ]);
+    assert!(views.iter().all(|v| !v.urgent_use), "unpaced single-pass clears urgent_use");
     w.views = views;
 }
-
+#[test]
+fn steady_fallback_without_sockets_leaves_no_queued_datagrams() {
+    // Guard fallback, NOT steady_inline=true: no sockets installed in lib
+    // tests (socket_count()==0), so World::fanout retains flush_workers.
+    let _guard = QUEUE_LOCK.lock().unwrap();
+    // Unique port range so parallel tests' queued datagrams are ignored.
+    let mut w = fanout_fixture(32, true, 9100);
+    w.udp = true;
+    for v in &mut w.views { v.urgent_use = true; }
+    w.bcast = chat_frame(999, "steady-inline");
+    let stats = NetStats::default();
+    assert!(w.fanout(&stats) > 0);
+    assert!(w.steady.ok, "steady schedule active");
+    let leftover: Vec<_> = take_queued().into_iter().filter(|(_, a, _, _)| (9100..9132).contains(&a.port())).collect();
+    assert!(leftover.is_empty(), "no datagrams left queued for this fixture");
+    assert!(w.views.iter().all(|v| !v.urgent_use), "urgent_use cleared");
+}
 #[test]
 fn lpt_clears_urgent_use() {
     let mut w = fanout_fixture(8, false, 0);
@@ -448,7 +450,6 @@ fn lpt_clears_urgent_use() {
     w.fanout_with_sink(&ProdSink { stats: &stats, pace: None });
     assert!(w.views.iter().all(|v| !v.urgent_use), "LPT clears urgent_use");
 }
-
 #[test]
 fn steady_cache_invalidates_on_membership_and_matches_uncached() {
     let mut w = World::new_seeded(42, TerrainMap::open());
@@ -478,7 +479,6 @@ fn steady_cache_invalidates_on_membership_and_matches_uncached() {
     rebuild(&mut w);
     assert!(!w.steady.ok, "non-UDP viewer disables steady schedule");
 }
-
 #[test]
 fn layer_all_open_matches_step_terrain_and_respects_walls() {
     let mut w = World::new_seeded(1, tide::archipelago::archipelago_map());
