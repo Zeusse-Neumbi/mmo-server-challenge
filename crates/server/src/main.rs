@@ -71,7 +71,7 @@ fn main() {
         "tidepool server on {bind}:{port}-{} ({}) | io threads {} | fan-out threads {workers} | tx mode {} | frenzy seed {seed}",
         port + nports - 1,
         if udp { "udp" } else { "tcp" },
-        if udp { nports as usize } else { io },
+        if udp { (nports as usize).min(2) } else { io },
         tx_mode.as_str()
     );
     let terrain = arg("--terrain").unwrap_or_else(|| "data/tidepool_terrain.txt".into());
