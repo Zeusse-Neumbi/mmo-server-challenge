@@ -21,12 +21,14 @@ use super::types::*;
 use crate::net::{NetStats, Peer};
 use rayon::prelude::*;
 use std::cmp::Reverse;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 /// Viewers per work unit: a dense hotspot cell can hold hundreds of
 /// viewers; whole-cell units would let one worker straggle while others idle.
 pub const UNIT_MAX: usize = 64;
+/// Rayon tasks per worker (the atomic cursor keeps them fed).
+const TASKS_PER_WORKER: usize = 2;
 
 /// Raw pointer to the views array (disjoint-slot access, below).
 struct ViewSlice(*mut View);
@@ -453,9 +455,10 @@ impl super::World {
         let scan_every = sink.scan_sample_every();
         #[cfg(not(feature = "bench"))]
         let scan_every = 0u64;
-        let worker_stats: Vec<(u64, u64)> = rayon::broadcast(|_| {
-            let t0 = std::time::Instant::now();
-            let (mut local, mut seen) = (0u64, 0u64);
+        let (total, nworkers) = (AtomicU64::new(0), rayon::current_num_threads().max(1));
+        let busy_ns: [AtomicU64; 64] = std::array::from_fn(|_| AtomicU64::new(0));
+        (0..nworkers * TASKS_PER_WORKER).into_par_iter().for_each(|_| {
+            let (t0, mut local, mut seen) = (std::time::Instant::now(), 0u64, 0u64);
             loop {
                 let i = cursor.fetch_add(1, Ordering::Relaxed);
                 if i >= schedule.len() { break; }
@@ -468,25 +471,19 @@ impl super::World {
                         for k in a..a + len {
                             let v = schedule.slot(k);
                             if !ctx.alive[v] { continue; }
-                            // SAFETY: disjoint-slot invariant (see `deliver_one`).
                             { let view = unsafe { &mut *(views_ptr as *mut View).add(v) }; view.urgent_use = false; }
                             local += deliver_one(sink, v, views_ptr, players, &ctx, &bchunks, &mut seen, scan_every);
                         }
                     }
                 }
             }
-            (local, t0.elapsed().as_nanos() as u64)
+            total.fetch_add(local, Ordering::Relaxed);
+            busy_ns[rayon::current_thread_index().unwrap_or(0).min(63)].fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
         });
-        let (mut bytes, mut max_ns, mut min_ns, mut sum_ns) = (0u64, 0u64, u64::MAX, 0u64);
-        for &(b, ns) in &worker_stats {
-            bytes += b;
-            max_ns = max_ns.max(ns);
-            min_ns = min_ns.min(ns);
-            sum_ns += ns;
-        }
-        let n = worker_stats.len().max(1) as f64;
-        self.fan_busy = (max_ns as f64 / 1e6, sum_ns as f64 / n / 1e6, min_ns as f64 / 1e6);
-        bytes
+        let (mut max_ns, mut min_ns, mut sum_ns) = (0u64, u64::MAX, 0u64);
+        for a in busy_ns.iter().take(nworkers.min(64)) { let ns = a.load(Ordering::Relaxed); max_ns = max_ns.max(ns); min_ns = min_ns.min(ns); sum_ns += ns; }
+        self.fan_busy = (max_ns as f64 / 1e6, sum_ns as f64 / nworkers.min(64).max(1) as f64 / 1e6, (if min_ns == u64::MAX { 0 } else { min_ns }) as f64 / 1e6);
+        total.into_inner()
     }
 
     /// Bench hook (B1): run the shared schedule with a caller-provided sink on
