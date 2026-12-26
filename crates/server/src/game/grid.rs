@@ -365,9 +365,6 @@ impl super::World {
                     if *bob.get_unchecked(q) != (0, 0) {
                         f |= FL_BOB;
                     }
-                    if tick.wrapping_add(id) % FAR_EVERY == 0 {
-                        f |= FL_DUE;
-                    }
                     *px_ptr_as(fl_ptr, k) = f;
                     *px_ptr_as(join_ptr, k) = *joins.get_unchecked(q);
                     if has_p4 {
