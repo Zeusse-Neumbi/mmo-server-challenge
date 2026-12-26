@@ -68,6 +68,7 @@ impl super::World {
                 && self.bob.len() >= n
                 && self.changed.len() >= n
                 && self.chat_idx.len() >= n
+                && self.info_rows.len() >= n
                 && self.grid.cells.len() >= GRID * GRID
                 // Step 5 raw-writes these three (public fields): a
                 // caller that shrinks any of them must panic here,

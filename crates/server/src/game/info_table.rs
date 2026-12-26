@@ -38,26 +38,25 @@ impl InfoRow {
     }
 }
 
-/// Emit all `S_INFO` frames for grid-order `enters` in order, reading the
-/// pre-encoded 32-byte grid-order rows with +8-ahead prefetch; only
-/// long-name overflow rows gather their slot via `items[k]`.
+/// Emit all `S_INFO` frames for `enters` in order, preferring the pre-encoded
+/// 32-byte grid-order row copy and prefetching 8 entries ahead on x86_64.
 pub fn emit_enters_grid(out: &mut Vec<u8>, enters: &[u32], info_rows: &[InfoRow], items: &[u32], ids: &[u32], names: &[String]) {
     out.reserve(enters.len().saturating_mul(32));
-    for (idx, &k) in enters.iter().enumerate() {
-        let k = k as usize;
+    for (idx, &q) in enters.iter().enumerate() {
         #[cfg(target_arch = "x86_64")]
         if idx + 8 < enters.len() {
-            let k8 = enters[idx + 8] as usize;
-            if k8 < info_rows.len() {
+            let q8 = enters[idx + 8] as usize;
+            if q8 < info_rows.len() {
                 unsafe {
                     std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(
-                        info_rows.as_ptr().add(k8) as *const i8,
+                        info_rows.as_ptr().add(q8) as *const i8,
                     );
                 }
             }
         }
-        if k < info_rows.len() {
-            let row = info_rows[k];
+        let q = q as usize;
+        if q < info_rows.len() {
+            let row = info_rows[q];
             let body_len = row.body_len();
             if body_len > 0 {
                 let total = body_len + 2;
@@ -71,7 +70,7 @@ pub fn emit_enters_grid(out: &mut Vec<u8>, enters: &[u32], info_rows: &[InfoRow]
                 continue;
             }
         }
-        let q = items[k] as usize;
+        let q = items[q] as usize;
         let a = begin(out, S_INFO);
         out.u32(ids[q]).str(&names[q]);
         end(out, a);

@@ -1,7 +1,5 @@
-//! V5-2.2c Row-Chord contiguous slice AOI (`TIDE_AOI=chord`): L2-resident
-//! `cell_start` prefix sum (400x400+1 u32 = 640 KB) built in `O(dirty)`,
-//! plus tiny `fresh_k` and `row_has_bob`; each row walks one contiguous
-//! `push_span_cell(b, c)` with loop-hoisted AVX2 on the slivers.
+//! V5.3-3 Row-Chord adaptive index (`TIDE_AOI=chord`): per-row `rows`/`start`
+//! (FINE=3200 3.125u crowded, LOOSE=100 100u quiet), O(n+GRID) rebuild, no `cell_start`; fine sliver spans + coarse direct SIMD scans.
 
 use super::aoi::{Mode, Viewer};
 use super::history::*;
@@ -38,14 +36,11 @@ impl Row { #[inline] pub(super) fn crowded(&self) -> bool { self.cells as usize 
 
 /// Row-chord index on `Grid`, rewritten in place every tick.
 pub struct RowBuckets {
-    pub(super) rows: Vec<Row>, // len GRID
-    pub(super) start: Vec<u32>, // total_cells + 1 prefix offsets
+    pub(super) rows: Vec<Row>, pub(super) start: Vec<u32>, // len GRID; total_cells + 1 offsets
     pub(super) row_off: Vec<u32>, // len GRID + 1 grid range of each row
-    pub(super) key_row: Vec<u16>, // per slot row (u16::MAX = dead)
-    pub(super) key_fx: Vec<u16>, // per slot fine x bucket
+    pub(super) key_row: Vec<u16>, pub(super) key_fx: Vec<u16>, // per slot row (MAX dead), fine x
     pub(super) fresh_k: Vec<u32>, // grid indices of spawns in last 4 ticks
-    pub(super) fresh_x: Vec<f32>,
-    pub(super) fresh_y: Vec<f32>,
+    pub(super) fresh_x: Vec<f32>, pub(super) fresh_y: Vec<f32>,
     pub(super) row_has_bob: Vec<bool>, // len GRID
     pub(super) row_has_jump: Vec<bool>, // moved >20u in 4 ticks (tests)
 }
@@ -61,16 +56,13 @@ impl RowBuckets {
 
     pub(super) fn chord_begin(&mut self, n: usize) {
         self.key_row.resize(n, u16::MAX); self.key_row[..n].fill(u16::MAX); self.key_fx.resize(n, 0);
-        for r in &mut self.rows { r.base = 0; r.cells = 0; }
-        self.row_has_bob.fill(false);
+        for r in &mut self.rows { r.base = 0; r.cells = 0; } self.row_has_bob.fill(false);
     }
 
     #[inline]
     pub(super) fn chord_note(&mut self, i: usize, row: usize, x: f32, bob: bool) {
         let fx = ((x * (FINE as f32 / WORLD)) as usize).min(FINE - 1);
-        self.rows[row].base += 1;
-        self.key_row[i] = row as u16;
-        self.key_fx[i] = fx as u16;
+        self.rows[row].base += 1; self.key_row[i] = row as u16; self.key_fx[i] = fx as u16;
         if bob { self.row_has_bob[row] = true; }
     }
 
@@ -143,12 +135,12 @@ fn spans(rb: &RowBuckets, gy: usize, cx: f32, cy: f32, r: f32, inner: f32) -> (u
     let cell = |x: f32| ((x * (FINE as f32 / WORLD)) as usize).min(FINE - 1);
     let (a, d) = (start[cell(xl)] as u32, start[cell(xr) + 1] as u32);
     let far = (cy - ry0).max(ry1 - cy) + EPS;
-    let q = inner * inner - far * far;
-    let w = if q > 0.0 { q.sqrt() - EPS } else { -1.0 };
+    let w = { let q = inner * inner - far * far; if q > 0.0 { q.sqrt() - EPS } else { -1.0 } };
     if w < 0.0 { return (a, a, a, d); }
     let b = if cx - w <= 0.0 { start[0] } else { start[cell(cx - w) + 1] } as u32;
     let c = if cx + w >= WORLD { start[FINE] } else { start[cell(cx + w)] } as u32;
-    if b < c { (a, b.max(a), c.min(d), d) } else { (a, a, a, d) }
+    let (b, c) = (b.max(a), c.min(d));
+    if b < c { (a, b, c, d) } else { (a, a, a, d) }
 }
 
 impl<'a> Viewer<'a> {
@@ -168,24 +160,22 @@ impl<'a> Viewer<'a> {
             Mode::Near => (row_range(self.vx, self.vy, NEAR), (1, 0)),
             Mode::Survey => (row_range(self.vx, self.vy, AOI), row_range(self.pvx, self.pvy, leave_r)),
         };
-        let mut rs = [r1, r2];
+        let mut rs = {
+            let rb = &self.c.grid.row_buckets;
+            [r1, r2].map(|(lo, hi)| if lo <= hi { cells_range(rb, gy, lo..=hi) } else { (1, 0) })
+        };
         rs.sort_unstable();
-        let mut i = 0;
-        while i < 2 {
-            let (lo, hi) = rs[i];
-            if lo > hi { i += 1; continue; }
-            let mut end = hi;
-            if i + 1 < 2 && rs[i + 1].0 <= rs[i + 1].1 && rs[i + 1].0 <= end + 1 { end = end.max(rs[i + 1].1); i += 1; }
-            let (a, b) = { let rb = &self.c.grid.row_buckets; cells_range(rb, gy, lo..=end) };
-            self.scan_chord_fallback_range(a, b);
-            i += 1;
+        let (x, y) = (rs[0], rs[1]);
+        if x.0 < x.1 {
+            if y.0 < y.1 && y.0 <= x.1 { self.scan_chord_fallback_range(x.0, x.1.max(y.1)); return; }
+            self.scan_chord_fallback_range(x.0, x.1);
         }
+        if y.0 < y.1 { self.scan_chord_fallback_range(y.0, y.1); }
     }
 
     fn scan_chord_fallback_range(&mut self, a: u32, b: u32) {
         if a >= b { return; }
-        let g = self.c.grid;
-        let (a8, b8) = (a as usize, b as usize);
+        let (g, a8, b8) = (self.c.grid, a as usize, b as usize);
         let fast_prev = self.delta == 4 && self.tick >= 4;
         match self.mode {
             Mode::First => for k in a8..b8 {
@@ -327,14 +317,14 @@ impl<'a> Viewer<'a> {
         let rb = &self.c.grid.row_buckets;
         let ((a, b, c, d), (fa, sa, sb, fb)) = (spans(rb, gy, self.vx, self.vy, AOI, AOI), spans(rb, gy, self.pvx, self.pvy, AOI + MOVED, AOI - MOVED));
         if a == d { self.survey_only_prev(fa, fb); return; }
-        self.survey_only_prev(fa, a);
+        self.survey_only_prev(fa, a.min(fb));
         self.survey_both(a, b);
         self.survey_only_not_prev(b, c.min(sa));
         if b < c { self.push_span_cell(b, c); }
         self.survey_only_not_prev(b.max(sb), c);
         self.fresh_enters(b.max(sa), c.min(sb), AOI2);
         self.survey_both(c, d);
-        self.survey_only_prev(d, fb);
+        self.survey_only_prev(d.max(fa), fb);
     }
 }
 
@@ -433,5 +423,32 @@ mod tests {
             }
             w.end_tick();
         }
+    }
+
+    #[test]
+    fn quiet_fallback_disjoint_ranges_same_loose_bucket_once() {
+        let mut w = World::new_seeded(1, TerrainMap::open());
+        w.udp = true; w.tick = 4;
+        w.add_player(1, peer(), "v"); w.add_player(2, peer(), "t");
+        let (v, q) = (0usize, 1usize);
+        w.xs[v] = 112.5; w.ys[v] = 174.8; w.xs[q] = 112.5; w.ys[q] = 24.9;
+        w.views[v].phase = 0; w.views[v].last_survey_tick = 1; // tick 4: delta=3 fallback survey
+        w.views[v].last_survey_x = 212.5; w.views[v].last_survey_y = 189.8;
+        let bcast = Arc::new(Vec::new());
+        let saved = (0u8, 1u32, 212.5f32, 189.8f32);
+        let run = |w: &mut World, mode| {
+            let (mut view, mut tl) = (fresh_view(saved), Tl::default());
+            let n = super::super::aoi::build_view_with_mode(v, &mut view, &ctx_of(w, &bcast), &mut tl, mode);
+            result_of(w, n, &tl)
+        };
+        let prev_states = w.prev_states.clone();
+        w.encode_and_grid_mode(AoiMode::Cells);
+        let expect = run(&mut w, AoiMode::Cells);
+        w.prev_states = prev_states;
+        w.encode_and_grid_mode(AoiMode::Chord);
+        let got = run(&mut w, AoiMode::Chord);
+        assert_eq!(got, expect, "quiet fallback must match cells");
+        assert_eq!((got.1, got.3), (vec![w.ids[q]], vec![w.ids[q]]), "enters/states once");
+        assert!(got.2.is_empty(), "no duplicate leaves");
     }
 }

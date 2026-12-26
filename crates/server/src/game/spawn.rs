@@ -44,8 +44,8 @@ impl super::World {
     }
 
     /// Live crowd count in the `±12`-cell (`300 u`) square around `(x, y)`,
-    /// clamped to the grid. Reads `grid.cells` as last rebuilt by
-    /// `encode_and_grid` (stale/empty generations count as 0).
+    /// clamped to the grid: Chord uses `row_buckets.count_box`, Cells uses
+    /// `grid.cells[..].count(gen)` (stale/empty generations count as 0).
     pub(crate) fn crowd_near_box(&self, x: f32, y: f32) -> u32 {
         let (cx, cy) = cell_xy(x, y);
         let x0 = cx.saturating_sub(12);
@@ -251,28 +251,19 @@ mod tests {
         use crate::game::row_buckets::{aoi_mode, AoiMode};
         use crate::game::tests::peer;
         use crate::game::types::cell_xy;
-        let mut w = World::new_seeded(42, arch::archipelago_map());
+        let (mut w, mut slots) = (World::new_seeded(42, arch::archipelago_map()), Vec::new());
         w.udp = true;
-        let mut slots = Vec::new();
         for i in 0..24u32 {
             let slot = w.alive.len();
             w.add_player(6000 + i, peer(), "crowd");
-            w.xs[slot] = 5000.0 + (i % 6) as f32 * 7.0;
-            w.ys[slot] = 5000.0 + (i / 6) as f32 * 25.0;
-            slots.push(slot);
+            w.xs[slot] = 5000.0 + (i % 6) as f32 * 7.0; w.ys[slot] = 5000.0 + (i / 6) as f32 * 25.0; slots.push(slot);
         }
         w.encode_and_grid_mode(AoiMode::Chord);
         let (cx, cy) = cell_xy(5000.0, 5000.0);
-        let (x0, x1) = (cx.saturating_sub(12), (cx + 12).min(GRID - 1));
-        let (y0, y1) = (cy.saturating_sub(12), (cy + 12).min(GRID - 1));
-        let want = slots.iter().filter(|&&s| {
-            let (sx, sy) = cell_xy(w.xs[s], w.ys[s]);
-            sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1
-        }).count() as u32;
+        let (x0, x1, y0, y1) = (cx.saturating_sub(12), (cx + 12).min(GRID - 1), cy.saturating_sub(12), (cy + 12).min(GRID - 1));
+        let want = slots.iter().filter(|&&s| { let (sx, sy) = cell_xy(w.xs[s], w.ys[s]); (x0..=x1).contains(&sx) && (y0..=y1).contains(&sy) }).count() as u32;
         w.grid.cells.clear(); // prove Chord path never reads grid.cells
         assert_eq!(w.grid.row_buckets.count_box(x0, x1, y0, y1, &w.grid.px), want);
-        if aoi_mode() == AoiMode::Chord {
-            assert_eq!(w.crowd_near_box(5000.0, 5000.0), want);
-        }
+        if aoi_mode() == AoiMode::Chord { assert_eq!(w.crowd_near_box(5000.0, 5000.0), want); }
     }
 }
