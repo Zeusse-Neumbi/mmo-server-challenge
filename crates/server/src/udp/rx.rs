@@ -12,7 +12,7 @@
 //! address on that slot. Rate-limit windows roll lazily inside
 //! `on_datagram` via `CURRENT_TICK` (no per-tick flush scan here).
 
-use super::session::{IoThread, SessionKey, IDLE_TIMEOUT};
+use super::session::{IoThread, IDLE_TIMEOUT};
 use mio::{Events, Poll};
 #[cfg(not(target_os = "linux"))]
 use std::io::ErrorKind;
@@ -53,7 +53,7 @@ fn rx_batch() -> usize {
 /// next socket (fairness across ports sharing one RX thread).
 const RX_BUDGET_BATCHES: usize = 4;
 /// Normal per-socket sweep cadence once its queue has drained.
-const SWEEP_INTERVAL: Duration = Duration::from_millis(50);
+const SWEEP_INTERVAL: Duration = Duration::from_millis(250);
 /// Hard bound on deferral: a budget-saturated socket still sweeps at
 /// least this often (wall-clock), regardless of pending RX work.
 const SWEEP_MAX_DEFER: Duration = Duration::from_secs(1);
@@ -64,6 +64,39 @@ const SWEEP_MAX_DEFER: Duration = Duration::from_secs(1);
 /// is never deferred behind a flooding port's queue.
 fn sweep_eligible(elapsed: Duration, in_pending: bool, has_kill: bool) -> bool {
     has_kill || elapsed >= SWEEP_MAX_DEFER || (!in_pending && elapsed >= SWEEP_INTERVAL)
+}
+
+/// Whether a session has been idle past `IDLE_TIMEOUT` at `now`.
+/// `saturating_duration_since` never panics when `last_rx` postdates
+/// `now` (e.g. stamped by the probe drain after `now` was taken).
+fn idle_expired(now: Instant, last_rx: Instant) -> bool {
+    now.saturating_duration_since(last_rx) > IDLE_TIMEOUT
+}
+
+/// RX pacing gate: only pace a ready poll with no pending work left.
+fn should_pace(pace_ms: u64, ready: bool, pending_empty: bool) -> bool {
+    pace_ms > 0 && ready && pending_empty
+}
+
+/// Single pass over sessions: collect per-socket `has_kill` and
+/// kill/idle candidates `(key, sock_local, kill, idle)`, then mark
+/// swept sockets via `sweep_eligible(elapsed[sl], in_pending(sl), has_kill[sl])`
+/// and keep only candidates on swept sockets.
+fn sweep_candidates<K: Copy, I: IntoIterator<Item = (K, usize, bool, bool)>>(
+    sessions: I,
+    elapsed: &[Duration],
+    in_pending: impl Fn(usize) -> bool,
+) -> (Vec<bool>, Vec<K>) {
+    let (mut has_kill, mut cand) = (vec![false; elapsed.len()], Vec::new());
+    for (key, sl, kill, idle) in sessions {
+        if sl < elapsed.len() {
+            has_kill[sl] |= kill;
+            if kill || idle { cand.push((key, sl)); }
+        }
+    }
+    let swept: Vec<bool> = (0..elapsed.len()).map(|sl| sweep_eligible(elapsed[sl], in_pending(sl), has_kill[sl])).collect();
+    let dead = cand.into_iter().filter(|&(_, sl)| swept[sl]).map(|(k, _)| k).collect();
+    (swept, dead)
 }
 
 /// Preallocated `recvmmsg` staging for one socket (Phase 2.5: one per
@@ -130,6 +163,7 @@ impl IoThread {
             if n <= 0 {
                 return false; // WouldBlock, or a transient error (e.g. ICMP unreachable)
             }
+            let mut batch_bytes = 0u64;
             for i in 0..n as usize {
                 let len = (batch.msgs[i].msg_len as usize).min(batch.bufs[i].len());
                 let a = &batch.addrs[i];
@@ -144,10 +178,13 @@ impl IoThread {
                 };
                 batch.msgs[i].msg_len = 0;
                 if let Some(addr) = addr {
-                    self.stats.bytes_in.fetch_add(len as u64, Ordering::Relaxed);
+                    batch_bytes += len as u64;
                     let buf = &batch.bufs[i][..len];
                     self.on_datagram(buf, addr, local);
                 }
+            }
+            if batch_bytes > 0 {
+                self.stats.bytes_in.fetch_add(batch_bytes, Ordering::Relaxed);
             }
             if (n as usize) < batch.msgs.len() {
                 return false;
@@ -243,26 +280,20 @@ impl IoThread {
                         }
                     }
                 }
-                swept.fill(false);
-                let mut any = false;
-                for sl in 0..self.socks.len() {
-                    let has_kill = self.sessions.iter().any(|((_, ssl), l)| *ssl == sl && l.s.kill.load(Ordering::Relaxed));
-                    if sweep_eligible(now - last_sweep[sl], pending.contains(&sl), has_kill) {
-                        swept[sl] = true;
-                        any = true;
-                    }
-                }
-                if any {
-                    let dead: Vec<SessionKey> = self
-                        .sessions
-                        .iter()
-                        .filter(|((_, sl), l)| swept[*sl] && (l.s.kill.load(Ordering::Relaxed) || now - l.last_rx > IDLE_TIMEOUT))
-                        .map(|(k, _)| *k)
-                        .collect();
+                // Probe drain may have stamped `last_rx` after the
+                // pre-probe `now`; retake it so idle checks never
+                // subtract a future timestamp (see `idle_expired`).
+                let now = Instant::now();
+                let elapsed: Vec<Duration> = last_sweep.iter().map(|t| now - *t).collect();
+                let (new_swept, dead) = sweep_candidates(
+                    self.sessions.iter().map(|(k, l)| (*k, k.1, l.s.kill.load(Ordering::Relaxed), idle_expired(now, l.last_rx))),
+                    &elapsed,
+                    |sl| pending.contains(&sl),
+                );
+                swept = new_swept;
+                if swept.iter().any(|&s| s) {
                     for sl in 0..self.socks.len() {
-                        if swept[sl] {
-                            last_sweep[sl] = now;
-                        }
+                        if swept[sl] { last_sweep[sl] = now; }
                     }
                     for (a, sock_local) in dead {
                         self.close(a, sock_local, true);
@@ -275,7 +306,7 @@ impl IoThread {
             // Coalesce RX bursts on a fixed cadence, but only after a
             // poll that actually had readiness: an idle poll timeout
             // already slept, so pacing it again would double-sleep.
-            if pace_ms > 0 && ready {
+            if should_pace(pace_ms, ready, pending.is_empty()) {
                 if let Some(rem) = pace.checked_sub(round_start.elapsed()) {
                     std::thread::sleep(rem);
                 }
@@ -300,6 +331,37 @@ mod tests {
         assert!(sweep_eligible(Duration::from_secs(30), true, false));
         // Explicit kill is never deferred behind RX work.
         assert!(sweep_eligible(Duration::ZERO, true, true));
+    }
+
+    #[test]
+    fn sweep_candidates_one_pass_kill_idle_and_defer() {
+        // Explicit kill on a pending socket sweeps immediately.
+        let (swept, dead) = sweep_candidates([(1u8, 0usize, true, false)], &[Duration::ZERO], |sl| sl == 0);
+        assert_eq!((swept, dead), (vec![true], vec![1]));
+        // Idle on a drained socket sweeps at SWEEP_INTERVAL.
+        let (swept, dead) = sweep_candidates([(2u8, 0usize, false, true)], &[SWEEP_INTERVAL], |_| false);
+        assert_eq!((swept, dead), (vec![true], vec![2]));
+        // Idle on a pending socket defers within SWEEP_MAX_DEFER.
+        let (swept, dead) = sweep_candidates([(3u8, 0usize, false, true)], &[Duration::from_millis(500)], |_| true);
+        assert_eq!((swept, dead), (vec![false], Vec::<u8>::new()));
+    }
+
+    #[test]
+    fn idle_expired_handles_last_rx_newer_than_now() {
+        let now = Instant::now();
+        // Probe-stamped last_rx after `now`: not idle, and no panic.
+        assert!(!idle_expired(now, now + Duration::from_secs(1)));
+        assert!(!idle_expired(now, now));
+        assert!(!idle_expired(now, now - Duration::from_secs(4)));
+        assert!(idle_expired(now, now - Duration::from_secs(6)));
+    }
+
+    #[test]
+    fn should_pace_gate() {
+        assert!(!should_pace(0, true, true));
+        assert!(!should_pace(2, false, true));
+        assert!(!should_pace(2, true, false));
+        assert!(should_pace(2, true, true));
     }
 
     #[test]

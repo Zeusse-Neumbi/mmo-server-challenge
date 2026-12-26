@@ -6,5 +6,6 @@
 
 pub mod game;
 pub mod net;
+pub mod sys_log;
 pub mod sys_tune;
 pub mod udp;
