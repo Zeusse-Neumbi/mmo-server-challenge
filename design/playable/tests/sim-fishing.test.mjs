@@ -178,7 +178,7 @@ test('C_MOVE: unit direction, fixed 5 u/tick, stop, clamp to world, world-view f
   const start = adapter.getView().player;
   adapter.send({ type: 'C_MOVE', dx: 3, dy: 4 });
   let p = adapter.getView().player;
-  assert.ok(Math.abs(p.dirX - 0.6) < 1e-12 && Math.abs(p.dirY - 0.8) < 1e-12);
+  assert.deepEqual([p.dirX, p.dirY], [Math.fround(0.6), Math.fround(0.8)]);
   assert.equal(p.moving, true);
   advanceTicks(adapter, 10);
   p = adapter.getView().player;

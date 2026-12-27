@@ -169,10 +169,9 @@ export function createLocalAdapter(options = {}) {
     const p = state.player;
     if (state.fight) return reject('C_MOVE', 'BAD_STATE', 'Hold the line.');
     if (!isFiniteNumber(msg.dx) || !isFiniteNumber(msg.dy)) return reject('C_MOVE', 'BAD_INPUT', 'Bad direction.');
-    const len = Math.sqrt(msg.dx * msg.dx + msg.dy * msg.dy);
-    if (len > 1e-6) {
-      p.dirX = msg.dx / len;
-      p.dirY = msg.dy / len;
+    const dx = f32(msg.dx), dy = f32(msg.dy), len = f32(Math.sqrt(f32(f32(dx * dx) + f32(dy * dy))));
+    if (len > 1e-6 && Number.isFinite(len)) {
+      p.dirX = f32(dx / len); p.dirY = f32(dy / len);
     } else {
       p.dirX = 0;
       p.dirY = 0;

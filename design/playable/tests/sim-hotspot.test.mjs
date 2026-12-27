@@ -196,26 +196,24 @@ test('largest-remainder percent rounding is deterministic and sums to 100', () =
 test('demoSeed Wake is one hop from spawn on the 4x4 grid', () => {
   const hs = hotspotAt(DATA.gameplay.demoSeed, 0, DATA.gameplay);
   assert.ok(hs.atollIndex >= 0 && hs.atollIndex < 16 && hotAt(hs.x, hs.y));
-  const spawn = DATA.atolls.find((a) => a.index === DATA.gameplay.spawn.atoll);
-  const wake = DATA.atolls.find((a) => a.index === hs.atollIndex);
-  const hops = Math.abs(spawn.index % 4 - wake.index % 4) + Math.abs(Math.floor(spawn.index / 4) - Math.floor(wake.index / 4));
-  assert.equal(hops, 1, `${wake.name} must be one hop from ${spawn.name}`);
+  const atoll = (i) => DATA.atolls.find((a) => a.index === i);
+  const spawn = atoll(DATA.gameplay.spawn.atoll), wake = atoll(hs.atollIndex);
+  assert.equal(Math.abs(spawn.index % 4 - wake.index % 4) + Math.abs(Math.floor(spawn.index / 4) - Math.floor(wake.index / 4)), 1, `${wake.name} must be one hop from ${spawn.name}`);
 });
 
 test('player C_MOVE steps in f32 like core::step_terrain', () => {
   const { adapter } = makeAdapter({ seed: 42 });
   join(adapter);
   const f32 = Math.fround, start = adapter.getView().player;
-  const dirX = 1 / Math.SQRT2, dirY = 1 / Math.SQRT2;
-  adapter.send({ type: 'C_MOVE', dx: 1, dy: 1 });
+  const ux = f32(1), uy = f32(1.9), len = f32(Math.sqrt(f32(f32(ux * ux) + f32(uy * uy))));
+  const dirX = f32(ux / len), dirY = f32(uy / len);
+  adapter.send({ type: 'C_MOVE', dx: 1, dy: 1.9 });
+  let p = adapter.getView().player;
+  assert.deepEqual([p.dirX, p.dirY], [dirX, dirY], 'C_MOVE normalizes in f32');
   let ex = start.x, ey = start.y;
-  for (let i = 0; i < 100; i++) {
-    adapter.advance(50);
-    ex = f32(ex + f32(dirX * 5)); ey = f32(ey + f32(dirY * 5));
-  }
-  const p = adapter.getView().player;
-  assert.deepEqual([p.x, p.y], [ex, ey]);
-  assert.notEqual(p.x, start.x + 100 * dirX * 5, 'f64 accumulation would drift from the server');
+  for (let i = 0; i < 100; i++) { adapter.advance(50); ex = f32(ex + f32(dirX * 5)); ey = f32(ey + f32(dirY * 5)); }
+  p = adapter.getView().player; assert.deepEqual([p.x, p.y], [ex, ey]);
+  assert.notEqual(p.x, start.x + 100 * (1 / Math.hypot(1, 1.9)) * 5, 'f64 normalization would drift from the server');
 });
 
 test('radio feed templates substitute every one of the 16 station names', () => {
