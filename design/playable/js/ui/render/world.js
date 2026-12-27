@@ -8,6 +8,18 @@ import { createWakeLayer } from './titans.js';
 import { createFleetLayer } from './fleet.js';
 import { createMiniLayer } from './minimap.js';
 
+/** The Lampwick's phase 2 dims the arena canvas only; the HUD is a separate DOM layer. */
+export function lampwickArenaDim(app) {
+  const fv = app && app.client && app.client.getFightView ? app.client.getFightView() : null;
+  if (!fv || !fv.isTitan || (fv.phaseIndex || 0) < 1) return 0;
+  const titans = app.data && app.data.titans;
+  const rec = Array.isArray(titans) && fv.titanId != null
+    ? titans.find((t) => t.id === fv.titanId) || titans[fv.titanId] || null
+    : null;
+  const name = rec ? rec.name : fv.heroName;
+  return name === 'The Lampwick' ? 1 : 0;
+}
+
 export function createRenderer(app, canvas) {
   const ctx = canvas.getContext('2d');
   let W = 1, H = 1, dpr = 1;
@@ -68,6 +80,8 @@ export function createRenderer(app, canvas) {
       fleet.drawCast(ctx, app, view, now);
       fleet.drawFight(ctx, view, now);
       fleet.drawFx(ctx, app, now);
+      const dim = lampwickArenaDim(app);
+      if (dim > 0) sea.drawArenaDim(ctx, dim);
       sea.drawVignette(ctx);
       fleet.drawOffscreenWake(ctx, view);
       mini.draw(now, app, view);

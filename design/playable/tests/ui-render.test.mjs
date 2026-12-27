@@ -8,6 +8,10 @@ import * as logbook from '../js/ui/logbook.js';
 import * as quartermaster from '../js/ui/quartermaster.js';
 import * as forecast from '../js/ui/forecast.js';
 import * as catchUI from '../js/ui/catch.js';
+import * as hud from '../js/ui/hud.js';
+import * as fightBar from '../js/ui/fight-bar.js';
+import { lampwickArenaDim } from '../js/ui/render/world.js';
+import { createSeaLayer } from '../js/ui/render/sea.js';
 import { hintAnnounceKey } from '../js/ui/hint.js';
 import { trapTab } from '../js/ui/dom.js';
 
@@ -164,6 +168,151 @@ test('hint announcements ignore ticking numbers and compass drift', () => {
   assert.equal(hintAnnounceKey(a), hintAnnounceKey(b));
   assert.notEqual(hintAnnounceKey(a), hintAnnounceKey({ ...a, step: 3, title: 'Titan' }));
   assert.notEqual(hintAnnounceKey(a), hintAnnounceKey({ ...a, text: 'The tide turns in 0:57. The Hush — the tide turns in 0:57.' }));
+});
+
+test('fight bar replaces the static band meter in both HUD shells and exposes live parts', () => {
+  for (const layout of ['phone', 'desktop']) {
+    const html = hud.hudRootHtml({ layout, preferences: {} });
+    assert.match(html, /data-hud="fight-bar"/, `${layout} mounts the fight bar`);
+    assert.match(html, new RegExp(`fight-bar--${layout}`), `${layout} variant`);
+    assert.doesNotMatch(html, /band-meter/, `${layout} drops the static band meter`);
+  }
+  const markup = fightBar.fightBarHtml('phone');
+  for (const part of ['window', 'fish', 'progress', 'tick-55', 'tick-80', 'pause', 'leap', 'state']) {
+    assert.match(markup, new RegExp(`data-fb="${part}"`), `fight bar part: ${part}`);
+  }
+  assert.match(markup, /data-fb="tick-55"[^>]*style="bottom:55%"/);
+  assert.match(markup, /data-fb="tick-80"[^>]*style="bottom:80%"/);
+  assert.match(markup, /data-fb="pause"[^>]*>…</);
+  assert.match(markup, /data-fb="leap"[^>]*>LEAP!</);
+});
+
+test('fight bar model tracks catch window, fish, phase ticks and inside/snapping', () => {
+  const fv = {
+    bar: 0.3, h: 0.25, fish: 0.7, vel: 0.05, progress: 0.62, inside: true,
+    phaseCount: 2, isTitan: true, paused: false, leapTelegraph: false, toggleReel: false, pressed: false,
+  };
+  const m = fightBar.fightBarModel(fv);
+  assert.equal(m.windowTopPct, 45);
+  assert.equal(m.windowHPct, 25);
+  assert.equal(m.fishTopPct, 30);
+  assert.equal(m.progressPct, 62);
+  assert.equal(m.state, 'Taut');
+  assert.equal(m.inside, true);
+  assert.equal(m.snapping, false);
+  assert.deepEqual(m.ticks.map((t) => [t.pct, t.visible, t.passed]), [[55, true, true], [80, false, false]]);
+
+  const out = fightBar.fightBarModel({ ...fv, inside: false, progress: 0.82, phaseCount: 3, vel: -0.05 });
+  assert.equal(out.state, 'Snapping!');
+  assert.equal(out.snapping, true);
+  assert.ok(out.lean < 0, 'vel leans the fish marker');
+  assert.deepEqual(out.ticks.map((t) => [t.pct, t.visible, t.passed]), [[55, true, true], [80, true, true]]);
+
+  const slack = fightBar.fightBarModel({ ...fv, toggleReel: true, pressed: false });
+  assert.equal(slack.state, 'Slack');
+  assert.equal(slack.slack, true);
+});
+
+test('fight bar model carries The Comma pause and Jumper LEAP cues', () => {
+  const base = {
+    bar: 0.4, h: 0.2, fish: 0.5, vel: 0, progress: 0.55, inside: true,
+    phaseCount: 2, phaseIndex: 1, isTitan: true, toggleReel: false, pressed: false,
+  };
+  const pause = fightBar.fightBarModel({ ...base, heroName: 'The Comma', paused: true, pauseTicksLeft: 42 });
+  assert.equal(pause.paused, true);
+  assert.match(pause.ariaLabel, /Paused/);
+  const leap = fightBar.fightBarModel({ ...base, heroName: 'Old Perigee', leapTelegraph: true });
+  assert.equal(leap.leap, true);
+  assert.match(leap.ariaLabel, /Leap incoming/);
+});
+
+function fakeFightBarRoot() {
+  const mk = () => {
+    const classes = new Set();
+    return {
+      hidden: false, textContent: '',
+      style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
+      classList: { toggle(c, on) { if (on) classes.add(c); else classes.delete(c); }, contains(c) { return classes.has(c); } },
+      classes,
+    };
+  };
+  const els = {
+    window: mk(), fish: mk(), progress: mk(), 'tick-55': mk(), 'tick-80': mk(),
+    pause: mk(), leap: mk(), state: mk(),
+  };
+  const root = mk();
+  root.hidden = true;
+  root.attrs = {};
+  root.setAttribute = (k, v) => { root.attrs[k] = v; };
+  root.querySelector = (sel) => {
+    const match = /data-fb="([^"]+)"/.exec(sel);
+    return match ? els[match[1]] || null : null;
+  };
+  return { root, els };
+}
+
+test('updateFightBar patches live positions, phase ticks and pause/leap/snapping states', () => {
+  const { root, els } = fakeFightBarRoot();
+  const app = { hudEls: { 'fight-bar': root } };
+  const fv = {
+    bar: 0.3, h: 0.25, fish: 0.7, vel: -0.04, progress: 0.62, inside: true,
+    phaseCount: 2, isTitan: true, paused: false, leapTelegraph: false, toggleReel: false, pressed: false,
+  };
+  fightBar.updateFightBar(app, fv);
+  assert.equal(root.hidden, false);
+  assert.equal(els.window.style.top, '45%');
+  assert.equal(els.window.style.height, '25%');
+  assert.equal(els.fish.style.top, '30%');
+  assert.ok(Number(els.fish.style.props['--fb-lean']) < 0);
+  assert.equal(els.progress.style.height, '62%');
+  assert.equal(els['tick-55'].hidden, false);
+  assert.equal(els['tick-55'].classes.has('is-passed'), true);
+  assert.equal(els['tick-80'].hidden, true);
+  assert.equal(els.pause.hidden, true);
+  assert.equal(els.leap.hidden, true);
+  assert.equal(els.state.textContent, 'Taut');
+  assert.equal(root.classes.has('is-inside'), true);
+  assert.equal(root.classes.has('is-titan'), true);
+
+  fightBar.updateFightBar(app, { ...fv, inside: false, paused: true, leapTelegraph: true, phaseCount: 3, progress: 0.82 });
+  assert.equal(root.classes.has('is-snapping'), true);
+  assert.equal(root.classes.has('is-paused'), true);
+  assert.equal(root.classes.has('is-leap'), true);
+  assert.equal(els.pause.hidden, false);
+  assert.equal(els.leap.hidden, false);
+  assert.equal(els.state.textContent, 'Snapping!');
+  assert.equal(els['tick-80'].hidden, false);
+  assert.equal(els['tick-80'].classes.has('is-passed'), true);
+  assert.match(root.attrs['aria-label'], /Snapping!/);
+
+  fightBar.updateFightBar(app, null);
+  assert.equal(root.hidden, true);
+});
+
+test('Lampwick phase-2 dim paints the arena canvas only and never the HUD', () => {
+  const appFor = (fv) => ({ data: DATA, client: { getFightView: () => fv } });
+  const lampwick = { isTitan: true, titanId: 4, heroName: 'The Lampwick', phaseIndex: 1 };
+  assert.equal(lampwickArenaDim(appFor(lampwick)), 1, 'phase 2 active');
+  assert.equal(lampwickArenaDim(appFor({ ...lampwick, phaseIndex: 0 })), 0, 'phase 1 not dimmed');
+  assert.equal(lampwickArenaDim(appFor({ isTitan: true, titanId: 0, heroName: 'The Commodore', phaseIndex: 1 })), 0, 'other Titans not dimmed');
+  assert.equal(lampwickArenaDim({ data: DATA, client: null }), 0, 'no fight no dim');
+
+  const calls = [];
+  const ctx = {
+    save() { calls.push('save'); },
+    restore() { calls.push('restore'); },
+    fillRect(...args) { calls.push(['rect', ...args]); },
+    set fillStyle(v) { calls.push(['style', v]); },
+  };
+  const sea = createSeaLayer({ W: 320, H: 180 });
+  sea.drawArenaDim(ctx, 0);
+  assert.equal(calls.length, 0, 'zero dim is a no-op');
+  sea.drawArenaDim(ctx, 1);
+  assert.deepEqual(calls.find((c) => c[0] === 'rect'), ['rect', 0, 0, 320, 180]);
+  assert.ok(calls.some((c) => c[0] === 'style' && /^rgba\(2, 10, 14, 0\.360\)$/.test(c[1])));
+  const phoneHtml = hud.hudRootHtml({ layout: 'phone', preferences: {} });
+  assert.match(phoneHtml, /hud--phone/);
+  assert.doesNotMatch(phoneHtml, /arena-dim|screen-dim/);
 });
 
 test('trapTab wraps from non-tabbable modal titles in both directions', () => {

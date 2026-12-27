@@ -256,6 +256,16 @@ export function createSeaLayer(env) {
     sprLamp = glowSprite('231,184,92', 64);
   }
 
+  // Phase-2 Lampwick arena tint: flat, contrast-safe, canvas-only (HUD is DOM).
+  function drawArenaDim(ctx, amount) {
+    if (!(amount > 0)) return;
+    const a = Math.min(0.4, 0.36 * amount).toFixed(3);
+    ctx.save();
+    ctx.fillStyle = `rgba(2, 10, 14, ${a})`;
+    ctx.fillRect(0, 0, env.W, env.H);
+    ctx.restore();
+  }
+
   function drawStructures(ctx, app, now) {
     ensureSprites();
     const st = app.data.species.structures || [];
@@ -277,5 +287,5 @@ export function createSeaLayer(env) {
     }
   }
 
-  return { drawBase, drawVignette, drawStructures };
+  return { drawBase, drawVignette, drawStructures, drawArenaDim };
 }

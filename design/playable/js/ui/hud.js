@@ -2,6 +2,7 @@
 import { icon } from './icons.js';
 import { bureauSeal } from './marks.js';
 import { esc, money, fmtClock, fmtLb, fmtTide, clamp } from './dom.js';
+import { fightBarHtml, updateFightBar } from './fight-bar.js';
 
 const DIAL_C = 2 * Math.PI * 33;
 const PHASE_LABEL = { surfacing: 'Surfacing', open: 'Open water', lastcall: 'Last call', hush: 'The Hush' };
@@ -152,12 +153,15 @@ function phoneHtml(app) {
       <div class="tension-pill" data-hud="tension" hidden><span class="tp-shape" aria-hidden="true"></span><span class="tp-k">Line</span><span class="tp-state" data-hud="tension-state" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Tension: Taut">Taut</span></div>
       <div class="action-caption" data-hud="caption" hidden></div>
       <button type="button" class="dredge-btn" data-hud="dredge" data-act="dredge" aria-label="Dredge">${icon('dredge')}<span>Dredge</span></button>
-      <button type="button" class="primary-btn" data-hud="primary" data-act="primary" aria-keyshortcuts="Space">
-        <svg class="tension-arc" data-hud="arc" viewBox="0 0 116 116" aria-hidden="true"><circle class="trk" cx="58" cy="58" r="50"/><circle class="fill" cx="58" cy="58" r="50" stroke-dasharray="0 314.16"/></svg>
-        <span class="press-ring" aria-hidden="true"></span>
-        <span data-hud="primary-icon">${icon('rod')}</span>
-        <span class="primary-label" data-hud="primary-label">Cast</span>
-      </button>
+      <div class="action-main">
+        ${fightBarHtml('phone')}
+        <button type="button" class="primary-btn" data-hud="primary" data-act="primary" aria-keyshortcuts="Space">
+          <svg class="tension-arc" data-hud="arc" viewBox="0 0 116 116" aria-hidden="true"><circle class="trk" cx="58" cy="58" r="50"/><circle class="fill" cx="58" cy="58" r="50" stroke-dasharray="0 314.16"/></svg>
+          <span class="press-ring" aria-hidden="true"></span>
+          <span data-hud="primary-icon">${icon('rod')}</span>
+          <span class="primary-label" data-hud="primary-label">Cast</span>
+        </button>
+      </div>
     </div>
     <div class="radio-strip"><b>Radio</b><span data-hud="radio-line">Stand by for the tide.</span></div>
     <nav class="bottom-nav" aria-label="Destinations">
@@ -204,7 +208,7 @@ function desktopHtml(app) {
     <div class="phase-ribbon is-cross" data-hud="ribbon-cross" hidden></div>
     <div class="s6-readout" data-hud="readout" hidden>
       <div class="tension-pill" data-hud="tension2"><span class="tp-shape" aria-hidden="true"></span><span class="tp-k">Line</span><span class="tp-state" data-hud="tension-state2">Taut</span></div>
-      <div class="band-meter" aria-hidden="true"><i class="b-slack"></i><i class="b-taut"></i><i class="b-snap"></i></div>
+      ${fightBarHtml('desktop')}
       <div class="band-scale"><span>Slack</span><b data-hud="tension-word2">Taut</b><span>Snapping!</span></div>
       <div class="s6-progress-head"><span data-hud="progress-name">Landing</span><b data-hud="progress-pct">0%</b></div>
       <div class="s6-bar"><i data-hud="progress-bar" style="width:0%"></i></div>
@@ -419,6 +423,7 @@ export function updateFightUi(app, fv) {
   const progress = el(app, 'progress'), readout = el(app, 'readout');
   const tension = el(app, 'tension'), tension2 = el(app, 'tension2');
   const arc = el(app, 'arc');
+  updateFightBar(app, fv);
   if (!fv) {
     [ribbon, cross, progress, readout, tension, tension2].forEach((n) => { if (n) n.hidden = true; });
     if (arc) arc.style.setProperty('--t', '0');

@@ -231,6 +231,20 @@ export class GameClient {
     }
   }
 
+  // Jumper leaps show the LEAP! telegraph ~0.4 s (24 ticks) ahead, matching
+  // web/client/hud.js: peek with a copy of the deterministic sim.
+  leapTelegraph(f, sim) {
+    if (f.localDone || sim.style !== 4) return false;
+    if (sim.tgt >= 0.85 && sim.spd > 0.05) return false;
+    const pressed = this.pressedForReel();
+    const peek = Object.assign(Object.create(Object.getPrototypeOf(sim)), sim);
+    for (let i = 0; i < 24; i++) {
+      peek.step(pressed);
+      if (peek.tgt >= 0.85 && peek.spd > 0.05) return true;
+    }
+    return false;
+  }
+
   getFightView() {
     const f = this.fight;
     if (!f) return null;
@@ -261,6 +275,9 @@ export class GameClient {
       isTitan: f.isTitan, titanId: f.titanId, heroName,
       phaseIndex, phaseCount, styleLabel: sc[0], styleHint: sc[1],
       progress, inside,
+      bar: sim.bar, h: sim.h, fish: sim.fish,
+      vel: (sim.tgt - sim.fish) * sim.spd,
+      leapTelegraph: this.leapTelegraph(f, sim),
       paused: !!pred.paused, pauseTicksLeft: pred.pauseTicksLeft || 0,
       tagReady: !!f.tagReady, localDone: f.localDone,
       crossTurn: !!(this.view && this.view.period !== f.period),

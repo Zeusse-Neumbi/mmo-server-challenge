@@ -247,13 +247,46 @@
 .hud--desktop .s6-readout { bottom: 132px; }
 .s6-readout { position: absolute; right: 24px; bottom: 214px; width: 280px; padding: 12px 14px; background: var(--night-raised); border: 1px solid var(--foam-muted); border-radius: 10px; z-index: 7; pointer-events: none; display: flex; flex-direction: column; gap: 9px; }
 .s6-readout .tension-pill { border: 0; background: none; padding: 0; justify-content: flex-start; }
-.band-meter { display: flex; height: 10px; border-radius: 3px; overflow: hidden; border: 1px solid var(--night-rule); }
-.band-meter i { display: block; height: 100%; }
-.band-meter .b-slack { width: 30%; background: var(--night-panel); }
-.band-meter .b-taut { width: 52%; background: var(--hud-sea); }
-.band-meter .b-snap { width: 18%; background: var(--hud-stamp); }
 .band-scale { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--foam-2); margin-top: -5px; }
 .band-scale b { color: var(--hud-brass); }
+
+/* ── Fight catch column (brass-and-glass instrument, 60 Hz) ─────────── */
+.action-main { display: flex; align-items: flex-end; justify-content: flex-end; gap: 10px; }
+.action-main > .fight-bar { pointer-events: none; }
+.fight-bar { --fb-h: 96px; --fb-track-w: 30px; --fb-rail-w: 8px; display: flex; align-items: center; gap: 10px; width: max-content; color: var(--foam); }
+.fight-bar--phone { --fb-h: 108px; --fb-track-w: 28px; --fb-rail-w: 8px; flex-direction: column; align-items: center; gap: 4px; width: 66px; }
+.fb-frame { display: flex; align-items: stretch; gap: 6px; height: var(--fb-h); padding: 6px; border: 1px solid var(--hud-brass); border-radius: 7px; background: var(--night-panel); }
+.fight-bar--desktop .fb-frame { padding-right: 26px; }
+.fb-track { position: relative; width: var(--fb-track-w); border: 1px solid var(--foam-muted); border-radius: 5px; background: var(--night); overflow: visible; }
+.fb-notch { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--night-rule); }
+.fb-window { position: absolute; left: 2px; right: 2px; top: 0; height: 30%; border: 1.5px solid var(--hud-sea); border-radius: 4px; background: var(--night-panel); }
+.fight-bar.is-inside .fb-window { border-color: var(--hud-kelp); box-shadow: inset 0 0 0 1px var(--hud-kelp); }
+.fight-bar.is-snapping .fb-window { border-color: var(--hud-stamp); box-shadow: inset 0 0 0 1px var(--hud-stamp); }
+.fb-fish { position: absolute; left: 50%; top: 50%; width: 15px; height: 15px; margin: 0; transform: translate(-50%, -50%) rotate(calc(var(--fb-lean, 0) * 16deg)); color: var(--hud-brass); pointer-events: none; }
+.fb-fish svg { display: block; width: 100%; height: 100%; }
+.fight-bar.is-titan .fb-fish { width: 19px; height: 19px; color: var(--hud-sea); padding: 1px; border-radius: 50%; background: var(--night); box-shadow: 0 0 0 1.5px var(--hud-brass); }
+.fight-bar.is-snapping .fb-fish { color: var(--hud-stamp); }
+.fight-bar.is-paused .fb-fish { opacity: 0.55; }
+.fb-pause { position: absolute; left: 50%; top: 50%; z-index: 3; transform: translate(-50%, -50%); padding: 0 5px; border: 1px solid var(--hud-brass); border-radius: 3px; background: var(--night); color: var(--hud-brass); font-family: var(--font-display); font-weight: 700; font-size: 16px; line-height: 1.1; }
+.fb-leap { position: absolute; left: 50%; top: 4px; z-index: 3; transform: translateX(-50%); padding: 1px 3px; border-radius: 2px; background: var(--night); color: var(--hud-brass); font-family: var(--font-display); font-weight: 700; font-size: 11px; line-height: 1.1; letter-spacing: 0.02em; white-space: nowrap; animation: fb-leap-flash 0.55s ease-in-out infinite; }
+.fb-rail { position: relative; width: var(--fb-rail-w); border: 1px solid var(--foam-muted); border-radius: 4px; background: var(--night); }
+.fb-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--hud-sea); border-radius: 2px; }
+.fb-tick { position: absolute; left: -4px; right: -5px; height: 2px; background: var(--hud-brass); }
+.fb-tick i { position: absolute; left: 0; right: 0; top: -1px; height: 2px; }
+.fb-tick b { position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%); font-family: var(--font-mono); font-size: 10px; font-weight: 600; line-height: 1; color: var(--hud-brass); letter-spacing: 0; }
+.fb-tick.is-passed { background: var(--hud-kelp); }
+.fb-tick.is-passed b { color: var(--hud-kelp); }
+.fight-bar--phone .fb-tick b { display: none; }
+.fb-state { font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.1; color: var(--hud-kelp); white-space: nowrap; }
+.fight-bar--desktop .fb-state { font-size: 11px; }
+.fight-bar.is-slack .fb-state { color: var(--hud-sea); }
+.fight-bar.is-snapping .fb-state { color: var(--hud-stamp); }
+.fight-bar.is-snapping .fb-fish { animation: fb-fish-shake 0.18s linear infinite; }
+html[data-motion="reduce"] .fb-leap, html[data-motion="reduce"] .fight-bar.is-snapping .fb-fish { animation: none !important; }
+.hud--phone .s6-progress { right: calc(var(--g) + 166px); }
+.hud--phone .s6-progress-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes fb-leap-flash { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+@keyframes fb-fish-shake { 0%, 100% { margin-left: -1.5px; } 50% { margin-left: 1.5px; } }
 .hud--desktop .primary-btn .tension-arc { width: 112px; height: 112px; margin: -56px 0 0 -56px; }
 
 /* ── Forecast popover (S5) ───────────────────────────────────────────── */
