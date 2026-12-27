@@ -55,7 +55,7 @@ export function buildContext(data) {
   const titans = asArray(data.titans, 'titans').sort((a, b) => a.id - b.id);
   const feedList = asArray(data.feed, 'dispatch');
 
-  // Archipelago geometry: origins come from atolls.json when present.
+  // Archipelago geometry: main's 4x4 atoll origins.
   const origins = Array.from(ORIGINS);
   const geo = {
     size,
@@ -75,7 +75,7 @@ export function buildContext(data) {
       index: a.index ?? i,
       cx: Number.isFinite(a.cx) ? a.cx : c.x,
       cy: Number.isFinite(a.cy) ? a.cy : c.y,
-      originCell: a.originCell ?? geo.origins[a.index % 3],
+      originCell: a.originCell ?? geo.origins[a.index % geo.origins.length],
     };
   });
 

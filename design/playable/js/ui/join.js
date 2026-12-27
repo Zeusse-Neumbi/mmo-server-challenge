@@ -44,7 +44,7 @@ export function render(app) {
           <span class="small">No account · no downloads</span>
         </div>
         <p class="join-memory">Sessions live in memory — refreshing starts a fresh watch. Only your call sign, settings and orientation hints are kept on this device.</p>
-        <p class="join-credits">Bureau of Titanology · Station One, Coral Keys · The Nine Reefs, 1956.</p>
+        <p class="join-credits">Bureau of Titanology · Station One, Coral Keys · The Sixteen Reefs, 1956.</p>
       </section>
     </div>
   </div>`;

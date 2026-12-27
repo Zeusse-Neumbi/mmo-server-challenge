@@ -1,12 +1,12 @@
 // Deterministic hotspot path + Tidebook candidate scan (browser-safe).
 // Ports crates/common/src/rng.rs (SplitMix64), crates/common/src/core.rs
 // (HotspotPath / reflect), crates/common/src/map/parse.rs (snap_hotspot) and
-// the Archipelago geometry (nine 7x7-cell Reef Atolls, origins 68/188/308
-// cells of 25 u on a 10,000 u world). No data imports, no DOM, no Math.random.
+// the Archipelago geometry (sixteen 4x4-cell Reef Atolls, origins
+// 18/138/258/378 cells of 25 u on a 10,000 u world). No data imports, no DOM, no Math.random.
 
 export const TAU = Math.PI * 2;
-export const ORIGINS = [68, 188, 308];
-export const SQUARE_CELLS = 7;
+export const ORIGINS = [18, 138, 258, 378];
+export const SQUARE_CELLS = 4;
 export const CELL = 25;
 export const WORLD = 10000;
 export const HOTSPOT_TRIES = 1000;
@@ -79,7 +79,7 @@ function cfgOf(gameplay) {
     maxJump: w.hotspotMaxJump ?? w.maxJump ?? 3000,
     rays: t.candidatesRays ?? t.rays ?? 2048,
     minPayout: t.minPayout ?? 1.01,
-    origins: Array.isArray(g.origins) && g.origins.length === 3 ? g.origins : ORIGINS,
+    origins: Array.isArray(g.origins) && g.origins.length ? g.origins : ORIGINS,
     squareCells: g.squareCells ?? SQUARE_CELLS,
     cell: g.cell ?? CELL,
     grid: g.grid ?? GRID,
@@ -87,7 +87,7 @@ function cfgOf(gameplay) {
   };
 }
 
-/** Row-major atoll index (0..8) for the cell containing (x, y), else -1. */
+/** Row-major atoll index (0..n²-1) for the cell containing (x, y), else -1. */
 export function hotspotAtoll(x, y, geo) {
   const origins = geo?.origins ?? ORIGINS;
   const square = geo?.squareCells ?? SQUARE_CELLS;
@@ -96,12 +96,12 @@ export function hotspotAtoll(x, y, geo) {
   const r = Math.floor(y / cell);
   let col = -1;
   let row = -1;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < origins.length; i++) {
     const o = origins[i];
     if (c >= o && c < o + square) col = i;
     if (r >= o && r < o + square) row = i;
   }
-  return row < 0 || col < 0 ? -1 : row * 3 + col;
+  return row < 0 || col < 0 ? -1 : row * origins.length + col;
 }
 
 export function isHotCell(c, r, geo) {
@@ -109,7 +109,7 @@ export function isHotCell(c, r, geo) {
   const square = geo?.squareCells ?? SQUARE_CELLS;
   let colOk = false;
   let rowOk = false;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < origins.length; i++) {
     const o = origins[i];
     if (c >= o && c < o + square) colOk = true;
     if (r >= o && r < o + square) rowOk = true;
@@ -277,7 +277,8 @@ export function candidates(x, y, opts = {}, legacyGeo) {
   const cfg = cfgOf(gameplay);
   const rayCount = rays ?? cfg.rays;
   const hi = cfg.size - cfg.margin;
-  const hits = new Array(9).fill(0);
+  const nAtolls = cfg.origins.length ** 2;
+  const hits = new Array(nAtolls).fill(0);
   let total = 0;
   for (let i = 0; i < rayCount; i++) {
     const a = TAU * ((i + 0.5) / rayCount);
@@ -292,7 +293,7 @@ export function candidates(x, y, opts = {}, legacyGeo) {
   if (total === 0) return [];
   const percents = largestRemainder(hits, 100);
   const out = [];
-  for (let at = 0; at < 9; at++) {
+  for (let at = 0; at < nAtolls; at++) {
     if (hits[at] <= 0) continue;
     const p = hits[at] / total;
     const multiplier = Math.max(cfg.minPayout, floor2(0.95 / p));
@@ -302,11 +303,12 @@ export function candidates(x, y, opts = {}, legacyGeo) {
   return out;
 }
 
-/** Centre (world units) of atoll `atollIndex` (row-major 0..8). */
+/** Centre (world units) of atoll `atollIndex` (row-major over origins). */
 export function atollCentre(atollIndex, geo) {
   const cfg = cfgOf(geo);
-  const i = atollIndex % 3;
-  const j = Math.floor(atollIndex / 3);
+  const n = cfg.origins.length;
+  const i = atollIndex % n;
+  const j = Math.floor(atollIndex / n);
   const half = cfg.squareCells / 2;
   return { x: (cfg.origins[i] + half) * cfg.cell, y: (cfg.origins[j] + half) * cfg.cell };
 }

@@ -8,7 +8,7 @@ import { GameClient } from '../js/client.js';
 import { DATA, lastOf, allOf, clearEvents } from './sim-helpers.mjs';
 
 function makeSession() {
-  const adapter = createLocalAdapter({ seed: 1, data: DATA, dev: true });
+  const adapter = createLocalAdapter({ seed: DATA.gameplay.demoSeed, data: DATA, dev: true });
   const client = new GameClient({ adapter, data: DATA, callSign: 'Tester' });
   const events = [];
   client.subscribe((ev) => events.push(ev));
@@ -95,7 +95,7 @@ function runFirstSession() {
   // 2. Set course to Tidebreaker (real autopilot movement, no teleport).
   const atollIdx = DATA.atolls.findIndex((a) => a.name === 'Tidebreaker');
   assert.ok(atollIdx >= 0, 'Tidebreaker exists in data');
-  assert.equal(client.view.hotspot.atollIndex, atollIdx, 'seed 1 Wake sits at Tidebreaker');
+  assert.equal(client.view.hotspot.atollIndex, atollIdx, 'demoSeed Wake sits at Tidebreaker');
   const atoll = DATA.atolls[atollIdx];
   const startPos = { x: client.view.player.x, y: client.view.player.y };
   const startTick = client.view.tick;
@@ -356,7 +356,7 @@ test('first-session promise: fish, Set course, Titan tag, Tidebook slip, dock an
   runFirstSession();
 });
 
-test('first-session promise is deterministic across two fresh seed-1 watches', () => {
+test('first-session promise is deterministic across two fresh demo-seed watches', () => {
   const first = runFirstSession();
   const second = runFirstSession();
   assert.deepEqual(second, first, 'cash, hold, Tidebook balance and Titan log match');

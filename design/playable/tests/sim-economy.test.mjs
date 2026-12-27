@@ -43,13 +43,13 @@ test('launches: docked, strictly next tier, price in cents, hold cap, zone unloc
   assert.equal(send({ type: 'C_BUY_LAUNCH', level: 2 }).reason, 'NO_MONEY');
 
   // zone 1 is now open for casting, zone 2 is not
-  adapter.devSetPosition(1787.5 + 600, 1787.5);
+  adapter.devSetPosition(500 + 600, 500);
   clearEvents(events);
-  adapter.send({ type: 'C_CAST', x: 1787.5 + 630, y: 1787.5 });
+  adapter.send({ type: 'C_CAST', x: 500 + 630, y: 500 });
   assert.equal(lastOf(events, 'S_CAST_OK').zone, 1);
   adapter.send({ type: 'C_REEL_IN' });
-  adapter.devSetPosition(1787.5 + 1200, 1787.5);
-  assert.equal(send({ type: 'C_CAST', x: 1787.5 + 1230, y: 1787.5 }).reason, 'ZONE_LOCKED');
+  adapter.devSetPosition(500 + 1200, 500);
+  assert.equal(send({ type: 'C_CAST', x: 500 + 1230, y: 500 }).reason, 'ZONE_LOCKED');
 
   // buy tier 2
   docked(adapter);
@@ -66,9 +66,9 @@ test('launches: docked, strictly next tier, price in cents, hold cap, zone unloc
   assert.equal(v.player.holdCap, 30);
   assert.deepEqual(v.player.launches, [true, true, true]);
   assert.equal(send({ type: 'C_BUY_LAUNCH', level: 3 }).reason, 'BAD_INPUT');
-  adapter.devSetPosition(1787.5 + 1200, 1787.5);
+  adapter.devSetPosition(500 + 1200, 500);
   clearEvents(events);
-  adapter.send({ type: 'C_CAST', x: 1787.5 + 1230, y: 1787.5 });
+  adapter.send({ type: 'C_CAST', x: 500 + 1230, y: 500 });
   assert.equal(lastOf(events, 'S_CAST_OK').zone, 2);
   assert.equal(adapter.getView().cast.zone, 2);
 });

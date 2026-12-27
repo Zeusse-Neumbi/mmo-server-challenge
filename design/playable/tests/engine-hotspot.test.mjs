@@ -41,30 +41,51 @@ test('SplitMix64 matches rng.rs fixtures and accepts number/bigint/string seeds'
 });
 
 test('geometry constants, hotspotAtoll and atollCentre', () => {
-  assert.deepEqual(ORIGINS, [68, 188, 308]);
-  assert.equal(SQUARE_CELLS, 7);
+  assert.deepEqual(ORIGINS, [18, 138, 258, 378]);
+  assert.equal(SQUARE_CELLS, 4);
   assert.equal(CELL, 25);
   assert.equal(WORLD, 10000);
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 16; i++) {
     const c = atollCentre(i);
     assert.equal(c.x, atolls[i].cx);
     assert.equal(c.y, atolls[i].cy);
     assert.equal(hotspotAtoll(c.x, c.y), i);
     assert.equal(hotAt(c.x, c.y), true);
-    const ox = ORIGINS[i % 3] * CELL;
-    const oy = ORIGINS[Math.floor(i / 3)] * CELL;
+    const ox = ORIGINS[i % 4] * CELL;
+    const oy = ORIGINS[Math.floor(i / 4)] * CELL;
     assert.equal(hotspotAtoll(ox, oy), i);
     assert.equal(hotspotAtoll(ox + SQUARE_CELLS * CELL - 1, oy + SQUARE_CELLS * CELL - 1), i);
     assert.equal(hotspotAtoll(ox - 1, oy), -1);
     assert.equal(hotspotAtoll(ox, oy - 1), -1);
     assert.equal(hotspotAtoll(ox + SQUARE_CELLS * CELL, oy), -1);
     assert.equal(hotspotAtoll(ox, oy + SQUARE_CELLS * CELL), -1);
-    assert.equal(isHotCell(ORIGINS[i % 3] + 3, ORIGINS[Math.floor(i / 3)] + 3), true);
+    assert.equal(isHotCell(ORIGINS[i % 4] + 1, ORIGINS[Math.floor(i / 4)] + 1), true);
   }
   assert.equal(hotspotAtoll(0, 0), -1);
+  assert.equal(hotspotAtoll(5000, 5000), -1);
   assert.equal(hotspotAtoll(9999, 9999), -1);
   assert.equal(hotspotAtoll(10000, 10000), -1);
   assert.equal(isHotCell(0, 0), false);
+});
+
+test('16-atoll roster matches main archipelago.rs and web/terrain.js', () => {
+  const names = ['Coral Keys', 'Pelican Shoal', 'Siren Atoll', 'Driftwood Cay', 'Tidebreaker', 'Emerald Reef', 'Gale Harbor', 'Amber Shoal', 'Sunken Spire', 'Marlin Cay', 'Kraken Reach', 'Pearl Basin', 'Stormwatch', 'Cobalt Reef', 'Trident Key', 'Abyssal Gate'];
+  const grid = [500, 3500, 6500, 9500];
+  assert.equal(atolls.length, 16);
+  assert.deepEqual(atolls.map((a) => a.name), names);
+  atolls.forEach((a, i) => {
+    assert.equal(a.index, i);
+    assert.equal(a.originCell, ORIGINS[i % 4]);
+    assert.equal(a.cx, grid[i % 4]);
+    assert.equal(a.cy, grid[Math.floor(i / 4)]);
+    assert.equal(hotspotAtoll(a.cx, a.cy), i);
+    const c = atollCentre(i);
+    assert.deepEqual([c.x, c.y], [a.cx, a.cy]);
+    assert.ok(a.dossier.length === 2 && a.dossier.every((line) => typeof line === 'string' && line.length > 0));
+    assert.ok(typeof a.crest === 'string' && a.crest.length > 0);
+  });
+  assert.equal(new Set(atolls.map((a) => a.crest)).size, 16);
+  assert.deepEqual(load('species.json').structures, []);
 });
 
 test('reflect folds into [lo, hi] exactly', () => {
@@ -85,10 +106,10 @@ test('reflect folds into [lo, hi] exactly', () => {
 });
 
 test('snapHotspot keeps hot points and snaps misses to nearest hot cell centre', () => {
-  assert.deepEqual(snapHotspot(1788, 1790), [1788, 1790]);
-  assert.deepEqual(snapHotspot(500, 500), [1712.5, 1712.5]);
-  assert.deepEqual(snapHotspot(1787.5, 1000), [1787.5, 1712.5]);
-  for (const [x, y] of [[0, 0], [500, 500], [1787.5, 1000], [9999, 9999], [3400, 1787.5]]) {
+  assert.deepEqual(snapHotspot(3500, 3500), [3500, 3500]);
+  assert.deepEqual(snapHotspot(500, 500), [500, 500]);
+  assert.deepEqual(snapHotspot(1900, 1800), [537.5, 537.5]);
+  for (const [x, y] of [[0, 0], [5000, 5000], [1900, 1800], [9999, 9999], [3600, 1700]]) {
     const [sx, sy] = snapHotspot(x, y);
     assert.ok(hotAt(sx, sy), `snap (${x},${y}) -> (${sx},${sy}) not hot`);
   }
@@ -126,18 +147,21 @@ test('HotspotPath is deterministic, bounded and always on hot cells over 200 see
   assert.ok(hotAt(s1.x, s1.y));
 });
 
-test('candidates at all 9 atoll centres: 2/3/4 candidates, percentages sum 100, multipliers valid', () => {
+test('candidates at all 16 atoll centres: 2/3/4 candidates, percentages sum 100, multipliers valid', () => {
   const printed = [];
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 16; i++) {
     const c = atollCentre(i);
     const rows = candidates(c.x, c.y, { gameplay });
-    const corner = (i === 0 || i === 2 || i === 6 || i === 8);
-    const center = (i === 4);
-    const wantCount = corner ? 2 : center ? 4 : 3;
-    assert.equal(rows.length, wantCount, `atoll ${i} candidate count`);
-    assert.ok(rows.length >= 2 && rows.length <= 4);
+    const col = i % 4, row = Math.floor(i / 4);
+    const neighbours = [];
+    if (col > 0) neighbours.push(i - 1);
+    if (col < 3) neighbours.push(i + 1);
+    if (row > 0) neighbours.push(i - 4);
+    if (row < 3) neighbours.push(i + 4);
+    neighbours.sort((a, b) => a - b);
+    assert.equal(rows.length, neighbours.length, `atoll ${i} candidate count`);
+    assert.deepEqual(rows.map((r) => r.atoll).sort((a, b) => a - b), neighbours);
     const totalHits = rows.reduce((a, r) => a + r.hits, 0);
-    assert.equal(totalHits, wantCount * 20);
     let percentSum = 0;
     for (let j = 0; j < rows.length; j++) {
       const r = rows[j];
@@ -156,21 +180,21 @@ test('candidates at all 9 atoll centres: 2/3/4 candidates, percentages sum 100, 
     assert.equal(percentSum, 100, `atoll ${i} percent sum`);
     printed.push(`  atoll ${i} (${c.x},${c.y}): ` + rows.map((r) => `#${r.atoll} hits=${r.hits} p=${r.p.toFixed(4)} ${r.percent}% x${r.multiplier}`).join(' | '));
   }
-  console.log('candidate outcomes at 9 atoll centres:\n' + printed.join('\n'));
+  console.log('candidate outcomes at 16 atoll centres:\n' + printed.join('\n'));
 
   // Exact fixture for the corner and centre cases.
-  const corner0 = candidates(1787.5, 1787.5, { gameplay });
+  const corner0 = candidates(500, 500, { gameplay });
   assert.deepEqual(corner0, [
     { atoll: 1, hits: 20, p: 0.5, percent: 50, multiplier: 1.9 },
-    { atoll: 3, hits: 20, p: 0.5, percent: 50, multiplier: 1.9 },
+    { atoll: 4, hits: 20, p: 0.5, percent: 50, multiplier: 1.9 },
   ]);
-  const centre4 = candidates(4787.5, 4787.5, { gameplay });
-  assert.deepEqual(centre4.map((r) => [r.atoll, r.hits, r.percent, r.multiplier]), [
-    [1, 20, 25, 3.8], [3, 20, 25, 3.8], [5, 20, 25, 3.8], [7, 20, 25, 3.8],
+  const centre5 = candidates(3500, 3500, { gameplay });
+  assert.deepEqual(centre5.map((r) => [r.atoll, r.hits, r.percent, r.multiplier]), [
+    [1, 10, 25, 3.8], [4, 10, 25, 3.8], [6, 10, 25, 3.8], [9, 10, 25, 3.8],
   ]);
   // Default options equal explicit rays=2048 and the gameplay default.
-  assert.deepEqual(candidates(1787.5, 1787.5, { gameplay }), candidates(1787.5, 1787.5, { rays: 2048, gameplay }));
-  assert.deepEqual(candidates(1787.5, 1787.5, { gameplay }), candidates(1787.5, 1787.5, { rays: 2048 }));
+  assert.deepEqual(candidates(500, 500, { gameplay }), candidates(500, 500, { rays: 2048, gameplay }));
+  assert.deepEqual(candidates(500, 500, { gameplay }), candidates(500, 500, { rays: 2048 }));
 });
 
 test('candidates at seeded hotspots are sorted, integer-percent and respect minPayout override', () => {
@@ -184,7 +208,7 @@ test('candidates at seeded hotspots are sorted, integer-percent and respect minP
     assert.equal(rows.reduce((a, r) => a + r.p, 0), 1);
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
-      assert.ok(r.atoll >= 0 && r.atoll <= 8);
+      assert.ok(r.atoll >= 0 && r.atoll <= 15);
       assert.equal(r.p, r.hits / total);
       assert.ok(r.multiplier >= gameplay.tidebook.minPayout);
       if (i > 0) {
@@ -194,9 +218,9 @@ test('candidates at seeded hotspots are sorted, integer-percent and respect minP
     }
   }
   const rich = { ...gameplay, tidebook: { ...gameplay.tidebook, minPayout: 5 } };
-  const rows = candidates(1787.5, 1787.5, { gameplay: rich });
+  const rows = candidates(500, 500, { gameplay: rich });
   assert.ok(rows.every((r) => r.multiplier === 5));
-  const jump = hotspotDistanceJump(1787.5, 1787.5, 0, gameplay);
+  const jump = hotspotDistanceJump(500, 500, 0, gameplay);
   assert.equal(jump.atoll, hotspotAtoll(jump.x, jump.y));
   assert.ok(hotspotAtoll(jump.x, jump.y) >= 0 || jump.atoll === -1);
 });

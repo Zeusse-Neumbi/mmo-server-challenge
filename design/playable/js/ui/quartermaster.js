@@ -77,7 +77,7 @@ function launchesTab(app, near) {
   return `${locRow(app, near, docked)}${receipt}
     <p class="tab-intro">Launches add hold space and open new waters. Sailing speed is the same for all.</p>
     <div class="card-stack">${cards}</div>
-    <p class="foot-note">Zones: Reef Shallows → Mid-Sea Channels → Abyssal Deep. Stations are nine Reef Atolls in Station order.</p>`;
+    <p class="foot-note">Zones: Reef Shallows → Mid-Sea Channels → Abyssal Deep. Stations are sixteen Reef Atolls in Station order.</p>`;
 }
 
 function cratesTab(app, near) {

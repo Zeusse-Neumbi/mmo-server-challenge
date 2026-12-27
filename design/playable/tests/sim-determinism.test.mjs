@@ -119,7 +119,7 @@ test('subscribers receive queued events synchronously and in order; unsubscribe 
 test('getView() snapshots are isolated from later ticks and from caller mutation', () => {
   const { adapter } = makeAdapter({ seed: 42 });
   join(adapter);
-  adapter.send({ type: 'C_CAST', x: 2087.5, y: 2047.5 });
+  adapter.send({ type: 'C_CAST', x: 800, y: 770 });
   adapter.send({ type: 'C_TIDE_GLANCE' });
   const snap = adapter.getView();
   // view.bots is the live fleet array for the renderer; everything else is a snapshot.
@@ -145,8 +145,8 @@ test('getView() snapshots are isolated from later ticks and from caller mutation
   assert.notEqual(fresh.tidebook.candidates[0].percent, 999);
   assert.equal(fresh.tidebook.balanceTenths, 200);
   assert.equal(fresh.crates.offers[0].priceCents, 1000);
-  assert.equal(fresh.player.x, 2047.5);
-  assert.equal(fresh.player.y, 2047.5);
+  assert.equal(fresh.player.x, 760);
+  assert.equal(fresh.player.y, 760);
 });
 
 test('Turn event order at tick 1200: S_TURN (new period values) -> S_PHASE surfacing -> feed', () => {

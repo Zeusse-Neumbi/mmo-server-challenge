@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "demoSeed": 1,
+  "demoSeed": 45,
   "world": {
     "size": 10000,
     "tickHz": 20,
@@ -23,6 +23,9 @@
     "atoll": 0,
     "offsetX": 260,
     "offsetY": 260
+  },
+  "bots": {
+    "reactMaxS": 110
   },
   "tidebook": {
     "allowanceTenths": 200,

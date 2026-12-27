@@ -9,6 +9,8 @@ import * as quartermaster from '../js/ui/quartermaster.js';
 import * as forecast from '../js/ui/forecast.js';
 import * as catchUI from '../js/ui/catch.js';
 import * as hud from '../js/ui/hud.js';
+import * as chart from '../js/ui/chart.js';
+import * as joinScreen from '../js/ui/join.js';
 import * as fightBar from '../js/ui/fight-bar.js';
 import { lampwickArenaDim } from '../js/ui/render/world.js';
 import { createSeaLayer } from '../js/ui/render/sea.js';
@@ -336,4 +338,26 @@ test('trapTab wraps from non-tabbable modal titles in both directions', () => {
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('Chart, Join, Log Stations and Landing Book support all 16 stations', () => {
+  const { adapter } = makeAdapter({ seed: DATA.gameplay.demoSeed });
+  join(adapter);
+  const app = makeApp(adapter);
+  app.sheet = { kind: 'chart', sel: 15, zoom: 1 };
+  let html = chart.render(app, app.sheet);
+  for (const a of DATA.atolls) assert.ok(html.includes(a.name), `chart names ${a.name}`);
+  assert.equal((html.match(/class="atoll-hit/g) || []).length, 16);
+  assert.match(html, /REF 16\/16/);
+  assert.match(html, /SIXTEEN REEFS/);
+  const joinHtml = joinScreen.render({ layout: 'phone', callSign: 'Tester', ui: { callEdit: false }, prefs: { sound: true, captions: true } });
+  assert.match(joinHtml, /The Sixteen Reefs/);
+  assert.doesNotMatch(joinHtml, /Nine Reefs/);
+  html = logbook.render(app, { kind: 'log', tab: 'stations' });
+  assert.match(html, /Stations · Sixteen atolls\. Sixteen files\. 1 of 16 visited\./);
+  assert.equal((html.match(/class="station-card/g) || []).length, 16);
+  assert.match(html, /Abyssal Gate/);
+  html = logbook.render(app, { kind: 'log', tab: 'tidebook' });
+  assert.equal((html.match(/class="landing-row/g) || []).length, 16);
+  assert.match(html, /Abyssal Gate/);
 });

@@ -1,4 +1,4 @@
-// Top-down procedural world renderer: the Nine Reefs, Wake, boats, lines, FX.
+// Top-down procedural world renderer: the Sixteen Reefs, Wake, boats, lines, FX.
 // Canvas only; reads app.client.view / app.prefs / app.fx; never mutates state.
 // Orchestrates layers under js/ui/render/ (palette, sea, atolls, titans, fleet, minimap).
 import { clamp } from '../dom.js';

@@ -56,8 +56,8 @@ test('view schema at join: clock, hotspot, titan, player, tidebook, crates, bots
 
   const p = v.player;
   assert.equal(p.callSign, 'Ada');
-  assert.equal(p.x, 1787.5 + 260);
-  assert.equal(p.y, 1787.5 + 260);
+  assert.equal(p.x, 500 + 260);
+  assert.equal(p.y, 500 + 260);
   assert.equal(p.dirX, 0);
   assert.equal(p.dirY, 0);
   assert.equal(p.moving, false);
@@ -78,7 +78,7 @@ test('view schema at join: clock, hotspot, titan, player, tidebook, crates, bots
   assert.equal(p.stampsMax, 18);
   assert.equal(p.fullAlmanac, false);
   assert.deepEqual(p.nextRank, { threshold: 1, name: 'Tide Warden' });
-  assert.deepEqual(p.stationsVisited, [true, false, false, false, false, false, false, false, false]);
+  assert.deepEqual(p.stationsVisited, Array.from({ length: 16 }, (_, i) => i === 0));
   assert.equal(p.docked, false);
   assert.equal(p.taggedThisPeriod, false);
   const log = p.log;
@@ -112,7 +112,7 @@ test('view schema at join: clock, hotspot, titan, player, tidebook, crates, bots
   }
   assert.deepEqual(tb.session, {
     stakedChits: 0, wins: 0, losses: 0, netTenths: 0, bestCall: null, streak: 0, bestStreak: 0,
-    landingBook: [0, 0, 0, 0, 0, 0, 0, 0, 0], settled: 0,
+    landingBook: new Array(16).fill(0), settled: 0,
   });
 
   const cr = v.crates;
@@ -229,17 +229,17 @@ test('casting rejects: OUT_OF_RANGE, BAD_STATE (moving/line out), NOT_WATER, ZON
   assert.equal(cast(-5, 10).reason, 'NOT_WATER');
 
   // zone locked: zone 1 water (600 u from atoll centre) needs the Bay Survey Launch
-  adapter.devSetPosition(1787.5 + 600, 1787.5);
-  const zr = cast(1787.5 + 630, 1787.5);
+  adapter.devSetPosition(500 + 600, 500);
+  const zr = cast(500 + 630, 500);
   assert.equal(zr.reason, 'ZONE_LOCKED');
   assert.match(zr.message, /Bay Survey Launch/);
 
   // hold full blocks an ordinary cast
-  adapter.devSetPosition(2047.5, 2047.5);
+  adapter.devSetPosition(760, 760);
   fillHold(adapter, 6);
-  assert.equal(cast(2087.5, 2047.5).reason, 'COOLER_FULL');
+  assert.equal(cast(800, 760).reason, 'COOLER_FULL');
   fillHold(adapter, 0);
-  assert.equal(cast(2087.5, 2047.5), null);
+  assert.equal(cast(800, 760), null);
 });
 
 test('fish cast → nibbles → bite → hook → replayed fight → S_CAUGHT → dock & sell', () => {
@@ -498,7 +498,7 @@ test('hold full: ordinary casts rejected, selling at dock frees space', () => {
   adapter.send({ type: 'C_SELL' });
   assert.equal(lastOf(events, 'S_REJECT').reason, 'NOT_AT_TOWN');
   // dock at the station and sell all six
-  adapter.devSetPosition(1787.5, 1787.5);
+  adapter.devSetPosition(500, 500);
   clearEvents(events);
   adapter.send({ type: 'C_SELL' });
   const sold = lastOf(events, 'S_SELL');
@@ -507,7 +507,7 @@ test('hold full: ordinary casts rejected, selling at dock frees space', () => {
   assert.equal(sold.cashCents, 6 * 1040);
   assert.equal(adapter.getView().player.holdCount, 0);
   clearEvents(events);
-  adapter.send({ type: 'C_CAST', x: 1787.5 + 40, y: 1787.5 });
+  adapter.send({ type: 'C_CAST', x: 500 + 40, y: 500 });
   assert.equal(lastOf(events, 'S_CAST_OK').kind, 'fish');
 });
 

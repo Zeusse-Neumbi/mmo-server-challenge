@@ -1,4 +1,4 @@
-// The Nine Reefs: each atoll illustration is painted once into a cached
+// The Sixteen Reefs: each atoll illustration is painted once into a cached
 // offscreen canvas (quantised by on-screen pixel radius) and blitted per frame;
 // medallion, visited dot and name plate stay vector-crisp on top.
 import { TAU, C, hash, rng, makeCanvas, blobSub, clamp } from './palette.js';

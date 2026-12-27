@@ -102,7 +102,7 @@ function tidebookPane(app) {
 
 function stationsPane(app) {
   const v = app.view.player, visited = v.stationsVisited, count = visited.filter(Boolean).length;
-  return `<div class="log-toolbar"><span class="log-count">Stations · Nine atolls. Nine files. ${count} of 9 visited.</span></div>
+  return `<div class="log-toolbar"><span class="log-count">Stations · Sixteen atolls. Sixteen files. ${count} of 16 visited.</span></div>
     <div class="station-list">${app.data.atolls.map((a) => `<article class="station-card ${visited[a.index] ? 'is-visited' : ''}">
       <div class="station-head"><span class="crest-plate">${crest(a.crest)}</span><div class="station-title"><span class="dossier-kicker">${esc(a.station.toUpperCase())} · STATION ${String(a.index + 1).padStart(2, '0')}</span><h3>${esc(a.name)}</h3><span class="small muted">“${esc(a.local)}”</span></div><span class="tag ${visited[a.index] ? 'tag--kelp' : ''}">${visited[a.index] ? 'Visited' : 'Not yet visited'}</span></div>
       ${visited[a.index] ? `<p class="station-dossier">${esc(a.dossier[0])}</p><p class="station-dossier">${esc(a.dossier[1])}</p><p class="station-perk">Dossier opened · Tide ${fmtTide(app.view.period)} · station perk is flavour only</p>` : `<p class="station-heard">“${esc(a.heard)}”</p><p class="station-perk">Visit within 140 m to open the dossier.</p>`}

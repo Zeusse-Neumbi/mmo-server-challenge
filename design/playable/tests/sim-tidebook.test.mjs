@@ -7,7 +7,7 @@ import { DATA, makeAdapter, join, advanceTicks, lastOf, allOf, clearEvents } fro
 import { hotspotAt } from '../js/engine/hotspot.js';
 
 function setup(seed = 1) {
-  const env = makeAdapter({ seed });
+  const env = makeAdapter({ seed: seed === 1 ? DATA.gameplay.demoSeed : seed });
   join(env.adapter);
   return env;
 }
@@ -23,22 +23,22 @@ test('C_TIDE_GLANCE is honest local truth: no slip -> totalSlips 0 and empty spl
   assert.equal(g.asOfTick, 0);
 
   const cands = adapter.getView().tidebook.candidates;
-  assert.deepEqual(cands.map((c) => c.atoll), [0, 4, 6]); // seed 1, tide 0 (corner atoll 3)
-  adapter.send({ type: 'C_TIDE_SIGN', atoll: 4, stake: 2 });
+  assert.deepEqual(cands.map((c) => c.atoll), [5, 0, 8]); // demoSeed, tide 0 (left-edge atoll 4)
+  adapter.send({ type: 'C_TIDE_SIGN', atoll: 5, stake: 2 });
   advanceTicks(adapter, 3);
   clearEvents(events);
   adapter.send({ type: 'C_TIDE_GLANCE' });
   g = lastOf(events, 'S_TIDE_GLANCE');
   assert.equal(g.totalSlips, 1);
   assert.equal(g.asOfTick, 3);
-  assert.deepEqual(g.split.map((s) => [s.atoll, s.count, s.percent]), [[4, 1, 100]]);
+  assert.deepEqual(g.split.map((s) => [s.atoll, s.count, s.percent]), [[5, 1, 100]]);
   // changing the slip moves the single glance entry; no crowd bets are invented
-  adapter.send({ type: 'C_TIDE_SIGN', atoll: 6, stake: 3 });
+  adapter.send({ type: 'C_TIDE_SIGN', atoll: 8, stake: 3 });
   clearEvents(events);
   adapter.send({ type: 'C_TIDE_GLANCE' });
   g = lastOf(events, 'S_TIDE_GLANCE');
   assert.equal(g.totalSlips, 1);
-  assert.deepEqual(g.split.map((s) => [s.atoll, s.count, s.percent]), [[6, 1, 100]]);
+  assert.deepEqual(g.split.map((s) => [s.atoll, s.count, s.percent]), [[8, 1, 100]]);
 });
 
 test('sign / change / tear: stake 1..25 whole chits, escrow in tenths, refunds, rejections', () => {
@@ -50,14 +50,14 @@ test('sign / change / tear: stake 1..25 whole chits, escrow in tenths, refunds, 
   assert.equal(lastOf(events, 'S_TIDE_SIGNED').period, 0);
   adapter.send({ type: 'C_TIDE_TEAR' });
   const tries = [
-    [{ atoll: 4, stake: 10.5 }, 'BAD_INPUT'],
-    [{ atoll: 4, stake: 0 }, 'BAD_INPUT'],
-    [{ atoll: 4, stake: -1 }, 'BAD_INPUT'],
-    [{ atoll: '4', stake: 1 }, 'BAD_INPUT'],
+    [{ atoll: 5, stake: 10.5 }, 'BAD_INPUT'],
+    [{ atoll: 5, stake: 0 }, 'BAD_INPUT'],
+    [{ atoll: 5, stake: -1 }, 'BAD_INPUT'],
+    [{ atoll: '5', stake: 1 }, 'BAD_INPUT'],
     [{ atoll: 2, stake: 1 }, 'BAD_INPUT'], // not a candidate this tide
-    [{ atoll: 4, stake: 26 }, 'OUT_OF_RANGE'],
-    [{ atoll: 4, stake: 21 }, 'NO_MONEY'], // 210 tenths > 200
-    [{ atoll: 4, stake: 20.0000001 }, 'BAD_INPUT'],
+    [{ atoll: 5, stake: 26 }, 'OUT_OF_RANGE'],
+    [{ atoll: 5, stake: 21 }, 'NO_MONEY'], // 210 tenths > 200
+    [{ atoll: 5, stake: 20.0000001 }, 'BAD_INPUT'],
   ];
   for (const [msg, reason] of tries) {
     send({ type: 'C_TIDE_SIGN', ...msg });
@@ -67,18 +67,18 @@ test('sign / change / tear: stake 1..25 whole chits, escrow in tenths, refunds, 
   assert.equal(adapter.getView().tidebook.balanceTenths, 200);
   assert.equal(adapter.getView().tidebook.slip, null);
 
-  // sign 10 chits on Emerald Reef (33%, 2.85x)
-  send({ type: 'C_TIDE_SIGN', atoll: 4, stake: 10 });
+  // sign 10 chits on Emerald Reef (50%, 1.9x)
+  send({ type: 'C_TIDE_SIGN', atoll: 5, stake: 10 });
   let ev = lastOf(events, 'S_TIDE_SIGNED');
   assert.deepEqual(
     { period: ev.period, atoll: ev.atoll, stake: ev.stake, percent: ev.percent, multiplier: ev.multiplier, returnsTenths: ev.returnsTenths, balanceTenths: ev.balanceTenths },
-    { period: 0, atoll: 4, stake: 10, percent: 33, multiplier: 2.85, returnsTenths: 285, balanceTenths: 100 },
+    { period: 0, atoll: 5, stake: 10, percent: 50, multiplier: 1.9, returnsTenths: 190, balanceTenths: 100 },
   );
   let v = adapter.getView();
   assert.equal(v.tidebook.balanceTenths, 100);
   assert.deepEqual(v.tidebook.slip, {
-    atoll: 4, atollName: 'Emerald Reef', stake: 10, stakeTenths: 100, period: 0,
-    percent: 33, multiplier: 2.85, returnsTenths: 285, locked: false,
+    atoll: 5, atollName: 'Emerald Reef', stake: 10, stakeTenths: 100, period: 0,
+    percent: 50, multiplier: 1.9, returnsTenths: 190, locked: false,
   });
   assert.equal(v.tidebook.session.stakedChits, 0, 'session staked counts settled slips only');
 
@@ -87,21 +87,21 @@ test('sign / change / tear: stake 1..25 whole chits, escrow in tenths, refunds, 
   ev = lastOf(events, 'S_TIDE_SIGNED');
   assert.equal(ev.atoll, 0);
   assert.equal(ev.stake, 15);
-  assert.equal(ev.percent, 34);
-  assert.equal(ev.returnsTenths, Math.floor(15 * 10 * 2.85));
+  assert.equal(ev.percent, 25);
+  assert.equal(ev.returnsTenths, Math.floor(15 * 10 * 3.8));
   assert.equal(ev.balanceTenths, 50);
   assert.equal(adapter.getView().tidebook.balanceTenths, 50);
   assert.equal(adapter.getView().tidebook.session.stakedChits, 0);
 
   // an unaffordable change is rejected and leaves the current slip untouched
-  send({ type: 'C_TIDE_SIGN', atoll: 6, stake: 25 }); // 250 tenths; only 50 + 150 = 200 available
+  send({ type: 'C_TIDE_SIGN', atoll: 8, stake: 25 }); // 250 tenths; only 50 + 150 = 200 available
   assert.equal(reject().reason, 'NO_MONEY');
   assert.equal(adapter.getView().tidebook.slip.atoll, 0);
   assert.equal(adapter.getView().tidebook.slip.stake, 15);
   assert.equal(adapter.getView().tidebook.balanceTenths, 50);
 
   // stake that equals the whole available balance (including refund of old) is fine
-  send({ type: 'C_TIDE_SIGN', atoll: 4, stake: 20 });
+  send({ type: 'C_TIDE_SIGN', atoll: 5, stake: 20 });
   ev = lastOf(events, 'S_TIDE_SIGNED');
   assert.equal(ev.balanceTenths, 0);
   assert.equal(adapter.getView().tidebook.balanceTenths, 0);
@@ -123,7 +123,7 @@ test('sign / change / tear: stake 1..25 whole chits, escrow in tenths, refunds, 
 
 test('slip locks at t = 50.0 (tick 1000): lock event, late sign/tear rejected, unsigned still locks', () => {
   const { adapter, events } = setup(1);
-  adapter.send({ type: 'C_TIDE_SIGN', atoll: 4, stake: 5 });
+  adapter.send({ type: 'C_TIDE_SIGN', atoll: 5, stake: 5 });
   clearEvents(events);
   advanceTicks(adapter, 999);
   let v = adapter.getView();
@@ -135,8 +135,8 @@ test('slip locks at t = 50.0 (tick 1000): lock event, late sign/tear rejected, u
   assert.equal(v.tidebook.slip.locked, false);
   assert.equal(allOf(events, 'S_TIDE_LOCKED').length, 0);
   // still editable at tick 999
-  adapter.send({ type: 'C_TIDE_SIGN', atoll: 6, stake: 7 });
-  assert.equal(adapter.getView().tidebook.slip.atoll, 6);
+  adapter.send({ type: 'C_TIDE_SIGN', atoll: 8, stake: 7 });
+  assert.equal(adapter.getView().tidebook.slip.atoll, 8);
   assert.equal(adapter.getView().tidebook.slip.stake, 7);
   assert.equal(adapter.getView().tidebook.balanceTenths, 130);
 
@@ -148,7 +148,7 @@ test('slip locks at t = 50.0 (tick 1000): lock event, late sign/tear rejected, u
   assert.ok(lock);
   assert.deepEqual(
     { period: lock.period, hadSlip: lock.hadSlip, atoll: lock.atoll, stake: lock.stake },
-    { period: 0, hadSlip: true, atoll: 6, stake: 7 },
+    { period: 0, hadSlip: true, atoll: 8, stake: 7 },
   );
   assert.ok(types.indexOf('S_PHASE') < types.indexOf('S_TIDE_LOCKED'), 'phase hush first, then lock');
   assert.equal(events.find((e) => e.type === 'S_PHASE').phase, 'hush');
@@ -160,12 +160,12 @@ test('slip locks at t = 50.0 (tick 1000): lock event, late sign/tear rejected, u
   assert.equal(v.secondsToTurn, 10);
   // no late edits
   clearEvents(events);
-  adapter.send({ type: 'C_TIDE_SIGN', atoll: 4, stake: 1 });
+  adapter.send({ type: 'C_TIDE_SIGN', atoll: 5, stake: 1 });
   assert.equal(lastOf(events, 'S_REJECT').reason, 'LOCKED');
   adapter.send({ type: 'C_TIDE_TEAR' });
   assert.equal(lastOf(events, 'S_REJECT').reason, 'LOCKED');
   assert.equal(adapter.getView().tidebook.balanceTenths, 130);
-  assert.equal(adapter.getView().tidebook.slip.atoll, 6);
+  assert.equal(adapter.getView().tidebook.slip.atoll, 8);
 
   // no slip signed: lock still fires with hadSlip false
   const env2 = setup(1);
@@ -178,19 +178,19 @@ test('slip locks at t = 50.0 (tick 1000): lock event, late sign/tear rejected, u
 
 test('win at the Turn: C_TIDE_SETTLE pays floor(stake*10*mult) tenths, updates session, is idempotent', () => {
   const { adapter, events } = setup(1);
-  const next = hotspotAt(1, 1, DATA.gameplay);
-  assert.equal(next.atollIndex, 4);
+  const next = hotspotAt(45, 1, DATA.gameplay);
+  assert.equal(next.atollIndex, 5);
   const cands = adapter.getView().tidebook.candidates;
-  assert.deepEqual(cands.map((c) => [c.atoll, c.percent, c.multiplier]), [[0, 34, 2.85], [4, 33, 2.85], [6, 33, 2.85]]);
-  assert.deepEqual(cands.map((c) => c.atoll), [0, 4, 6]);
+  assert.deepEqual(cands.map((c) => [c.atoll, c.percent, c.multiplier]), [[5, 50, 1.9], [0, 25, 3.8], [8, 25, 3.8]]);
+  assert.deepEqual(cands.map((c) => c.atoll), [5, 0, 8]);
 
-  adapter.send({ type: 'C_TIDE_SIGN', atoll: 4, stake: 10 });
+  adapter.send({ type: 'C_TIDE_SIGN', atoll: 5, stake: 10 });
   assert.equal(adapter.getView().tidebook.balanceTenths, 100);
   clearEvents(events);
   advanceTicks(adapter, 1200); // Turn -> period 1
   const turn = lastOf(events, 'S_TURN');
   assert.equal(turn.period, 1);
-  assert.equal(turn.atollIndex, 4);
+  assert.equal(turn.atollIndex, 5);
   assert.equal(turn.titanId, 1);
   assert.equal(turn.hotspotX, next.x);
   assert.equal(turn.hotspotY, next.y);
@@ -214,17 +214,17 @@ test('win at the Turn: C_TIDE_SETTLE pays floor(stake*10*mult) tenths, updates s
       courtesy: res.courtesy, courtesyTenths: res.courtesyTenths, creditTenths: res.creditTenths,
     },
     {
-      period: 0, hadSlip: true, outcome: 'win', pickAtoll: 4, newAtoll: 4, stake: 10, stakeTenths: 100,
-      returnTenths: 285, balanceTenths: 385, courtesy: false, courtesyTenths: 0, creditTenths: 285,
+      period: 0, hadSlip: true, outcome: 'win', pickAtoll: 5, newAtoll: 5, stake: 10, stakeTenths: 100,
+      returnTenths: 190, balanceTenths: 290, courtesy: false, courtesyTenths: 0, creditTenths: 190,
     },
   );
   v = adapter.getView();
-  assert.equal(v.tidebook.balanceTenths, 385);
+  assert.equal(v.tidebook.balanceTenths, 290);
   assert.equal(v.tidebook.pendingSettlement, null);
   assert.equal(v.tidebook.lastResult.outcome, 'win');
   assert.deepEqual(v.tidebook.session, {
-    stakedChits: 10, wins: 1, losses: 0, netTenths: 185, bestCall: { atoll: 4, atollName: 'Emerald Reef', multiplier: 2.85 },
-    streak: 1, bestStreak: 1, landingBook: [0, 0, 0, 0, 1, 0, 0, 0, 0], settled: 1,
+    stakedChits: 10, wins: 1, losses: 0, netTenths: 90, bestCall: { atoll: 5, atollName: 'Emerald Reef', multiplier: 1.9 },
+    streak: 1, bestStreak: 1, landingBook: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], settled: 1,
   });
   // idempotent repeats: same reply, no double credit
   clearEvents(events);
@@ -232,7 +232,7 @@ test('win at the Turn: C_TIDE_SETTLE pays floor(stake*10*mult) tenths, updates s
   assert.deepEqual(lastOf(events, 'S_TIDE_RESULT'), res);
   adapter.send({ type: 'C_TIDE_SETTLE', period: 0 });
   assert.deepEqual(lastOf(events, 'S_TIDE_RESULT'), res);
-  assert.equal(adapter.getView().tidebook.balanceTenths, 385);
+  assert.equal(adapter.getView().tidebook.balanceTenths, 290);
   assert.equal(adapter.getView().tidebook.session.settled, 1);
   // not-yet-turned / bad requests
   clearEvents(events);
@@ -258,7 +258,7 @@ test('lose keeps the stake; balance below 1 chit earns a courtesy chit in the sa
     assert.equal(res.period, 0, 'result is keyed by the settled slip tide');
     assert.equal(res.outcome, 'lose');
     assert.equal(res.pickAtoll, 0);
-    assert.equal(res.newAtoll, 4);
+    assert.equal(res.newAtoll, 5);
     assert.equal(res.returnTenths, 0);
     assert.equal(res.stake, 20);
     assert.equal(res.stakeTenths, 200);
@@ -270,7 +270,7 @@ test('lose keeps the stake; balance below 1 chit earns a courtesy chit in the sa
     assert.equal(v.tidebook.balanceTenths, 10);
     assert.deepEqual(v.tidebook.session, {
       stakedChits: 20, wins: 0, losses: 1, netTenths: -190, bestCall: null,
-      streak: 0, bestStreak: 0, landingBook: [0, 0, 0, 0, 0, 0, 0, 0, 0], settled: 1,
+      streak: 0, bestStreak: 0, landingBook: new Array(16).fill(0), settled: 1,
     });
     // Repeating with either key returns the cached reply, never a second courtesy chit.
     clearEvents(events);
@@ -311,7 +311,7 @@ test('no slip held: outcome none, no balance change and no courtesy chit', () =>
       courtesy: res.courtesy, courtesyTenths: res.courtesyTenths, creditTenths: res.creditTenths,
     },
     {
-      period: 0, hadSlip: false, outcome: 'none', pickAtoll: null, newAtoll: 4, stake: 0, stakeTenths: 0,
+      period: 0, hadSlip: false, outcome: 'none', pickAtoll: null, newAtoll: 5, stake: 0, stakeTenths: 0,
       returnTenths: 0, balanceTenths: 200, courtesy: false, courtesyTenths: 0, creditTenths: 0,
     },
   );
@@ -323,10 +323,10 @@ test('no slip held: outcome none, no balance change and no courtesy chit', () =>
 
 test('void turn (new hotspot not in the candidate list) refunds the stake', () => {
   const { adapter, events } = setup(1);
-  adapter.send({ type: 'C_TIDE_SIGN', atoll: 4, stake: 10 });
+  adapter.send({ type: 'C_TIDE_SIGN', atoll: 5, stake: 10 });
   advanceTicks(adapter, 1200);
   // Real geometry always lands inside a candidate atoll; force the void branch.
-  adapter.devState().hotspots[1].atollIndex = 2; // 2 was not in [0, 4, 6]
+  adapter.devState().hotspots[1].atollIndex = 2; // 2 was not in [5, 0, 8]
   clearEvents(events);
   adapter.send({ type: 'C_TIDE_SETTLE', period: 0 });
   const res = lastOf(events, 'S_TIDE_RESULT');
@@ -343,74 +343,74 @@ test('void turn (new hotspot not in the candidate list) refunds the stake', () =
   assert.equal(s.streak, 0);
   assert.equal(s.netTenths, 0);
   assert.equal(s.settled, 1);
-  assert.equal(s.landingBook[4], 0);
+  assert.equal(s.landingBook[5], 0);
 });
 
 test('session record across four tides: wins, streak, best call, landing book, loss resets streak', () => {
   const { adapter, events } = setup(1);
-  const nextAtoll = (k) => hotspotAt(1, k + 1, DATA.gameplay).atollIndex;
-  // tide 0: pick 4 (next 4) 10 chits at 2.85x -> win +285 tenths
-  adapter.send({ type: 'C_TIDE_SIGN', atoll: 4, stake: 10 });
+  const nextAtoll = (k) => hotspotAt(45, k + 1, DATA.gameplay).atollIndex;
+  // tide 0: pick 5 (next 5) 10 chits at 1.9x -> win +190 tenths
+  adapter.send({ type: 'C_TIDE_SIGN', atoll: 5, stake: 10 });
   advanceTicks(adapter, 1200);
   clearEvents(events);
   adapter.send({ type: 'C_TIDE_SETTLE', period: 0 });
   let res = lastOf(events, 'S_TIDE_RESULT');
   assert.equal(res.outcome, 'win');
-  assert.equal(res.returnTenths, 285);
-  assert.equal(res.balanceTenths, 385);
+  assert.equal(res.returnTenths, 190);
+  assert.equal(res.balanceTenths, 290);
 
-  // tide 1: pick 5 (next 5) 20 chits at 3.8x -> win +760 tenths
-  assert.equal(nextAtoll(1), 5);
+  // tide 1: pick 6 (next 6) 20 chits at 3.8x -> win +760 tenths
+  assert.equal(nextAtoll(1), 6);
   let v = adapter.getView();
-  assert.ok(v.tidebook.candidates.some((c) => c.atoll === 5 && c.multiplier === 3.8));
-  adapter.send({ type: 'C_TIDE_SIGN', atoll: 5, stake: 20 });
-  assert.equal(adapter.getView().tidebook.balanceTenths, 185);
+  assert.ok(v.tidebook.candidates.some((c) => c.atoll === 6 && c.multiplier === 3.8));
+  adapter.send({ type: 'C_TIDE_SIGN', atoll: 6, stake: 20 });
+  assert.equal(adapter.getView().tidebook.balanceTenths, 90);
   advanceTicks(adapter, 1200);
   clearEvents(events);
   adapter.send({ type: 'C_TIDE_SETTLE', period: 1 });
   res = lastOf(events, 'S_TIDE_RESULT');
   assert.equal(res.outcome, 'win');
   assert.equal(res.returnTenths, 760);
-  assert.equal(res.balanceTenths, 945);
+  assert.equal(res.balanceTenths, 850);
   v = adapter.getView();
-  assert.deepEqual(v.tidebook.session.bestCall, { atoll: 5, atollName: 'Gale Harbor', multiplier: 3.8 });
+  assert.deepEqual(v.tidebook.session.bestCall, { atoll: 6, atollName: 'Gale Harbor', multiplier: 3.8 });
   assert.equal(v.tidebook.session.streak, 2);
   assert.equal(v.tidebook.session.bestStreak, 2);
-  assert.equal(v.tidebook.session.landingBook[4], 1);
   assert.equal(v.tidebook.session.landingBook[5], 1);
+  assert.equal(v.tidebook.session.landingBook[6], 1);
 
-  // tide 2: pick 4 (next 4) 5 chits at 2.5x -> win +125 tenths
-  assert.equal(nextAtoll(2), 4);
+  // tide 2: pick 5 (next 5) 5 chits at 3.99x -> win +199 tenths
+  assert.equal(nextAtoll(2), 5);
   v = adapter.getView();
-  assert.ok(v.tidebook.candidates.some((c) => c.atoll === 4 && c.multiplier === 2.5));
-  adapter.send({ type: 'C_TIDE_SIGN', atoll: 4, stake: 5 });
+  assert.ok(v.tidebook.candidates.some((c) => c.atoll === 5 && c.multiplier === 3.99));
+  adapter.send({ type: 'C_TIDE_SIGN', atoll: 5, stake: 5 });
   advanceTicks(adapter, 1200);
   clearEvents(events);
   adapter.send({ type: 'C_TIDE_SETTLE', period: 2 });
   res = lastOf(events, 'S_TIDE_RESULT');
   assert.equal(res.outcome, 'win');
-  assert.equal(res.returnTenths, 125);
-  assert.equal(res.balanceTenths, 1020);
+  assert.equal(res.returnTenths, 199);
+  assert.equal(res.balanceTenths, 999);
 
-  // tide 3: pick 1 (next 7) 10 chits -> lose, streak resets, best streak kept
-  assert.equal(nextAtoll(3), 7);
+  // tide 3: pick 1 (next 4) 10 chits -> lose, streak resets, best streak kept
+  assert.equal(nextAtoll(3), 4);
   v = adapter.getView();
-  assert.deepEqual(v.tidebook.candidates.map((c) => c.atoll), [1, 3, 5, 7]);
+  assert.deepEqual(v.tidebook.candidates.map((c) => c.atoll), [1, 4, 6, 9]);
   adapter.send({ type: 'C_TIDE_SIGN', atoll: 1, stake: 10 });
   advanceTicks(adapter, 1200);
   clearEvents(events);
   adapter.send({ type: 'C_TIDE_SETTLE', period: 3 });
   res = lastOf(events, 'S_TIDE_RESULT');
   assert.equal(res.outcome, 'lose');
-  assert.equal(res.newAtoll, 7);
-  assert.equal(res.balanceTenths, 920);
+  assert.equal(res.newAtoll, 4);
+  assert.equal(res.balanceTenths, 899);
   assert.equal(res.courtesy, false);
   v = adapter.getView();
   assert.equal(v.period, 4);
   assert.deepEqual(v.tidebook.session, {
-    stakedChits: 45, wins: 3, losses: 1, netTenths: 720,
-    bestCall: { atoll: 5, atollName: 'Gale Harbor', multiplier: 3.8 },
-    streak: 0, bestStreak: 3, landingBook: [0, 0, 0, 0, 2, 1, 0, 0, 0], settled: 4,
+    stakedChits: 45, wins: 3, losses: 1, netTenths: 699,
+    bestCall: { atoll: 5, atollName: 'Emerald Reef', multiplier: 3.99 },
+    streak: 0, bestStreak: 3, landingBook: [0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0], settled: 4,
   });
-  assert.equal(v.tidebook.balanceTenths, 920);
+  assert.equal(v.tidebook.balanceTenths, 899);
 });

@@ -14,11 +14,11 @@ function mapSvg(app) {
   const sel = app.sheet.sel;
   const cands = v.tidebook.candidates || [];
   const visited = p.stationsVisited;
-  let s = `<svg class="chart-svg" viewBox="0 0 ${VBW} ${VBH}" role="img" aria-label="Archipelago chart of the Nine Reefs">
+  let s = `<svg class="chart-svg" viewBox="0 0 ${VBW} ${VBH}" role="img" aria-label="Archipelago chart of the Sixteen Reefs">
     <defs><radialGradient id="seaG" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#174F59"/><stop offset="0.65" stop-color="#0F3540"/><stop offset="1" stop-color="#0A242C"/></radialGradient></defs>
     <rect width="${VBW}" height="${VBH}" fill="url(#seaG)" rx="6"/>
     <g stroke="rgba(143,193,221,0.12)" stroke-width="1">${[1, 2, 3, 4, 5, 6, 7].map((i) => `<line x1="0" y1="${i * 70}" x2="${VBW}" y2="${i * 70}"/><line x1="${i * 90}" y1="0" x2="${i * 90}" y2="${VBH}"/>`).join('')}</g>
-    <text x="16" y="24" fill="rgba(245,244,237,0.5)" font-family="IBM Plex Mono, monospace" font-size="10" letter-spacing="1.5">CHART R-9 · THE NINE REEFS · SURVEY 1956</text>
+    <text x="16" y="24" fill="rgba(245,244,237,0.5)" font-family="IBM Plex Mono, monospace" font-size="10" letter-spacing="1.5">CHART R-16 · THE SIXTEEN REEFS · SURVEY 1956</text>
     <g>`;
   // candidate rays
   for (const c of cands) {
@@ -65,7 +65,7 @@ function info(app) {
   const near = nearestStation(v, app.data.atolls);
   const cands = v.tidebook.candidates || [];
   return `<div class="chart-selected">
-      <div class="cs-main"><span class="dossier-kicker">Selected station · REF ${String(sel + 1).padStart(2, '0')}/09</span><b>${esc(a.name)} · ${esc(a.station)}</b><span>${dist <= app.data.gameplay.world.dockRadius ? 'You are docked here' : `${Math.round(dist)} m ${ang} from you`}${v.player.stationsVisited[sel] ? ' · visited' : ' · not yet visited'}</span></div>
+      <div class="cs-main"><span class="dossier-kicker">Selected station · REF ${String(sel + 1).padStart(2, '0')}/16</span><b>${esc(a.name)} · ${esc(a.station)}</b><span>${dist <= app.data.gameplay.world.dockRadius ? 'You are docked here' : `${Math.round(dist)} m ${ang} from you`}${v.player.stationsVisited[sel] ? ' · visited' : ' · not yet visited'}</span></div>
       <button type="button" class="btn btn--primary" data-act="chart-course" data-fkey="chart-course" data-atoll="${sel}">Set course</button>
     </div>
     <p class="chart-nearest">${icon('pin', 'ic ic--sm')} <span>Nearest station: ${esc(near.atoll.name)} · ${Math.round(near.dist)} m ${COMP(near.atoll.cx - p.x, near.atoll.cy - p.y)}. ${hush ? `The Hush — tide turns in ${fmtClock(v.secondsToTurn)}.` : `Wake at ${esc(hs.atollName)} · ${esc(v.titan.name)} · ${v.wakeCrowd} Wardens.`}</span></p>
@@ -92,11 +92,11 @@ export function render(app, sheet) {
   const legends = `<div class="chart-side-block"><div class="kicker">Legend</div>${legend()}</div>`;
   if (device === 'desktop') {
     return scrim() + `<section class="chart-dialog almanac grain" role="dialog" aria-modal="true" aria-label="Archipelago Chart">
-      <header class="chart-head"><div><div class="sh-kicker">Chart R-9 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" data-autofocus style="font-size:28px">Archipelago Chart</h2></div><div class="sheet-head-r">${sheetClock(app)}${close}</div></header>
+      <header class="chart-head"><div><div class="sh-kicker">Chart R-16 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" data-autofocus style="font-size:28px">Archipelago Chart</h2></div><div class="sheet-head-r">${sheetClock(app)}${close}</div></header>
       <div class="chart-body">${map}<aside class="chart-side">${legends}${info(app)}${candLine}${hint}${sr}</aside></div></section>`;
   }
   return scrim() + `<section class="page-full almanac grain chart-page" role="dialog" aria-modal="true" aria-label="Archipelago Chart">
-    <header class="chart-head chart-head--phone"><div class="sh-top"><div class="row" style="gap:8px;min-width:0"><button type="button" class="icon-btn" data-act="close-sheet" data-fkey="sheet-close" aria-label="Close Chart">${icon('close')}</button><div style="min-width:0"><div class="sh-kicker">Chart R-9 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" style="font-size:21px">Archipelago Chart</h2></div></div></div><div class="sh-meta">${sheetClock(app)}<span class="mono small">${hush ? 'The Hush' : fmtClock(v.secondsToTurn) + ' to turn'}</span></div></header>
+    <header class="chart-head chart-head--phone"><div class="sh-top"><div class="row" style="gap:8px;min-width:0"><button type="button" class="icon-btn" data-act="close-sheet" data-fkey="sheet-close" aria-label="Close Chart">${icon('close')}</button><div style="min-width:0"><div class="sh-kicker">Chart R-16 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" style="font-size:21px">Archipelago Chart</h2></div></div></div><div class="sh-meta">${sheetClock(app)}<span class="mono small">${hush ? 'The Hush' : fmtClock(v.secondsToTurn) + ' to turn'}</span></div></header>
     <div class="chart-page-body">${map}<div class="chart-tray">${info(app)}${candLine}${hint}<div class="chart-legend-tray"><div class="kicker">Legend</div>${legend()}</div>${sr}</div></div></section>`;
 }
 

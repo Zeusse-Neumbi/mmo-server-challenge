@@ -5,29 +5,29 @@ import {
   HotspotPath, hotspotAt, hotspotAtoll, hotAt, isHotCell, snapHotspot, reflect,
   candidates, atollCentre, hotspotDistanceJump,
 } from '../js/engine/hotspot.js';
-import { DATA } from './sim-helpers.mjs';
+import { DATA, makeAdapter, join } from './sim-helpers.mjs';
+import { createFeed } from '../js/sim/feed.js';
 
 const GAMEPLAY = DATA.gameplay;
 
-test('hotspotAtoll maps the 9 atoll squares and rejects open ocean', () => {
-  for (let i = 0; i < 9; i++) {
+test('hotspotAtoll maps the 16 atoll squares and rejects open ocean', () => {
+  for (let i = 0; i < 16; i++) {
     const c = atollCentre(i);
     assert.equal(hotspotAtoll(c.x, c.y), i);
     assert.equal(hotAt(c.x, c.y), true);
     // square corners (inside)
-    assert.equal(hotspotAtoll(c.x - 87.4, c.y - 87.4), i);
-    assert.equal(hotspotAtoll(c.x + 87.4, c.y + 87.4), i);
-    // one cell outside the square
-    const out = hotspotAtoll(c.x + 88, c.y);
-    assert.equal(out, -1);
-    assert.equal(hotspotAtoll(c.x, c.y + 88), -1);
+    assert.equal(hotspotAtoll(c.x - 49.9, c.y - 49.9), i);
+    assert.equal(hotspotAtoll(c.x + 49.9, c.y + 49.9), i);
+    // just outside the square
+    assert.equal(hotspotAtoll(c.x + 51, c.y), -1);
+    assert.equal(hotspotAtoll(c.x, c.y + 51), -1);
   }
   assert.equal(hotspotAtoll(0, 0), -1);
   assert.equal(hotspotAtoll(5000, 5000), -1);
   assert.equal(hotspotAtoll(10000, 10000), -1); // clamped to cell 399, not hot
-  assert.equal(isHotCell(68, 68), true);
-  assert.equal(isHotCell(74, 74), true);
-  assert.equal(isHotCell(75, 68), false);
+  assert.equal(isHotCell(18, 18), true);
+  assert.equal(isHotCell(21, 21), true);
+  assert.equal(isHotCell(22, 18), false);
   assert.equal(isHotCell(400, 400), false);
 });
 
@@ -44,14 +44,13 @@ test('reflect folds into [500, 9500] like Rust rem_euclid', () => {
 });
 
 test('snapHotspot returns hot points untouched and snaps ocean points to a hot cell centre', () => {
-  assert.deepEqual(snapHotspot(4787.5, 4787.5), [4787.5, 4787.5]);
+  assert.deepEqual(snapHotspot(3500, 3500), [3500, 3500]);
   const [sx, sy] = snapHotspot(1900, 1800);
   assert.ok(hotAt(sx, sy), 'snapped point must be hot');
-  // Nearest hot cells are (74, 71) and (74, 72), both 39.53 u away: the tie
-  // goes to the lower cell index (row 71 -> y 1787.5).
-  assert.deepEqual([sx, sy], [1862.5, 1787.5]);
+  // Nearest hot cell is the corner of Coral Keys (cell 21,21 -> 537.5, 537.5).
+  assert.deepEqual([sx, sy], [537.5, 537.5]);
   // deterministic + always hot for ocean points
-  for (const [x, y] of [[0, 0], [5000, 5000], [10000, 10000], [3000, 1800], [1800, 3000]]) {
+  for (const [x, y] of [[0, 0], [5000, 5000], [10000, 10000], [2000, 2000], [3600, 1700]]) {
     const a = snapHotspot(x, y);
     const b = snapHotspot(x, y);
     assert.deepEqual(a, b);
@@ -122,42 +121,43 @@ test('hotspotDistanceJump agrees with one ray of candidates', () => {
   assert.equal(j.atoll, hotspotAtoll(j.x, j.y));
 });
 
-test('candidates at all 9 atoll centres: 2 corner / 3 edge / 4 centre, percents sum 100', () => {
-  const kinds = [0, 1, 0, 1, 2, 1, 0, 1, 0]; // rows of the 3x3 grid
-  const expectCounts = kinds.map((k) => (k === 0 ? 2 : k === 1 ? 3 : 4));
-  const expectedNeighbours = {
-    0: [1, 3], 1: [0, 2, 4], 2: [1, 5],
-    3: [0, 4, 6], 4: [1, 3, 5, 7], 5: [2, 4, 8],
-    6: [3, 7], 7: [4, 6, 8], 8: [5, 7],
-  };
-  for (let i = 0; i < 9; i++) {
+test('candidates at all 16 atoll centres: 2 corner / 3 edge / 4 centre, percents sum 100', () => {
+  const expectedNeighbours = {};
+  for (let i = 0; i < 16; i++) {
+    const col = i % 4, row = Math.floor(i / 4);
+    const list = [];
+    if (col > 0) list.push(i - 1);
+    if (col < 3) list.push(i + 1);
+    if (row > 0) list.push(i - 4);
+    if (row < 3) list.push(i + 4);
+    expectedNeighbours[i] = list.sort((a, b) => a - b);
+  }
+  for (let i = 0; i < 16; i++) {
     const c = atollCentre(i);
     const row = candidates(c.x, c.y, { rays: 2048, gameplay: GAMEPLAY });
-    assert.equal(row.length, expectCounts[i], `atoll ${i} candidates`);
+    assert.equal(row.length, expectedNeighbours[i].length, `atoll ${i} candidates`);
     assert.deepEqual(row.map((r) => r.atoll).sort((a, b) => a - b), expectedNeighbours[i]);
     assert.equal(row.reduce((a, r) => a + r.percent, 0), 100);
     assert.ok(Math.abs(row.reduce((a, r) => a + r.p, 0) - 1) < 1e-12);
     for (const r of row) {
       assert.ok(r.hits > 0);
       assert.equal(r.p, r.hits / row.reduce((a, q) => a + q.hits, 0));
-      // sorted by hits desc then atoll asc
     }
     for (let k = 1; k < row.length; k++) {
       assert.ok(row[k - 1].hits > row[k].hits || (row[k - 1].hits === row[k].hits && row[k - 1].atoll < row[k].atoll));
     }
   }
   // Corner: two candidates at 50% / 1.90x. Centre: four at 25% / 3.80x.
-  const corner = candidates(1787.5, 1787.5, { rays: 2048, gameplay: GAMEPLAY });
-  assert.deepEqual(corner.map((r) => [r.atoll, r.percent, r.multiplier]), [[1, 50, 1.9], [3, 50, 1.9]]);
-  const centre = candidates(4787.5, 4787.5, { rays: 2048, gameplay: GAMEPLAY });
-  assert.deepEqual(centre.map((r) => [r.atoll, r.percent, r.multiplier]), [[1, 25, 3.8], [3, 25, 3.8], [5, 25, 3.8], [7, 25, 3.8]]);
-  const edge = candidates(4787.5, 1787.5, { rays: 2048, gameplay: GAMEPLAY });
+  const corner = candidates(500, 500, { rays: 2048, gameplay: GAMEPLAY });
+  assert.deepEqual(corner.map((r) => [r.atoll, r.percent, r.multiplier]), [[1, 50, 1.9], [4, 50, 1.9]]);
+  const centre = candidates(3500, 3500, { rays: 2048, gameplay: GAMEPLAY });
+  assert.deepEqual(centre.map((r) => [r.atoll, r.percent, r.multiplier]), [[1, 25, 3.8], [4, 25, 3.8], [6, 25, 3.8], [9, 25, 3.8]]);
+  const edge = candidates(3500, 500, { rays: 2048, gameplay: GAMEPLAY });
   assert.ok(edge.length === 3);
   assert.equal(edge.reduce((a, r) => a + r.percent, 0), 100);
-  // Whole percents from 1/3 shares must be 34/33/33 in some order (sum 100).
-  assert.deepEqual(edge.map((r) => r.percent), [34, 33, 33]);
-  assert.deepEqual(edge.map((r) => r.atoll), [0, 2, 4]);
-  assert.deepEqual(edge.map((r) => r.multiplier), [2.85, 2.85, 2.85]);
+  assert.deepEqual(edge.map((r) => r.percent), [50, 25, 25]);
+  assert.deepEqual(edge.map((r) => r.atoll), [5, 0, 2]);
+  assert.deepEqual(edge.map((r) => r.multiplier), [1.9, 3.8, 3.8]);
 });
 
 test('candidates are deterministic, in range, and always include the realized next hotspot', () => {
@@ -170,7 +170,7 @@ test('candidates are deterministic, in range, and always include the realized ne
       assert.ok(a.length >= 2 && a.length <= 4, `seed ${seed} k ${k} has ${a.length} candidates`);
       assert.equal(a.reduce((s, r) => s + r.percent, 0), 100);
       for (const r of a) {
-        assert.ok(r.atoll >= 0 && r.atoll <= 8);
+        assert.ok(r.atoll >= 0 && r.atoll <= 15);
         assert.ok(r.percent >= 1 && r.percent <= 100);
         const formula = Math.max(1.01, Math.floor(100 * (0.95 / r.p)) / 100);
         assert.equal(r.multiplier, formula);
@@ -183,11 +183,45 @@ test('candidates are deterministic, in range, and always include the realized ne
   }
 });
 
-test('largest-remainder percent rounding is deterministic and ties go to lower index', () => {
-  // Three equal 20/60 shares: 33.33 each -> +1 to the lowest atoll index.
-  const hs = atollCentre(1);
+test('largest-remainder percent rounding is deterministic and sums to 100', () => {
+  // seed 0 tide 1: hits 20/11/11 (total 42) -> exact 47.62/26.19/26.19:
+  // the extra percent goes to the largest remainder (atoll 5).
+  const hs = hotspotAt(0, 1, GAMEPLAY);
   const row = candidates(hs.x, hs.y, { rays: 2048, gameplay: GAMEPLAY });
   const total = row.reduce((a, r) => a + r.hits, 0);
-  assert.equal(total, 60);
-  assert.deepEqual(row.map((r) => [r.atoll, r.hits, r.percent]), [[0, 20, 34], [2, 20, 33], [4, 20, 33]]);
+  assert.equal(total, 42);
+  assert.deepEqual(row.map((r) => [r.atoll, r.hits, r.percent]), [[5, 20, 48], [0, 11, 26], [2, 11, 26]]);
+});
+
+test('demoSeed Wake is one hop from spawn on the 4x4 grid', () => {
+  const hs = hotspotAt(DATA.gameplay.demoSeed, 0, DATA.gameplay);
+  assert.ok(hs.atollIndex >= 0 && hs.atollIndex < 16 && hotAt(hs.x, hs.y));
+  const spawn = DATA.atolls.find((a) => a.index === DATA.gameplay.spawn.atoll);
+  const wake = DATA.atolls.find((a) => a.index === hs.atollIndex);
+  const hops = Math.abs(spawn.index % 4 - wake.index % 4) + Math.abs(Math.floor(spawn.index / 4) - Math.floor(wake.index / 4));
+  assert.equal(hops, 1, `${wake.name} must be one hop from ${spawn.name}`);
+});
+
+test('player C_MOVE steps in f32 like core::step_terrain', () => {
+  const { adapter } = makeAdapter({ seed: 42 });
+  join(adapter);
+  const f32 = Math.fround, start = adapter.getView().player;
+  const dirX = 1 / Math.SQRT2, dirY = 1 / Math.SQRT2;
+  adapter.send({ type: 'C_MOVE', dx: 1, dy: 1 });
+  let ex = start.x, ey = start.y;
+  for (let i = 0; i < 100; i++) {
+    adapter.advance(50);
+    ex = f32(ex + f32(dirX * 5)); ey = f32(ey + f32(dirY * 5));
+  }
+  const p = adapter.getView().player;
+  assert.deepEqual([p.x, p.y], [ex, ey]);
+  assert.notEqual(p.x, start.x + 100 * dirX * 5, 'f64 accumulation would drift from the server');
+});
+
+test('radio feed templates substitute every one of the 16 station names', () => {
+  const feed = createFeed(makeAdapter({ seed: 42 }).adapter.context);
+  for (const a of DATA.atolls) {
+    assert.equal(feed.line('TIDE_TURN', { atoll: a.name, titan: 'The Commodore' }).text, `The tide turns to ${a.name}. The Commodore is surfacing at the Wake.`);
+    assert.equal(feed.line('WAKE_CAST', { atoll: a.name, titan: 'The Commodore' }).text, `The Wake is open at ${a.name}. Cast inside the gold ring.`);
+  }
 });

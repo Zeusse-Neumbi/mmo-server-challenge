@@ -10,6 +10,6 @@ export function renderBoot() {
       <div class="load-bar" aria-hidden="true"><i style="width:64%"></i></div>
       <div class="load-note">Sessions live in memory — refreshing starts a fresh watch.</div>
     </div>
-    <div class="load-foot">Bureau of Titanology · Station One, Coral Keys · The Nine Reefs, 1956</div>
+    <div class="load-foot">Bureau of Titanology · Station One, Coral Keys · The Sixteen Reefs, 1956</div>
   </div>`;
 }

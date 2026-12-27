@@ -39,7 +39,7 @@ export function dockedAt(ctx, x, y) {
 
 export function createInitialState(ctx, { seed, callSign }) {
   const path = new HotspotPath(seed, ctx.data.gameplay);
-  const hotspot = { x: path.x, y: path.y, atollIndex: hotspotAtoll(path.x, path.y) };
+  const hotspot = { x: path.x, y: path.y, atollIndex: hotspotAtoll(path.x, path.y, ctx.geo) };
   const nSp = ctx.speciesList.length;
   const nTitans = ctx.titans.length;
   const stampSlots = ctx.stamps.length || ctx.stampTotalPerTitan || 3;

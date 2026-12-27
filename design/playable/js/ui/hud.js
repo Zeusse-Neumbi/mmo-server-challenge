@@ -225,7 +225,7 @@ function desktopHtml(app) {
       </button>
     </div>
     <button type="button" class="minimap-card" data-hud="chart-chip" data-act="open" data-sheet="chart" aria-label="Open chart">
-      <span class="minimap-head"><span>Chart · R-9</span><b data-hud="chip-dist">—</b></span>
+      <span class="minimap-head"><span>Chart · R-16</span><b data-hud="chip-dist">—</b></span>
       <canvas data-minimap="card" width="356" height="340" aria-hidden="true"></canvas>
     </button>
     <div class="radio-dock">
