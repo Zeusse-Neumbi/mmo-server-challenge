@@ -217,7 +217,7 @@ function makeMethods() {
       const scrollTop = fresh ? 0 : (prevScroll ? prevScroll.scrollTop : 0);
       let html = '';
       try { html = mod.render(this, this.sheet) || ''; } catch (e) { console.error('sheet render failed', this.sheet.kind, e); html = ''; }
-      if (host.__html !== html) { const details = snapshotSheet(host); host.innerHTML = html; host.__html = html; restoreSheet(host, details); }
+      if (host.__html !== html) { const details = fresh ? null : snapshotSheet(host); host.innerHTML = html; host.__html = html; restoreSheet(host, details); }
       if (!fresh) { const sc = host.querySelector('.paper-scroll'); if (sc) sc.scrollTop = scrollTop; }
       if (mod.afterRender) { try { mod.afterRender(this, host); } catch (e) { console.error(e); } }
       if (fresh) { this._sheetFresh = false; this.focusSheetStart(host); }
@@ -237,7 +237,7 @@ function makeMethods() {
       const token = fresh ? null : captureFocus(host);
       let html = '';
       try { html = mod.render(this, this.dialog) || ''; } catch (e) { console.error('dialog render failed', this.dialog.kind, e); html = ''; }
-      if (host.__html !== html) { const details = snapshotSheet(host); host.innerHTML = html; host.__html = html; restoreSheet(host, details); }
+      if (host.__html !== html) { const details = fresh ? null : snapshotSheet(host); host.innerHTML = html; host.__html = html; restoreSheet(host, details); }
       if (fresh) {
         this._dialogFresh = false;
         const el = host.querySelector('[data-autofocus]') || host.querySelector('[data-fkey="dialog-title"]') || host.querySelector('.sess-card button, .pick-card, .catch-card button');

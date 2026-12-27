@@ -2,11 +2,10 @@
    Bureau of Titanology — design tokens & base utilities
    Openwater: Tides of Titans · v1 · Dec 2026
    Base: Open Design `kami` (paper, ink, night) + `emil-design-eng` (motion).
-   Imported by design/prototype/* as ../tokens.css. No CDN, no external fetch.
-   The two @import lines below are the prototype's local font wiring; they resolve
-   when this file is inlined/copied beside index.html under design/prototype/
-   (see DESIGN_SYSTEM §11). The shipped build bundles fonts as preloaded <link>s
-   and drops unused faces (UX_MOBILE §5).
+   Imported by design/playable/index.html as ../tokens.css. No CDN, no external fetch.
+   The two @import lines below wire the self-hosted fonts from design/playable/fonts/
+   (woff2 files shipped beside the playable slice; the HTML also preloads the faces
+   it uses — see DESIGN_SYSTEM §11 and UX_MOBILE §5).
    Layers: @import fonts → :root raw tokens → scales → night theme (default)
            → .almanac theme → base elements & utilities → reduced motion.
    ========================================================================== */

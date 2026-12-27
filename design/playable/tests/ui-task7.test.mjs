@@ -17,6 +17,38 @@ import { createWakeLayer } from '../js/ui/render/titans.js';
 import { createMiniLayer } from '../js/ui/render/minimap.js';
 import { createInput } from '../js/ui/input.js';
 const css = (name) => fs.readFileSync(new URL(`../css/${name}`, import.meta.url), 'utf8');
+const cssRules = (src) => {
+  const rules = [];
+  for (const m of src.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const sel of m[1].split(',').map((s) => s.trim()).filter(Boolean)) rules.push({ sel, body: m[2], order: rules.length });
+  }
+  return rules;
+};
+function specificity(sel) {
+  const s = sel.replace(/"[^"]*"|'[^']*'/g, '');
+  const ids = (s.match(/#[\w-]+/g) || []).length;
+  const attrs = (s.match(/\[[^\]]+\]/g) || []).length;
+  const classes = (s.match(/\.[\w-]+/g) || []).length + (s.match(/:(?!:)[\w-]+(?:\([^)]*\))?/g) || []).length;
+  const tags = (s.replace(/\[[^\]]+\]|#[\w-]+|\.[\w-]+|::?[\w-]+(?:\([^)]*\))?/g, '').match(/\b[a-z][\w-]*\b/gi) || []).length;
+  return ids * 10000 + (classes + attrs) * 100 + tags;
+}
+function stickZonePointerEvents(rules, state) {
+  const matches = rules.filter(({ sel, body }) => {
+    if (!/pointer-events\s*:/.test(body)) return false;
+    const parts = sel.split(/\s+/);
+    if (parts.at(-1) !== '.stick-zone') return false;
+    const root = parts.filter((p) => p !== '.hud' && p !== '.stick-zone').join('');
+    return [...root.matchAll(/(#[\w-]+|\[data-[\w-]+="[^"]*"\]|\.[\w-]+)/g)].every((m) => {
+      const tok = m[1];
+      if (tok === '#app' || tok === '.scene') return true;
+      const attr = /^\[data-([\w-]+)="([^"]*)"\]$/.exec(tok);
+      return attr && state[attr[1]] === attr[2];
+    });
+  });
+  matches.sort((a, b) => specificity(a.sel) - specificity(b.sel) || a.order - b.order);
+  const body = matches.at(-1)?.body || '';
+  return (/pointer-events\s*:\s*none/.test(body) ? 'none' : /pointer-events\s*:\s*auto/.test(body) ? 'auto' : null);
+}
 const noop = () => {};
 function mkCtx(log = []) {
   const grad = () => ({ addColorStop: noop });
@@ -113,7 +145,11 @@ test('reduceMotion/reducedVisuals flags, settings copy and On-screen controls CS
     ctx.prefs.reduceMotion = false; ctx.prefs.reducedVisuals = true; ctx.prefs.textSize = 'L'; ctx.prefs.onscreen = true; apply.call(ctx);
     assert.equal(html.dataset.motion, 'normal'); assert.equal(html.dataset.visuals, 'reduce'); assert.equal(html.dataset.text, 'L'); assert.equal(root.dataset.onscreen, '1');
   } finally { globalThis.document = prevDoc; }
+  const appRules = cssRules(css('app.css'));
   assert.match(css('app.css'), /#app\[data-onscreen="1"\] \.hud \.stick-zone \{ display: block; pointer-events: auto; \}/);
+  assert.equal(stickZonePointerEvents(appRules, { onscreen: '1', fight: '0', device: 'desktop' }), 'auto', 'on-screen stick is draggable on desktop outside fights');
+  assert.equal(stickZonePointerEvents(appRules, { onscreen: '1', fight: '1', device: 'desktop' }), 'none', 'fight keeps stick pass-through with On-screen controls on');
+  assert.equal(stickZonePointerEvents(appRules, { onscreen: '0', fight: '1', device: 'phone' }), 'none', 'phone fights ignore the stick zone');
   const worldSrc = fs.readFileSync(new URL('../js/ui/render/world.js', import.meta.url), 'utf8');
   assert.match(worldSrc, /const reduced = \(\) => !!app\.prefs\.reducedVisuals;/);
   assert.match(worldSrc, /const motionReduced = \(\) => !!app\.prefs\.reduceMotion;/);

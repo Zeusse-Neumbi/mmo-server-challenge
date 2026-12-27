@@ -125,3 +125,35 @@ test('tide cues fire at Hush five seconds and on fight phase changes; boot retry
   const app = createApp({ root: null, data: DATA }), cast = []; app.client = { castAt: (x, y) => cast.push([x, y]) }; app.view = { phase: 'open', player: { x: 0, y: 0, taggedThisPeriod: false, dirX: 1, dirY: 0 }, hotspot: { x: 280, y: 0, radius: 200, atollName: 'Wake' } };
   app.performPrimary({ act: 'cast' }); assert.deepEqual(cast, [[80, 0]], 'Wake-in-reach cast clamps at 80 m');
 });
+test('fresh sheet render drops stale <details open> while non-fresh rerenders preserve it', () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { activeElement: null, contains: () => false, getElementById: () => null };
+  try {
+    const makeHost = () => {
+      const host = {
+        _html: '', details: [],
+        set innerHTML(html) {
+          this._html = html;
+          this.details = Array.from(html.matchAll(/<details\b([^>]*)>/g), (m) => ({ open: /\bopen\b/.test(m[1]) }));
+        },
+        get innerHTML() { return this._html; },
+        querySelectorAll(sel) { return sel === 'details' ? this.details : []; },
+        querySelector() { return null; },
+        contains() { return false; },
+      };
+      host.innerHTML = '<details open><summary>Previous sheet</summary></details>';
+      return host;
+    };
+    const app = createApp({ root: null, data: DATA });
+    app.overlayRoot = makeHost(); app.screen = 'world'; app.layout = 'phone'; app.callSign = 'Tester';
+    const { adapter } = makeAdapter({ seed: 1 }); join(adapter); app.view = adapter.getView();
+    app.sheet = { kind: 'settings' }; app._sheetFresh = true;
+    app.renderSheet();
+    assert.equal(app.overlayRoot.details.length, 1);
+    assert.equal(app.overlayRoot.details[0].open, false, 'fresh sheet does not inherit old details open state');
+    app.overlayRoot.details[0].open = true;
+    app._sheetFresh = false; app.prefs.sound = !app.prefs.sound;
+    app.renderSheet();
+    assert.equal(app.overlayRoot.details[0].open, true, 'non-fresh rerender preserves details open state');
+  } finally { globalThis.document = prevDoc; }
+});

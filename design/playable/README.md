@@ -2,7 +2,8 @@
 
 A standalone, real-time, playable draft of **Tides of Titans** that runs entirely in the browser.
 It uses the locked design package in `design/` but shares **no code and no runtime** with the Rust
-engine, server, bridge or `web/` client. Nothing outside `design/playable/` is touched.
+engine, server, bridge or `web/` client. The only file outside `design/playable/` it touches is
+the shared `design/tokens.css` font-import wiring.
 
 ## Play it
 
@@ -46,7 +47,7 @@ stored per device. **Skip tips** is always one tap away; `Settings & Help → Re
 - **All six Titans** rotating on the fixed cycle, at the Wake: hook window, 2–3 phases, The Comma's
   one-second pause, The Lampwick's dimming, 40-second freeze at 100% until Tag, bounties, Wake /
   Stampede crowd bonus, stamps and rank.
-- **Tidebook:** geometry candidates (2,048-ray scan), probability-first slips, play-money tenth-chit
+- **Tidebook:** geometry candidates (4,096-ray scan), probability-first slips, play-money tenth-chit
   ledger, 0:50 lock, escrow, tear-up refund, Turn settlement, courtesy chit below one chit, session
   record and Landing Book.
 - **Quartermaster's Table:** Sell all, three launches, three Supply Crates (three reveal cards,

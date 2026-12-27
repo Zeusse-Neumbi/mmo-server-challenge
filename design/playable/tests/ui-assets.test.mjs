@@ -85,6 +85,7 @@ test('marks cover all 16 atoll crests and 6 Titan art keys; boot and Sea Life re
   assert.ok(html.includes(`aria-label="${DATA.species.species[0].name}"`), 'seen species uses fishSvg');
   assert.match(html, /<linearGradient/, 'full fish illustration');
   assert.match(html, /fill="#1d3a52"/, 'unseen silhouette fishSvg');
+  assert.equal(logbook.render(app, { kind: 'log', tab: 'sealife' }), html, 'repeated Sea Life render HTML is stable (fish art IDs memoized)');
 });
 test('boat and minimap headings persist after stopping (dx/dy === 0)', () => {
   withDocument(() => {

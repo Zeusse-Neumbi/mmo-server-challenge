@@ -67,8 +67,14 @@ function titansPane(app) {
     <p class="foot-note log-lore">Stamps unlock field notes. A space is kept for the Sixty, a seasonal stamp not yet awarded.</p>`;
 }
 
+const fishArtCache = new Map();
 function fishArt(name, silhouette) {
-  try { return fishSvg(name, { width: 36, silhouette }); } catch (e) { return icon('fish'); }
+  const key = `${name}|${silhouette ? 'sil' : 'full'}`;
+  if (fishArtCache.has(key)) return fishArtCache.get(key);
+  let art;
+  try { art = fishSvg(name, { width: 36, silhouette }); } catch (e) { art = icon('fish'); }
+  fishArtCache.set(key, art);
+  return art;
 }
 
 function sealifePane(app) {

@@ -49,6 +49,7 @@ export function createRenderer(app, canvas) {
   const fleet = createFleetLayer(env);
   const mini = createMiniLayer(env);
 
+  let lastPaint = -Infinity;
   function resize() {
     const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
     dpr = Math.min(window.devicePixelRatio || 1, dprCap());
@@ -56,13 +57,13 @@ export function createRenderer(app, canvas) {
     W = w; H = h;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     env.W = W; env.H = H; env.dpr = dpr;
+    lastPaint = -Infinity;
   }
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(canvas);
   window.addEventListener('resize', resize);
   resize();
 
   const viewOf = () => (app.client && app.client.view) || null;
-  let lastPaint = -Infinity;
 
   function render(now, dt) {
     // Modal sheets/dialogs cover or dim the world; throttle canvas work to <=30 fps.

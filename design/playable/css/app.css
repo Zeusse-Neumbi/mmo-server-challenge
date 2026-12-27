@@ -87,6 +87,7 @@ button, input, select, textarea { font: inherit; }
 #app[data-device="desktop"] .hud--phone { display: none; }
 #app[data-device="phone"] .hud--desktop, #app[data-device="tablet"] .hud--desktop { display: none; }
 #app[data-onscreen="1"] .hud .stick-zone { display: block; pointer-events: auto; }
+#app[data-onscreen="1"][data-fight="1"] .hud .stick-zone { pointer-events: none; }
 
 .primary-btn.is-bite { background: var(--hud-brass); color: var(--night); border-color: var(--foam); box-shadow: 0 0 0 4px rgba(231, 184, 92, 0.28), 0 8px 22px rgba(0, 0, 0, 0.45); }
 .primary-btn.is-bite .ic { color: var(--night); }
