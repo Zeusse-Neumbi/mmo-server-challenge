@@ -15,10 +15,8 @@ import { createSeaLayer } from '../js/ui/render/sea.js';
 import { createFleetLayer } from '../js/ui/render/fleet.js';
 import { createWakeLayer } from '../js/ui/render/titans.js';
 import { createMiniLayer } from '../js/ui/render/minimap.js';
-
 const PLAYABLE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DESIGN = path.resolve(PLAYABLE, '..');
-
 function fakeCtx(log = []) {
   let fill = null;
   const ctx = {
@@ -31,7 +29,6 @@ function fakeCtx(log = []) {
   for (const m of ['save', 'restore', 'scale', 'translate', 'beginPath', 'moveTo', 'lineTo', 'quadraticCurveTo', 'bezierCurveTo', 'arc', 'ellipse', 'closePath', 'fill', 'stroke', 'fillRect', 'clearRect', 'strokeRect', 'roundRect', 'setLineDash', 'rect', 'clip']) ctx[m] = () => {};
   return ctx;
 }
-
 function withDocument(fn, selectorEls = null) {
   const prev = globalThis.document;
   globalThis.document = {
@@ -41,7 +38,6 @@ function withDocument(fn, selectorEls = null) {
   try { return fn(); } finally { globalThis.document = prev; }
 }
 const lastRotate = (ctx) => ctx.log.filter((c) => c[0] === 'rotate').at(-1)[1];
-
 test('sea contours and waves draw with CanvasPattern, not raw canvas fillStyle', () => {
   const ctx = fakeCtx();
   withDocument(() => {
@@ -55,7 +51,6 @@ test('sea contours and waves draw with CanvasPattern, not raw canvas fillStyle',
   assert.ok(fills.filter((v) => v && v.__pattern).length >= 3, 'pattern used as fillStyle');
   assert.ok(!fills.some((v) => v && typeof v.getContext === 'function'), 'no raw canvas fillStyle');
 });
-
 test('self-hosted fonts resolve under playable/fonts with no external URLs or prototype paths', () => {
   const tokens = fs.readFileSync(path.join(DESIGN, 'tokens.css'), 'utf8');
   assert.match(tokens, /@import url\("\.\/playable\/fonts\/fonts\.css"\)/);
@@ -76,7 +71,6 @@ test('self-hosted fonts resolve under playable/fonts with no external URLs or pr
   assert.doesNotMatch(html, /prototype\/fonts|https?:\/\//);
   for (const m of html.matchAll(/href="(\.\/fonts\/[^"]+)"/g)) assert.ok(fs.existsSync(path.join(PLAYABLE, m[1])), `preload ${m[1]}`);
 });
-
 test('marks cover all 16 atoll crests and 6 Titan art keys; boot and Sea Life render art', () => {
   assert.deepEqual(Object.keys(CRESTS).sort(), DATA.atolls.map((a) => a.crest).sort());
   assert.deepEqual(Object.keys(TITAN_PATHS).sort(), DATA.titans.map((t) => t.art).sort());
@@ -92,7 +86,6 @@ test('marks cover all 16 atoll crests and 6 Titan art keys; boot and Sea Life re
   assert.match(html, /<linearGradient/, 'full fish illustration');
   assert.match(html, /fill="#1d3a52"/, 'unseen silhouette fishSvg');
 });
-
 test('boat and minimap headings persist after stopping (dx/dy === 0)', () => {
   withDocument(() => {
     const cam = { x: 0, y: 0, lastDx: 0, lastDy: -1 };
@@ -128,7 +121,6 @@ test('boat and minimap headings persist after stopping (dx/dy === 0)', () => {
     assert.equal(lastRotate(mini), 0, 'minimap heading persists on stop');
   }, [{ width: 200, height: 200, getContext: () => mini }]);
 });
-
 test('Wake banner reads player.taggedThisPeriod and formats the hush clock as 1:00', () => {
   const ctx = fakeCtx(), hushCtx = fakeCtx();
   withDocument(() => {
@@ -141,7 +133,6 @@ test('Wake banner reads player.taggedThisPeriod and formats the hush clock as 1:
     assert.ok(!hushCtx.log.some((c) => c[0] === 'fillText' && c[1].includes('0:60')));
   });
 });
-
 test('client.frame() uses lightweight render state instead of rebuilding view twice', () => {
   const { adapter } = makeAdapter({ seed: 1 });
   join(adapter);
@@ -155,7 +146,25 @@ test('client.frame() uses lightweight render state instead of rebuilding view tw
   assert.ok(builds <= 1, `buildView calls in one frame: ${builds}`);
   assert.ok(client.view.player.x > x0, 'lightweight state still advances player x');
 });
-
+test('docking at a new station updates stationsVisited via frame() without buildView', () => {
+  const { adapter } = makeAdapter({ seed: 1 });
+  join(adapter);
+  const client = new GameClient({ adapter, data: DATA, callSign: 'Tester' });
+  const st = DATA.atolls.find((a) => a.index === 1);
+  adapter.devSetPosition(st.cx + 160, st.cy);
+  client.setMove(-1, 0);
+  assert.equal(client.view.player.stationsVisited[1], false);
+  let builds = 0;
+  const getView = adapter.getView.bind(adapter);
+  adapter.getView = () => { builds += 1; return getView(); };
+  for (let i = 0; i < 10; i++) client.frame(50);
+  assert.equal(adapter.devState().player.stationsVisited[1], true, 'adapter docked in tick path');
+  assert.equal(client.view.player.stationsVisited[1], true, 'view stationsVisited updated');
+  assert.equal(client.view.player.docked, true);
+  assert.equal(builds, 0, 'no full buildView during docking frames');
+  const html = logbook.render({ data: DATA, layout: 'phone', view: client.view, client, ui: {} }, { kind: 'log', tab: 'stations' });
+  assert.match(html, /Stations · Sixteen atolls\. Sixteen files\. 2 of 16 visited\./);
+});
 test('bot chasers clear dx/dy at Turn and reaction delay fits the 60 s tide', () => {
   assert.equal(BOT_TUNING.reactMaxS, 60);
   assert.equal(DATA.gameplay.bots.reactMaxS, 60);

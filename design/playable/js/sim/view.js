@@ -60,6 +60,7 @@ export function buildRenderState(state, ctx) {
       moving: p.dirX !== 0 || p.dirY !== 0,
       docked: dockedAt(ctx, p.x, p.y),
       zone: zoneAt(ctx, p.x, p.y),
+      stationsVisited: p.stationsVisited.slice(),
     },
   };
 }
