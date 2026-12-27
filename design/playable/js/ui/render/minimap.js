@@ -139,7 +139,10 @@ export function createMiniLayer(env) {
 
       // player marker with heading
       const pxs = mx(p.x), pys = my(p.y), pr = Math.max(4, mn * 0.027);
-      const ang = p.moving ? Math.atan2(p.dirY || 0, p.dirX || 0) : Math.atan2(env.cam.lastDy || -1, env.cam.lastDx || 0);
+      let ang = -Math.PI / 2;
+      const pdx = p.dirX || 0, pdy = p.dirY || 0;
+      if (p.moving && (pdx !== 0 || pdy !== 0)) { ang = Math.atan2(pdy, pdx); env.cam.lastDx = pdx; env.cam.lastDy = pdy; }
+      else if (Number.isFinite(env.cam.lastDx) && Number.isFinite(env.cam.lastDy) && (env.cam.lastDx !== 0 || env.cam.lastDy !== 0)) ang = Math.atan2(env.cam.lastDy, env.cam.lastDx);
       const pulse = red ? 1.75 : 1.7 + 0.28 * Math.sin(t * 3.2);
       g.strokeStyle = 'rgba(143,193,221,0.45)'; g.lineWidth = Math.max(1.2, lw * 0.7);
       g.beginPath(); g.arc(pxs, pys, pr * pulse, 0, TAU); g.stroke();

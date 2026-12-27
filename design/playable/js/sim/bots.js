@@ -17,10 +17,9 @@ export const BOT_TUNING = Object.freeze({
   // Chasers pick a loiter point this far from the hotspot centre.
   stopMin: 120,
   stopMax: 300,
-  // Per-period reaction delay is uniform in [0, reactMaxS] seconds. Tuned so
-  // ~45% chasers give a Wake crowd of 10–49 most tides and 50+ (Stampede)
-  // every ~6–8 tides. Override with ctx.bots if needed.
-  reactMaxS: 360,
+  // Per-period reaction delay is uniform in [0, reactMaxS] seconds. Aligned to
+  // one 60 s tide so every chaser moves toward the Wake before the Turn.
+  reactMaxS: 60,
   launchCount: 3,
   rankCount: 8,
   pennantCount: 6,
@@ -125,6 +124,8 @@ export function createBots(ctx, seed, initialHotspot, tuningOverride = {}) {
   };
 
   const setChaserTarget = (bot, period, hotspot) => {
+    bot.dx = 0;
+    bot.dy = 0;
     const a = bot._loiterAngle + period * 2.399963229728653; // golden angle
     bot._tx = clamp(hotspot.x + Math.cos(a) * bot._stopR, 0, size);
     bot._ty = clamp(hotspot.y + Math.sin(a) * bot._stopR, 0, size);

@@ -25,7 +25,7 @@
     "offsetY": 260
   },
   "bots": {
-    "reactMaxS": 110
+    "reactMaxS": 60
   },
   "tidebook": {
     "allowanceTenths": 200,

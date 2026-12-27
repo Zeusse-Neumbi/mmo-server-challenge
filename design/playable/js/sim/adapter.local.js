@@ -80,7 +80,7 @@ import { hotspotAtoll } from '../engine/hotspot.js';
 import { phaseLabel } from './clock.js';
 import { buildContext } from './config.js';
 import { createInitialState, nearestAtoll } from './state.js';
-import { buildView } from './view.js';
+import { buildView, buildRenderState } from './view.js';
 import { createFeed } from './feed.js';
 import { tideSign, tideTear, tideGlance, tideSettle, tideOnLock, tideOnTurn } from './tidebook.js';
 import { castLine, reelIn, hookLine, tickCast, cancelTitanAtHush, titanForPeriod } from './fishing.js';
@@ -309,6 +309,7 @@ export function createLocalAdapter(options = {}) {
     subscribe,
     advance,
     getView: () => buildView(state, ctx),
+    getRenderState: () => buildRenderState(state, ctx),
     // Read-only introspection for UI/tests (do not mutate).
     context: ctx,
     seed,

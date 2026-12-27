@@ -1,6 +1,6 @@
 // Fleet, player launch, cast line/bobber, fight splashes, course/pin markers,
 // splash FX and the off-screen Wake pointer.
-import { TAU, C, hash, glowSprite, drawGlow } from './palette.js';
+import { TAU, C, hash, makeCanvas, glowSprite, drawGlow } from './palette.js';
 import { PAL, drawTitan } from './titan-shapes.js';
 
 const HULLS = [
@@ -10,6 +10,8 @@ const HULLS = [
 ];
 const CABIN = [null, { wall: '#F3EEE2', roof: '#2F7F83', hi: '#4CA2A4' }, { wall: '#EADFC6', roof: '#C96D55', hi: '#E08A6E' }];
 const PENNANTS = ['#E7B85C', '#8FC1DD', '#8FC9A4', '#F07A62', '#F5F4ED', '#B8A1E0'];
+const HULL_L = 64, SPR = 84; // cached hull sprite: canonical length + square box, origin centred
+const TIER_CAP = { high: 1000, mid: 420, low: 180 }; // per-tier cap on bot sprites drawn
 
 function hullOuter(ctx, L) {
   ctx.beginPath();
@@ -30,6 +32,41 @@ function hullInner(ctx, L) {
   ctx.lineTo(-L * 0.08, L * 0.15);
   ctx.bezierCurveTo(L * 0.16, L * 0.155, L * 0.3, L * 0.105, L * 0.38, 0);
   ctx.closePath();
+}
+
+function paintBotHull(g, b) {
+  const L = HULL_L, H = HULLS[b.type] || HULLS[0];
+  if (b.type === 2) {
+    g.fillStyle = '#232A2C'; g.beginPath(); g.roundRect(-L * 0.57, -L * 0.08, L * 0.12, L * 0.16, 1.4); g.fill();
+  }
+  hullOuter(g, L); g.fillStyle = H.hull; g.fill();
+  g.strokeStyle = 'rgba(9,16,18,0.85)'; g.lineWidth = 1.15; g.stroke();
+  hullInner(g, L);
+  g.fillStyle = H.deck; g.fill();
+  g.strokeStyle = 'rgba(30,32,30,0.35)'; g.lineWidth = 0.8; g.stroke();
+  if (b.type >= 1) {
+    const Cb = CABIN[b.type];
+    g.fillStyle = Cb.wall; g.strokeStyle = 'rgba(10,18,20,0.7)'; g.lineWidth = 0.9;
+    g.beginPath(); g.roundRect(-L * 0.26, -L * 0.115, L * 0.27, L * 0.23, 1.6); g.fill(); g.stroke();
+    g.fillStyle = Cb.roof; g.beginPath(); g.roundRect(-L * 0.23, -L * 0.09, L * 0.15, L * 0.18, 1.2); g.fill();
+    g.fillStyle = Cb.hi; g.fillRect(-L * 0.215, -L * 0.075, L * 0.12, L * 0.045);
+    g.fillStyle = b.type === 1 ? '#E7B85C' : '#F5F4ED';
+    g.beginPath(); g.arc(L * 0.02, 0, Math.max(1, L * 0.028), 0, TAU); g.fill();
+  } else {
+    g.fillStyle = 'rgba(255,244,214,0.28)';
+    g.beginPath(); g.moveTo(L * 0.36, 0); g.lineTo(L * 0.18, -L * 0.1); g.lineTo(L * 0.18, L * 0.1); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(70,52,30,0.55)'; g.fillRect(L * 0.0, -L * 0.13, L * 0.05, L * 0.26);
+    g.fillStyle = '#C96D55'; g.beginPath(); g.arc(-L * 0.2, 0, Math.max(1, L * 0.032), 0, TAU); g.fill();
+  }
+  g.strokeStyle = H.trim; g.lineWidth = Math.max(1.1, L * 0.03); g.lineCap = 'round';
+  g.beginPath(); g.moveTo(L * 0.42, -L * 0.1); g.quadraticCurveTo(L * 0.12, -L * 0.2, -L * 0.2, -L * 0.185); g.stroke();
+  g.beginPath(); g.moveTo(L * 0.42, L * 0.1); g.quadraticCurveTo(L * 0.12, L * 0.2, -L * 0.2, L * 0.185); g.stroke();
+  // mast + pennant
+  const mx = -L * 0.08, top = -L * 0.36;
+  g.strokeStyle = 'rgba(22,26,26,0.78)'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(mx, -L * 0.05); g.lineTo(mx, top); g.stroke();
+  g.fillStyle = PENNANTS[b.pennant] || C.gold;
+  g.beginPath(); g.moveTo(mx, top); g.lineTo(mx + L * 0.2, top + L * 0.05); g.lineTo(mx, top + L * 0.1); g.closePath(); g.fill();
 }
 
 function drawBoat(ctx, px, py, ang, L, b) {
@@ -92,50 +129,12 @@ function drawBoat(ctx, px, py, ang, L, b) {
     ctx.strokeStyle = '#E9DFC4'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(L * 0.2, -L * 0.09); ctx.quadraticCurveTo(L * 0.44, -L * 0.13, L * 0.58, -L * 0.04); ctx.stroke();
   } else {
-    const H = HULLS[b.type] || HULLS[0];
-    if (b.type === 2) {
-      ctx.fillStyle = '#232A2C'; ctx.beginPath(); ctx.roundRect(-L * 0.57, -L * 0.08, L * 0.12, L * 0.16, 1.4); ctx.fill();
-    }
-    hullOuter(ctx, L); ctx.fillStyle = H.hull; ctx.fill();
-    ctx.strokeStyle = 'rgba(9,16,18,0.85)'; ctx.lineWidth = 1.15; ctx.stroke();
-    hullInner(ctx, L);
-    if (b.lod) {
-      ctx.fillStyle = H.deck; ctx.fill();
-    } else {
-      ctx.fillStyle = H.deck; ctx.fill();
-      ctx.strokeStyle = 'rgba(30,32,30,0.35)'; ctx.lineWidth = 0.8; ctx.stroke();
-      if (b.type >= 1) {
-        const Cb = CABIN[b.type];
-        ctx.fillStyle = Cb.wall; ctx.strokeStyle = 'rgba(10,18,20,0.7)'; ctx.lineWidth = 0.9;
-        ctx.beginPath(); ctx.roundRect(-L * 0.26, -L * 0.115, L * 0.27, L * 0.23, 1.6); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = Cb.roof; ctx.beginPath(); ctx.roundRect(-L * 0.23, -L * 0.09, L * 0.15, L * 0.18, 1.2); ctx.fill();
-        ctx.fillStyle = Cb.hi; ctx.fillRect(-L * 0.215, -L * 0.075, L * 0.12, L * 0.045);
-        ctx.fillStyle = b.type === 1 ? '#E7B85C' : '#F5F4ED';
-        ctx.beginPath(); ctx.arc(L * 0.02, 0, Math.max(1, L * 0.028), 0, TAU); ctx.fill();
-      } else {
-        ctx.fillStyle = 'rgba(255,244,214,0.28)';
-        ctx.beginPath(); ctx.moveTo(L * 0.36, 0); ctx.lineTo(L * 0.18, -L * 0.1); ctx.lineTo(L * 0.18, L * 0.1); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = 'rgba(70,52,30,0.55)'; ctx.fillRect(L * 0.0, -L * 0.13, L * 0.05, L * 0.26);
-        ctx.fillStyle = '#C96D55'; ctx.beginPath(); ctx.arc(-L * 0.2, 0, Math.max(1, L * 0.032), 0, TAU); ctx.fill();
-      }
-      ctx.strokeStyle = H.trim; ctx.lineWidth = Math.max(1.1, L * 0.03); ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(L * 0.42, -L * 0.1); ctx.quadraticCurveTo(L * 0.12, -L * 0.2, -L * 0.2, -L * 0.185); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(L * 0.42, L * 0.1); ctx.quadraticCurveTo(L * 0.12, L * 0.2, -L * 0.2, L * 0.185); ctx.stroke();
-    }
-    // mast + pennant (rank adds a senior streamer and a touch of size)
-    if (!b.lod) {
-      const mx = -L * 0.08, top = -L * (0.36 + b.rank * 0.012);
-      ctx.strokeStyle = 'rgba(22,26,26,0.78)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(mx, -L * 0.05); ctx.lineTo(mx, top); ctx.stroke();
-      ctx.fillStyle = PENNANTS[b.pennant] || C.gold;
-      ctx.beginPath(); ctx.moveTo(mx, top); ctx.lineTo(mx + L * 0.2, top + L * 0.05); ctx.lineTo(mx, top + L * 0.1); ctx.closePath(); ctx.fill();
-      if (b.rank >= 6) {
-        ctx.fillStyle = 'rgba(245,244,237,0.9)';
-        ctx.beginPath(); ctx.moveTo(mx, top + L * 0.11); ctx.lineTo(mx + L * 0.13, top + L * 0.14); ctx.lineTo(mx, top + L * 0.17); ctx.closePath(); ctx.fill();
-      }
-    } else {
-      ctx.fillStyle = PENNANTS[b.pennant] || C.gold;
-      ctx.beginPath(); ctx.arc(-L * 0.1, 0, Math.max(1.2, L * 0.045), 0, TAU); ctx.fill();
+    const s = L / HULL_L;
+    ctx.drawImage(b.hull, -SPR * s / 2, -SPR * s / 2, SPR * s, SPR * s);
+    if (b.rank >= 6 && !b.lod) {
+      const mx = -L * 0.08, top = -L * 0.36;
+      ctx.fillStyle = 'rgba(245,244,237,0.9)';
+      ctx.beginPath(); ctx.moveTo(mx, top + L * 0.11); ctx.lineTo(mx + L * 0.13, top + L * 0.14); ctx.lineTo(mx, top + L * 0.17); ctx.closePath(); ctx.fill();
     }
   }
   ctx.restore();
@@ -205,30 +204,53 @@ let envGoldGlow = null;
 
 export function createFleetLayer(env) {
   envGoldGlow = glowSprite('247,213,138', 64);
+  const hullCache = new Map();
+  const botAngles = new Map();
+
+  function hullSprite(type, pennant) {
+    const key = type + ':' + pennant;
+    let c = hullCache.get(key);
+    if (!c) {
+      c = makeCanvas(SPR, SPR);
+      const g = c.getContext('2d');
+      g.translate(SPR / 2, SPR / 2);
+      paintBotHull(g, { type, pennant });
+      hullCache.set(key, c);
+    }
+    return c;
+  }
 
   function drawFleet(ctx, view, now) {
     const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H, red = env.reduced();
     const t = red ? 0 : now / 1000;
     const z = Math.max(0.7, Math.min(1.8, ppu / 0.433));
+    const tier = env.tier(), cap = TIER_CAP[tier] || TIER_CAP.high;
     const bots = view.bots || [];
+    let drawn = 0;
     for (let i = 0; i < bots.length; i++) {
       const b = bots[i];
       const x = (b.x - cam.x) * ppu + W / 2, y = (b.y - cam.y) * ppu + H / 2;
       if (x < -46 || x > W + 46 || y < -46 || y > H + 46) continue;
+      if (drawn++ >= cap) break;
       const moving = (b.dx || b.dy) !== 0;
-      const ang = moving ? Math.atan2(b.dy, b.dx) : hash(b.id * 7 + 11) * TAU;
-      const type = b.launch || 0, rank = b.rank || 0;
+      let ang;
+      if (moving) { ang = Math.atan2(b.dy, b.dx); botAngles.set(b.id, ang); }
+      else ang = botAngles.has(b.id) ? botAngles.get(b.id) : hash(b.id * 7 + 11) * TAU;
+      const type = b.launch || 0, rank = b.rank || 0, pennant = b.pennant || 0;
       const L = (10.5 + type * 2.9) * (1 + rank * 0.022) * z * 0.92;
+      const lod = tier === 'low' || L < 15;
       drawBoat(ctx, x, y + (red ? 0 : Math.sin(t * 1.4 + b.id) * 0.6), ang, L, {
-        type, rank, pennant: b.pennant || 0, moving, lod: L < 15, wake: moving,
+        type, rank, pennant, moving, lod, wake: moving, hull: hullSprite(type, pennant),
         trail: red ? 0 : (t * 30 + b.id * 7) % (L * 0.3),
       });
     }
     // player launch
     const p = view.player;
     const px = (p.x - cam.x) * ppu + W / 2, py = (p.y - cam.y) * ppu + H / 2;
-    let ang = Math.atan2(cam.lastDy || 0, cam.lastDx || 1);
-    if (p.moving) { ang = Math.atan2(p.dirY || 0, p.dirX || 0); cam.lastDx = p.dirX; cam.lastDy = p.dirY; }
+    const pdx = p.dirX || 0, pdy = p.dirY || 0;
+    let ang = -Math.PI / 2;
+    if (p.moving && (pdx !== 0 || pdy !== 0)) { ang = Math.atan2(pdy, pdx); cam.lastDx = pdx; cam.lastDy = pdy; }
+    else if (Number.isFinite(cam.lastDx) && Number.isFinite(cam.lastDy) && (cam.lastDx !== 0 || cam.lastDy !== 0)) ang = Math.atan2(cam.lastDy, cam.lastDx);
     const bob = red ? 0 : Math.sin(t * 1.8) * 0.9, L = 24 * z;
     drawBoat(ctx, px, py + bob, ang, L, { player: true, moving: p.moving, wake: p.moving, trail: red ? 0 : (t * 36) % 12 });
     const ca = Math.cos(ang), sa = Math.sin(ang), lx = L * 0.56, ly = -L * 0.05;
@@ -316,7 +338,8 @@ export function createFleetLayer(env) {
     const p = view.player, pose = env.pose;
     const px = (p.x - cam.x) * ppu + W / 2, py = (p.y - cam.y) * ppu + H / 2;
     const tipX = pose.x || px, tipY = pose.y || py;
-    const dx0 = cam.lastDx || 0.7, dy0 = cam.lastDy || -0.4;
+    const hasCam = Number.isFinite(cam.lastDx) && Number.isFinite(cam.lastDy) && (cam.lastDx !== 0 || cam.lastDy !== 0);
+    const dx0 = hasCam ? cam.lastDx : 0.7, dy0 = hasCam ? cam.lastDy : -0.4;
     const isT = !!f.isTitan;
     const pull = red ? 1.06 : 1.06 + 0.1 * Math.sin(t * 6.5);
     const side = red ? 6 : Math.sin(t * 4.7) * 11;

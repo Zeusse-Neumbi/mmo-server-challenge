@@ -10,8 +10,8 @@
    Layers: @import fonts → :root raw tokens → scales → night theme (default)
            → .almanac theme → base elements & utilities → reduced motion.
    ========================================================================== */
-@import url("../prototype/fonts/fonts.css");
-@import url("../prototype/fonts/publicsans.css");
+@import url("./playable/fonts/fonts.css");
+@import url("./playable/fonts/publicsans.css");
 
 :root {
   /* 1 · Palette — paper / almanac (kami + project extensions) */

@@ -2,6 +2,7 @@
 // silhouettes and accents (hat, cloud shadow, buoys, postbox, lure, ticks).
 import { TAU, hash, glowSprite, drawGlow } from './palette.js';
 import { PAL, drawTitan } from './titan-shapes.js';
+import { fmtClock } from '../dom.js';
 
 function drawBubbles(ctx, id, R, t, red, hush, tier) {
   const n = tier === 'low' ? 7 : 11;
@@ -189,10 +190,11 @@ export function createWakeLayer(env) {
     // label (hidden during a live fight — the HUD ribbon names the Titan)
     if (!view.fight) {
       const title = hush ? 'THE HUSH · TITAN DIVING' : `THE WAKE · ${hs.atollName.toUpperCase()}`;
-      const sub = hush ? `Tide turns in 0:${String(view.secondsToTurn).padStart(2, '0')}` : `${view.titan.name} · ${view.wakeCrowd} Wardens${view.taggedThisPeriod ? ' · TAGGED' : ''}`;
+      const tagged = !!(view.player && view.player.taggedThisPeriod);
+      const sub = hush ? `Tide turns in ${fmtClock(view.secondsToTurn)}` : `${view.titan.name} · ${view.wakeCrowd} Wardens${tagged ? ' · TAGGED' : ''}`;
       const tf = '600 11px "IBM Plex Mono", ui-monospace, monospace';
       const sf = '500 11px "Public Sans", system-ui, sans-serif';
-      const subTxt = sub.slice(0, 34);
+      const subTxt = sub.slice(0, 46);
       const twd = Math.min(280, Math.max(140, Math.max(tw(ctx, tf, title), tw(ctx, sf, subTxt)) + 26));
       const nearTop = (y - R - 45) < 190;
       const boxY = nearTop ? R + 12 : -R - 45;

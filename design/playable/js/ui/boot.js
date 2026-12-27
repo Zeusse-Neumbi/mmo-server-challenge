@@ -4,7 +4,7 @@ export function renderBoot() {
     <div class="load-shade" aria-hidden="true"></div>
     <div class="load-col">
       <div class="load-pres kicker">Openwater presents</div>
-      <div class="load-word">Tides<br>Titans</div>
+      <div class="load-word">Tides<br>of Titans</div>
       <div class="load-rule" aria-hidden="true"></div>
       <div class="load-stage">Charting the reefs…</div>
       <div class="load-bar" aria-hidden="true"><i style="width:64%"></i></div>

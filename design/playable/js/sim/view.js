@@ -28,6 +28,42 @@ function copySlip(slip) {
   };
 }
 
+// Lightweight per-frame state for client.frame(); avoids rebuilding the full
+// snapshot (arrays/logs) at 60 Hz. Everything else refreshes on events/sends.
+export function buildRenderState(state, ctx) {
+  const tick = state.tick;
+  const periodTick = tick % ctx.periodTicks;
+  const phase = phaseAtTickInPeriod(periodTick);
+  const hs = state.hotspots[state.period];
+  const p = state.player;
+  const crowdAtWake = state.bots.countWithin(hs.x, hs.y, ctx.wakeCrowdRadius);
+  const inWake = dist2(p.x, p.y, hs.x, hs.y) <= ctx.wakeCrowdRadius * ctx.wakeCrowdRadius;
+  return {
+    tick,
+    period: state.period,
+    periodTick,
+    t: periodTick / ctx.tickHz,
+    phase,
+    phaseLabel: phaseLabel(phase),
+    secondsToTurn: secondsToTurn(tick),
+    wakeCrowd: crowdAtWake + (inWake ? 1 : 0),
+    canDredge: !state.cast && !state.fight && !state.dredge.pending && tick >= state.dredge.readyTick,
+    useBusy: !!state.dredge.pending,
+    useReplyTick: state.dredge.pending ? state.dredge.pending.replyTick : 0,
+    chatReadyTick: state.chatReadyTick,
+    dredgeReadyTick: state.dredge.readyTick,
+    player: {
+      x: p.x,
+      y: p.y,
+      dirX: p.dirX,
+      dirY: p.dirY,
+      moving: p.dirX !== 0 || p.dirY !== 0,
+      docked: dockedAt(ctx, p.x, p.y),
+      zone: zoneAt(ctx, p.x, p.y),
+    },
+  };
+}
+
 export function buildView(state, ctx) {
   const tick = state.tick;
   const periodTick = tick % ctx.periodTicks;

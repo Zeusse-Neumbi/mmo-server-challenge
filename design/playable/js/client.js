@@ -39,14 +39,24 @@ export class GameClient {
   refresh() { this.view = this.adapter.getView(); return this.view; }
   send(msg) { this.adapter.send(msg); this.refresh(); }
 
+  /** Merge the cheap per-frame render state into this.view; false if unsupported. */
+  patchRender() {
+    if (typeof this.adapter.getRenderState !== 'function') return false;
+    const rs = this.adapter.getRenderState();
+    if (!rs || !this.view) return false;
+    const { player, ...rest } = rs;
+    Object.assign(this.view, rest);
+    if (player && this.view.player) Object.assign(this.view.player, player);
+    return true;
+  }
+
   /** Main-loop hook: autopilot, 20 Hz sim advance, fight prediction. */
   frame(dtMs) {
     this.updateCourse();
     this.adapter.advance(dtMs);
-    this.refresh();
     this.stepPrediction(dtMs);
     if (this.dueTurnPeriods.length) this.flushTurns();
-    this.refresh();
+    if (!this.patchRender()) this.refresh();
   }
   /** Explicit tick advance for debug/tests (no prediction stepping). */
   advanceTicks(n = 1) {

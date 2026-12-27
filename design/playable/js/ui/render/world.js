@@ -60,9 +60,12 @@ export function createRenderer(app, canvas) {
   resize();
 
   const viewOf = () => (app.client && app.client.view) || null;
+  let lastPaint = -Infinity;
 
   function render(now, dt) {
-    resize();
+    // Modal sheets/dialogs cover or dim the world; throttle canvas work to <=30 fps.
+    if ((app.sheet || app.dialog) && now - lastPaint < 1000 / 30) return;
+    lastPaint = now;
     const view = viewOf();
     const d = Math.min(0.1, Math.max(0, (dt || 16) / 1000));
     env.ppu = (Math.min(W, H) / 900) * normZoom();

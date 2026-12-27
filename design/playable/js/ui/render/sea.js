@@ -6,10 +6,12 @@ const TILE_A = 236, TILE_B = 420, TILE_C = 460, SPR = 220;
 
 function drawPattern(ctx, tile, size, ox, oy, res, W, H) {
   if (!tile) return;
+  const pattern = ctx.createPattern(tile, 'repeat');
+  if (!pattern) return;
   ctx.save();
   ctx.translate(ox, oy);
   ctx.scale(1 / res, 1 / res);
-  ctx.fillStyle = tile;
+  ctx.fillStyle = pattern;
   ctx.fillRect(-ox * res, -oy * res, W * res, H * res);
   ctx.restore();
 }

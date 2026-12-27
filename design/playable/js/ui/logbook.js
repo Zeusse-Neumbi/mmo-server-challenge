@@ -1,6 +1,7 @@
 // S9 Captain's Log — Titans, Sea Life, Tidebook record, Stations.
 import { icon } from './icons.js';
 import { crest, titanMark } from './marks.js';
+import { fishSvg } from '../../art/fish/render.js';
 import { esc, money, fmtChits, fmtLb, fmtTide } from './dom.js';
 import { surface, scrim, sheetClock, tierChip } from './surface.js';
 
@@ -65,6 +66,10 @@ function titansPane(app) {
     <p class="foot-note log-lore">Stamps unlock field notes. A space is kept for the Sixty, a seasonal stamp not yet awarded.</p>`;
 }
 
+function fishArt(name, silhouette) {
+  try { return fishSvg(name, { width: 36, silhouette }); } catch (e) { return icon('fish'); }
+}
+
 function sealifePane(app) {
   const log = app.view.player.log, launch = app.view.player.launchLevel;
   const zoneName = [0, 1, 2];
@@ -75,10 +80,10 @@ function sealifePane(app) {
       const lockTxt = z.id === 1 ? 'Opens with the Bay Survey Launch' : 'Opens with the Offshore Cruiser';
       const rows = sps.map((sp) => {
         const seen = !!log.seen[sp.id];
-        if (!seen) return `<li class="sl-row is-unseen"><span class="fish-plate is-sil" aria-hidden="true">${icon('fish')}</span><div class="sl-main"><b>Not yet recorded</b><span class="sl-hint">${locked ? lockTxt + '.' : 'Cast in ' + esc(z.name) + ' to record it.'}</span></div></li>`;
+        if (!seen) return `<li class="sl-row is-unseen"><span class="fish-plate is-sil" aria-hidden="true">${fishArt(sp.name, true)}</span><div class="sl-main"><b>Not yet recorded</b><span class="sl-hint">${locked ? lockTxt + '.' : 'Cast in ' + esc(z.name) + ' to record it.'}</span></div></li>`;
         const rar = app.data.species.rarities[sp.rarity] || app.data.species.rarities[0];
         const priceTxt = sp.price == null ? 'Release · $1/lb bounty' : '$' + Number(sp.price).toFixed(2) + '/lb';
-        return `<li class="sl-row is-seen"><span class="fish-plate">${icon('fish')}</span><div class="sl-main"><b>${esc(sp.name)}</b>${tierChip(rar.name)}</div><div class="sl-meta"><span>${sp.typicalLo}–${sp.typicalHi} lb typical</span><span>${priceTxt} · PB ${log.personalBest[sp.id] ? fmtLb(log.personalBest[sp.id]) + ' lb' : '—'} · ×${log.speciesCounts[sp.id] || 0}</span></div></li>`;
+        return `<li class="sl-row is-seen"><span class="fish-plate">${fishArt(sp.name, false)}</span><div class="sl-main"><b>${esc(sp.name)}</b>${tierChip(rar.name)}</div><div class="sl-meta"><span>${sp.typicalLo}–${sp.typicalHi} lb typical</span><span>${priceTxt} · PB ${log.personalBest[sp.id] ? fmtLb(log.personalBest[sp.id]) + ' lb' : '—'} · ×${log.speciesCounts[sp.id] || 0}</span></div></li>`;
       }).join('');
       return `<section class="zone-block"><div class="zone-band"><div class="row row--between"><b>${esc(z.name)}</b><span class="row" style="gap:6px"><span class="mono small">${z.seen} of ${z.total} recorded</span>${z.complete ? `<span class="stamp zone-stamp">Zone complete · +${money(z.rewardCents)}</span>` : ''}</span></div>
         <div class="zone-progress"><div class="bar" role="meter" aria-valuemin="0" aria-valuemax="${z.total}" aria-valuenow="${z.seen}" aria-label="${esc(z.name)}: ${z.seen} of ${z.total} recorded"><i style="width:${Math.round((z.seen / z.total) * 100)}%"></i></div><span>${z.complete ? `Recorded${z.completePaid ? ' · reward paid' : ''}` : `Reward on completion: ${money(z.rewardCents)}`}</span></div></div>
