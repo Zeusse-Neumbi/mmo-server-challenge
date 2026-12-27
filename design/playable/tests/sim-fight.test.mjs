@@ -126,6 +126,7 @@ test('every Titan can be landed with the scripted loop; phases advance at their 
       if (!wasPaused) prevProg = sim.progress;
     }
     assert.equal(result, 'tag_ready', `titan ${id} (${setup.titan.name}) should land with the scripted loop`);
+    assert.ok(sim.ticks < 2400, `titan ${id} lands before the 40 s timeout`);
     assert.equal(sim.phaseIndex, setup.phases.length - 1);
     assert.equal(sim.style, setup.phases[setup.phases.length - 1].style);
     assert.equal(sim.progress, 1);
@@ -201,11 +202,11 @@ test('The Comma freezes for exactly 60 fight ticks at its phase change', () => {
   assert.equal(pausedSteps, 120, 'two phase changes -> two 60-tick pauses');
 });
 
-test('timeout freezes at progress 1 and returns tag_ready (never escapes on timeout)', () => {
+test('timeout with progress below 100% escapes (no auto-win)', () => {
   // Lampwick seed 42 with an alternating 40-tick hold loop stalls near the middle.
   const s = titanSetup(4);
   const sim = new TitanFight(42, s.params, { phases: s.phases, pauseOnPhaseChange: false, timeoutTicks: 2400 });
-  let pressed = false, result = null, steps = 0, progressAtTimeout = 0;
+  let pressed = false, result = null, steps = 0;
   const toggles = [];
   for (let t = 0; t < 2400; t++) {
     // Stall near the middle: keep the fish in the bar below 58% progress, then deliberately ease off.
@@ -213,19 +214,18 @@ test('timeout freezes at progress 1 and returns tag_ready (never escapes on time
     if (want !== pressed) { toggles.push(t); pressed = want; }
     result = sim.step(pressed);
     steps++;
-    if (result) { progressAtTimeout = sim.progress; break; }
+    if (result) break;
   }
-  assert.equal(result, 'tag_ready');
+  assert.equal(result, 'escaped');
   assert.equal(steps, 2400);
   assert.equal(sim.ticks, 2400);
-  assert.equal(sim.progress, 1);
-  assert.equal(sim.outcome, 'tag_ready');
-  assert.equal(sim.phaseIndex, 1, 'the stall crossed the 55% threshold before timing out');
+  assert.ok(sim.progress < 1);
+  assert.equal(sim.outcome, 'escaped');
   // replayTitan agrees with the recorded toggles.
   const rep = replayTitan(42, s.params, { phases: s.phases, pauseOnPhaseChange: false, timeoutTicks: 2400 }, toggles);
-  assert.equal(rep.result, 'tag_ready');
+  assert.equal(rep.result, 'escaped');
   assert.equal(rep.ticks, 2400);
-  assert.equal(rep.progress, 1);
+  assert.ok(rep.progress < 1);
 });
 
 test('progress reaching 0 escapes before the timeout', () => {

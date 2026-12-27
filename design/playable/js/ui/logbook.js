@@ -5,7 +5,7 @@ import { esc, money, fmtChits, fmtLb, fmtTide } from './dom.js';
 import { surface, scrim, sheetClock, tierChip } from './surface.js';
 
 const TABS = [['titans', 'Titans'], ['sealife', 'Sea Life'], ['tidebook', 'Tidebook'], ['stations', 'Stations']];
-const STAMPS = [['Sighted', '1 tag'], ['Documented', '3 tags'], ['Certified', '6 tags']];
+const STAMPS = [['Sighted', '1 tag'], ['Documented', '2 tags'], ['Certified', '3 tags']];
 const ROMAN = ['I', 'II', 'III'];
 
 function header(app) {

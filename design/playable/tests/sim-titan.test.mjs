@@ -7,6 +7,14 @@ import assert from 'node:assert/strict';
 import {
   DATA, makeAdapter, join, advanceTicks, lastOf, allOf, clearEvents, findWinToggles, findEscapeToggles, runFightPolicy,
 } from './sim-helpers.mjs';
+import { TitanFight } from '../js/engine/fight.js';
+import { buildContext } from '../js/sim/config.js';
+import { titanFightParams, titanForPeriod } from '../js/sim/fishing.js';
+import { rollTitanWeight } from '../js/sim/landing.js';
+
+const CTX = buildContext(DATA);
+
+function wholeDollarCents(cents) { return Math.round((Number(cents) || 0) / 100) * 100; }
 
 function teleportToWake(adapter, offset = 20) {
   const hs = adapter.getView().hotspot;
@@ -169,8 +177,9 @@ test('Titan flow: cast in Wake with hold full, hook, escape (no tag consumed), r
   assert.equal(res.wakeBadge, recastOk.wakeBadge);
   assert.equal(res.wakeBountyMult, recastOk.wakeBadge === 'Stampede' ? 1.3 : recastOk.wakeBadge === 'Wake' ? 1.15 : 1.0);
   assert.equal(res.wakeCrowd, recastOk.wakeCrowd, 'Wake snapshot is taken at cast time');
-  assert.equal(res.baseBountyCents, 4000);
-  assert.equal(res.bountyCents, Math.round(4000 * bands[res.band].mult * res.wakeBountyMult));
+  assert.equal(res.baseBountyCents, DATA.titans[0].baseBountyCents);
+  assert.equal(res.bountyCents % 100, 0, 'bounty is rounded to whole dollars');
+  assert.equal(res.bountyCents, wholeDollarCents(res.baseBountyCents * bands[res.band].mult * res.wakeBountyMult));
   assert.equal(res.bandName, bands[res.band].name);
   assert.equal(res.stampTier, 'Sighted');
   assert.equal(res.stampTierIndex, 0);
@@ -178,6 +187,8 @@ test('Titan flow: cast in Wake with hold full, hook, escape (no tag consumed), r
   assert.equal(res.newStamp, true);
   assert.equal(res.landings, 1);
   assert.ok(res.personalBestLb >= 500 && res.personalBestLb <= 750);
+  assert.ok(res.weightHundredths >= rollTitanWeight(DATA.titans[0], res.band, 0));
+  assert.ok(res.weightHundredths <= rollTitanWeight(DATA.titans[0], res.band, 0.999999999));
   assert.ok(Number.isInteger(res.weightHundredths));
   assert.equal(res.rankIndex, 1);
   assert.equal(res.rankName, 'Tide Warden');
@@ -242,8 +253,9 @@ test('The Comma: pauseOnPhaseChange reaches S_FIGHT_START and the tag pays its d
   assert.equal(r.win.ticks, nopause.ticks + 60, 'Comma landing takes exactly 60 extra fight ticks');
   assert.equal(r.tagResult.titanId, 2);
   assert.equal(r.tagResult.period, 2);
-  assert.equal(r.tagResult.baseBountyCents, 5500);
-  assert.equal(r.tagResult.bountyCents, Math.round(5500 * DATA.gameplay.bands[r.tagResult.band].mult * r.tagResult.wakeBountyMult));
+  assert.equal(r.tagResult.baseBountyCents, DATA.titans[2].baseBountyCents);
+  assert.equal(r.tagResult.bountyCents, wholeDollarCents(r.tagResult.baseBountyCents * DATA.gameplay.bands[r.tagResult.band].mult * r.tagResult.wakeBountyMult));
+  assert.equal(r.tagResult.bountyCents % 100, 0);
   assert.equal(r.tagResult.stampTier, 'Sighted');
 });
 
@@ -264,11 +276,12 @@ test('The Ledger: 3 phases (steady -> bulldog -> runner), thresholds 55% / 80%',
   assert.equal(r.win.result, 'tag_ready');
   assert.equal(r.win.ticks >= 0, true);
   assert.equal(r.tagResult.titanId, 5);
-  assert.equal(r.tagResult.baseBountyCents, 15000);
-  assert.equal(r.tagResult.bountyCents, Math.round(15000 * DATA.gameplay.bands[r.tagResult.band].mult * r.tagResult.wakeBountyMult));
+  assert.equal(r.tagResult.baseBountyCents, DATA.titans[5].baseBountyCents);
+  assert.equal(r.tagResult.bountyCents, wholeDollarCents(r.tagResult.baseBountyCents * DATA.gameplay.bands[r.tagResult.band].mult * r.tagResult.wakeBountyMult));
+  assert.equal(r.tagResult.bountyCents % 100, 0);
 });
 
-test('timeout at 40 s freezes at 100% and returns S_TAG_READY (never an escape)', () => {
+test('timeout at 40 s escapes when progress is below 100%', () => {
   const { adapter, events } = makeAdapter({ seed: 42 });
   join(adapter);
   advanceTicks(adapter, 4800);
@@ -284,28 +297,26 @@ test('timeout at 40 s freezes at 100% and returns S_TAG_READY (never an escape)'
   adapter.send({ type: 'C_HOOK' });
   const fs = lastOf(events, 'S_FIGHT_START');
   assert.equal(fs.params.maxTicks, 2400);
-  // A stalling hold pattern for this exact fight seed (seed comes from the
-  // gameplay RNG, so the policy is validated against the S_FIGHT_START params).
+  // A stalling hold pattern keeps progress below 100% for the whole 40 s.
   const local = runFightPolicy(fs, (s, p, t, w) => (w.progress > 0.64 ? false : w.progress < 0.46 ? (s.fish > s.bar + s.h / 2) : p));
-  assert.equal(local.result, 'tag_ready');
+  assert.equal(local.result, 'escaped');
   assert.equal(local.ticks, 2400);
   clearEvents(events);
   adapter.send({ type: 'C_FIGHT_END', toggles: local.toggles });
-  const ready = lastOf(events, 'S_TAG_READY');
-  assert.ok(ready, 'timeout with progress > 0 is tag_ready');
-  assert.equal(lastOf(events, 'S_ESCAPED'), null);
-  assert.equal(ready.ticks, 2400);
-  assert.ok(ready.phasesReached >= 1 && ready.phasesReached <= 2);
-  assert.equal(adapter.getView().fight.ready, true);
-  clearEvents(events);
-  adapter.send({ type: 'C_TAG' });
-  const res = lastOf(events, 'S_TAG_RESULT');
-  assert.equal(res.titanId, 4);
-  assert.equal(res.baseBountyCents, 7500);
-  assert.equal(res.stampBonusCents, 2500);
+  const escaped = lastOf(events, 'S_ESCAPED');
+  assert.ok(escaped, 'timeout below 100% is an escape');
+  assert.equal(escaped.kind, 'titan');
+  assert.equal(escaped.titanId, 4);
+  assert.equal(escaped.ticks, 2400);
+  assert.equal(lastOf(events, 'S_TAG_READY'), null);
+  const v = adapter.getView();
+  assert.equal(v.fight, null);
+  assert.equal(v.player.taggedThisPeriod, false, 'no tag consumed');
+  assert.equal(v.player.cashCents, 0);
+  assert.equal(v.player.log.titanLandings[4], 0);
 });
 
-test('Wake bonus: 10–49 bots gives Wake (+15%), 50+ gives Stampede (+30%, promotes band one step)', () => {
+test('Wake bonus: 10–49 bots gives Wake (+15%), 50+ gives Stampede (+30%, smoothed without band cliff)', () => {
   // Wake: seed 1, period 0, tick 930 -> 23 bots inside 250 u.
   {
     const { adapter, events } = makeAdapter({ seed: 1 });
@@ -322,7 +333,8 @@ test('Wake bonus: 10–49 bots gives Wake (+15%), 50+ gives Stampede (+30%, prom
     assert.equal(r.tagResult.wakeBountyMult, 1.15);
     assert.equal(r.tagResult.promoteBand, 0);
     assert.equal(r.tagResult.band, r.tagResult.rolledBand);
-    assert.equal(r.tagResult.bountyCents, Math.round(4000 * DATA.gameplay.bands[r.tagResult.band].mult * 1.15));
+    assert.equal(r.tagResult.bountyCents, wholeDollarCents(r.tagResult.baseBountyCents * DATA.gameplay.bands[r.tagResult.band].mult * 1.15));
+    assert.equal(r.tagResult.bountyCents % 100, 0);
   }
   // Stampede: seed 14, period 3, tick 3600 + 930 -> 50 bots inside 250 u.
   {
@@ -340,12 +352,12 @@ test('Wake bonus: 10–49 bots gives Wake (+15%), 50+ gives Stampede (+30%, prom
     assert.ok(dt >= 18 && dt <= 50, `Stampede bite delay ticks ${dt} (floor 0.9 s, first-cast cap 2.5 s)`);
     assert.equal(r.tagResult.wakeBadge, 'Stampede');
     assert.equal(r.tagResult.wakeBountyMult, 1.3);
-    assert.equal(r.tagResult.promoteBand, 1);
-    assert.equal(r.tagResult.band, Math.min(2, r.tagResult.rolledBand + 1), 'Stampede promotes the rolled band one step');
+    assert.equal(r.tagResult.promoteBand, 0, 'Stampede is a flat +30% bonus, no band cliff');
+    assert.equal(r.tagResult.band, r.tagResult.rolledBand);
     const bands = DATA.gameplay.bands;
     assert.equal(r.tagResult.baseBountyCents, DATA.titans[3].baseBountyCents); // The Harbourmaster on tide 3
-    assert.equal(r.tagResult.baseBountyCents, 6500);
-    assert.equal(r.tagResult.bountyCents, Math.round(6500 * bands[r.tagResult.band].mult * 1.3));
+    assert.equal(r.tagResult.bountyCents, wholeDollarCents(r.tagResult.baseBountyCents * bands[r.tagResult.band].mult * 1.3));
+    assert.equal(r.tagResult.bountyCents % 100, 0);
   }
   // No badge below 10: pick a moment with fewer than 10 bots at the Wake.
   {
@@ -537,8 +549,10 @@ test('Titan spooks: early hook and missed window lock the Titan out for 3 s (cas
   }
 });
 
-test('stamps: 2nd landing pays no stamp bonus, 3rd earns Documented, 6th earns Certified + Full Almanac rank 7', () => {
-  // 2nd landing: no new stamp, no bonus.
+test('stamps: thresholds 1 / 2 / 3 (18 stamps) pay Sighted, Documented, Certified and gate Full Almanac', () => {
+  assert.deepEqual(DATA.gameplay.stamps.map((s) => s.landings), [1, 2, 3]);
+  assert.equal(DATA.gameplay.fullAlmanacStamps, DATA.titans.length * DATA.gameplay.stamps.length);
+  // 2nd landing earns Documented (+$50).
   {
     const { adapter, events } = makeAdapter({ seed: 42 });
     join(adapter);
@@ -547,22 +561,6 @@ test('stamps: 2nd landing pays no stamp bonus, 3rd earns Documented, 6th earns C
     st.player.log.titanStamps[0] = [true, false, false];
     const r = fightCurrentTitan(adapter, events);
     assert.equal(r.tagResult.landings, 2);
-    assert.equal(r.tagResult.stampTier, 'Sighted');
-    assert.equal(r.tagResult.stampTierIndex, 0);
-    assert.equal(r.tagResult.newStamp, false);
-    assert.equal(r.tagResult.stampBonusCents, 0);
-    assert.equal(r.tagResult.cashCents, r.tagResult.bountyCents);
-    assert.deepEqual(adapter.getView().player.log.titanStamps[0], [true, false, false]);
-  }
-  // 3rd landing earns Documented (+$50).
-  {
-    const { adapter, events } = makeAdapter({ seed: 42 });
-    join(adapter);
-    const st = adapter.devState();
-    st.player.log.titanLandings[0] = 2;
-    st.player.log.titanStamps[0] = [true, false, false];
-    const r = fightCurrentTitan(adapter, events);
-    assert.equal(r.tagResult.landings, 3);
     assert.equal(r.tagResult.stampTier, 'Documented');
     assert.equal(r.tagResult.stampTierIndex, 1);
     assert.equal(r.tagResult.newStamp, true);
@@ -570,13 +568,13 @@ test('stamps: 2nd landing pays no stamp bonus, 3rd earns Documented, 6th earns C
     assert.equal(r.tagResult.cashCents, r.tagResult.bountyCents + 5000);
     assert.deepEqual(adapter.getView().player.log.titanStamps[0], [true, true, false]);
   }
-  // 6th landing earns Certified (+$100) and completes all 18 stamps -> rank 7.
+  // 3rd landing earns Certified (+$100) and completes all 18 stamps -> rank 7.
   {
     const { adapter, events } = makeAdapter({ seed: 42 });
     join(adapter);
     const st = adapter.devState();
-    for (let t = 1; t < 6; t++) { st.player.log.titanLandings[t] = 6; st.player.log.titanStamps[t] = [true, true, true]; }
-    st.player.log.titanLandings[0] = 5;
+    for (let t = 1; t < 6; t++) { st.player.log.titanLandings[t] = 3; st.player.log.titanStamps[t] = [true, true, true]; }
+    st.player.log.titanLandings[0] = 2;
     st.player.log.titanStamps[0] = [true, true, false];
     let v = adapter.getView();
     assert.equal(v.player.stampsTotal, 17);
@@ -584,7 +582,7 @@ test('stamps: 2nd landing pays no stamp bonus, 3rd earns Documented, 6th earns C
     assert.equal(v.player.rankName, 'Titanographer');
     assert.equal(v.player.nextRank.name, 'Keeper of the Almanac');
     const r = fightCurrentTitan(adapter, events);
-    assert.equal(r.tagResult.landings, 6);
+    assert.equal(r.tagResult.landings, 3);
     assert.equal(r.tagResult.stampTier, 'Certified');
     assert.equal(r.tagResult.stampTierIndex, 2);
     assert.equal(r.tagResult.newStamp, true);
@@ -604,22 +602,116 @@ test('stamps: 2nd landing pays no stamp bonus, 3rd earns Documented, 6th earns C
     const { adapter, events } = makeAdapter({ seed: 42 });
     join(adapter);
     const st = adapter.devState();
-    for (let t = 1; t < 5; t++) { st.player.log.titanLandings[t] = 6; st.player.log.titanStamps[t] = [true, true, true]; }
+    for (let t = 1; t < 5; t++) { st.player.log.titanLandings[t] = 3; st.player.log.titanStamps[t] = [true, true, true]; }
     st.player.log.titanLandings[0] = 2;
-    st.player.log.titanStamps[0] = [true, false, false]; // 12 + 1 = 13 stamps before tagging
+    st.player.log.titanStamps[0] = [true, true, false]; // 12 + 2 = 14 stamps before tagging
     const seenIds = DATA.species.species.slice(0, 16).map((s) => s.id);
     for (const id of seenIds) st.player.log.seen[id] = true;
     let v = adapter.getView();
-    assert.equal(v.player.stampsTotal, 13);
-    assert.equal(v.player.points, 13 + 4);
+    assert.equal(v.player.stampsTotal, 14);
+    assert.equal(v.player.points, 14 + 4);
     assert.equal(v.player.rankIndex, 6);
     const r = fightCurrentTitan(adapter, events);
-    assert.equal(r.tagResult.stampTier, 'Documented');
-    assert.equal(r.tagResult.stampBonusCents, 5000);
-    assert.equal(r.tagResult.stampsTotal, 14);
-    assert.equal(r.tagResult.points, 18);
+    assert.equal(r.tagResult.stampTier, 'Certified');
+    assert.equal(r.tagResult.stampBonusCents, 10000);
+    assert.equal(r.tagResult.stampsTotal, 15);
+    assert.equal(r.tagResult.points, 19);
     assert.equal(r.tagResult.fullAlmanac, false);
     assert.equal(r.tagResult.rankIndex, 6, 'points alone never reach Keeper without Full Almanac');
     assert.equal(r.tagResult.rankName, 'Titanographer');
   }
+});
+
+test('Titan weights roll inside ordered band ranges (Ordinary < Trophy < Record)', () => {
+  for (const titan of DATA.titans) {
+    const ranges = [0, 1, 2].map((band) => {
+      const lo = rollTitanWeight(titan, band, 0);
+      const hi = rollTitanWeight(titan, band, 0.999999999);
+      assert.ok(lo >= titan.weightLb[0] * 100 && hi <= titan.weightLb[1] * 100, `${titan.name} band ${band} in weightLb`);
+      assert.ok(Number.isInteger(lo) && Number.isInteger(hi) && lo <= hi);
+      return [lo, hi];
+    });
+    assert.ok(ranges[0][1] < ranges[1][0], `${titan.name}: Ordinary < Trophy`);
+    assert.ok(ranges[1][1] < ranges[2][0], `${titan.name}: Trophy < Record`);
+  }
+});
+
+test('gear stats ROD/REEL/LINE measurably adjust Titan fight params', () => {
+  const { adapter, events } = makeAdapter({ seed: 42 });
+  join(adapter);
+  const st = adapter.devState();
+  const stats = [0.25, 0.2, 0.25, 0, 0, 0]; // REEL, LINE, ROD
+  st.player.stats = stats.slice();
+  st.player.eff = adapter.context.rules.statEffs(stats);
+  advanceTicks(adapter, 100);
+  const hs = teleportToWake(adapter);
+  clearEvents(events);
+  adapter.send({ type: 'C_CAST', x: hs.x, y: hs.y });
+  assert.equal(lastOf(events, 'S_CAST_OK').kind, 'titan');
+  clearEvents(events);
+  assert.ok(waitForBite(adapter, events));
+  clearEvents(events);
+  adapter.send({ type: 'C_HOOK' });
+  const fs = lastOf(events, 'S_FIGHT_START');
+  const raw = DATA.gameplay.titanFight.perTitan['0'];
+  const eff = st.player.eff;
+  const round6 = (v) => Math.round(v * 1e6) / 1e6;
+  assert.ok(fs.params.h > raw.h, 'ROD raises the catch window');
+  assert.equal(fs.params.h, round6(raw.h * (1 + eff[2])));
+  assert.ok(fs.params.fill > raw.fill, 'REEL raises fill');
+  assert.equal(fs.params.fill, round6(raw.fill * (1 + eff[0])));
+  assert.ok(fs.params.drain < raw.drain, 'LINE lowers drain');
+  assert.equal(fs.params.drain, round6(raw.drain * (1 - eff[1])));
+  // Pure helper agrees with the S_FIGHT_START payload.
+  const direct = titanFightParams(CTX, titanForPeriod(CTX, 0), eff);
+  assert.deepEqual(fs.params, { ...direct.params, maxTicks: direct.params.maxTicks });
+});
+
+test('150 ms-lag bot lands all 6 Titans legitimately within 40 s; fill/drain ratios stay 1.15–1.45', () => {
+  const LAG = Math.round(0.15 * 60); // 9 fight ticks at 60 Hz
+  const seeds = [1, 2, 3, 4, 5, 42, 12345];
+  for (let id = 0; id < 6; id++) {
+    const raw = DATA.gameplay.titanFight.perTitan[String(id)];
+    const ratio = raw.drain / raw.fill;
+    assert.ok(ratio >= 1.15 && ratio <= 1.45, `titan ${id} drain/fill ratio ${ratio.toFixed(3)}`);
+    const titan = titanForPeriod(CTX, id);
+    const fp = titanFightParams(CTX, titan);
+    for (const seed of seeds) {
+      const tf = new TitanFight(seed, { ...fp.params, max_ticks: fp.params.maxTicks }, {
+        phases: fp.phases, pauseOnPhaseChange: fp.pauseOnPhaseChange, timeoutTicks: fp.params.maxTicks,
+      });
+      const history = [];
+      let pressed = false;
+      let result = null;
+      let ticks = 0;
+      for (let t = 0; t < 2400; t++) {
+        history.push({ fish: tf.sim.fish, bar: tf.sim.bar, h: tf.sim.h });
+        const obs = history[Math.max(0, history.length - 1 - LAG)];
+        const want = obs.fish > obs.bar + obs.h / 2;
+        if (want !== pressed) pressed = want;
+        result = tf.step(pressed);
+        if (result) { ticks = t + 1; break; }
+      }
+      assert.equal(result, 'tag_ready', `${titan.name} seed ${seed} lands with 150 ms input lag`);
+      assert.ok(ticks < 2400, `${titan.name} seed ${seed} lands before the 40 s timeout (${ticks})`);
+      assert.equal(tf.progress, 1);
+    }
+  }
+});
+
+test('session economy pacing: whole-dollar bounties and 1/2/3 stamps fit a 10–15 minute watch', () => {
+  const stamps = DATA.gameplay.stamps;
+  assert.deepEqual(stamps.map((s) => s.landings), [1, 2, 3]);
+  assert.equal(DATA.gameplay.fullAlmanacStamps, 18);
+  for (const titan of DATA.titans) assert.equal(titan.baseBountyCents % 100, 0);
+  const bands = DATA.gameplay.bands;
+  const totalWeight = bands.reduce((a, b) => a + b.weight, 0);
+  const expectedBandMult = bands.reduce((a, b) => a + (b.weight / totalWeight) * b.mult, 0);
+  const meanBase = DATA.titans.reduce((a, t) => a + t.baseBountyCents, 0) / DATA.titans.length;
+  const perTag = meanBase * expectedBandMult * 1.15; // typical Wake crowd; no Stampede cliff
+  const oneCycle = perTag * DATA.titans.length + stamps[0].bonusCents * DATA.titans.length;
+  assert.ok(oneCycle > 10000, 'one full 6-tide cycle comfortably covers the $100 Bay Survey Launch');
+  assert.ok(oneCycle < 75000, 'one cycle does not immediately hand over the $750 Offshore Cruiser');
+  const tenMin = perTag * 10 + stamps[0].bonusCents * 6 + stamps[1].bonusCents * 4;
+  assert.ok(tenMin > oneCycle && tenMin < 75000 * 2, '10–15 minute Titan income stays meaningful without running away');
 });

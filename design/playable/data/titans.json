@@ -13,7 +13,7 @@
     "thresholds": [
       55
     ],
-    "baseBountyCents": 4000,
+    "baseBountyCents": 3000,
     "biteWindowMs": 1000,
     "weightLb": [
       500,
@@ -28,7 +28,7 @@
       "He inspects a launch before he inspects a line. If he snorts, he is listening.",
       "The dock hands say he tells the other titans when the Bureau is coming. Nobody has asked him to stop."
     ],
-    "boardLine": "THE COMMODORE · base $40 · Tidebreaker's Dock Mayor. He was here first."
+    "boardLine": "THE COMMODORE · base $30 · Tidebreaker's Dock Mayor. He was here first."
   },
   {
     "id": 1,
@@ -44,7 +44,7 @@
     "thresholds": [
       55
     ],
-    "baseBountyCents": 5000,
+    "baseBountyCents": 4000,
     "biteWindowMs": 900,
     "weightLb": [
       700,
@@ -59,7 +59,7 @@
       "When her shadow crosses a station, the glass drops two points and the chowder smells better.",
       "The Long Watch calls her the Slow Sky. She has never once been early, and nobody has ever called her late."
     ],
-    "boardLine": "OLD PERIGEE · base $50 · Jumper to jumper. Nobody minds waiting for her."
+    "boardLine": "OLD PERIGEE · base $40 · Jumper to jumper. Nobody minds waiting for her."
   },
   {
     "id": 2,
@@ -75,7 +75,7 @@
     "thresholds": [
       55
     ],
-    "baseBountyCents": 5500,
+    "baseBountyCents": 4500,
     "biteWindowMs": 750,
     "weightLb": [
       180,
@@ -90,7 +90,7 @@
       "At its turn it holds still for one full second. It does not need anything from you; then it is gone.",
       "The Long Watch calls it the Unfinished Sentence. They say the sentence has been running for a very long time."
     ],
-    "boardLine": "THE COMMA · base $55 · Darter to darter. One-second pause at the turn."
+    "boardLine": "THE COMMA · base $45 · Darter to darter. One-second pause at the turn."
   },
   {
     "id": 3,
@@ -106,7 +106,7 @@
     "thresholds": [
       55
     ],
-    "baseBountyCents": 6500,
+    "baseBountyCents": 5000,
     "biteWindowMs": 850,
     "weightLb": [
       450,
@@ -121,7 +121,7 @@
       "She inspects every launch, taps the hull twice and writes nothing down. The postbox is always empty when she leaves.",
       "Long Watch says she keeps everything the Sixteen loses: buoys, boots, a postbox and one bell nobody has claimed."
     ],
-    "boardLine": "THE HARBOURMASTER · base $65 · Bulldog to steady. Have your papers ready."
+    "boardLine": "THE HARBOURMASTER · base $50 · Bulldog to steady. Have your papers ready."
   },
   {
     "id": 4,
@@ -137,7 +137,7 @@
     "thresholds": [
       55
     ],
-    "baseBountyCents": 7500,
+    "baseBountyCents": 5500,
     "biteWindowMs": 700,
     "weightLb": [
       300,
@@ -152,7 +152,7 @@
       "It does not eat boats. It collects them, by size, the way a keeper collects brass: neatly, and with labels.",
       "The Long Watch calls it the Answering Light. When the real lamp flashes, something out on the reef flashes back."
     ],
-    "boardLine": "THE LAMPWICK · base $75 · Runner to darter. It does not eat boats; it collects them."
+    "boardLine": "THE LAMPWICK · base $55 · Runner to darter. It does not eat boats; it collects them."
   },
   {
     "id": 5,
@@ -170,7 +170,7 @@
       55,
       80
     ],
-    "baseBountyCents": 15000,
+    "baseBountyCents": 10000,
     "biteWindowMs": 800,
     "weightLb": [
       400,
@@ -185,6 +185,6 @@
       "The first titan in the Bureau's books, 1947. The Bureau has been counting ever since.",
       "The Long Watch calls it the Long Sum. They will not say what is being added."
     ],
-    "boardLine": "THE LEDGER · base $150 · Steady, bulldog, runner. Three phases. Always arrives."
+    "boardLine": "THE LEDGER · base $100 · Steady, bulldog, runner. Three phases. Always arrives."
   }
 ]

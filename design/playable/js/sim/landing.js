@@ -23,6 +23,22 @@ export function rollBandIndex(bands, u) {
   return bands.length - 1;
 }
 
+/** Titan weight in hundredths inside the rolled band's ordered sub-range. */
+export function rollTitanWeight(titan, band, u) {
+  const wLo = titan.weightLb?.[0] ?? 100;
+  const wHi = titan.weightLb?.[1] ?? wLo;
+  const lo = Math.round(wLo * 100);
+  const hi = Math.max(lo, Math.round(wHi * 100));
+  const span = hi - lo + 1;
+  const cut1 = Math.min(hi, lo + Math.floor(span / 3));
+  const cut2 = Math.min(hi, lo + Math.floor((span * 2) / 3));
+  const idx = Math.max(0, Math.min(2, Math.trunc(band)));
+  const start = idx === 0 ? lo : idx === 1 ? cut1 : cut2;
+  const end = Math.max(start, idx === 0 ? cut1 - 1 : idx === 1 ? cut2 - 1 : hi);
+  const f = Math.max(0, Math.min(0.999999999, Number(u) || 0));
+  return start + Math.floor(f * (end - start + 1));
+}
+
 /** C_FIGHT_END {toggles} -> S_CAUGHT | S_ESCAPED | S_TAG_READY */
 export function fightEnd(state, ctx, msg, emit, reject, feed) {
   const rej = (reason, message) => reject('C_FIGHT_END', reason, message);
@@ -141,10 +157,8 @@ export function tagTitan(state, ctx, msg, emit, reject, feed) {
   const bandMult = bands[band].mult;
   const wakeMult = f.wake?.bountyMult ?? 1;
   const baseBountyCents = titan.baseBountyCents;
-  const bounty = Math.round(baseBountyCents * bandMult * wakeMult);
-  const wLo = titan.weightLb?.[0] ?? 100;
-  const wHi = titan.weightLb?.[1] ?? wLo;
-  const weightHundredths = Math.round((wLo + state.rng.f64() * (wHi - wLo)) * 100);
+  const bounty = Math.round((baseBountyCents * bandMult * wakeMult) / 100) * 100;
+  const weightHundredths = rollTitanWeight(titan, band, state.rng.f64());
   const prevBest = log.titanBestWeightHundredths[titan.id] ?? 0;
   const bestHundredths = Math.max(prevBest, weightHundredths);
   const landings = (log.titanLandings[titan.id] ?? 0) + 1;

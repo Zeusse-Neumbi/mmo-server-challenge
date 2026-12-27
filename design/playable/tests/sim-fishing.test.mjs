@@ -571,3 +571,73 @@ test('completing a zone pays the dex reward once (Reef Shallows $50)', () => {
   assert.equal(adapter.getView().player.cashCents, 5000);
   assert.equal(adapter.getView().player.log.byZone[0].rewardCents, 5000);
 });
+
+test('Wake-adjacent ordinary casts apply the 0.75 species frenzy rarity bonus', () => {
+  const predict = (adapter, zone, wake, rng) => {
+    const rngCopy = rng.clone();
+    let best = null;
+    let bestK = Infinity;
+    for (const s of adapter.context.speciesList) {
+      if (s.zone !== zone) continue;
+      const w = RULES.speciesWeight(s, 0, wake);
+      const k = -Math.log(1 - rngCopy.f64()) / w;
+      if (k < bestK) { bestK = k; best = s; }
+    }
+    return best;
+  };
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 42]) {
+    const { adapter, events } = makeAdapter({ seed });
+    join(adapter);
+    const hs = adapter.getView().hotspot;
+    adapter.devSetPosition(hs.x, hs.y);
+    const st = adapter.devState();
+    st.player.taggedPeriods.push(0); // Wake cast is ordinary fishing once tagged
+    st.firstCastDone = true;
+    const zone = adapter.getView().player.zone;
+    for (let cast = 0; cast < 20; cast++) {
+      const before = st.rng.clone();
+      const wakeSpecies = predict(adapter, zone, true, before);
+      const plainSpecies = predict(adapter, zone, false, before);
+      clearEvents(events);
+      adapter.send({ type: 'C_CAST', x: hs.x, y: hs.y });
+      const ok = lastOf(events, 'S_CAST_OK');
+      assert.equal(ok.kind, 'fish');
+      const actual = adapter.getView().cast.speciesId;
+      if (wakeSpecies.id !== plainSpecies.id) {
+        assert.equal(actual, wakeSpecies.id, `seed ${seed} cast ${cast} uses Wake frenzy weights`);
+        assert.notEqual(actual, plainSpecies.id);
+        return;
+      }
+      assert.equal(actual, wakeSpecies.id);
+      adapter.send({ type: 'C_REEL_IN' });
+    }
+  }
+  assert.fail('no seed differentiated the Wake frenzy species roll');
+});
+
+test('fish bite 1.5 s floor applies after Wake/structure multipliers', () => {
+  const { adapter, events } = makeAdapter({ seed: 42 });
+  join(adapter);
+  advanceTicks(adapter, 40);
+  const hs = adapter.getView().hotspot;
+  adapter.devSetPosition(hs.x, hs.y);
+  const st = adapter.devState();
+  st.player.taggedPeriods.push(0); // Wake cast becomes ordinary fishing
+  st.player.stats = [0, 0, 0, 0, 0, 3]; // high Bite Speed
+  st.player.eff = adapter.context.rules.statEffs(st.player.stats);
+  st.firstCastDone = true;
+  let sawFloor = false;
+  for (let i = 0; i < 30; i++) {
+    clearEvents(events);
+    const t0 = adapter.getView().tick;
+    adapter.send({ type: 'C_CAST', x: hs.x, y: hs.y });
+    const ok = lastOf(events, 'S_CAST_OK');
+    assert.equal(ok.kind, 'fish');
+    const dt = ok.biteTick - t0;
+    assert.ok(dt >= 30, `bite delay ${dt} ticks must stay at or above 1.5 s (30 ticks)`);
+    if (dt === 30) sawFloor = true;
+    adapter.send({ type: 'C_REEL_IN' });
+    advanceTicks(adapter, 1);
+  }
+  assert.ok(sawFloor, 'at least one cast hits the 1.5 s floor exactly');
+});

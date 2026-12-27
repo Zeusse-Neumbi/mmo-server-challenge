@@ -10,8 +10,9 @@
 //     sim.timer = 0 so FightSim retargets on the next active step;
 //   * pauseOnPhaseChange (The Comma) freezes the fight for exactly 60 fight
 //     ticks (1.0 s): paused steps do not advance the simulation;
-//   * timeoutTicks (default 2400 = 40 s at 60 Hz): if progress > 0, freeze
-//     sim.prog = 1 and return 'tag_ready'; otherwise 'escaped'.
+//   * timeoutTicks (default 2400 = 40 s at 60 Hz): if progress has reached
+//     100% (sim.prog >= 1), freeze sim.prog = 1 and return 'tag_ready';
+//     otherwise the Titan escapes.
 
 export const STYLES = ['steady', 'darter', 'bulldog', 'runner', 'jumper'];
 export const TITAN_PAUSE_TICKS = 60;
@@ -180,7 +181,7 @@ export class TitanFight {
 
   _timeout() {
     const sim = this.sim;
-    if (sim.prog > 0) {
+    if (sim.prog >= 1) {
       sim.prog = 1;
       return this._finish('tag_ready');
     }
@@ -223,8 +224,8 @@ export class TitanFight {
       return this._finish('tag_ready');
     }
 
-    // Ignore FightSim's own max-escape when progress is still positive: the
-    // Titan timeout below decides (tag_ready if prog > 0, escaped otherwise).
+    // Ignore FightSim's own max-escape until the Titan timeout decides:
+    // tag_ready only at 100% progress, escaped below it.
     if (this.ticks >= this.timeoutTicks) return this._timeout();
 
     return null;

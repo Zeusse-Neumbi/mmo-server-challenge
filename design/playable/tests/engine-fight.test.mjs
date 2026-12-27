@@ -169,6 +169,7 @@ test('TitanFight Ledger runs three phases steady -> bulldog -> runner and tags r
     pauseOnPhaseChange: false,
     timeoutTicks: 2400,
   });
+  // Once progress reaches 100%, the fight is frozen tag-ready until C_TAG.
   assert.equal(tf.phaseCount, 3);
   const seen = [0];
   const styles = [tf.style];
@@ -193,7 +194,7 @@ test('TitanFight Ledger runs three phases steady -> bulldog -> runner and tags r
   assert.ok(ticks < 1000);
 });
 
-test('TitanFight timeout freezes at progress 1 and returns tag_ready', () => {
+test('TitanFight timeout with progress below 100% escapes', () => {
   const params = { h: 0.3, fill: 0.002, drain: 0.001, sc: 0.4, rs: 1.4 };
   const tf = new TitanFight(7, params, {
     phases: [{ style: 'steady', threshold: 0 }],
@@ -202,11 +203,26 @@ test('TitanFight timeout freezes at progress 1 and returns tag_ready', () => {
   });
   let r = null;
   for (let i = 0; i < 25; i++) r = tf.step(false);
-  assert.equal(r, 'tag_ready');
-  // Even though FightSim's own max was 25 and returned escaped, prog > 0 wins.
-  assert.equal(tf.progress, 1);
-  assert.equal(tf.sim.prog, 1);
+  assert.equal(r, 'escaped');
+  assert.ok(tf.progress < 1);
+  assert.equal(tf.outcome, 'escaped');
   // Idempotent after finish; state stays frozen.
+  const frozen = { bar: tf.sim.bar, fish: tf.sim.fish, t: tf.sim.t, prog: tf.sim.prog };
+  assert.equal(tf.step(true), 'escaped');
+  assert.deepEqual({ bar: tf.sim.bar, fish: tf.sim.fish, t: tf.sim.t, prog: tf.sim.prog }, frozen);
+});
+
+test('TitanFight timeout freezes at progress 1 only once prog >= 1', () => {
+  const params = { h: 0.3, fill: 0.002, drain: 0.001, sc: 0.4, rs: 1.4 };
+  const tf = new TitanFight(7, params, {
+    phases: [{ style: 'steady', threshold: 0 }],
+    pauseOnPhaseChange: false,
+    timeoutTicks: 25,
+  });
+  tf.sim.prog = 1;
+  assert.equal(tf._timeout(), 'tag_ready');
+  assert.equal(tf.progress, 1);
+  // Idempotent after finish; state stays frozen while awaiting C_TAG.
   const frozen = { bar: tf.sim.bar, fish: tf.sim.fish, t: tf.sim.t };
   assert.equal(tf.step(true), 'tag_ready');
   assert.equal(tf.sim.bar, frozen.bar);
@@ -233,7 +249,7 @@ test('TitanFight escapes when progress reaches zero before timeout', () => {
   assert.ok(ticks < 500);
 });
 
-test('TitanFight timeout counts pause ticks and still tags ready when prog > 0', () => {
+test('TitanFight timeout counts pause ticks and escapes below 100%', () => {
   const tf = new TitanFight(42, { h: 0.27, fill: 0.0022, drain: 0.0018, sc: 0.52, rs: 1.35 }, {
     phases: [
       { style: 'darter', threshold: 0 },
@@ -249,9 +265,9 @@ test('TitanFight timeout counts pause ticks and still tags ready when prog > 0',
     ended = i + 1;
     if (r) break;
   }
-  assert.equal(r, 'tag_ready');
+  assert.equal(r, 'escaped');
   assert.equal(ended, 150);
-  assert.equal(tf.progress, 1);
+  assert.ok(tf.progress < 1);
 });
 
 test('replayTitan matches manual TitanFight stepping and toggle semantics', () => {
@@ -287,13 +303,13 @@ test('replayTitan matches manual TitanFight stepping and toggle semantics', () =
   assert.deepEqual(out, manual);
 });
 
-test('replayTitan returns tag_ready at timeout with progress 1', () => {
+test('replayTitan escapes at timeout with progress below 100%', () => {
   const params = { h: 0.3, fill: 0.002, drain: 0.001, sc: 0.4, rs: 1.4 };
   const opts = { phases: [{ style: 'steady', threshold: 0 }], pauseOnPhaseChange: false, timeoutTicks: 20 };
   const out = replayTitan(3, params, opts, []);
-  assert.equal(out.result, 'tag_ready');
+  assert.equal(out.result, 'escaped');
   assert.equal(out.ticks, 20);
-  assert.equal(out.progress, 1);
+  assert.ok(out.progress < 1);
   assert.equal(out.phaseIndex, 0);
   assert.equal(out.style, 0);
 });

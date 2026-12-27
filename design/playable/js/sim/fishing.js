@@ -58,15 +58,19 @@ export function titanPhases(titan) {
  * TitanFight inputs from gameplay.titanFight (rounded to 6 decimals).
  * Returns { params: {h,fill,drain,sc,rs,style,maxTicks}, phases, pauseOnPhaseChange }.
  */
-export function titanFightParams(ctx, titan) {
+export function titanFightParams(ctx, titan, eff) {
   const cfg = ctx.titanFightCfg || {};
   const per = cfg.perTitan || {};
-  const base = per[String(titan.id)] ?? per[titan.id] ?? cfg.base ?? { h: 0.3, fill: 0.002, drain: 0.0016, sc: 0.42, rs: 1.45 };
+  const base = per[String(titan.id)] ?? per[titan.id] ?? cfg.base ?? { h: 0.3, fill: 0.0015, drain: 0.001875, sc: 0.42, rs: 1.45 };
+  const stats = eff || [];
+  const rod = Number(stats[STAT.ROD]) || 0;
+  const reel = Number(stats[STAT.REEL]) || 0;
+  const line = Number(stats[STAT.LINE]) || 0;
   const phases = titanPhases(titan);
   const params = {
-    h: round6(base.h),
-    fill: round6(base.fill),
-    drain: round6(base.drain),
+    h: round6(base.h * (1 + rod)),
+    fill: round6(base.fill * (1 + reel)),
+    drain: round6(base.drain * (1 - line)),
     sc: round6(base.sc),
     rs: round6(base.rs),
     style: phases[0].style,
@@ -190,11 +194,13 @@ function castFish(state, ctx, emit, x, y, zone, hs) {
   const rng = state.rng;
   const combat = ctx.combat;
   const luck = p.eff[STAT.LUCK];
+  const dHot = Math.sqrt((x - hs.x) * (x - hs.x) + (y - hs.y) * (y - hs.y));
+  const inWake = dHot <= ctx.hotspotRadius;
   let sp = null;
   let bestK = Infinity;
   for (const s of ctx.speciesList) {
     if (s.zone !== zone) continue;
-    const w = speciesWeight(s, luck, false);
+    const w = speciesWeight(s, luck, inWake);
     const k = -Math.log(1 - rng.f64()) / w;
     if (k < bestK) { bestK = k; sp = s; }
   }
@@ -204,10 +210,10 @@ function castFish(state, ctx, emit, x, y, zone, hs) {
   const u = rng.f64();
   const minS = combat.fishBiteMinS ?? 3;
   const maxS = combat.fishBiteMaxS ?? 15;
-  let delay = Math.max(1.5, (minS + u * (maxS - minS)) * (1 - p.eff[STAT.BITE]));
-  const dHot = Math.sqrt((x - hs.x) * (x - hs.x) + (y - hs.y) * (y - hs.y));
-  if (dHot <= ctx.hotspotRadius) delay *= combat.wakeBiteFactor ?? 0.5;
+  let delay = (minS + u * (maxS - minS)) * (1 - p.eff[STAT.BITE]);
+  if (inWake) delay *= combat.wakeBiteFactor ?? 0.5;
   if (inAnyStructure(ctx, x, y)) delay *= combat.structureBiteFactor ?? 0.6;
+  delay = Math.max(1.5, delay);
   if (!state.firstCastDone) delay = Math.min(delay, combat.firstCastBiteCapS ?? 2.5);
   const biteTick = state.tick + Math.max(1, Math.ceil(delay * ctx.tickHz));
   const nibbles = rollNibbles(state, ctx, delay, biteTick);
@@ -272,7 +278,7 @@ export function hookLine(state, ctx, msg, emit, reject) {
     return;
   }
   const titan = getTitan(ctx, cast.titanId);
-  const fp = titanFightParams(ctx, titan);
+  const fp = titanFightParams(ctx, titan, state.player.eff);
   state.fight = {
     isTitan: true, titanId: titan.id, titanName: titan.name, seed,
     params: fp.params, phases: fp.phases, pauseOnPhaseChange: fp.pauseOnPhaseChange,

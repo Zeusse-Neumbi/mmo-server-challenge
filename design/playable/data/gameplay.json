@@ -48,12 +48,12 @@
       "bonusCents": 2500
     },
     {
-      "landings": 3,
+      "landings": 2,
       "name": "Documented",
       "bonusCents": 5000
     },
     {
-      "landings": 6,
+      "landings": 3,
       "name": "Certified",
       "bonusCents": 10000
     }
@@ -106,7 +106,7 @@
       "maxCrowd": 9999,
       "bountyMult": 1.3,
       "biteDeltaS": 0.4,
-      "promoteBand": 1
+      "promoteBand": 0
     }
   ],
   "ranks": [
@@ -174,51 +174,51 @@
   "titanFight": {
     "base": {
       "h": 0.3,
-      "fill": 0.002,
-      "drain": 0.0016,
+      "fill": 0.0015,
+      "drain": 0.001875,
       "sc": 0.42,
       "rs": 1.45
     },
     "perTitan": {
       "0": {
         "h": 0.3,
-        "fill": 0.0008,
-        "drain": 0.0016,
+        "fill": 0.0015,
+        "drain": 0.001725,
         "sc": 0.4,
         "rs": 1.45
       },
       "1": {
         "h": 0.31,
-        "fill": 0.0008,
-        "drain": 0.0015,
+        "fill": 0.0014,
+        "drain": 0.00175,
         "sc": 0.44,
         "rs": 1.5
       },
       "2": {
-        "h": 0.27,
-        "fill": 0.0009,
-        "drain": 0.0018,
+        "h": 0.29,
+        "fill": 0.0019,
+        "drain": 0.002185,
         "sc": 0.52,
         "rs": 1.35
       },
       "3": {
         "h": 0.3,
-        "fill": 0.00075,
-        "drain": 0.0016,
+        "fill": 0.0014,
+        "drain": 0.00175,
         "sc": 0.42,
         "rs": 1.45
       },
       "4": {
         "h": 0.29,
-        "fill": 0.00085,
-        "drain": 0.0017,
+        "fill": 0.0015,
+        "drain": 0.0018,
         "sc": 0.48,
         "rs": 1.4
       },
       "5": {
         "h": 0.29,
-        "fill": 0.00058,
-        "drain": 0.0015,
+        "fill": 0.0012,
+        "drain": 0.00156,
         "sc": 0.4,
         "rs": 1.5
       }
