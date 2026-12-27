@@ -84,14 +84,14 @@ export function createWakeLayer(env) {
     const x = (hs.x - env.cam.x) * ppu + W / 2, y = (hs.y - env.cam.y) * ppu + H / 2;
     const R = hs.radius * ppu, fog = R + 150;
     if (x < -fog || x > W + fog || y < -fog || y > H + fog) return;
-    const hush = view.phase === 'hush', red = env.reduced(), tier = env.tier();
+    const hush = view.phase === 'hush', red = env.still ? env.still() : env.reduced(), tier = env.tier();
     const t = red ? 0 : now / 1000;
     const id = ((view.titan.id % 6) + 6) % 6, pal = PAL[id];
 
     ctx.save(); ctx.translate(x, y);
 
     // soft wake glow
-    if (!hush) drawGlow(ctx, glows[id], 0, 0, R * 1.85, 0.7);
+    if (!hush && !env.reduced()) drawGlow(ctx, glows[id], 0, 0, R * 1.85, 0.7);
 
     // expanding ripple rings
     if (!hush) {
@@ -173,7 +173,7 @@ export function createWakeLayer(env) {
     }
 
     // drifting gold glints
-    if (!hush) {
+    if (!hush && !env.reduced()) {
       ctx.fillStyle = pal.hi;
       for (let k = 0; k < 9; k++) {
         const a = k * 2.399 + (red ? 0 : t * 0.12), rr = R * (0.78 + hash(k * 7 + 2) * 0.2);

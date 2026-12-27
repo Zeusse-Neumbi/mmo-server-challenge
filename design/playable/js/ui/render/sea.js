@@ -238,7 +238,7 @@ export function createSeaLayer(env) {
     const sx = -cam.x * ppu + W / 2, sy = -cam.y * ppu + H / 2;
     if (contours) drawPattern(ctx, contours, TILE_C, mod(sx, TILE_C), mod(sy, TILE_C), res, W, H);
     // drifting wave texture (static offsets under reduce-motion)
-    const t = env.reduced() ? 0 : now / 1000;
+    const t = (env.still ? env.still() : env.reduced()) ? 0 : now / 1000;
     drawPattern(ctx, wavesB, TILE_B, mod(-t * 3.0 + 37, TILE_B), mod(t * 1.15 + 21, TILE_B), res, W, H);
     drawPattern(ctx, wavesA, TILE_A, mod(t * 6.2 + 91, TILE_A), mod(t * 2.5 + 57, TILE_A), res, W, H);
   }
@@ -272,15 +272,15 @@ export function createSeaLayer(env) {
     ensureSprites();
     const st = app.data.species.structures || [];
     const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H;
-    const t = env.reduced() ? 0 : now / 1000;
+    const t = (env.still ? env.still() : env.reduced()) ? 0 : now / 1000;
     for (const s of st) {
       const x = (s.x - cam.x) * ppu + W / 2, y = (s.y - cam.y) * ppu + H / 2;
       const r = Math.max(2, s.r * ppu * 0.55), ext = r * (SPR / 2) / 72;
       if (x < -ext || x > W + ext || y < -ext || y > H + ext) continue;
       if (s.kind === 'rig') {
         ctx.drawImage(sprRig, x - ext, y - ext, ext * 2, ext * 2);
-        const pulse = env.reduced() ? 0.75 : 0.45 + 0.4 * (0.5 + 0.5 * Math.sin(t * 2.1 + s.x * 0.01));
-        drawGlow(ctx, sprLamp, x, y, Math.max(9, r * 0.55), pulse);
+        const pulse = (env.still ? env.still() : env.reduced()) ? 0.75 : 0.45 + 0.4 * (0.5 + 0.5 * Math.sin(t * 2.1 + s.x * 0.01));
+        if (!env.reduced()) drawGlow(ctx, sprLamp, x, y, Math.max(9, r * 0.55), pulse);
         ctx.fillStyle = 'rgba(255,236,190,' + (0.55 + pulse * 0.4).toFixed(2) + ')';
         ctx.beginPath(); ctx.arc(x, y, Math.max(1.4, r * 0.075), 0, TAU); ctx.fill();
       } else {

@@ -35,10 +35,11 @@ export function createRenderer(app, canvas) {
   const dprCap = () => ({ high: 2, mid: 1.5, low: 1 })[tier()];
   const reduced = () => !!app.prefs.reducedVisuals;
   const motionReduced = () => !!app.prefs.reduceMotion;
+  const still = () => reduced() || motionReduced();
   const normZoom = () => zoom / (app.layout === 'desktop' ? 3.2 : 2.6);
 
   const env = {
-    W, H, dpr, ppu: 0.43, ctx, cam, reduced, motionReduced, tier,
+    W, H, dpr, ppu: 0.43, ctx, cam, reduced, motionReduced, still, tier,
     pose: { x: 0, y: 0, px: 0, py: 0, len: 0, ang: 0 },
   };
 

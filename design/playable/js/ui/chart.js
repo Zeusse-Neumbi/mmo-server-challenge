@@ -95,11 +95,11 @@ export function render(app, sheet) {
   const legends = `<div class="chart-side-block"><div class="kicker">Legend</div>${legend()}</div>`;
   if (device === 'desktop') {
     return scrim() + `<section class="chart-dialog almanac grain" role="dialog" aria-modal="true" aria-label="Archipelago Chart">
-      <header class="chart-head"><div><div class="sh-kicker">Chart R-16 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" data-autofocus style="font-size:28px">Archipelago Chart</h2></div><div class="sheet-head-r">${sheetClock(app)}${close}</div></header>
+      <header class="chart-head"><div><div class="sh-kicker">Chart R-16 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" data-autofocus>Archipelago Chart</h2></div><div class="sheet-head-r">${sheetClock(app)}${close}</div></header>
       <div class="chart-body">${map}<aside class="chart-side">${legends}${info(app)}${candLine}${hint}${sr}</aside></div></section>`;
   }
   return scrim() + `<section class="page-full almanac grain chart-page" role="dialog" aria-modal="true" aria-label="Archipelago Chart">
-    <header class="chart-head chart-head--phone"><div class="sh-top"><div class="row" style="gap:8px;min-width:0"><button type="button" class="icon-btn" data-act="close-sheet" data-fkey="sheet-close" aria-label="Close Chart">${icon('close')}</button><div style="min-width:0"><div class="sh-kicker">Chart R-16 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" style="font-size:21px">Archipelago Chart</h2></div></div></div><div class="sh-meta">${sheetClock(app)}<span class="mono small" data-live="phase-turn">${hush ? 'The Hush' : fmtClock(v.secondsToTurn) + ' to turn'}</span></div></header>
+    <header class="chart-head chart-head--phone"><div class="sh-top"><div class="row" style="gap:8px;min-width:0"><button type="button" class="icon-btn" data-act="close-sheet" data-fkey="sheet-close" aria-label="Close Chart">${icon('close')}</button><div style="min-width:0"><div class="sh-kicker">Chart R-16 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title">Archipelago Chart</h2></div></div></div><div class="sh-meta">${sheetClock(app)}<span class="mono small" data-live="phase-turn">${hush ? 'The Hush' : fmtClock(v.secondsToTurn) + ' to turn'}</span></div></header>
     <div class="chart-page-body">${map}<div class="chart-tray">${info(app)}${candLine}${hint}<div class="chart-legend-tray"><div class="kicker">Legend</div>${legend()}</div>${sr}</div></div></section>`;
 }
 

@@ -44,7 +44,7 @@ export function render(app, sheet) {
       ${seg(app, 'textSize', 'Text size', [['S', 'S'], ['M', 'M'], ['L', 'L']], '0.9× / 1× / 1.2×')}
       ${sw(app, 'highContrast', 'High contrast', 'Stronger panel edges and focus rings')}
       ${seg(app, 'quality', 'Quality', [['auto', 'Auto'], ['high', 'High'], ['mid', 'Mid'], ['low', 'Low']], 'Sea detail')}
-      ${coarse ? '' : sw(app, 'onscreen', 'On-screen controls', 'Touch is not detected on this device; stick stays off')}
+      ${coarse ? '' : sw(app, 'onscreen', 'On-screen controls', 'Shows the on-screen stick for mouse or keyboard play')}
     </div></section>
     <section class="set-sec" aria-labelledby="set-help"><h3 class="set-title" id="set-help">Help</h3><div class="set-card">
       <details class="howto" ${sheet.help ? 'open' : ''}><summary>How to play</summary><dl class="howto-list">${HOWTO.map(([k, txt]) => `<div><dt>${esc(k)}</dt><dd>${esc(txt)}</dd></div>`).join('')}</dl></details>

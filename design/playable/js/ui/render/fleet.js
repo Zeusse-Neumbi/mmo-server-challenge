@@ -222,7 +222,7 @@ export function createFleetLayer(env) {
 
   function drawFleet(ctx, view, now) {
     const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H;
-    const stop = env.reduced() || (env.motionReduced && env.motionReduced());
+    const stop = env.still ? env.still() : env.reduced();
     const t = stop ? 0 : now / 1000;
     const z = Math.max(0.7, Math.min(1.8, ppu / 0.433));
     const tier = env.tier(), cap = TIER_CAP[tier] || TIER_CAP.high;
@@ -261,7 +261,7 @@ export function createFleetLayer(env) {
 
   function drawCast(ctx, app, view, now) {
     const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H;
-    const stop = env.reduced() || (env.motionReduced && env.motionReduced());
+    const stop = env.still ? env.still() : env.reduced();
     const t = stop ? 0 : now / 1000;
     const zc = Math.max(0.9, Math.min(1.45, ppu / 0.9));
     const p = view.player;
@@ -335,7 +335,7 @@ export function createFleetLayer(env) {
     const f = view.fight;
     if (!f) return;
     const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H;
-    const stop = env.reduced() || (env.motionReduced && env.motionReduced());
+    const stop = env.still ? env.still() : env.reduced();
     const t = stop ? 0 : now / 1000;
     const z = Math.max(0.7, Math.min(1.8, ppu / 0.433));
     const p = view.player, pose = env.pose;
@@ -402,7 +402,7 @@ export function createFleetLayer(env) {
     const fx = app.fx;
     if (!fx || !fx.length) return;
     const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H;
-    const stop = env.reduced() || (env.motionReduced && env.motionReduced());
+    const stop = env.still ? env.still() : env.reduced();
     for (let i = 0; i < fx.length; i++) {
       const f = fx[i];
       let age = (now - f.at) / 1200;
@@ -417,7 +417,7 @@ export function createFleetLayer(env) {
       ctx.beginPath(); ctx.ellipse(0, 0, (6 + age * 27) * k, (4 + age * 16) * k, 0, 0, TAU); ctx.stroke();
       ctx.lineWidth = 1.2; ctx.globalAlpha = 0.55;
       ctx.beginPath(); ctx.ellipse(0, 0, (3 + age * 17) * k, (2 + age * 10) * k, 0, 0, TAU); ctx.stroke();
-      if (splash) {
+      if (splash && !env.reduced()) {
         ctx.fillStyle = `rgba(245,244,237,${(a * 0.9).toFixed(3)})`;
         for (let j = 0; j < 5; j++) {
           const an = j * 1.256 + (f.x % 3), rr = (5 + age * 24) * k;

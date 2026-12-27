@@ -59,14 +59,14 @@ function flushPolite(el) {
   }, 30);
 }
 
-/** Convert stylesheet px font sizes to rem once so root font-size (Text size S/M/L) scales all type. */
+/** Idempotent: convert loaded same-origin stylesheet px font sizes to rem (deferred module runs after linked sheets). */
 export function remifyFontSizes(sheets = typeof document !== 'undefined' ? document.styleSheets : []) {
   const walk = (rules) => {
     for (const rule of Array.from(rules || [])) {
       if (rule.cssRules) walk(rule.cssRules);
       const fs = rule.style && rule.style.getPropertyValue ? rule.style.getPropertyValue('font-size').trim() : '';
       const m = /^(\d+(?:\.\d+)?)px$/.exec(fs);
-      if (m) rule.style.setProperty('font-size', `${+(Number(m[1]) / 16).toFixed(6)}rem`);
+      if (m) rule.style.setProperty('font-size', `${+(Number(m[1]) / 16).toFixed(6)}rem`, rule.style.getPropertyPriority ? rule.style.getPropertyPriority('font-size') : '');
     }
   };
   for (const sheet of Array.from(sheets || [])) {

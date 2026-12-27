@@ -66,7 +66,7 @@ export function createMiniLayer(env) {
   function draw(now, app, view) {
     if (!view || now - last < 140) return;
     last = now;
-    const red = env.reduced(), t = red ? 0 : now / 1000;
+    const red = env.still ? env.still() : env.reduced(), t = red ? 0 : now / 1000;
     const p = view.player, hs = view.hotspot, hush = view.phase === 'hush';
     const course = app.client && app.client.course, pin = app.client && app.client.pin;
     const els = document.querySelectorAll('#hud [data-minimap]');
@@ -120,7 +120,7 @@ export function createMiniLayer(env) {
       const wcol = hush ? '#9A968A' : C.gold;
       const wg = g.createRadialGradient(wx, wy, wr * 0.2, wx, wy, wr * 2.1);
       wg.addColorStop(0, hush ? 'rgba(201,197,184,0.14)' : 'rgba(231,184,92,0.26)'); wg.addColorStop(1, 'rgba(231,184,92,0)');
-      g.fillStyle = wg; g.beginPath(); g.arc(wx, wy, wr * 2.1, 0, TAU); g.fill();
+      if (!env.reduced()) { g.fillStyle = wg; g.beginPath(); g.arc(wx, wy, wr * 2.1, 0, TAU); g.fill(); }
       g.strokeStyle = wcol; g.lineWidth = Math.max(1.8, mn * 0.0105); g.setLineDash(hush ? [3, 3] : [mn * 0.028, mn * 0.02]);
       g.lineDashOffset = red ? 0 : -t * 6; g.lineCap = 'round';
       g.beginPath(); g.arc(wx, wy, wr, 0, TAU); g.stroke(); g.setLineDash([]);
