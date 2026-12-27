@@ -38,6 +38,9 @@ stored per device. **Skip tips** is always one tap away; `Settings & Help → Re
 
 ## What is playable
 
+- **The Sixteen Reefs:** a 4×4 archipelago of 16 station atolls (Coral Keys through Abyssal
+  Gate), each with its own crest, station dossier, local copy and chart medallion. Every atoll
+  is visitable, dockable, chartable and selectable as a course or Tidebook candidate.
 - **One live 60-second tide** at 20 Hz: Surfacing → Open water → Last call → The Hush → Turn.
 - **Real sailing, casting, bites, hooks, hold-to-reel fights, catches, hold limits and selling.**
 - **All six Titans** rotating on the fixed cycle, at the Wake: hook window, 2–3 phases, The Comma's
@@ -49,10 +52,10 @@ stored per device. **Skip tips** is always one tap away; `Settings & Help → Re
 - **Quartermaster's Table:** Sell all, three launches, three Supply Crates (three reveal cards,
   choose one to keep, soft pity, gating, escalating prices), six field-upgrade skills.
 - **Captain's Log:** six Titans with field notes, 23 species across three zones, Tidebook record,
-  nine station dossiers. **Radio & chat**, **Settings & Help**, **Catch Ribbon / Catch Card**,
+  sixteen station dossiers. **Radio & chat**, **Settings & Help**, **Catch Ribbon / Catch Card**,
   **Tag celebration**, **Supply Crate** pick, **Leave watch** → fresh-watch card.
-- **1,000 deterministic Wardens** sail the Nine Reefs and gather at the Wake. They never cast, bet,
-  chat, dock or buy.
+- **1,000 deterministic Wardens** sail the Sixteen Reefs and gather at the Wake. They never cast,
+  bet, chat, dock or buy.
 - **Polish pass:** pre-rendered illustrated atolls and six distinct Titan silhouettes, layered sea and
   wakes, captioned sound cues, drag-to-dismiss sheets, 2×2 corner controls, safe-area fight spacing,
   320 px compact HUD, live Tidebook/Radio clocks and full-screen narrow rules.
@@ -109,13 +112,31 @@ UI (DOM/CSS)  +  Canvas renderer
   `advance(n)` steps the local sim n × 50 ms ticks without waiting.
 - `?paused=1` — do not start the rAF loop automatically (the debug helpers drive it).
 
-Default demo seed: **1**, which puts the first Wake at Tidebreaker — one atoll south of the Coral Keys spawn, about 30 seconds away at core speed. `?seed=` overrides it for repeat watches.
+Default demo seed: **45** (`data/gameplay.json` `demoSeed`), which spawns at the Coral Keys and puts
+the first Wake at Tidebreaker — one atoll south, about 30 seconds away at core speed. `?seed=`
+overrides it for repeat watches (`?debug=1&seed=45&paused=1` is the deterministic E2E URL; seed 1 is
+a different Wake path).
 
 ## Tests
 
 ```bash
-node --test design/playable/tests/*.test.mjs        # 133 tests: engine ports, hotspot, fight parity, adapter contract, view, UI render/events, first-session E2E, UI hygiene
+# Unit suite — 189 tests: engine ports, hotspot, fight parity, adapter contract, view,
+# UI render/events, first-session E2E, responsive/a11y/touch regressions, UI hygiene.
+node --test design/playable/tests/*.test.mjs
+
+# Real-browser E2E verification gate (Node 24+, google-chrome or CHROME_BIN; no npm deps).
+node design/playable/tests/e2e_playtest.mjs
 ```
 
+The E2E script serves `design/` on an ephemeral `127.0.0.1` port and drives headless Chrome over
+CDP through the full human loop — Join → fish fight → Set course → multi-phase Titan fight + Tag →
+Tidebook slip/Set course/settlement → Dock & Sell → Supply Crate → Captain's Log → Radio — plus
+the Lampwick phase-2 arena dim. It runs all five viewport/handedness configs (`1440×900`,
+`390×844`, `320×568`, `844×390`, and left-handed `390×844`), checks phone touch stick, pinch zoom
+and chart pan, and asserts 0 console errors, 0 failed network/font requests (Fraunces, Public Sans
+and IBM Plex Mono loaded), and 0 overlapping visible HUD boxes. Screenshots are written to
+`/tmp/opencode/titans-e2e/<config>/` (override with `E2E_OUT`).
+
 Static checks: every `.js`/`.css` file is ≤ 500 lines; `bash scripts/check_file_limits.sh` passes
-once the slice is committed; no external URLs at runtime.
+once the slice is committed; `bash scripts/check_pr_size.sh <base> <head>` keeps each leaf within
+500 changed code LOC; no external URLs at runtime.

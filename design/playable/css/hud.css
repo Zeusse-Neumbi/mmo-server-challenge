@@ -369,6 +369,7 @@ html[data-motion="reduce"] .primary-btn.is-down .press-ring { opacity: 1; transf
 /* ── Orientation coach card, turn banner, bobber + bite ring ─────────── */
 .orient-card { position: absolute; top: 236px; left: 50%; transform: translateX(-50%); width: 312px; max-width: calc(100% - 32px); z-index: 7; padding: 2px 12px 8px; background: var(--night-raised); border: 1px solid var(--hud-brass); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4); pointer-events: auto; }
 .hud--phone:has(.turn-banner) .orient-card, .hud--phone:has(.turn-banner) .wake-chip { display: none !important; }
+.hud:has(.phase-ribbon:not([hidden])) .turn-banner { display: none !important; }
 .orient-card--desktop { top: 84px; left: 20px; transform: none; }
 .orient-card .row { min-height: 40px; }
 .orient-main { margin: 0 !important; font-size: 15px; font-weight: 600; color: var(--foam); line-height: 1.3; }

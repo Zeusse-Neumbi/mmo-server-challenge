@@ -140,6 +140,7 @@ test('On-screen controls lets mouse drag the stick zone only when enabled', () =
 test('HUD collision CSS keeps overlays clear across narrow, landscape, desktop and left-handed modes', () => {
   const hudCss = css('hud.css'), appCss = css('app.css'), toolsCss = css('tools.css'), responsiveCss = css('responsive.css');
   assert.match(hudCss, /\.hud--phone:has\(\.turn-banner\) \.orient-card, \.hud--phone:has\(\.turn-banner\) \.wake-chip \{ display: none !important; \}/);
+  assert.match(hudCss, /\.hud:has\(\.phase-ribbon:not\(\[hidden\]\)\) \.turn-banner \{ display: none !important; \}/);
   assert.match(hudCss, /\.tag-receipt--desktop \{[^}]*right: 24px;[^}]*top: 92px;/); assert.match(appCss, /\.hud--desktop \.caption-line \{ bottom: 304px; left: 16px; \}/);
   assert.match(toolsCss, /\.screen\[data-hand="left"\] \.hud--desktop \.minimap-card \{ left: auto; right: 16px; \}/);
   assert.match(toolsCss, /\.screen\[data-hand="left"\] \.hud--phone \.s6-progress \{ left: calc\(var\(--g\) \+ 166px\); right: var\(--g\); \}/);
