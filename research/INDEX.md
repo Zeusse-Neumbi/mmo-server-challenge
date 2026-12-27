@@ -6,6 +6,12 @@ Hell Casino #3 = 22,000 · DOORBUSTER #8 = 20,000 · **Openwater v3 #13 = 19,000
 Ghost Town #6 = 19,000 · Snow Man's Land #7 = 17,000 · Starfall Arena #4 = 15,000 ·
 Starfall Meadow #5 = 14,000 · Million-Pound Fish #11 = 10,000 · Tidepool = 13,000
 (pre-terrain) · Openwater v1 = 11,500 · v2 = 11,000. Top-5 floor = 19,000.
+
+Openwater official milestones (updated 2026-12-27, upstream PR #13, `c6in.2xlarge`):
+V5.0 Stage 0 = **19,000** (run `51745367559` on `b4010cd`) · V5.2+ = **22,000**
+(ramp `24,000`, run `51920094023` on `110e3aa`) · **V5.3 = 26,000** (5-min hold
+`p95 10 / p99 14 ms`, `100.00%` vis, `67,576 B/p/s`, ramp `28,000`, run
+`52093068050` on `9ff7f23`, seed `321857849`; 27k/28k failed `1006/1005 ms` p95).
 v3 autopsy: `experiments/0025-v3-official-19k/`; v4 plan:
 `plans/06-v4-scale/`. Bench v2 plan (hosted-fidelity fast benchmark, Epic #79):
 `plans/07-bench-v2/`.

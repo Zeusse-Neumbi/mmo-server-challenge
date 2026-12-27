@@ -1,6 +1,6 @@
 # Architecture — Openwater V5.3
 
-System design for a ≥20,000-player hold on one AWS `c6in.2xlarge`
+System design for a 26,000-player official 5-minute hold (28,000 ramp) on one AWS `c6in.2xlarge`
 (8 vCPU Ice Lake, 16 GB, 12.5 Gbps ENA, stock Ubuntu 24.04 kernel networking).
 Frozen contract: [`docs/CORE.md`](docs/CORE.md) · wire format: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) ·
 player-facing overview & benchmarks: [`README.md`](README.md).
@@ -76,7 +76,7 @@ From upstream v1 (`docs/CORE.md`, `docs/PROTOCOL.md`, `data/core.json`):
 | Pacing / RX | Tick pacing and batched RX pacing, pinned threads, THP off | `TIDE_PACE_MS=0`, `TIDE_RX_PACE_MS=2`, `TIDE_RX_BATCH=256`, `TIDE_PIN=1`, `TIDE_THP_OFF=1`, `TIDE_SYS_LOG=1` |
 | Late-tick skip (opt-in, OFF) | Skip stale ticks under overload — **disabled pending upstream #21** | `TIDE_SKIP_LATE_TICKS=0` (default OFF) |
 
-Every optimisation above has a same-binary rollback path (except unconditional direct `RelArena` framing, covered by differential/conformance tests); exact wire/neighbor parity is verified across test suites and `bench_v2` runs (see `README.md`).
+Every optimisation above has a same-binary rollback path (except unconditional direct `RelArena` framing, covered by differential/conformance tests); byte-for-byte wire parity is verified in unit/differential test suites (`Packer`/`ClientConn` and `cells`/`chord`), while `bench_v2` tracks counter-level metrics (`−49,645 B` / `−0.00038%` wire delta over `12.89 GB` in the recorded 27k `converge` `pack` run — see `README.md`).
 
 ## Module layout (current, every file ≤ 500 lines)
 

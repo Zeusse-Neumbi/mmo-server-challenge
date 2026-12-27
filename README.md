@@ -76,9 +76,9 @@ cargo run --release -p tide-server --features bench --example bench_fanout -- --
 | Openwater v3 | Archipelago, 9-reef map | **19,000** | PR #13 run `49636474991` on `37d1723`; hold 19k pass p95 25 / p99 47 ms, vis 100%, ENA 0 |
 | V5.0 Stage 0 | Archipelago | **19,000** | Run `51745367559` on `b4010cd`; hold 19k p95 28 / p99 94 ms, 51,723 B/p/s, ENA 0 |
 | V5.2+ | 16-site Archipelago | **22,000** | Run `51920094023` on `110e3aa` (ramp 24,000); hold p50 6 / p95 13 / p99 18 ms, vis 100%, 0 drops; 23k missed on p99 118 ms only |
-| **V5.3** | **16-site Archipelago** | **Pending official run** | Submission commit `9ff7f23` on PR #13 (fork `93dedd9`) — pending official AWS run |
+| **V5.3** | **16-site Archipelago** | **26,000** | Run `52093068050` on `9ff7f23` (seed `321857849`, fork `93dedd9`); ramp **28,000** (`41 / 82 ms`), 5-min hold **p95 10 / p99 14 ms**, **100.00%** vis, **67,576 B/p/s**; 27k/28k failed `1006/1005 ms` p95 |
 
-V5.2+ reached **22,000** official hold (**24,000** ramp); V5.3 (`9ff7f23`) is pending its official run. Local loopback numbers below are comparable only as same-session A/B deltas (shared kernel, no ENA/NIC effects).
+V5.3 (`9ff7f23`) reached **26,000** official 5-minute hold (`10 / 14 ms` p95/p99, `100.00%` vis, `67,576 B/p/s`) and **28,000** ramp (`41 / 82 ms`) on one AWS `c6in.2xlarge` (up `+4,000` hold / `+4,000` ramp from V5.2+'s `22,000` / `24,000`). Local loopback numbers below are comparable only as same-session A/B deltas (shared kernel, no ENA/NIC effects).
 
 ### Verified local proof on `93dedd9` (V5.3)
 
