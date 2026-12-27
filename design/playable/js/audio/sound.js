@@ -31,7 +31,6 @@ const HUSH_CUES = new Set(['lock', 'tick', 'tick2', 'bell']);
 
 export function createSound() {
   let ctx = null, master = null, sfxGain = null, ambGain = null, ambSrc = null, unlocked = false, hush = false;
-  let sfxLevel = 0, ambLevel = 0;
   let prefs = { sound: true, ambient: true, haptics: true, captions: true };
 
   function ensure() {
@@ -73,17 +72,17 @@ export function createSound() {
     } catch (e) { ambGain = null; }
   }
 
-  function ramp(param, from, to, now, dur) {
-    if (!param) return to;
-    if (param.cancelScheduledValues) param.cancelScheduledValues(now); if (param.setValueAtTime) param.setValueAtTime(from, now);
-    param.linearRampToValueAtTime(to, now + dur); return to;
+  function ramp(param, to, now, dur) {
+    if (!param) return;
+    if (param.cancelScheduledValues) param.cancelScheduledValues(now);
+    if (param.setValueAtTime) param.setValueAtTime(param.value, now);
+    param.linearRampToValueAtTime(to, now + dur);
   }
 
   function apply() {
     if (!ctx) return;
     const now = ctx.currentTime, sfxTarget = unlocked && prefs.sound ? 0.85 : 0, ambTarget = unlocked && prefs.ambient && !hush ? 0.11 : 0;
-    sfxLevel = ramp(sfxGain && sfxGain.gain, sfxLevel, sfxTarget, now, 0.12);
-    if (ambGain) ambLevel = ramp(ambGain.gain, ambLevel, ambTarget, now, hush ? 0.12 : 0.3);
+    ramp(sfxGain.gain, sfxTarget, now, 0.12); if (ambGain) ramp(ambGain.gain, ambTarget, now, hush ? 0.12 : 0.3);
   }
 
   function env(gain, t0, attack, dur, peak) {

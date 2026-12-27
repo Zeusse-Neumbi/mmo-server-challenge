@@ -2,6 +2,7 @@
 // radio state, touch gestures, chart pan/zoom, boot retry and decoupled audio.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { DATA, makeAdapter, join } from './sim-helpers.mjs';
 import { GameClient } from '../js/client.js';
 import { handleSimEvent, syncTideCues } from '../js/ui/events.js';
@@ -19,6 +20,8 @@ test('C_MOVE rejection keeps the last successful vector and retries after the fi
   const { adapter } = makeAdapter({ seed: 1 }); const c = new GameClient({ adapter, data: DATA, callSign: 'Tester' }); c.join(); c.setMove(1, 0);
   assert.deepEqual(c.lastMoveSent, { dx: 1, dy: 0 }); const state = adapter.devState(); state.fight = {}; c.setMove(0, 1); assert.deepEqual(c.lastMoveSent, { dx: 1, dy: 0 }, 'rejected move not cached');
   state.fight = null; c.setMove(0, 1); assert.deepEqual(c.lastMoveSent, { dx: 0, dy: 1 }); assert.deepEqual([c.view.player.dirX, c.view.player.dirY], [0, 1]);
+  const events = [], sent = [], fake = { getView: () => ({ period: 0, player: { x: 0, y: 0 } }), subscribe: (fn) => { events.push(fn); return () => {}; }, send: (m) => sent.push(m), advance() {} };
+  const delayed = new GameClient({ adapter: fake, data: DATA, callSign: 'T' }); delayed.setMove(1, 0); events[0]({ type: 'S_REJECT', op: 'C_MOVE' }); assert.deepEqual(delayed.lastMoveSent, { dx: 0, dy: 0 }, 'async reject rolls back'); delayed.setMove(1, 0); assert.equal(sent.filter((m) => m.type === 'C_MOVE').length, 2, 'next send retries');
 });
 test('S_FEED updates lastFeedLine and the HUD/radio log without rebuilding sheets', () => {
   const line = { textContent: '' }, voice = { textContent: '' }, inserted = [], feed = { insertAdjacentHTML: (_p, html) => inserted.push(html) };
@@ -52,13 +55,13 @@ test('radio refuses the 121st send and disables the composer when full', () => {
   const html = radio.render(app, { filter: 'all' }); assert.match(html, /data-act="radio-send"[^>]*disabled/); assert.match(html, />Full</);
 });
 test('fixed stick uses base centre, releases cleanly; hold reel bypasses lockout; pinch captures cleanly', () => {
-  const prevDoc = globalThis.document, listeners = {}, moves = [], reels = [], zooms = [], captured = new Set();
+  const prevDoc = globalThis.document, listeners = {}, moves = [], reels = [], zooms = [], taps = [], captured = new Set();
   const base = { style: { left: '', top: '' }, classList: { add() {}, remove() {} }, getBoundingClientRect: () => ({ left: 16, top: 422, width: 112, height: 112 }) }, knob = { style: { transform: '' } };
   const zone = { style: {}, classList: { add() {}, remove() {} }, closest: (s) => s.includes('stick-zone') ? zone : null, getBoundingClientRect: () => ({ left: 0, top: 400, width: 200, height: 200 }), querySelector: (s) => s.includes('base') ? base : knob, setPointerCapture() {}, hasPointerCapture: () => false, releasePointerCapture() {} };
   const pbtn = { classList: { add() {}, remove() {} }, setPointerCapture() {}, closest: (s) => s.includes('primary') ? pbtn : null };
   const worldEl = { id: 'world', getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }), closest: () => null, setPointerCapture: (id) => captured.add(id), hasPointerCapture: (id) => captured.has(id), releasePointerCapture: (id) => captured.delete(id) };
   globalThis.document = { getElementById: (id) => id === 'world' ? worldEl : null }; let fv = null;
-  const app = { root: { addEventListener: (t, fn) => { listeners[t] = fn; } }, hudRoot: { querySelector: () => zone }, screen: 'world', sheet: null, dialog: null, layout: 'phone', data: DATA, aimX: 0, aimY: 0, prefs: { stick: 'fixed', leftHanded: false, reelMode: 'hold', onscreen: true }, client: { getFightView: () => fv, setMove: (x, y) => moves.push([x, y]), setReelDown: (d) => reels.push(d), tag() {}, hook() {} }, view: { cast: null, player: { x: 0, y: 0 } }, renderer: { getZoom: () => 3, setZoom: (z) => zooms.push(z) }, invalidate() {} };
+  const app = { root: { addEventListener: (t, fn) => { listeners[t] = fn; } }, hudRoot: { querySelector: () => zone }, screen: 'world', sheet: null, dialog: null, layout: 'phone', data: DATA, aimX: 0, aimY: 0, prefs: { stick: 'fixed', leftHanded: false, reelMode: 'hold', onscreen: true }, client: { getFightView: () => fv, setMove: (x, y) => moves.push([x, y]), setReelDown: (d) => reels.push(d), tag() {}, hook() {} }, view: { cast: null, player: { x: 0, y: 0 } }, renderer: { getZoom: () => 3, setZoom: (z) => zooms.push(z), screenToWorld: (x, y) => ({ x, y }) }, tapWater: (x, y) => taps.push([x, y]), invalidate() {} };
   try {
     createInput(app); const ev = (over) => ({ preventDefault() {}, button: 0, pointerType: 'touch', ...over }); const fire = (t, over) => listeners[t](ev(over));
     fire('pointerdown', { target: zone, pointerId: 1, clientX: 60, clientY: 478 }); fire('pointermove', { target: zone, pointerId: 1, clientX: 24, clientY: 478 });
@@ -66,6 +69,7 @@ test('fixed stick uses base centre, releases cleanly; hold reel bypasses lockout
     for (const id of [10, 11, 12]) fire('pointerdown', { target: worldEl, pointerId: id, clientX: 100 + id * 10, clientY: 100 }); assert.equal(captured.size, 2, 'both pinch pointers captured; third ignored');
     fire('pointermove', { target: worldEl, pointerId: 11, clientX: 300, clientY: 100 }); assert.ok(zooms.length > 0);
     fire('pointerup', { target: worldEl, pointerId: 10, clientX: 300, clientY: 100 }); assert.equal(captured.size, 0, 'pinch releases captures');
+    fire('pointerdown', { target: worldEl, pointerId: 30, clientX: 10, clientY: 20 }); fire('pointerup', { type: 'pointerup', target: worldEl, pointerId: 30, clientX: 10, clientY: 20 }); assert.deepEqual(taps, [[10, 20]], 'single touch taps water');
     fv = { tagReady: false, localDone: null }; fire('pointerdown', { target: pbtn, pointerId: 20, clientX: 10, clientY: 10 }); fire('pointerup', { target: pbtn, pointerId: 20, clientX: 10, clientY: 10 }); fire('pointerdown', { target: pbtn, pointerId: 21, clientX: 10, clientY: 10 }); assert.deepEqual(reels, [true, false, true]);
   } finally { globalThis.document = prevDoc; }
 });
@@ -83,6 +87,7 @@ test('Chart drops radialGradient and supports clamped accessible pan and zoom', 
   chart.actions['chart-pan'](app, { dataset: { dx: '1', dy: '0' } }); assert.ok(Math.abs(app.sheet.panX - 30) < 1e-9, 'pan clamps at edge');
   chart.actions['chart-zoom'](app, { dataset: { z: 'fit' } }); assert.equal(app.sheet.zoom, 1); assert.equal(app.sheet.panX, 0); assert.equal(app.sheet.panY, 0);
   chart.actions['chart-zoom'](app, { dataset: { z: 'me' } }); assert.ok(app.sheet.zoom >= 1.8); assert.ok(Math.abs(app.sheet.panX) <= chart.maxPan(app.sheet.zoom));
+  assert.match(fs.readFileSync(new URL('../css/tools.css', import.meta.url), 'utf8'), /\.chart-map-wrap \{[^}]*touch-action: none;/);
 });
 test('Log Stamped filter requires a stamp and Stations show the real visited tide', () => {
   const { adapter } = makeAdapter({ seed: 1 }); join(adapter); const app = { data: DATA, layout: 'phone', screen: 'world', view: adapter.getView(), ui: { logFilter: 'stamped' } };
@@ -100,7 +105,7 @@ test('sound decouples SFX and Ambient buses, ramps with anchors, ducks Hush and 
   try {
     const s = createSound(); s.setPrefs({ sound: true, ambient: true, haptics: false }); s.unlock(); const sfx = gains[1].gain, amb = gains[2].gain, last = (p) => p.ops.filter((o) => o[0] === 'ramp').at(-1)[1];
     assert.equal(last(sfx), 0.85); assert.equal(last(amb), 0.11); assert.deepEqual(sfx.ops.slice(0, 3).map((o) => o[0]), ['cancel', 'set', 'ramp']); assert.deepEqual(amb.ops.slice(0, 3).map((o) => o[0]), ['cancel', 'set', 'ramp']);
-    s.setPrefs({ sound: false }); assert.equal(last(sfx), 0); assert.equal(last(amb), 0.11, 'Sound off leaves Ambient independent');
+    sfx.value = 0.42; s.setPrefs({ sound: false }); assert.equal(last(sfx), 0); assert.equal(sfx.ops.filter((o) => o[0] === 'set').at(-1)[1], 0.42, 'anchors from live value'); assert.equal(last(amb), 0.11, 'Sound off leaves Ambient independent');
     s.setPrefs({ sound: true }); s.setHush(true); assert.equal(last(amb), 0, 'Hush ducks Ambient'); const before = oscs.length;
     s.play('phase'); assert.equal(oscs.length, before, 'non-Hush cue muted'); s.play('lock'); assert.ok(oscs.length > before, 'Hush cue allowed');
     const afterLock = oscs.length; s.setHush(false); s.play('phase'); s.play('tick2'); assert.ok(oscs.length > afterLock, 'phase-call and countdown cues available after Hush');

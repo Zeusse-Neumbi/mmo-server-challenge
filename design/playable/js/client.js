@@ -133,7 +133,7 @@ export class GameClient {
         this.signedPeriods.delete(ev.period);
         break;
       case 'S_REJECT':
-        if (ev.op === 'C_MOVE') this._moveRejected = true;
+        if (ev.op === 'C_MOVE' && this._movePrev) { this.lastMoveSent = this._movePrev; this._movePrev = null; }
         break;
       default: break;
     }
@@ -162,9 +162,9 @@ export class GameClient {
   // ── input / movement ─────────────────────────────────────────────────
   sendMove(dx, dy) {
     if (Math.abs(dx - this.lastMoveSent.dx) < 0.01 && Math.abs(dy - this.lastMoveSent.dy) < 0.01) return;
-    this._moveRejected = false;
+    this._movePrev = { ...this.lastMoveSent };
+    this.lastMoveSent = { dx, dy };
     this.send({ type: 'C_MOVE', dx, dy });
-    if (!this._moveRejected) this.lastMoveSent = { dx, dy };
   }
   setMove(dx, dy) {
     let x = Number(dx) || 0, y = Number(dy) || 0;

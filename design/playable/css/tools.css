@@ -9,7 +9,7 @@
 .chart-head--phone .sh-meta { margin-top: 7px; }
 .chart-head .icon-btn { width: 48px; height: 48px; flex: none; background: var(--paper-ivory); }
 .chart-page-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px 20px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; }
-.chart-map-wrap { position: relative; width: 100%; aspect-ratio: 720 / 560; flex: none; background: var(--paper-ivory); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.chart-map-wrap { position: relative; width: 100%; aspect-ratio: 720 / 560; flex: none; background: var(--paper-ivory); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; touch-action: none; }
 .chart-zoom-layer { position: absolute; inset: 0; transform: translate(var(--px, 0%), var(--py, 0%)) scale(var(--z, 1)); transform-origin: 50% 50%; transition: transform var(--motion-fast) var(--ease-standard); }
 .chart-svg { width: 100%; height: 100%; display: block; }
 .atoll-hit { position: absolute; width: 48px; height: 48px; margin: -24px 0 0 -24px; padding: 0; border-radius: 50%; border: 0; background: transparent; cursor: pointer; }

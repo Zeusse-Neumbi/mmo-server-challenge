@@ -222,10 +222,8 @@ export function createInput(app) {
           e.preventDefault();
           return;
         }
-      } else {
-        worldTap = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
-        capture(target, e.pointerId);
-      }
+      } else capture(target, e.pointerId);
+      worldTap = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
     }
   }
 
