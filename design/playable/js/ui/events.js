@@ -1,7 +1,8 @@
 // Sim event → app side effects (toasts, live-region copy, cards, onboarding).
 import { announce, money, fmtChits, fmtLb, fmtClock, esc } from './dom.js';
 import { settlementSentence } from './hud-overlays.js';
-import { nearestStation } from './hud.js';
+import { nearestStation, updateRadioStrip } from './hud.js';
+import { appendLive as appendRadioLine } from './radio.js';
 
 export const DREDGE_FINDS = ['Brass Button', 'Cracked Buoy Float', 'Bent Pocket Barometer', 'Warden’s Lost Whistle', 'Drowned Tide Table', 'Gilt Sounding Lead'];
 const STAMP_NAMES = ['Sighted', 'Documented', 'Certified'];
@@ -61,7 +62,7 @@ function onCaught(app, ev) {
   const cash = ev.flags && ev.flags.release ? ev.bountyCents : ev.valueCents;
   if (!(special && !closing)) announce(`Logged: ${sp ? sp.name : 'catch'}, ${wt} lb, ${money(cash)}. Hold ${ev.holdCount} of ${ev.holdCap}.`);
   if (special) {
-    if (closing) { app.pendingCards.push(d); app.showRibbon(d, true, 6500); }
+    if (closing) { app.pendingCards.push(d); app.showRibbon(d, true, 6500, true); }
     else app.openCatchCard(d, true);
   } else {
     app.showRibbon(d, false, 2200);
@@ -75,11 +76,13 @@ export function handleSimEvent(app, ev) {
       if (app.screen === 'join') app.enterWorld();
       break;
     case 'S_PHASE': {
-      if (ev.phase === 'lastcall') { app.sfx('soft'); announce('Last call. Books close in 5 seconds.'); }
+      if (app.sound && app.sound.setHush) app.sound.setHush(ev.phase === 'hush');
+      if (ev.phase === 'lastcall') { app.sfx('phase'); announce('Last call. Books close in 5 seconds.'); }
       else if (ev.phase === 'hush') { app.sfx('lock'); app.haptic('tick'); }
       break;
     }
     case 'S_TURN': {
+      if (app.sound && app.sound.setHush) app.sound.setHush(false);
       app.ui.tbDraft = { atoll: null, stake: 0 }; app.ui.tbReview = false; app.ui.tbEdit = false; app.ui.tbResult = null;
       if (app.screen === 'world' && !(app.orientation.mask & 4)) { app.markStep(2); app.hintKey = ''; }
       const titan = app.data.titans[ev.titanId] || app.data.titans[0];
@@ -135,7 +138,7 @@ export function handleSimEvent(app, ev) {
       const tierIdx = ev.stampTierIndex != null ? ev.stampTierIndex : STAMP_NAMES.indexOf(ev.stampTier);
       const stampName = tierIdx >= 0 ? STAMP_NAMES[tierIdx] : (ev.stampTier || null);
       let line = `Tagged ${titan.name}. Bounty ${money(ev.bountyCents)}.`;
-      if (stampName) line += ` ${stampName} stamp logged. +${money(ev.stampBonusCents || 0)} stamp bonus.`;
+      if (ev.newStamp && stampName) line += ` ${stampName} stamp logged. +${money(ev.stampBonusCents || 0)} stamp bonus.`;
       line += ` Rank: ${ev.rankName || (app.view.player && app.view.player.rankName) || ''}.`;
       if (ev.fullAlmanac) line += ' Full Almanac. Every stamp in the book.';
       announce(line);
@@ -197,8 +200,15 @@ export function handleSimEvent(app, ev) {
       break;
     }
     case 'S_FEED':
+      app.lastFeedLine = ev;
+      if (app.client) app.view = app.client.view;
+      updateRadioStrip(app);
+      if (app.sheet && app.sheet.kind === 'radio') appendRadioLine(app, { ...ev, ch: 'bureau' });
+      return;
     case 'S_CHAT':
-      break;
+      if (app.client) app.view = app.client.view;
+      if (app.sheet && app.sheet.kind === 'radio') appendRadioLine(app, { ...ev, ch: 'wardens', kind: 'chat' });
+      return;
     case 'S_REJECT': {
       const msg = rejectMessage(app, ev);
       app.toast(msg, 'error'); app.sfx('error'); app.haptic('error');
@@ -208,4 +218,14 @@ export function handleSimEvent(app, ev) {
     default: break;
   }
   app.invalidate(type);
+}
+
+export function syncTideCues(app, fv) {
+  const v = app.view;
+  if (app.sound && app.sound.setHush) app.sound.setHush(!!(v && v.phase === 'hush'));
+  if (v && v.phase === 'hush' && v.secondsToTurn <= 5 && v.secondsToTurn > 0) {
+    const key = `${v.period}:5`;
+    if (app._fiveSecPeriod !== key) { app._fiveSecPeriod = key; app.sfx('tick2'); app.haptic('tick2'); announce('Five seconds.'); }
+  } else if (v && v.phase !== 'hush') app._fiveSecPeriod = null;
+  if (fv) { if (app._fightPhase != null && fv.phaseIndex > app._fightPhase) { app.sfx('phase'); app.haptic('phase'); } app._fightPhase = fv.phaseIndex; } else app._fightPhase = null;
 }

@@ -229,9 +229,9 @@ function desktopHtml(app) {
       <canvas data-minimap="card" width="356" height="340" aria-hidden="true"></canvas>
     </button>
     <div class="radio-dock">
-      <button type="button" class="radio-strip--desktop" data-act="open" data-sheet="radio" aria-label="Open Radio">
+      <button type="button" class="radio-strip--desktop" data-act="open" data-sheet="radio" aria-label="Open Radio" aria-keyshortcuts="R">
         <span class="rs-text"><span class="rs-k">Radio · <span data-hud="radio-time">Tide</span></span><span class="rs-line" data-hud="radio-line">Stand by for the tide.</span></span>
-        <span class="rs-key">Enter to chat</span>
+        <span class="rs-key">R to chat</span>
       </button>
       <button type="button" class="hud-icon" data-act="toggle-sound" data-hud="sound" aria-label="Sound: on" aria-pressed="true">${icon('sound')}</button>
       <button type="button" class="hud-icon" data-act="describe" aria-label="Hear surroundings" aria-keyshortcuts="I">${icon('ear')}</button>
@@ -391,9 +391,7 @@ export function updateHud(app) {
   }
 
   // radio strip
-  const line = app.lastFeedLine ? app.lastFeedLine.text : 'Stand by for the tide.';
-  const radioLine = el(app, 'radio-line'); if (radioLine) setText(radioLine, line);
-  const radioTime = el(app, 'radio-time'); if (radioTime) setText(radioTime, app.lastFeedLine ? app.lastFeedLine.voice : 'Tide');
+  updateRadioStrip(app);
 
   // sound/hud
   // keep layout-level classes in sync
@@ -401,6 +399,13 @@ export function updateHud(app) {
   appEl.dataset.fight = fight ? '1' : '0';
   appEl.dataset.state = hush ? 'hush' : 'idle';
   updateWorldSummary(app);
+}
+
+export function updateRadioStrip(app) {
+  if (!app.hudEls) return;
+  const line = app.lastFeedLine ? app.lastFeedLine.text : 'Stand by for the tide.';
+  const radioLine = el(app, 'radio-line'); if (radioLine) setText(radioLine, line);
+  const radioTime = el(app, 'radio-time'); if (radioTime) setText(radioTime, app.lastFeedLine ? app.lastFeedLine.voice : 'Tide');
 }
 
 export function updateWorldSummary(app) {
@@ -415,7 +420,7 @@ export function updateWorldSummary(app) {
 }
 
 function ribbonKey(fv) {
-  return fv ? [fv.phaseIndex, fv.paused ? 1 : 0, fv.heroName, fv.tagReady ? 1 : 0, fv.styleLabel, fv.localDone || ''].join('|') : '';
+  return fv ? [fv.phaseIndex, fv.paused ? 1 : 0, fv.heroName, fv.tagReady ? 1 : 0, fv.styleLabel, fv.localDone || '', fv.crossTurn ? 1 : 0].join('|') : '';
 }
 
 export function updateFightUi(app, fv) {
@@ -425,6 +430,7 @@ export function updateFightUi(app, fv) {
   const arc = el(app, 'arc');
   updateFightBar(app, fv);
   if (!fv) {
+    app._ribbonKey = '';
     [ribbon, cross, progress, readout, tension, tension2].forEach((n) => { if (n) n.hidden = true; });
     if (arc) arc.style.setProperty('--t', '0');
     return;

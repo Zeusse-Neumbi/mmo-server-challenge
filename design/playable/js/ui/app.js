@@ -19,6 +19,8 @@ import * as catchUI from './catch.js';
 import * as session from './session.js';
 import { hintStepIndex, refreshHint as refreshHintFor } from './hint.js';
 import { patchSheetClock } from './sheet-live.js';
+import { snapshotSheet, restoreSheet, bindComposition } from './sheet-dom.js';
+import { syncTideCues } from './events.js';
 import { coreActions, lifecycleMethods } from './app-lifecycle.js';
 const SHEET_MODULES = { settings, chart, forecast, quartermaster, log: logbook, tidebook, radio };
 const DIALOG_MODULES = { crate, catch: catchUI, session, radioDiscard: radioConfirm };
@@ -117,7 +119,7 @@ function makeMethods() {
       const v = this.view;
       if (kind === 'chart') {
         const near = hud.nearestStation(v, this.data.atolls);
-        this.sheet = { kind, sel: opts.atoll != null ? Number(opts.atoll) : (near.index), zoom: 1 };
+        this.sheet = { kind, sel: opts.atoll != null ? Number(opts.atoll) : (near.index), zoom: 1, panX: 0, panY: 0 };
       } else if (kind === 'settings') {
         this.sheet = { kind, help: opts.help === '1' || opts.help === true || opts.help === 'true', fromJoin: this.screen === 'join' };
       } else if (kind === 'quartermaster') {
@@ -208,14 +210,14 @@ function makeMethods() {
         return;
       }
       const mod = SHEET_MODULES[this.sheet.kind];
-      if (!mod) return;
+      if (!mod || this._composing) return;
       const fresh = this._sheetFresh;
       const token = fresh ? null : captureFocus(host);
       const prevScroll = host.querySelector('.paper-scroll');
       const scrollTop = fresh ? 0 : (prevScroll ? prevScroll.scrollTop : 0);
       let html = '';
       try { html = mod.render(this, this.sheet) || ''; } catch (e) { console.error('sheet render failed', this.sheet.kind, e); html = ''; }
-      if (host.__html !== html) { host.innerHTML = html; host.__html = html; }
+      if (host.__html !== html) { const details = snapshotSheet(host); host.innerHTML = html; host.__html = html; restoreSheet(host, details); }
       if (!fresh) { const sc = host.querySelector('.paper-scroll'); if (sc) sc.scrollTop = scrollTop; }
       if (mod.afterRender) { try { mod.afterRender(this, host); } catch (e) { console.error(e); } }
       if (fresh) { this._sheetFresh = false; this.focusSheetStart(host); }
@@ -230,12 +232,12 @@ function makeMethods() {
       const host = this.dialogRoot;
       if (!this.dialog) { if (host.__html !== '') { host.innerHTML = ''; host.__html = ''; } return; }
       const mod = DIALOG_MODULES[this.dialog.kind];
-      if (!mod) return;
+      if (!mod || this._composing) return;
       const fresh = this._dialogFresh;
       const token = fresh ? null : captureFocus(host);
       let html = '';
       try { html = mod.render(this, this.dialog) || ''; } catch (e) { console.error('dialog render failed', this.dialog.kind, e); html = ''; }
-      if (host.__html !== html) { host.innerHTML = html; host.__html = html; }
+      if (host.__html !== html) { const details = snapshotSheet(host); host.innerHTML = html; host.__html = html; restoreSheet(host, details); }
       if (fresh) {
         this._dialogFresh = false;
         const el = host.querySelector('[data-autofocus]') || host.querySelector('[data-fkey="dialog-title"]') || host.querySelector('.sess-card button, .pick-card, .catch-card button');
@@ -301,7 +303,7 @@ function makeMethods() {
           const len = Math.hypot(this.aimX || 0, this.aimY || 0);
           const dx = wakeLive ? (toL > 0.01 ? toX / toL : (p.dirX || 1)) : (len > 0.01 ? this.aimX / len : (p.dirX || 1));
           const dy = wakeLive ? (toL > 0.01 ? toY / toL : (p.dirY || 0)) : (len > 0.01 ? this.aimY / len : (p.dirY || 0));
-          const step = wakeLive ? Math.max(24, Math.min(72, toL || 60)) : 70;
+          const step = wakeLive ? Math.max(24, Math.min(80, toL || 60)) : 70;
           c.castAt(p.x + dx * step, p.y + dy * step);
           break;
         }
@@ -360,6 +362,7 @@ function makeMethods() {
       window.addEventListener('keydown', (e) => { if (!this.sound.unlocked) { this.sound.unlock(); this.sound.setPrefs(this.prefs); } }, { capture: true });
       this.root.addEventListener('click', (e) => this.onClick(e));
       this.root.addEventListener('input', (e) => this.onInput(e));
+      bindComposition(this, this.root);
       this.root.addEventListener('scroll', (e) => { if (e.target && e.target.matches && e.target.matches('.paper-scroll')) this.updateScrollCues(e.target.closest('.sheet-body-wrap, .rail-body-wrap') ? e.target.closest('.sheet-body-wrap, .rail-body-wrap').parentElement : this.root); }, true);
       window.addEventListener('keydown', (e) => this.onGlobalKeyDown(e));
       window.addEventListener('keyup', (e) => { if (this.input) this.input.onKeyUp(e); });
@@ -398,7 +401,7 @@ function makeMethods() {
         const err = this.root.querySelector('[data-err="radio"]'); if (err) err.remove();
         t.setAttribute('aria-invalid', over ? 'true' : 'false');
         const send = this.root.querySelector('[data-act="radio-send"]');
-        if (send) send.disabled = over || !t.value.trim() || Math.ceil(((this.view.chatReadyTick || 0) - this.view.tick) / 20) > 0;
+        if (send) send.disabled = over || !t.value.trim() || Math.ceil(((this.view.chatReadyTick || 0) - this.view.tick) / 20) > 0 || (this.client && this.client.chat && this.client.chat.length >= 120);
       } else if (t.dataset.field === 'callsign') {
         this.ui.callDraft = t.value;
         if (this.ui.callErr) {
@@ -479,8 +482,10 @@ function makeMethods() {
       if (this.toastCurrent || this.toasts.length) this.tickToast(now);
       this.checkProximity();
       if (now - this._lastHintAt > 70) { this._lastHintAt = now; if (this.refreshHint(now)) overlayDirty = true; }
-      if (now - this._lastHudAt > 100) { this._lastHudAt = now; hud.update(this); this.updateSheetClock(); this.updateScrollCues(this.overlayRoot); }
+      if (now - this._lastHudAt > 100) { this._lastHudAt = now; hud.update(this); }
+      if (now - (this._lastSheetAt || 0) >= 1000) { this._lastSheetAt = now; this.updateSheetClock(); this.updateScrollCues(this.overlayRoot); }
       const fv = this.client.getFightView();
+      syncTideCues(this, fv);
       hud.updateFightUi(this, fv);
       if (this.pendingCards.length) this.flushPendingCards();
       if (overlayDirty) this.updateHudOverlays();

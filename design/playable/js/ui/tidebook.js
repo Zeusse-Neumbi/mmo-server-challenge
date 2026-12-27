@@ -96,7 +96,7 @@ function editor(app, d, closed) {
   else if (!(d.stake > 0)) reason = 'Choose a stake of at least 1 chit.';
   const can = !reason;
   const zeroNotice = zero ? `<div class="tb-zero">${icon('info', 'ic ic--sm')}<div><b>Not enough chits for a slip.</b><span>Your balance is under one chit. One courtesy chit arrives at the turn.</span></div></div>` : '';
-  const closedNotice = closed ? `<div class="tb-zero tb-zero--lock">${icon('lock', 'ic ic--sm')}<div><b>Books closed. The tide turns in ${fmtClock(v.secondsToTurn)}.</b><span>Next slips open after the turn.</span></div></div>` : '';
+  const closedNotice = closed ? `<div class="tb-zero tb-zero--lock">${icon('lock', 'ic ic--sm')}<div><b>Books closed. The tide turns in <span data-live="turn">${fmtClock(v.secondsToTurn)}</span>.</b><span>Next slips open after the turn.</span></div></div>` : '';
   const body = `${zeroNotice}${closedNotice}
     <h3 class="tb-q">Where will the tide turn next?</h3>
     <p class="tb-sub">Two to four atolls are in reach each tide. The odds come from the reef, not the crowd.</p>
@@ -105,7 +105,7 @@ function editor(app, d, closed) {
     ${closed ? '' : stepper(app, d, max, zero)}
     ${why()}`;
   const primary = closed
-    ? `<button type="button" class="btn btn--primary btn--lg btn--block" disabled>Books closed · tide turns in ${fmtClock(v.secondsToTurn)}</button>`
+    ? `<button type="button" class="btn btn--primary btn--lg btn--block" disabled>Books closed · tide turns in <span data-live="turn">${fmtClock(v.secondsToTurn)}</span></button>`
     : `<button type="button" class="btn btn--primary btn--lg btn--block" data-act="tb-review" data-fkey="tb-review" ${can ? '' : 'disabled'}>Review slip</button>`;
   return { body, foot: footHtml(app, primary, reason, tb.session.stakedChits) };
 }
@@ -121,7 +121,7 @@ function review(app, d) {
       <div class="review-row"><span>Stake</span><b>${chitWord(d.stake)}</b></div>
       <div class="review-row"><span>Pays</span><b>${fmtMult(c)}×</b></div>
       <div class="review-row is-total"><span>Returns if right</span><b>${fmtChits(returns)} chits</b></div>
-      <div class="review-row"><span>Books close</span><b>${fmtClock(Math.max(0, Math.ceil((app.data.gameplay.tidebook.lockTick - app.view.periodTick) / app.data.gameplay.world.tickHz)))}</b></div>
+      <div class="review-row"><span>Books close</span><b data-live="close">${fmtClock(Math.max(0, Math.ceil((app.data.gameplay.tidebook.lockTick - app.view.periodTick) / app.data.gameplay.world.tickHz)))}</b></div>
     </div>
     <p class="review-rule">${RULE}</p>
     <p class="helper">Signing moves ${chitWord(d.stake)} from your balance onto the slip. Tear it up before 0:50 to get them back. If the tide turns elsewhere, the sea keeps this one.</p>`;
@@ -139,14 +139,14 @@ function receipt(app, slip, locked) {
       <div><span>Chance</span><b>${slip.percent}%</b></div><div><span>Returns</span><b>${returns} chits</b></div>
     </div>
     <div class="perf"></div>
-    <p class="receipt-note">Slip stamped: ${esc(slip.atollName || atollName(app, slip.atoll))} · ${chitWord(slip.stake)} · pays ${fmtMult(slip)}× · returns ${returns} chits. ${locked ? 'Books closed. The tide turns in ' + fmtClock(app.view.secondsToTurn) + '.' : 'Books close in ' + fmtClock(Math.max(0, Math.ceil((app.data.gameplay.tidebook.lockTick - app.view.periodTick) / app.data.gameplay.world.tickHz))) + '.'}</p>
+    <p class="receipt-note">Slip stamped: ${esc(slip.atollName || atollName(app, slip.atoll))} · ${chitWord(slip.stake)} · pays ${fmtMult(slip)}× · returns ${returns} chits. ${locked ? 'Books closed. The tide turns in <span data-live="turn">' + fmtClock(app.view.secondsToTurn) + '</span>.' : 'Books close in <span data-live="close">' + fmtClock(Math.max(0, Math.ceil((app.data.gameplay.tidebook.lockTick - app.view.periodTick) / app.data.gameplay.world.tickHz))) + '</span>.'}</p>
     <p class="receipt-bal">${locked ? 'Slip locked at 0:50. Stakes are escrowed until the Turn.' : `${fmtChits(app.view.tidebook.balanceTenths)} chits available · ${chitWord(slip.stake)} on this slip.`}</p>
   </div>
   <button type="button" class="btn btn--secondary btn--block" data-act="tb-course" data-fkey="tb-course" data-atoll="${slip.atoll}">Set course</button>`;
   if (locked) {
     return {
       body,
-      foot: footHtml(app, `<button type="button" class="btn btn--primary btn--lg btn--block" disabled>Books closed · tide turns in ${fmtClock(app.view.secondsToTurn)}</button>`, 'Next slips open after the turn.', app.view.tidebook.session.stakedChits),
+      foot: footHtml(app, `<button type="button" class="btn btn--primary btn--lg btn--block" disabled>Books closed · tide turns in <span data-live="turn">${fmtClock(app.view.secondsToTurn)}</span></button>`, 'Next slips open after the turn.', app.view.tidebook.session.stakedChits),
     };
   }
   const primary = `<div class="btn-pair"><button type="button" class="btn btn--secondary" data-act="tb-change" data-fkey="tb-change">Change slip</button><button type="button" class="btn btn--ghost" data-act="tb-tear" data-fkey="tb-tear">Tear up slip</button></div>`;

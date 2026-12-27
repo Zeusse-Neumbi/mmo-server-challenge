@@ -27,8 +27,11 @@ const HAPTICS = {
   win: [25, 40, 25], error: [60, 40, 60], tick: [15], tick2: [20], land: [15, 25, 15], phase: [30, 50, 30],
 };
 
+const HUSH_CUES = new Set(['lock', 'tick', 'tick2', 'bell']);
+
 export function createSound() {
-  let ctx = null, master = null, ambGain = null, ambSrc = null, unlocked = false;
+  let ctx = null, master = null, sfxGain = null, ambGain = null, ambSrc = null, unlocked = false, hush = false;
+  let sfxLevel = 0, ambLevel = 0;
   let prefs = { sound: true, ambient: true, haptics: true, captions: true };
 
   function ensure() {
@@ -38,8 +41,11 @@ export function createSound() {
       if (!AC) return false;
       ctx = new AC();
       master = ctx.createGain();
-      master.gain.value = 0;
+      master.gain.value = 1;
       master.connect(ctx.destination);
+      sfxGain = ctx.createGain();
+      sfxGain.gain.value = 0;
+      sfxGain.connect(master);
       startAmbient();
       return true;
     } catch (e) { ctx = null; return false; }
@@ -67,17 +73,17 @@ export function createSound() {
     } catch (e) { ambGain = null; }
   }
 
+  function ramp(param, from, to, now, dur) {
+    if (!param) return to;
+    if (param.cancelScheduledValues) param.cancelScheduledValues(now); if (param.setValueAtTime) param.setValueAtTime(from, now);
+    param.linearRampToValueAtTime(to, now + dur); return to;
+  }
+
   function apply() {
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const on = unlocked && prefs.sound;
-    master.gain.cancelScheduledValues(now);
-    master.gain.linearRampToValueAtTime(on ? 0.85 : 0, now + 0.12);
-    if (ambGain) {
-      const g = on && prefs.ambient ? 0.11 : 0;
-      ambGain.gain.cancelScheduledValues(now);
-      ambGain.gain.linearRampToValueAtTime(g, now + 0.3);
-    }
+    const now = ctx.currentTime, sfxTarget = unlocked && prefs.sound ? 0.85 : 0, ambTarget = unlocked && prefs.ambient && !hush ? 0.11 : 0;
+    sfxLevel = ramp(sfxGain && sfxGain.gain, sfxLevel, sfxTarget, now, 0.12);
+    if (ambGain) ambLevel = ramp(ambGain.gain, ambLevel, ambTarget, now, hush ? 0.12 : 0.3);
   }
 
   function env(gain, t0, attack, dur, peak) {
@@ -85,7 +91,7 @@ export function createSound() {
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t0 + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    g.connect(master);
+    g.connect(sfxGain);
     return g;
   }
 
@@ -135,6 +141,7 @@ export function createSound() {
 
   function play(name) {
     if (!prefs.sound) return;
+    if (hush && !HUSH_CUES.has(name)) return;
     if (!ctx || !unlocked) return;
     try {
       if (ctx.state === 'suspended') ctx.resume();
@@ -160,6 +167,7 @@ export function createSound() {
     apply();
   }
   function setPrefs(p) { prefs = { ...prefs, ...p }; apply(); }
+  function setHush(on) { const next = !!on; if (hush === next) return; hush = next; apply(); }
   function setCaptions(on) { prefs.captions = !!on; }
   function suspend() { if (ctx && ctx.state === 'running') { try { ctx.suspend(); } catch (e) { /* noop */ } } }
   function resume() { if (ctx && unlocked) { try { ctx.resume(); } catch (e) { /* noop */ } } }
@@ -168,5 +176,5 @@ export function createSound() {
     const pat = HAPTICS[name]; if (!pat) return;
     try { navigator.vibrate(pat); } catch (e) { /* noop */ }
   }
-  return { unlock, setPrefs, setCaptions, suspend, resume, play, haptic, get unlocked() { return unlocked; } };
+  return { unlock, setPrefs, setHush, setCaptions, suspend, resume, play, haptic, get unlocked() { return unlocked; } };
 }

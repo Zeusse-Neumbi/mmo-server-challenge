@@ -83,8 +83,8 @@ function tagLoadingHtml(app) {
     <div class="tag-card-body">
       <h3>${esc(titan.name)}</h3>
       <div class="tag-bounty"><b>${money(ev.bountyCents)}</b><span>Base ${money(ev.baseBountyCents)}${bandParts.length ? ' × ' + bandParts.join(' × ') : ''}<br>${ev.landings} landing${ev.landings === 1 ? '' : 's'} · PB ${pb}</span></div>
-      <div class="tag-stamp-row">${stampName ? `<span class="stamp stamp--kelp">${esc(stampName)} stamp</span><span>+${money(ev.stampBonusCents || 0)} stamp bonus</span>` : '<span class="tag">No new stamp this landing</span>'}<span>· ${esc(ev.rankName || '')} · ${ev.points || 0} pts</span></div>
-      <div class="tag-note"><small>${esc(titan.name)}${ev.newStamp ? ' · ' + esc(stampName) + ' logged' : ''}</small><p>${esc(titan.tagRemark)}</p></div>
+      <div class="tag-stamp-row">${ev.newStamp && stampName ? `<span class="stamp stamp--kelp">${esc(stampName)} stamp</span><span>+${money(ev.stampBonusCents || 0)} stamp bonus</span>` : '<span class="tag">No new stamp this landing</span>'}<span>· ${esc(ev.rankName || '')} · ${ev.points || 0} pts</span></div>
+      <div class="tag-note"><small>${esc(titan.name)}${ev.newStamp && stampName ? ' · ' + esc(stampName) + ' logged' : ''}</small><p>${esc(titan.tagRemark)}</p></div>
       <p class="tag-next">${ev.fullAlmanac ? 'Full Almanac. Every stamp in the book.' : `Stamp slots: ${ev.landings} landing${ev.landings === 1 ? '' : 's'} on this Titan.`}</p>
     </div>
     <div class="tag-actions"><button type="button" class="btn btn--secondary" data-act="open-tag-log">Open Captain’s Log</button><button type="button" class="btn btn--primary" data-act="dismiss-tag">Keep fishing</button></div>

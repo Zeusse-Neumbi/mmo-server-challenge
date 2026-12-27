@@ -20,13 +20,14 @@ export function render(app) {
   const wakeLine = hush
     ? `The Hush — the Wake is quiet. Tide turns in ${fmtClock(v.secondsToTurn)}.`
     : nearWake ? `${v.wakeCrowd} Wardens at the Wake · ${wake}.` : 'Gold ring · 200 m. Get within 250 m to see the crowd and its bonus.';
+  const hushLine = hush ? `The Hush — the Wake is quiet. Tide turns in <span data-live="turn">${fmtClock(v.secondsToTurn)}</span>.` : wakeLine;
   const tagged = v.player.taggedThisPeriod ? '<p class="fc-rule fc-tagged"><b>Tagged this tide</b> — ordinary fishing at the Wake.</p>' : '';
   const body = `<div class="forecast-head"><div><div class="sh-kicker">Form F-1 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" id="fc-title" tabindex="-1" data-fkey="sheet-title" data-autofocus>Tide Forecast</h2></div><button type="button" class="icon-btn" data-act="close-sheet" data-fkey="sheet-close" aria-label="Close Tide Forecast">${icon('close')}</button></div>
     <div class="forecast-body">
-      <div class="forecast-phase"><span><b>${esc(v.phaseLabel)}</b></span><span>${fmtClock(v.secondsToTurn)} to the turn</span></div>
+      <div class="forecast-phase"><span><b>${esc(v.phaseLabel)}</b></span><span><span data-live="turn">${fmtClock(v.secondsToTurn)}</span> to the turn</span></div>
       <div class="forecast-now"><span class="fc-sil">${titanMark(t.art)}</span><div><small>Now at the Wake</small><b>${esc(t.name)}</b><div class="small muted">${esc(t.creature)} · ${t.styles.length} phase${t.styles.length > 1 ? 's' : ''} · base ${'$' + Math.round(t.baseBountyCents / 100)}</div></div></div>
-      <ol class="forecast-next" aria-label="Next three Titans">${nexts.map(({ n, tt, sec }, i) => `<li class="${i === 0 ? 'is-next' : ''}"><span class="fc-n">${n}</span><span class="fc-name">${esc(tt.name)}<small>${tt.styles.join(' → ')}</small></span><span class="fc-in">in ${wait(sec)}</span></li>`).join('')}</ol>
-      <div class="forecast-wake"><b>${icon('wave', 'ic ic--sm')} Wake at ${esc(v.hotspot.atollName)}</b><span>${wakeLine}</span></div>
+      <ol class="forecast-next" aria-label="Next three Titans">${nexts.map(({ n, tt, sec }, i) => `<li class="${i === 0 ? 'is-next' : ''}"><span class="fc-n">${n}</span><span class="fc-name">${esc(tt.name)}<small>${tt.styles.join(' → ')}</small></span><span class="fc-in">in <span data-live="next" data-n="${n}">${wait(sec)}</span></span></li>`).join('')}</ol>
+      <div class="forecast-wake"><b>${icon('wave', 'ic ic--sm')} Wake at ${esc(v.hotspot.atollName)}</b><span>${hushLine}</span></div>
       ${tagged}
       <p class="fc-rule"><b>Titan hooks close at 0:50.</b> The Hush begins.</p>
       <p class="fc-rule"><b>Tidebook geometry:</b> ${hush ? 'Books closed for this tide; next slips open after the Turn.' : cands.map((c) => `${esc((app.data.atolls[c.atoll] || {}).name || '')} ${c.percent}% · pays ${Number(c.multiplier).toFixed(2)}×`).join(' · ')}</p>

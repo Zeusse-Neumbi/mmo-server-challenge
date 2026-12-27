@@ -61,6 +61,7 @@ export function buildRenderState(state, ctx) {
       docked: dockedAt(ctx, p.x, p.y),
       zone: zoneAt(ctx, p.x, p.y),
       stationsVisited: p.stationsVisited.slice(),
+      stationsVisitedTide: p.stationsVisitedTide.slice(),
     },
   };
 }
@@ -249,6 +250,7 @@ export function buildView(state, ctx) {
       fullAlmanac,
       nextRank: rank.nextRank ? { ...rank.nextRank } : null,
       stationsVisited: p.stationsVisited.slice(),
+      stationsVisitedTide: p.stationsVisitedTide.slice(),
       docked,
       zone: zoneAt(ctx, p.x, p.y),
       log: {

@@ -53,7 +53,7 @@ export function render(app, sheet) {
     </div></section>
     <section class="set-sec" aria-labelledby="set-about"><h3 class="set-title" id="set-about">About</h3><div class="set-card set-about">
       <div class="about-row"><span>Call sign</span><b>${esc(app.callSign)}</b></div>
-      <div class="about-row"><span>Tide</span><b>${fromJoin ? 'The Sixteen Reefs, 1956' : `Tide ${fmtTide(v.period)} · ${fmtClock(v.secondsToTurn)} to turn`}</b></div>
+      <div class="about-row"><span>Tide</span><b>${fromJoin ? 'The Sixteen Reefs, 1956' : `Tide ${fmtTide(v.period)} · <span data-live="turn">${fmtClock(v.secondsToTurn)}</span> to turn`}</b></div>
       <p class="about-credits">Openwater: Tides of Titans. A Bureau of Titanology production, Station One, Coral Keys, the Sixteen Reefs, 1956.<br>No accounts. No purchases. Chits are play money.</p>
       <p class="helper">Sessions live in memory — refreshing starts a fresh watch. Only your call sign, settings and orientation hints are kept on this device.</p>
       ${fromJoin ? '' : `<button type="button" class="btn btn--ghost about-leave" data-act="leave-watch" data-fkey="leave-watch">Leave watch…</button>`}

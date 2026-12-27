@@ -12,7 +12,7 @@ async function loadData() {
   return Object.fromEntries(pairs);
 }
 
-function bootError(err) {
+export function bootError(err) {
   console.error(err);
   const layer = document.getElementById('boot-layer');
   if (!layer) return;
@@ -26,6 +26,8 @@ function bootError(err) {
       <div class="load-error-actions"><button type="button" class="btn btn--primary btn--lg" data-act="retry-boot">Try again</button></div>
     </div>
   </div>`;
+  const retry = layer.querySelector && layer.querySelector('[data-act="retry-boot"]');
+  if (retry) { retry.addEventListener('click', () => window.location.reload()); if (retry.focus) retry.focus(); }
 }
 
 async function run() {
@@ -98,4 +100,4 @@ function hashString(s) {
   return (h >>> 0) || 1;
 }
 
-run().catch((err) => bootError(err));
+if (typeof window !== 'undefined' && typeof document !== 'undefined') run().catch((err) => bootError(err));

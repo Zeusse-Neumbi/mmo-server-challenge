@@ -18,7 +18,14 @@ export function createInput(app) {
   const worldPtrs = new Map();
   let pinch = null;
   let sheetDrag = null;
+  let chartPan = null;
   let lastPrimaryAt = 0;
+  const capture = (el, id) => { try { el.setPointerCapture(id); } catch (err) { /* noop */ } };
+  const release = (el, id) => { try { if (el.hasPointerCapture && el.hasPointerCapture(id)) el.releasePointerCapture(id); } catch (err) { /* noop */ } };
+  function endPinch() {
+    const canvas = world(), ids = Array.from(worldPtrs.keys()); worldPtrs.clear(); pinch = null; worldTap = null;
+    if (canvas) for (const id of ids) release(canvas, id);
+  }
 
   const world = () => document.getElementById('world');
   const blocked = () => app.screen !== 'world' || !!app.sheet || !!app.dialog;
@@ -61,6 +68,7 @@ export function createInput(app) {
       knob.style.transform = `translate(${stick.vecX * 48}px, ${stick.vecY * 48}px)`;
     } else {
       base.classList.remove('is-on');
+      base.style.left = ''; base.style.top = '';
       knob.style.transform = 'translate(0px, 0px)';
     }
   }
@@ -68,23 +76,27 @@ export function createInput(app) {
   function stickStart(e, zone) {
     const rect = zone.getBoundingClientRect();
     const fixed = app.prefs.stick === 'fixed';
-    let originX, originY;
+    let originX, originY, originClientX, originClientY;
     if (fixed) {
-      originX = app.prefs.leftHanded ? rect.width - 64 : 64; originY = rect.height - 72;
-      const px = e.clientX - rect.left, py = e.clientY - rect.top;
-      if (Math.hypot(px - originX, py - originY) > 86) return false;
+      const base = zone.querySelector('[data-hud="stick-base"]');
+      const br = base && base.getBoundingClientRect ? base.getBoundingClientRect() : null;
+      originClientX = br && br.width ? br.left + br.width / 2 : rect.left + (app.prefs.leftHanded ? rect.width - 64 : 64);
+      originClientY = br && br.height ? br.top + br.height / 2 : rect.top + rect.height - 72;
+      originX = originClientX - rect.left; originY = originClientY - rect.top;
+      if (Math.hypot(e.clientX - originClientX, e.clientY - originClientY) > 86) return false;
     } else {
       originX = clamp(e.clientX - rect.left, 56, rect.width - 56);
       originY = clamp(e.clientY - rect.top, 56, rect.height - 56);
+      originClientX = e.clientX; originClientY = e.clientY;
     }
-    stick = { pointerId: e.pointerId, originX, originY, vecX: 0, vecY: 0, lastSent: 0, clientX: e.clientX, clientY: e.clientY };
-    try { zone.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+    stick = { pointerId: e.pointerId, originX, originY, originClientX, originClientY, vecX: 0, vecY: 0, lastSent: 0 };
+    capture(zone, e.pointerId);
     updateStickVisual(true);
     return true;
   }
   function stickMove(e) {
     if (!stick || e.pointerId !== stick.pointerId) return;
-    const dx = e.clientX - stick.clientX, dy = e.clientY - stick.clientY;
+    const dx = e.clientX - stick.originClientX, dy = e.clientY - stick.originClientY;
     const dist = Math.hypot(dx, dy);
     const dead = 10, travel = 48;
     let nx = 0, ny = 0, mag = 0;
@@ -115,6 +127,17 @@ export function createInput(app) {
   }
 
   function onPointerDown(e) {
+    // Chart pan (drag the map; atoll buttons inside remain tappable).
+    if (app.sheet && !app.dialog && app.sheet.kind === 'chart') {
+      const wrap = e.target && e.target.closest ? e.target.closest('.chart-map-wrap') : null;
+      const onControl = e.target && e.target.closest && e.target.closest('button, a, input, select, textarea');
+      if (wrap && !onControl && (e.pointerType !== 'mouse' || e.button === 0)) {
+        chartPan = { id: e.pointerId, x: e.clientX, y: e.clientY, px: app.sheet.panX || 0, py: app.sheet.panY || 0, wrap };
+        capture(wrap, e.pointerId);
+        e.preventDefault();
+        return;
+      }
+    }
     // Sheet handle / header drag (pointer capture on the header, dismiss at 30% or a quick flick).
     if (app.sheet && !app.dialog) {
       const grab = e.target && e.target.closest ? e.target.closest('.sheet-grab, .sheet-head') : null;
@@ -145,9 +168,12 @@ export function createInput(app) {
       if (e.button !== 0) return;
       e.preventDefault();
       const now = performance.now();
-      if (now - lastPrimaryAt < 120) return;
-      lastPrimaryAt = now;
       const fv = fight();
+      const holdReel = fv && app.prefs.reelMode !== 'toggle' && !fv.tagReady && !fv.localDone;
+      if (!holdReel) {
+        if (now - lastPrimaryAt < 120) return;
+        lastPrimaryAt = now;
+      }
       if (fv) {
         if (fv.tagReady) { app.client.tag(); return; }
         if (fv.localDone) return;
@@ -186,7 +212,9 @@ export function createInput(app) {
       if (cast && cast.biting) { app.client.hook(); e.preventDefault(); return; }
       if (cast) return;
       if (e.pointerType === 'touch') {
+        if (worldPtrs.size >= 2) return;
         worldPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        capture(target, e.pointerId);
         if (worldPtrs.size === 2 && !app.client.fight && !app.view.cast) {
           worldTap = null;
           const pts = Array.from(worldPtrs.values());
@@ -194,10 +222,10 @@ export function createInput(app) {
           e.preventDefault();
           return;
         }
-        if (worldPtrs.size > 2) return;
+      } else {
+        worldTap = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
+        capture(target, e.pointerId);
       }
-      worldTap = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
-      try { target.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
     }
   }
 
@@ -216,6 +244,14 @@ export function createInput(app) {
   }
 
   function onPointerMove(e) {
+    if (chartPan && e.pointerId === chartPan.id) {
+      const s = app.sheet, rect = chartPan.wrap.getBoundingClientRect(), lim = Math.max(0, (((s.zoom || 1) - 1) / 2) * 100);
+      const dx = ((e.clientX - chartPan.x) / Math.max(1, rect.width)) * 100, dy = ((e.clientY - chartPan.y) / Math.max(1, rect.height)) * 100;
+      s.panX = clamp(chartPan.px + dx, -lim, lim); s.panY = clamp(chartPan.py + dy, -lim, lim);
+      const layer = chartPan.wrap.querySelector('.chart-zoom-layer');
+      if (layer) { layer.style.setProperty('--px', s.panX + '%'); layer.style.setProperty('--py', s.panY + '%'); }
+      e.preventDefault(); return;
+    }
     if (sheetDrag && !sheetDrag.sheet.isConnected) cancelSheetDrag();
     if (sheetDrag && e.pointerId === sheetDrag.id) {
       sheetDrag.dy = Math.max(0, e.clientY - sheetDrag.startY);
@@ -253,6 +289,7 @@ export function createInput(app) {
   }
 
   function onPointerUp(e) {
+    if (chartPan && e.pointerId === chartPan.id) { release(chartPan.wrap, e.pointerId); chartPan = null; return; }
     if (sheetDrag && e.pointerId === sheetDrag.id) {
       const d = sheetDrag; sheetDrag = null;
       d.sheet.classList.remove('is-dragging');
@@ -271,11 +308,8 @@ export function createInput(app) {
       if (e.type === 'pointercancel') e.preventDefault();
     }
     if (worldPtrs.has(e.pointerId)) {
-      worldPtrs.delete(e.pointerId);
-      if (pinch) {
-        if (worldPtrs.size < 2) { pinch = null; worldTap = null; }
-        return;
-      }
+      if (pinch) { endPinch(); return; }
+      worldPtrs.delete(e.pointerId); release(e.target, e.pointerId);
     }
     if (worldTap && e.pointerId === worldTap.id) {
       const tap = worldTap; worldTap = null;
@@ -286,6 +320,7 @@ export function createInput(app) {
   }
 
   function onPointerCancel(e) {
+    if (chartPan && e.pointerId === chartPan.id) { release(chartPan.wrap, e.pointerId); chartPan = null; }
     if (sheetDrag && e.pointerId === sheetDrag.id) { cancelSheetDrag(); app.invalidate('sheet-snap'); }
     if (stick && stick.pointerId === e.pointerId) stickEnd(e);
     if (primary && primary.pointerId === e.pointerId) {
@@ -293,7 +328,7 @@ export function createInput(app) {
       if (pr.held) { app.client.setReelDown(false); if (pr.el) pr.el.classList.remove('is-down'); }
     }
     if (reelPointer === e.pointerId) { reelPointer = null; app.client.setReelDown(false); }
-    if (worldPtrs.has(e.pointerId)) { worldPtrs.delete(e.pointerId); if (worldPtrs.size < 2) { pinch = null; worldTap = null; } }
+    if (worldPtrs.has(e.pointerId)) { if (pinch) endPinch(); else worldPtrs.delete(e.pointerId); }
     if (worldTap && e.pointerId === worldTap.id) worldTap = null;
   }
 
@@ -311,10 +346,12 @@ export function createInput(app) {
   app.root.addEventListener('pointerup', onPointerUp, { passive: false });
   app.root.addEventListener('pointercancel', onPointerCancel, { passive: false });
   app.root.addEventListener('lostpointercapture', (e) => {
+    if (chartPan && chartPan.id === e.pointerId) chartPan = null;
     if (sheetDrag && sheetDrag.id === e.pointerId) { cancelSheetDrag(); app.invalidate('sheet-snap'); }
     if (primary && primary.pointerId === e.pointerId) releasePrimary(false, e);
     if (reelPointer === e.pointerId) { reelPointer = null; app.client.setReelDown(false); }
     if (stick && stick.pointerId === e.pointerId) stickEnd(e);
+    if (worldPtrs.has(e.pointerId)) { if (pinch) endPinch(); else { worldPtrs.delete(e.pointerId); if (worldTap && worldTap.id === e.pointerId) worldTap = null; } }
   }, true);
   app.root.addEventListener('wheel', onWheel, { passive: false });
 
@@ -401,7 +438,8 @@ export function createInput(app) {
     if (stick) { stick = null; stickVec = { x: 0, y: 0 }; updateStickVisual(false); }
     if (primary) { if (primary.held && app.client) app.client.setReelDown(false); const el = primary.el; if (el) el.classList.remove('is-down'); primary = null; }
     reelPointer = null;
-    worldTap = null; worldPtrs.clear(); pinch = null;
+    endPinch();
+    if (chartPan) { release(chartPan.wrap, chartPan.id); chartPan = null; }
     if (sheetDrag) { sheetDrag.sheet.classList.remove('is-dragging'); sheetDrag.sheet.style.transform = ''; sheetDrag = null; }
     if (app.client) { app.client.setReelDown(false); if (had && app.screen === 'world' && !app.sheet && !app.dialog) { try { app.client.setMove(0, 0); } catch (e) { /* noop */ } } }
   }

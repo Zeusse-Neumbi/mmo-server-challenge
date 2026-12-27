@@ -83,6 +83,7 @@ button, input, select, textarea { font: inherit; }
 .stick-zone .stick-label { position: absolute; left: 24px; bottom: 12px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--foam-muted); opacity: 0.85; pointer-events: none; }
 .hud--phone .stick-zone { display: block; }
 .hud--desktop .stick-zone { display: none; }
+.scene[data-fight="1"] .stick-zone, #app[data-device="desktop"] .stick-zone { pointer-events: none; }
 #app[data-device="desktop"] .hud--phone { display: none; }
 #app[data-device="phone"] .hud--desktop, #app[data-device="tablet"] .hud--desktop { display: none; }
 body[data-touch-chrome="1"] .hud--desktop .stick-zone { display: none; }

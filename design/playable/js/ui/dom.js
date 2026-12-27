@@ -60,8 +60,9 @@ export function captureFocus(host) {
   const el = document.activeElement;
   if (!el || !host || !host.contains(el)) return null;
   const key = el.getAttribute('data-fkey');
-  if (key != null) return { key };
-  if (el.id) return { id: el.id };
+  const sel = typeof el.selectionStart === 'number' ? [el.selectionStart, el.selectionEnd] : null;
+  if (key != null) return { key, sel };
+  if (el.id) return { id: el.id, sel };
   return null;
 }
 export function restoreFocus(host, token) {
@@ -69,7 +70,13 @@ export function restoreFocus(host, token) {
   let el = null;
   if (token.key != null) el = host.querySelector(`[data-fkey="${cssEsc(token.key)}"]`);
   if (!el && token.id) el = document.getElementById(token.id);
-  if (el && typeof el.focus === 'function') { try { el.focus({ preventScroll: true }); return true; } catch (e) { /* noop */ } }
+  if (el && typeof el.focus === 'function') {
+    try {
+      el.focus({ preventScroll: true });
+      if (token.sel && typeof el.setSelectionRange === 'function') el.setSelectionRange(token.sel[0], token.sel[1]);
+      return true;
+    } catch (e) { /* noop */ }
+  }
   return false;
 }
 function cssEsc(s) { return String(s).replace(/["\\]/g, '\\$&'); }

@@ -28,13 +28,14 @@ function titansPane(app) {
     const landings = p.log.titanLandings[i] || 0, stamps = p.log.titanStamps[i] || [false, false, false];
     return !!(p.log.titanSighted && p.log.titanSighted[i]) || landings > 0 || stamps.some(Boolean);
   };
-  const shown = app.data.titans.reduce((n, _t, i) => n + ((filter === 'stamped' && !isSeen(i)) || (filter === 'unrecorded' && isSeen(i)) ? 0 : 1), 0);
+  const isStamped = (i) => (p.log.titanStamps[i] || [false, false, false]).some(Boolean);
+  const matches = (i) => filter === 'stamped' ? isStamped(i) : filter === 'unrecorded' ? !isSeen(i) : true;
+  const shown = app.data.titans.reduce((n, _t, i) => n + (matches(i) ? 1 : 0), 0);
   const countLabel = filter === 'all' ? 'Six residents. Three stamps each.' : `Showing ${shown} of 6.`;
   const cards = app.data.titans.map((t, i) => {
     const landings = p.log.titanLandings[i] || 0, stamps = p.log.titanStamps[i] || [false, false, false];
     const seen = isSeen(i);
-    if (filter === 'stamped' && !seen) return '';
-    if (filter === 'unrecorded' && seen) return '';
+    if (!matches(i)) return '';
     if (!seen) {
       return `<article class="titan-card is-unknown">
         <div class="titan-sil">${titanMark(t.art)}</div>
@@ -107,10 +108,11 @@ function tidebookPane(app) {
 
 function stationsPane(app) {
   const v = app.view.player, visited = v.stationsVisited, count = visited.filter(Boolean).length;
+  const visitedTide = v.stationsVisitedTide || [];
   return `<div class="log-toolbar"><span class="log-count">Stations · Sixteen atolls. Sixteen files. ${count} of 16 visited.</span></div>
     <div class="station-list">${app.data.atolls.map((a) => `<article class="station-card ${visited[a.index] ? 'is-visited' : ''}">
       <div class="station-head"><span class="crest-plate">${crest(a.crest)}</span><div class="station-title"><span class="dossier-kicker">${esc(a.station.toUpperCase())} · STATION ${String(a.index + 1).padStart(2, '0')}</span><h3>${esc(a.name)}</h3><span class="small muted">“${esc(a.local)}”</span></div><span class="tag ${visited[a.index] ? 'tag--kelp' : ''}">${visited[a.index] ? 'Visited' : 'Not yet visited'}</span></div>
-      ${visited[a.index] ? `<p class="station-dossier">${esc(a.dossier[0])}</p><p class="station-dossier">${esc(a.dossier[1])}</p><p class="station-perk">Dossier opened · Tide ${fmtTide(app.view.period)} · station perk is flavour only</p>` : `<p class="station-heard">“${esc(a.heard)}”</p><p class="station-perk">Visit within 140 m to open the dossier.</p>`}
+      ${visited[a.index] ? `<p class="station-dossier">${esc(a.dossier[0])}</p><p class="station-dossier">${esc(a.dossier[1])}</p><p class="station-perk">Dossier opened · Tide ${fmtTide(visitedTide[a.index] >= 0 && visitedTide[a.index] != null ? visitedTide[a.index] : app.view.period)} · station perk is flavour only</p>` : `<p class="station-heard">“${esc(a.heard)}”</p><p class="station-perk">Visit within 140 m to open the dossier.</p>`}
     </article>`).join('')}</div>`;
 }
 

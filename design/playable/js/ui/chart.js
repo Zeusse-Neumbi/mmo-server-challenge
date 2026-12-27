@@ -8,6 +8,8 @@ import { nearestStation } from './hud.js';
 const W = 10000, VBW = 720, VBH = 560;
 const mx = (x) => (x / W) * VBW, my = (y) => (y / W) * VBH;
 const COMP = (dx, dy) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360) / 45) % 8];
+export const maxPan = (z) => Math.max(0, ((Number(z) || 1) - 1) / 2) * 100;
+const clampPan = (x, z) => { const lim = maxPan(z); return Math.max(-lim, Math.min(lim, Number(x) || 0)); };
 
 function mapSvg(app) {
   const v = app.view, p = v.player, hs = v.hotspot, hush = v.phase === 'hush';
@@ -15,8 +17,7 @@ function mapSvg(app) {
   const cands = v.tidebook.candidates || [];
   const visited = p.stationsVisited;
   let s = `<svg class="chart-svg" viewBox="0 0 ${VBW} ${VBH}" role="img" aria-label="Archipelago chart of the Sixteen Reefs">
-    <defs><radialGradient id="seaG" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#174F59"/><stop offset="0.65" stop-color="#0F3540"/><stop offset="1" stop-color="#0A242C"/></radialGradient></defs>
-    <rect width="${VBW}" height="${VBH}" fill="url(#seaG)" rx="6"/>
+    <rect width="${VBW}" height="${VBH}" fill="#0F3540" rx="6"/>
     <g stroke="rgba(143,193,221,0.12)" stroke-width="1">${[1, 2, 3, 4, 5, 6, 7].map((i) => `<line x1="0" y1="${i * 70}" x2="${VBW}" y2="${i * 70}"/><line x1="${i * 90}" y1="0" x2="${i * 90}" y2="${VBH}"/>`).join('')}</g>
     <text x="16" y="24" fill="rgba(245,244,237,0.5)" font-family="IBM Plex Mono, monospace" font-size="10" letter-spacing="1.5">CHART R-16 · THE SIXTEEN REEFS · SURVEY 1956</text>
     <g>`;
@@ -68,18 +69,20 @@ function info(app) {
       <div class="cs-main"><span class="dossier-kicker">Selected station · REF ${String(sel + 1).padStart(2, '0')}/16</span><b>${esc(a.name)} · ${esc(a.station)}</b><span>${dist <= app.data.gameplay.world.dockRadius ? 'You are docked here' : `${Math.round(dist)} m ${ang} from you`}${v.player.stationsVisited[sel] ? ' · visited' : ' · not yet visited'}</span></div>
       <button type="button" class="btn btn--primary" data-act="chart-course" data-fkey="chart-course" data-atoll="${sel}">Set course</button>
     </div>
-    <p class="chart-nearest">${icon('pin', 'ic ic--sm')} <span>Nearest station: ${esc(near.atoll.name)} · ${Math.round(near.dist)} m ${COMP(near.atoll.cx - p.x, near.atoll.cy - p.y)}. ${hush ? `The Hush — tide turns in ${fmtClock(v.secondsToTurn)}.` : `Wake at ${esc(hs.atollName)} · ${esc(v.titan.name)} · ${v.wakeCrowd} Wardens.`}</span></p>
+    <p class="chart-nearest">${icon('pin', 'ic ic--sm')} <span>Nearest station: ${esc(near.atoll.name)} · ${Math.round(near.dist)} m ${COMP(near.atoll.cx - p.x, near.atoll.cy - p.y)}. ${hush ? `The Hush — tide turns in <span data-live="turn">${fmtClock(v.secondsToTurn)}</span>.` : `Wake at ${esc(hs.atollName)} · ${esc(v.titan.name)} · ${v.wakeCrowd} Wardens.`}</span></p>
     <p class="chart-cands"><b>Tidebook candidates:</b> ${cands.length ? cands.map((c) => `${esc((app.data.atolls[c.atoll] || {}).name || '')} ${c.percent}% · ${Number(c.multiplier).toFixed(2)}×`).join(' · ') : '—'}</p>`;
 }
 
 function bodyHtml(app) {
   const v = app.view, z = app.sheet.zoom || 1;
+  const lim = maxPan(z), px = clampPan(app.sheet.panX, z), py = clampPan(app.sheet.panY, z);
   const hits = app.data.atolls.map((a) => `<button type="button" class="atoll-hit ${app.sheet.sel === a.index ? 'is-sel' : ''}" style="left:${(a.cx / W) * 100}%;top:${(a.cy / W) * 100}%" data-act="chart-sel" data-fkey="chart-atoll-${a.index}" data-atoll="${a.index}" aria-label="${esc(a.name)}, ${esc(a.station)}. Select for details." aria-pressed="${app.sheet.sel === a.index}"></button>`).join('');
-  const tools = `<div class="chart-tools-row" role="group" aria-label="Chart controls"><span class="chart-tools-label">Chart controls</span><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-out" data-z="out" aria-label="Zoom out" ${z <= 0.81 ? 'disabled' : ''}>−</button><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-in" data-z="in" aria-label="Zoom in" ${z >= 2.19 ? 'disabled' : ''}>+</button><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-fit" data-z="fit" aria-label="Fit all">Fit all</button><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-me" data-z="me" aria-label="Centre on me">Centre on me</button></div>`;
-  const map = `<div class="chart-map-col">${tools}<div class="chart-map-wrap"><div class="chart-zoom-layer" style="--z:${z}">${mapSvg(app)}${hits}</div></div></div>`;
+  const pan = `<div class="chart-pan-pad" role="group" aria-label="Pan chart"><button type="button" class="chart-tool" data-act="chart-pan" data-fkey="chart-pan-left" data-dx="-1" data-dy="0" aria-label="Pan left" ${px <= -lim ? 'disabled' : ''}>←</button><button type="button" class="chart-tool" data-act="chart-pan" data-fkey="chart-pan-up" data-dx="0" data-dy="-1" aria-label="Pan up" ${py <= -lim ? 'disabled' : ''}>↑</button><button type="button" class="chart-tool" data-act="chart-pan" data-fkey="chart-pan-down" data-dx="0" data-dy="1" aria-label="Pan down" ${py >= lim ? 'disabled' : ''}>↓</button><button type="button" class="chart-tool" data-act="chart-pan" data-fkey="chart-pan-right" data-dx="1" data-dy="0" aria-label="Pan right" ${px >= lim ? 'disabled' : ''}>→</button></div>`;
+  const tools = `<div class="chart-tools-row" role="group" aria-label="Chart controls"><span class="chart-tools-label">Chart controls</span>${pan}<button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-out" data-z="out" aria-label="Zoom out" ${z <= 0.81 ? 'disabled' : ''}>−</button><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-in" data-z="in" aria-label="Zoom in" ${z >= 2.19 ? 'disabled' : ''}>+</button><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-fit" data-z="fit" aria-label="Fit all">Fit all</button><button type="button" class="chart-tool" data-act="chart-zoom" data-fkey="chart-zoom-me" data-z="me" aria-label="Centre on me">Centre on me</button></div>`;
+  const map = `<div class="chart-map-col">${tools}<div class="chart-map-wrap"><div class="chart-zoom-layer" style="--z:${z};--px:${px}%;--py:${py}%">${mapSvg(app)}${hits}</div></div></div>`;
   const cands = v.tidebook.candidates || [];
   const candLine = `<p class="chart-cands"><b>Tidebook geometry:</b> ${v.phase === 'hush' ? 'Books closed for this tide.' : cands.map((c) => `${esc((app.data.atolls[c.atoll] || {}).name || '')} ${c.percent}% · pays ${Number(c.multiplier).toFixed(2)}×`).join(' · ')}</p>`;
-  const hint = `<p class="chart-hint">Set course closes the chart and auto-sails at cruising speed; cancel with the stick, a new pin, arrival or opening a sheet. Zoom: use Chart controls.</p>`;
+  const hint = `<p class="chart-hint">Set course closes the chart and auto-sails at cruising speed; cancel with the stick, a new pin, arrival or opening a sheet. Pan: drag the chart or use the arrow controls. Zoom: use Chart controls.</p>`;
   const sr = `<p class="sr-only">You are in Reef zone. Wake at ${esc(v.hotspot.atollName)}. Nearest station ${esc(nearestStation(v, app.data.atolls).atoll.name)}.</p>`;
   return { map, candLine, hint, sr };
 }
@@ -96,7 +99,7 @@ export function render(app, sheet) {
       <div class="chart-body">${map}<aside class="chart-side">${legends}${info(app)}${candLine}${hint}${sr}</aside></div></section>`;
   }
   return scrim() + `<section class="page-full almanac grain chart-page" role="dialog" aria-modal="true" aria-label="Archipelago Chart">
-    <header class="chart-head chart-head--phone"><div class="sh-top"><div class="row" style="gap:8px;min-width:0"><button type="button" class="icon-btn" data-act="close-sheet" data-fkey="sheet-close" aria-label="Close Chart">${icon('close')}</button><div style="min-width:0"><div class="sh-kicker">Chart R-16 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" style="font-size:21px">Archipelago Chart</h2></div></div></div><div class="sh-meta">${sheetClock(app)}<span class="mono small">${hush ? 'The Hush' : fmtClock(v.secondsToTurn) + ' to turn'}</span></div></header>
+    <header class="chart-head chart-head--phone"><div class="sh-top"><div class="row" style="gap:8px;min-width:0"><button type="button" class="icon-btn" data-act="close-sheet" data-fkey="sheet-close" aria-label="Close Chart">${icon('close')}</button><div style="min-width:0"><div class="sh-kicker">Chart R-16 · Tide ${fmtTide(v.period)}</div><h2 class="sh-title" tabindex="-1" data-fkey="sheet-title" style="font-size:21px">Archipelago Chart</h2></div></div></div><div class="sh-meta">${sheetClock(app)}<span class="mono small" data-live="phase-turn">${hush ? 'The Hush' : fmtClock(v.secondsToTurn) + ' to turn'}</span></div></header>
     <div class="chart-page-body">${map}<div class="chart-tray">${info(app)}${candLine}${hint}<div class="chart-legend-tray"><div class="kicker">Legend</div>${legend()}</div>${sr}</div></div></section>`;
 }
 
@@ -104,11 +107,23 @@ export const actions = {
   'chart-sel': (app, el) => { if (app.sheet) app.sheet.sel = Number(el.dataset.atoll); },
   'chart-zoom': (app, el) => {
     if (!app.sheet) return;
-    const z = el.dataset.z;
-    if (z === 'in') app.sheet.zoom = Math.min(2.2, Math.round(((app.sheet.zoom || 1) + 0.2) * 10) / 10);
-    else if (z === 'out') app.sheet.zoom = Math.max(0.8, Math.round(((app.sheet.zoom || 1) - 0.2) * 10) / 10);
-    else if (z === 'fit') app.sheet.zoom = 1;
-    else if (z === 'me') { app.sheet.zoom = 1; app.sheet.sel = nearestStation(app.view, app.data.atolls).index; }
+    const s = app.sheet, z = el.dataset.z;
+    if (z === 'in') s.zoom = Math.min(2.2, Math.round(((s.zoom || 1) + 0.2) * 10) / 10);
+    else if (z === 'out') s.zoom = Math.max(0.8, Math.round(((s.zoom || 1) - 0.2) * 10) / 10);
+    else if (z === 'fit') { s.zoom = 1; s.panX = 0; s.panY = 0; }
+    else if (z === 'me') {
+      const p = app.view.player;
+      s.zoom = Math.max(1.8, s.zoom || 1);
+      s.panX = clampPan((0.5 - p.x / W) * s.zoom * 100, s.zoom);
+      s.panY = clampPan((0.5 - p.y / W) * s.zoom * 100, s.zoom);
+      s.sel = nearestStation(app.view, app.data.atolls).index;
+    }
+    s.panX = clampPan(s.panX, s.zoom); s.panY = clampPan(s.panY, s.zoom);
+  },
+  'chart-pan': (app, el) => {
+    if (!app.sheet) return;
+    const s = app.sheet, z = s.zoom || 1;
+    s.panX = clampPan((s.panX || 0) + Number(el.dataset.dx || 0) * 10, z); s.panY = clampPan((s.panY || 0) + Number(el.dataset.dy || 0) * 10, z);
   },
   'chart-course': (app, el) => {
     const idx = Number(el.dataset.atoll);

@@ -66,7 +66,7 @@ test('a special catch during Last call defers to a ribbon and announces the logg
     assert.equal(h.app.pendingCards.length, 1);
     assert.equal(h.calls.ribbons.length, 1);
     assert.equal(h.calls.ribbons[0].special, true);
-    assert.equal(h.calls.ribbons[0].deferred, false);
+    assert.equal(h.calls.ribbons[0].deferred, true);
     assert.match(h.regions['sr-status'].textContent, /^Logged: /);
   } finally { h.restore(); }
 });

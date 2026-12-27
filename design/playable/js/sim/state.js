@@ -48,6 +48,7 @@ export function createInitialState(ctx, { seed, callSign }) {
   const py = clamp(spawnAtoll.cy + ctx.spawn.offsetY, 0, ctx.size);
   const stats = new Array(ctx.numStats).fill(0);
   const stationsVisited = ctx.atolls.map((a) => a.index === spawnAtoll.index);
+  const stationsVisitedTide = ctx.atolls.map((a) => a.index === spawnAtoll.index ? 0 : -1);
   const zones = ctx.zones;
   const crates = ctx.crates;
 
@@ -78,6 +79,7 @@ export function createInitialState(ctx, { seed, callSign }) {
       stats,
       eff: ctx.rules.statEffs(stats),
       stationsVisited,
+      stationsVisitedTide,
       log: {
         seen: new Array(nSp).fill(false),
         personalBest: new Array(nSp).fill(0),

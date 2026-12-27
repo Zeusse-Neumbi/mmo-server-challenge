@@ -100,7 +100,7 @@ test('Captain Log names the current Titan on join, then each surfaced Titan afte
   assert.match(html, /Showing 5 of 6\./);
   app.ui.logFilter = 'stamped';
   html = logbook.render(app, { kind: 'log', tab: 'titans' });
-  assert.match(html, /Showing 1 of 6\./);
+  assert.match(html, /Showing 0 of 6\./);
   const emptyLog = { ...app.view.player.log, titanSighted: app.view.player.log.titanSighted.map(() => false), titanLandings: app.view.player.log.titanLandings.map(() => 0), titanStamps: app.view.player.log.titanStamps.map(() => [false, false, false]) };
   html = logbook.render({ ...app, view: { ...app.view, player: { ...app.view.player, log: emptyLog } } }, { kind: 'log', tab: 'titans' });
   assert.match(html, /Showing 0 of 6\./);
