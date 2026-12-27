@@ -159,7 +159,7 @@
 .phase-style span { font-size: 12px; color: var(--foam-2); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ribbon-call { margin-top: 7px; padding-left: 8px; border-left: 3px solid var(--hud-brass); font-size: 12px; color: var(--foam-2); line-height: 1.3; }
 .ribbon-pause { margin-top: 6px; font-family: var(--font-display); font-weight: 700; font-size: 26px; line-height: 1; color: var(--hud-brass); text-align: center; letter-spacing: 0.12em; }
-.s6-progress { position: absolute; left: var(--g); right: 124px; bottom: 32px; z-index: 7; pointer-events: none; }
+.s6-progress { position: absolute; left: var(--g); right: 124px; bottom: max(12px, env(safe-area-inset-bottom, 0px)); z-index: 7; pointer-events: none; }
 .s6-progress-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; font-family: var(--font-mono); font-size: 12px; color: var(--foam); letter-spacing: 0.04em; text-transform: uppercase; }
 .s6-progress-head b { font-size: 13px; font-weight: 600; color: var(--hud-brass); }
 .s6-bar { height: 8px; background: var(--night-raised); border: 1px solid var(--foam-muted); border-radius: 4px; overflow: hidden; }
@@ -192,7 +192,6 @@
 .d-dial { display: flex; align-items: center; gap: 9px; justify-self: center; pointer-events: auto; padding: 6px 8px; background: transparent; border: 0; border-radius: 8px; color: var(--foam); cursor: pointer; }
 .d-dial:hover { background: var(--night-raised); }
 .d-dial:focus-visible { outline: 2px solid var(--hud-sea); outline-offset: 2px; }
-.d-dial .dial { --dial: 62px; }
 .d-dial-time { display: flex; flex-direction: column; line-height: 1.12; }
 .d-dial-time .big { font-family: var(--font-mono); font-weight: 600; font-size: 24px; letter-spacing: -0.03em; color: var(--foam); font-variant-numeric: tabular-nums; line-height: 1; }
 .d-dial-time .ph { font-family: var(--font-mono); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--hud-sea); white-space: nowrap; margin-top: 4px; }
@@ -244,14 +243,14 @@
 .hud--desktop .phase-ribbon { top: 168px; width: 430px; }
 .hud--desktop .crowd-badge { font-size: 11px; }
 .hud--desktop .s6-progress { display: none; }
-.hud--desktop .s6-readout { bottom: 132px; }
 .s6-readout { position: absolute; right: 24px; bottom: 214px; width: 280px; padding: 12px 14px; background: var(--night-raised); border: 1px solid var(--foam-muted); border-radius: 10px; z-index: 7; pointer-events: none; display: flex; flex-direction: column; gap: 9px; }
 .s6-readout .tension-pill { border: 0; background: none; padding: 0; justify-content: flex-start; }
 .band-scale { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--foam-2); margin-top: -5px; }
 .band-scale b { color: var(--hud-brass); }
 
 /* ── Fight catch column (brass-and-glass instrument, 60 Hz) ─────────── */
-.action-main { display: flex; align-items: flex-end; justify-content: flex-end; gap: 10px; }
+.action-main { display: flex; align-items: flex-end; justify-content: flex-end; gap: 10px; pointer-events: none; }
+.action-main > * { pointer-events: auto; }
 .action-main > .fight-bar { pointer-events: none; }
 .fight-bar { --fb-h: 96px; --fb-track-w: 30px; --fb-rail-w: 8px; display: flex; align-items: center; gap: 10px; width: max-content; color: var(--foam); }
 .fight-bar--phone { --fb-h: 108px; --fb-track-w: 28px; --fb-rail-w: 8px; flex-direction: column; align-items: center; gap: 4px; width: 66px; }
@@ -281,6 +280,7 @@
 .fight-bar--desktop .fb-state { font-size: 11px; }
 .fight-bar.is-slack .fb-state { color: var(--hud-sea); }
 .fight-bar.is-snapping .fb-state { color: var(--hud-stamp); }
+.fight-bar.is-leap .fb-state { color: var(--hud-brass); }
 .fight-bar.is-snapping .fb-fish { animation: fb-fish-shake 0.18s linear infinite; }
 html[data-motion="reduce"] .fb-leap, html[data-motion="reduce"] .fight-bar.is-snapping .fb-fish { animation: none !important; }
 .hud--phone .s6-progress { right: calc(var(--g) + 166px); }
@@ -340,9 +340,10 @@ html[data-motion="reduce"] .fb-leap, html[data-motion="reduce"] .fight-bar.is-sn
 .tag-next { font-size: 12.5px; line-height: 1.4; color: var(--ink-muted); }
 .tag-actions { display: flex; gap: 8px; padding: 0 14px 13px; }
 .tag-actions .btn { flex: 1; min-height: 48px; padding: 0 8px; font-size: 14px; }
-.tag-receipt { position: absolute; left: 20px; bottom: 88px; z-index: 20; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 12px; background: var(--night-raised); border: 1px solid var(--hud-brass); border-radius: 6px; color: var(--foam); font-size: 12.5px; font-weight: 600; cursor: pointer; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
-.tag-receipt .ic { color: var(--hud-brass); width: 16px; height: 16px; }
-.tag-receipt--desktop { left: 50%; bottom: auto; top: 86px; transform: translateX(-50%); }
+.tag-receipt { position: absolute; left: var(--g, 20px); bottom: calc(var(--sab, 0px) + var(--navh, 56px) + 88px); max-width: calc(100% - var(--g, 20px) - 110px); z-index: 20; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 12px; background: var(--night-raised); border: 1px solid var(--hud-brass); border-radius: 6px; color: var(--foam); font-size: 12.5px; font-weight: 600; cursor: pointer; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
+.tag-receipt .ic { color: var(--hud-brass); width: 16px; height: 16px; flex: none; }
+.tag-receipt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-receipt--desktop { left: auto; right: 24px; bottom: auto; top: 92px; max-width: none; transform: none; }
 
 /* ── Catch Ribbon (S7 common) ────────────────────────────────────────── */
 .catch-ribbon { position: absolute; left: 50%; transform: translateX(-50%); bottom: 272px; width: 350px; z-index: 20; display: flex; align-items: center; gap: 10px; padding: 6px 4px 6px 12px; background: var(--paper-ivory); color: var(--ink); border: 1px solid var(--paper-edge); border-left: 3px solid var(--kelp); border-radius: 4px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38); }
@@ -366,7 +367,8 @@ html[data-motion="reduce"] .primary-btn.is-hook, html[data-motion="reduce"] .pri
 html[data-motion="reduce"] .primary-btn.is-down .press-ring { opacity: 1; transform: none; }
 
 /* ── Orientation coach card, turn banner, bobber + bite ring ─────────── */
-.orient-card { position: absolute; top: 212px; left: 50%; transform: translateX(-50%); width: 312px; max-width: calc(100% - 32px); z-index: 7; padding: 2px 12px 8px; background: var(--night-raised); border: 1px solid var(--hud-brass); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4); pointer-events: auto; }
+.orient-card { position: absolute; top: 236px; left: 50%; transform: translateX(-50%); width: 312px; max-width: calc(100% - 32px); z-index: 7; padding: 2px 12px 8px; background: var(--night-raised); border: 1px solid var(--hud-brass); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4); pointer-events: auto; }
+.hud--phone:has(.turn-banner) .orient-card, .hud--phone:has(.turn-banner) .wake-chip { display: none !important; }
 .orient-card--desktop { top: 84px; left: 20px; transform: none; }
 .orient-card .row { min-height: 40px; }
 .orient-main { margin: 0 !important; font-size: 15px; font-weight: 600; color: var(--foam); line-height: 1.3; }

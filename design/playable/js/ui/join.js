@@ -25,7 +25,7 @@ export function render(app) {
           <button type="button" class="btn btn--ghost btn--sm" data-act="join-cancel">Cancel</button>
         </div>
         <p class="helper" id="callsign-help">Letters, numbers, spaces, _ - . · 16 characters.</p>
-        ${err ? `<p class="field-err" id="callsign-err" data-err="callsign" role="alert">${icon('alert', 'ic ic--sm')}<span>${esc(err)}</span></p>` : ''}
+        ${err ? `<p class="field-err" id="callsign-err" data-err="callsign">${icon('alert', 'ic ic--sm')}<span>${esc(err)}</span></p>` : ''}
       </div>`
     : `<div class="call-row"><span class="call-text">You’ll join as <b>${esc(app.callSign)}</b></span><button type="button" class="link-btn" data-act="join-edit" aria-label="Edit call sign, currently ${esc(app.callSign)}">Edit</button></div>`;
   return `<div class="scene scene--join" data-device="${device}">

@@ -2,7 +2,7 @@
 import { createLocalAdapter } from '../sim/adapter.local.js';
 import { createGameClient } from '../client.js';
 import { savePrefs, loadCallSign, saveCallSign, loadOrientation, saveOrientation, sanitizeCallSign } from '../store.js';
-import { announce } from './dom.js';
+import { announce, remifyFontSizes } from './dom.js';
 import * as hud from './hud.js';
 import { renderBoot } from './boot.js';
 import * as join from './join.js';
@@ -36,6 +36,7 @@ export function lifecycleMethods() {
 async init() {
       this.callSign = loadCallSign(this.data.gameplay.callsign.default);
       this.orientation = loadOrientation();
+      remifyFontSizes();
       this.applyPrefs();
       this.updateLayout(true);
       this.bindGlobal();
@@ -157,12 +158,15 @@ async init() {
     applyPrefs() {
       const p = this.prefs;
       this.root.dataset.text = p.textSize;
+      document.documentElement.dataset.text = p.textSize;
       this.root.dataset.hand = p.leftHanded ? 'left' : 'right';
       this.root.dataset.contrast = p.highContrast ? 'high' : 'normal';
       this.root.dataset.quality = p.quality;
       this.root.dataset.captions = p.captions ? 'on' : 'off';
+      this.root.dataset.onscreen = p.onscreen ? '1' : '0';
       if (!p.captions) this.caption = null;
-      document.documentElement.dataset.motion = (p.reduceMotion || p.reducedVisuals) ? 'reduce' : 'normal';
+      document.documentElement.dataset.motion = p.reduceMotion ? 'reduce' : 'normal';
+      document.documentElement.dataset.visuals = p.reducedVisuals ? 'reduce' : 'normal';
       document.documentElement.dataset.hand = p.leftHanded ? 'left' : 'right';
       this.sound.setPrefs(p);
       if (this.client) { this.client.reelMode = p.reelMode; }

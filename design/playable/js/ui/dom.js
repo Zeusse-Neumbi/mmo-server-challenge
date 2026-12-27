@@ -30,8 +30,9 @@ export function fmtClock(sec) {
 export function pct(x) { return Math.round((Number(x) || 0) * 100); }
 export function signed(n) { return (n > 0 ? '+' : '') + n; }
 
-let politeId = 0, assertiveId = 0, politePending = 0;
-/** Announce through the two locked persistent live regions. Quiet hints never overwrite an event reply. */
+let assertiveId = 0, politeQueue = [], politeBusy = false;
+const POLITE_GAP_MS = 800;
+/** Announce through the two locked persistent live regions. Polite copy queues; quiet hints yield to events. */
 export function announce(text, assertive = false, quiet = false) {
   if (!text) return;
   if (assertive) {
@@ -43,16 +44,34 @@ export function announce(text, assertive = false, quiet = false) {
     return;
   }
   const el = document.getElementById('sr-status');
-  if (!el) return;
-  if (quiet && politePending) return;
-  const id = ++politeId;
-  politePending = quiet ? 0 : 1;
+  if (!el || (quiet && (politeBusy || politeQueue.length))) return;
+  politeQueue.push(String(text));
+  if (!politeBusy) flushPolite(el);
+}
+function flushPolite(el) {
+  if (!politeQueue.length) { politeBusy = false; return; }
+  politeBusy = true;
+  const text = politeQueue.shift();
   el.textContent = '';
   window.setTimeout(() => {
-    if (id !== politeId) return;
-    el.textContent = String(text);
-    politePending = 0;
+    el.textContent = text;
+    window.setTimeout(() => flushPolite(el), POLITE_GAP_MS);
   }, 30);
+}
+
+/** Convert stylesheet px font sizes to rem once so root font-size (Text size S/M/L) scales all type. */
+export function remifyFontSizes(sheets = typeof document !== 'undefined' ? document.styleSheets : []) {
+  const walk = (rules) => {
+    for (const rule of Array.from(rules || [])) {
+      if (rule.cssRules) walk(rule.cssRules);
+      const fs = rule.style && rule.style.getPropertyValue ? rule.style.getPropertyValue('font-size').trim() : '';
+      const m = /^(\d+(?:\.\d+)?)px$/.exec(fs);
+      if (m) rule.style.setProperty('font-size', `${+(Number(m[1]) / 16).toFixed(6)}rem`);
+    }
+  };
+  for (const sheet of Array.from(sheets || [])) {
+    try { walk(sheet.cssRules); } catch (e) { /* cross-origin sheet */ }
+  }
 }
 
 /** Capture the focus target inside a host before it re-renders. */

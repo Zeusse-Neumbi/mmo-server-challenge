@@ -33,11 +33,12 @@ export function createRenderer(app, canvas) {
     try { return window.matchMedia('(pointer: coarse)').matches ? 'mid' : 'high'; } catch (e) { return 'mid'; }
   }
   const dprCap = () => ({ high: 2, mid: 1.5, low: 1 })[tier()];
-  const reduced = () => !!(app.prefs.reduceMotion || app.prefs.reducedVisuals);
+  const reduced = () => !!app.prefs.reducedVisuals;
+  const motionReduced = () => !!app.prefs.reduceMotion;
   const normZoom = () => zoom / (app.layout === 'desktop' ? 3.2 : 2.6);
 
   const env = {
-    W, H, dpr, ppu: 0.43, ctx, cam, reduced, tier,
+    W, H, dpr, ppu: 0.43, ctx, cam, reduced, motionReduced, tier,
     pose: { x: 0, y: 0, px: 0, py: 0, len: 0, ang: 0 },
   };
 
@@ -71,6 +72,7 @@ export function createRenderer(app, canvas) {
     env.ppu = (Math.min(W, H) / 900) * normZoom();
     const px = view && view.player ? view.player.x : cam.x, py = view && view.player ? view.player.y : cam.y;
     if (!camReady) { cam.x = px; cam.y = py; camReady = true; cam.lastDx = 0; cam.lastDy = -1; }
+    else if (motionReduced()) { cam.x = px; cam.y = py; }
     else { const k = 1 - Math.pow(0.002, d); cam.x += (px - cam.x) * k; cam.y += (py - cam.y) * k; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);

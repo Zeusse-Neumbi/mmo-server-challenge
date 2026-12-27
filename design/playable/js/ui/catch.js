@@ -29,7 +29,7 @@ export function render(app, dialog) {
   const dex = d.dexRewardCents > 0 ? `<div class="inline-receipt" style="margin:0">${icon('check', 'ic ic--sm')} <span>Zone complete · ${esc(zone.name)} · +${money(d.dexRewardCents)}</span></div>` : '';
   return `<button type="button" class="dialog-scrim" data-act="close-dialog" tabindex="-1" aria-label="Close Catch Card"></button>
   <div class="dialog-center"><section class="catch-card ${desktop ? 'catch-card--desktop' : ''} almanac grain" role="dialog" aria-modal="true" aria-labelledby="cc-title">
-    <header class="cc-head"><div class="row row--between"><div><div class="sh-kicker">Form C-3 · Catch record · Tide ${fmtTide(app.view.period)}</div><h2 class="sh-title" id="cc-title" tabindex="-1" data-autofocus data-fkey="dialog-title">Catch Card</h2></div><button type="button" class="icon-btn" data-act="close-dialog" aria-label="Close Catch Card" tabindex="-1">${icon('close')}</button></div></header>
+    <header class="cc-head"><div class="row row--between"><div><div class="sh-kicker">Form C-3 · Catch record · Tide ${fmtTide(app.view.period)}</div><h2 class="sh-title" id="cc-title" tabindex="-1" data-autofocus data-fkey="dialog-title">Catch Card</h2></div><button type="button" class="icon-btn" data-act="close-dialog" aria-label="Close Catch Card" data-fkey="catch-close">${icon('close')}</button></div></header>
     <div class="cc-meta">${sheetClock(app)}</div>
     <div class="cc-body">
       <div class="cc-plate">${art}<span class="stamp stamp--kelp">${tag ? tag[2] : 'Logged'}</span></div>
@@ -46,3 +46,17 @@ export function render(app, dialog) {
 }
 
 export const actions = {};
+
+/** Space dismisses an open Catch Card unless a control owns the key (native buttons click themselves). */
+export function catchSpaceDismiss(e, doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc || (e.key !== ' ' && e.key !== 'Spacebar') || e.repeat) return false;
+  const card = doc.querySelector('.dialog-root .catch-card');
+  if (!card) return false;
+  const t = e.target;
+  if (t && t.closest && t.closest('button, a, input, select, textarea, summary')) return false;
+  e.preventDefault();
+  const close = card.querySelector('[data-act="close-dialog"]');
+  if (close && close.click) close.click();
+  return true;
+}
+if (typeof document !== 'undefined') document.addEventListener('keydown', (e) => { catchSpaceDismiss(e); });

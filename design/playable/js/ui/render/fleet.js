@@ -1,6 +1,6 @@
 // Fleet, player launch, cast line/bobber, fight splashes, course/pin markers,
 // splash FX and the off-screen Wake pointer.
-import { TAU, C, hash, makeCanvas, glowSprite, drawGlow } from './palette.js';
+import { TAU, C, hash, clamp, makeCanvas, glowSprite, drawGlow } from './palette.js';
 import { PAL, drawTitan } from './titan-shapes.js';
 
 const HULLS = [
@@ -221,8 +221,9 @@ export function createFleetLayer(env) {
   }
 
   function drawFleet(ctx, view, now) {
-    const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H, red = env.reduced();
-    const t = red ? 0 : now / 1000;
+    const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H;
+    const stop = env.reduced() || (env.motionReduced && env.motionReduced());
+    const t = stop ? 0 : now / 1000;
     const z = Math.max(0.7, Math.min(1.8, ppu / 0.433));
     const tier = env.tier(), cap = TIER_CAP[tier] || TIER_CAP.high;
     const bots = view.bots || [];
@@ -239,9 +240,9 @@ export function createFleetLayer(env) {
       const type = b.launch || 0, rank = b.rank || 0, pennant = b.pennant || 0;
       const L = (10.5 + type * 2.9) * (1 + rank * 0.022) * z * 0.92;
       const lod = tier === 'low' || L < 15;
-      drawBoat(ctx, x, y + (red ? 0 : Math.sin(t * 1.4 + b.id) * 0.6), ang, L, {
+      drawBoat(ctx, x, y + (stop ? 0 : Math.sin(t * 1.4 + b.id) * 0.6), ang, L, {
         type, rank, pennant, moving, lod, wake: moving, hull: hullSprite(type, pennant),
-        trail: red ? 0 : (t * 30 + b.id * 7) % (L * 0.3),
+        trail: stop ? 0 : (t * 30 + b.id * 7) % (L * 0.3),
       });
     }
     // player launch
@@ -251,16 +252,17 @@ export function createFleetLayer(env) {
     let ang = -Math.PI / 2;
     if (p.moving && (pdx !== 0 || pdy !== 0)) { ang = Math.atan2(pdy, pdx); cam.lastDx = pdx; cam.lastDy = pdy; }
     else if (Number.isFinite(cam.lastDx) && Number.isFinite(cam.lastDy) && (cam.lastDx !== 0 || cam.lastDy !== 0)) ang = Math.atan2(cam.lastDy, cam.lastDx);
-    const bob = red ? 0 : Math.sin(t * 1.8) * 0.9, L = 24 * z;
-    drawBoat(ctx, px, py + bob, ang, L, { player: true, moving: p.moving, wake: p.moving, trail: red ? 0 : (t * 36) % 12 });
+    const bob = stop ? 0 : Math.sin(t * 1.8) * 0.9, L = 24 * z;
+    drawBoat(ctx, px, py + bob, ang, L, { player: true, moving: p.moving, wake: p.moving, trail: stop ? 0 : (t * 36) % 12 });
     const ca = Math.cos(ang), sa = Math.sin(ang), lx = L * 0.56, ly = -L * 0.05;
     env.pose.x = px + lx * ca - ly * sa; env.pose.y = py + bob + lx * sa + ly * ca;
     env.pose.px = px; env.pose.py = py; env.pose.len = L; env.pose.ang = ang;
   }
 
   function drawCast(ctx, app, view, now) {
-    const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H, red = env.reduced();
-    const t = red ? 0 : now / 1000;
+    const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H;
+    const stop = env.reduced() || (env.motionReduced && env.motionReduced());
+    const t = stop ? 0 : now / 1000;
     const zc = Math.max(0.9, Math.min(1.45, ppu / 0.9));
     const p = view.player;
     const px = (p.x - cam.x) * ppu + W / 2, py = (p.y - cam.y) * ppu + H / 2;
@@ -271,7 +273,7 @@ export function createFleetLayer(env) {
       const biting = !!view.cast.biting;
       const dx = bx - tipX, dy = by - tipY, d = Math.hypot(dx, dy) || 1;
       let nx = -dy / d, ny = dx / d; if (ny < 0) { nx = -nx; ny = -ny; }
-      const sag = biting ? (red ? 1.5 : 2.4 + Math.sin(t * 34) * 1.1) : Math.min(d * 0.15, 30 * zc) + 5;
+      const sag = biting ? (stop ? 1.5 : 2.4 + Math.sin(t * 34) * 1.1) : Math.min(d * 0.15, 30 * zc) + 5;
       const cx = (tipX + bx) / 2 + nx * sag, cy = (tipY + by) / 2 + ny * sag;
       ctx.lineCap = 'round';
       ctx.strokeStyle = 'rgba(4,16,20,0.4)'; ctx.lineWidth = 2.8;
@@ -279,7 +281,7 @@ export function createFleetLayer(env) {
       ctx.strokeStyle = biting ? 'rgba(247,213,138,0.96)' : 'rgba(245,244,237,0.88)';
       ctx.lineWidth = biting ? 1.7 : 1.3;
       ctx.beginPath(); ctx.moveTo(tipX, tipY); ctx.quadraticCurveTo(cx, cy, bx, by); ctx.stroke();
-      drawBobber(ctx, bx, by, biting, t, red, zc);
+      drawBobber(ctx, bx, by, biting, t, stop, zc);
     }
 
     const course = app.client && app.client.course, pin = app.client && app.client.pin;
@@ -288,7 +290,7 @@ export function createFleetLayer(env) {
       const dx = cx - px, dy = cy - py, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
       ctx.strokeStyle = 'rgba(4,16,20,0.34)'; ctx.lineWidth = 4;
       ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(cx, cy); ctx.stroke();
-      ctx.strokeStyle = '#A8D6EE'; ctx.lineWidth = 1.7; ctx.setLineDash([8, 7]); ctx.lineDashOffset = red ? 0 : -(now * 0.02) % 15;
+      ctx.strokeStyle = '#A8D6EE'; ctx.lineWidth = 1.7; ctx.setLineDash([8, 7]); ctx.lineDashOffset = stop ? 0 : -(now * 0.02) % 15;
       ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(cx, cy); ctx.stroke(); ctx.setLineDash([]);
       if (d > 96) {
         for (const u of [0.38, 0.64]) {
@@ -301,7 +303,7 @@ export function createFleetLayer(env) {
           ctx.stroke();
         }
       }
-      const pr = red ? 1 : 1 + 0.08 * Math.sin(t * 3);
+      const pr = stop ? 1 : 1 + 0.08 * Math.sin(t * 3);
       drawGlow(ctx, envGoldGlow, cx, cy, 26, 0.45);
       ctx.fillStyle = 'rgba(12,18,18,0.78)'; ctx.strokeStyle = C.gold; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.arc(cx, cy, 8 * pr, 0, TAU); ctx.fill(); ctx.stroke();
@@ -332,8 +334,9 @@ export function createFleetLayer(env) {
   function drawFight(ctx, view, now) {
     const f = view.fight;
     if (!f) return;
-    const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H, red = env.reduced();
-    const t = red ? 0 : now / 1000;
+    const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H;
+    const stop = env.reduced() || (env.motionReduced && env.motionReduced());
+    const t = stop ? 0 : now / 1000;
     const z = Math.max(0.7, Math.min(1.8, ppu / 0.433));
     const p = view.player, pose = env.pose;
     const px = (p.x - cam.x) * ppu + W / 2, py = (p.y - cam.y) * ppu + H / 2;
@@ -341,8 +344,8 @@ export function createFleetLayer(env) {
     const hasCam = Number.isFinite(cam.lastDx) && Number.isFinite(cam.lastDy) && (cam.lastDx !== 0 || cam.lastDy !== 0);
     const dx0 = hasCam ? cam.lastDx : 0.7, dy0 = hasCam ? cam.lastDy : -0.4;
     const isT = !!f.isTitan;
-    const pull = red ? 1.06 : 1.06 + 0.1 * Math.sin(t * 6.5);
-    const side = red ? 6 : Math.sin(t * 4.7) * 11;
+    const pull = stop ? 1.06 : 1.06 + 0.1 * Math.sin(t * 6.5);
+    const side = stop ? 6 : Math.sin(t * 4.7) * 11;
     const fx = (p.x + 50 * dx0 * pull - dy0 * side - cam.x) * ppu + W / 2;
     const fy = (p.y + 50 * dy0 * pull + dx0 * side - cam.y) * ppu + H / 2;
     // taut line
@@ -353,7 +356,7 @@ export function createFleetLayer(env) {
     ctx.beginPath(); ctx.moveTo(tipX, tipY); ctx.lineTo(fx, fy); ctx.stroke();
     // splash at the player launch
     ctx.save(); ctx.translate(px, py);
-    const R = (pose.len || 44) * 0.88, rot = red ? 0.3 : t * 1.6;
+    const R = (pose.len || 44) * 0.88, rot = stop ? 0.3 : t * 1.6;
     ctx.strokeStyle = 'rgba(236,248,246,0.74)'; ctx.lineWidth = 2.2;
     ctx.setLineDash([R * 0.42, R * 0.5]); ctx.lineDashOffset = -rot * R;
     ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.stroke();
@@ -362,18 +365,18 @@ export function createFleetLayer(env) {
     ctx.beginPath(); ctx.arc(0, 0, R * 1.16, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = 'rgba(245,250,248,0.82)';
     for (let i = 0; i < 7; i++) {
-      const ph = red ? 0.45 : (t * 1.7 + i / 7) % 1, a = i * 0.9 + (red ? 0 : t * 0.6), rr = R * (0.92 + ph * 0.42);
+      const ph = stop ? 0.45 : (t * 1.7 + i / 7) % 1, a = i * 0.9 + (stop ? 0 : t * 0.6), rr = R * (0.92 + ph * 0.42);
       ctx.globalAlpha = (1 - ph) * 0.85;
       ctx.beginPath(); ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr * 0.86, 1.2 + (1 - ph) * 1.8, 0, TAU); ctx.fill();
     }
     ctx.globalAlpha = 1;
     ctx.restore();
     // hooked fish / Titan under the surface
-    const angF = Math.atan2(fy - py, fx - px), breathe = red ? 1 : 1 + 0.05 * Math.sin(t * 6);
+    const angF = Math.atan2(fy - py, fx - px), breathe = stop ? 1 : 1 + 0.05 * Math.sin(t * 6);
     const sc = (isT ? 0.36 : 0.3) * z * breathe;
     ctx.save(); ctx.translate(fx, fy);
     ctx.strokeStyle = isT ? 'rgba(231,184,92,0.5)' : 'rgba(168,214,232,0.52)'; ctx.lineWidth = 1.6;
-    ctx.setLineDash(isT ? [7, 5] : [5, 5]); ctx.lineDashOffset = red ? 0 : -t * 14;
+    ctx.setLineDash(isT ? [7, 5] : [5, 5]); ctx.lineDashOffset = stop ? 0 : -t * 14;
     ctx.beginPath(); ctx.ellipse(0, 0, (isT ? 58 : 26) * sc, (isT ? 42 : 15) * sc, angF, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
     if (isT) {
       const tid = f.titanId != null ? f.titanId : 0, pal = PAL[((tid % 6) + 6) % 6];
@@ -381,11 +384,11 @@ export function createFleetLayer(env) {
       drawTitan(ctx, tid, { fill: 'rgba(5,24,30,0.84)', edge: `rgba(${pal.glow},0.75)`, detail: 'rgba(190,226,234,0.5)', hat: 'rgba(231,184,92,0.85)', lureCol: '#F7D58A', lure: 0.85 });
     } else {
       ctx.rotate(angF); ctx.scale(sc, sc);
-      drawFish(ctx, red ? 0.1 : Math.sin(t * 9) * 0.16);
+      drawFish(ctx, stop ? 0.1 : Math.sin(t * 9) * 0.16);
     }
     ctx.restore();
     // pulsing ring at the fish
-    if (!red) {
+    if (!stop) {
       const ph = (t * 1.4) % 1;
       ctx.strokeStyle = isT ? C.gold : 'rgba(245,244,237,0.62)'; ctx.globalAlpha = (1 - ph) * 0.8; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(fx, fy, (isT ? 46 : 20) * z * 0.6 + ph * 26, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
@@ -398,12 +401,13 @@ export function createFleetLayer(env) {
   function drawFx(ctx, app, now) {
     const fx = app.fx;
     if (!fx || !fx.length) return;
-    const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H, red = env.reduced();
+    const ppu = env.ppu, cam = env.cam, W = env.W, H = env.H;
+    const stop = env.reduced() || (env.motionReduced && env.motionReduced());
     for (let i = 0; i < fx.length; i++) {
       const f = fx[i];
       let age = (now - f.at) / 1200;
       if (age < 0 || age > 1) continue;
-      if (red) age = 0.32;
+      if (stop) age = 0.32;
       const x = (f.x - cam.x) * ppu + W / 2, y = (f.y - cam.y) * ppu + H / 2;
       if (x < -60 || x > W + 60 || y < -60 || y > H + 60) continue;
       const k = f.scale || 1, splash = f.kind === 'splash', a = (1 - age) * 0.8;
@@ -428,9 +432,11 @@ export function createFleetLayer(env) {
     const hs = view.hotspot, ppu = env.ppu, cam = env.cam, W = env.W, H = env.H;
     const wx = (hs.x - cam.x) * ppu + W / 2, wy = (hs.y - cam.y) * ppu + H / 2;
     if (wx > -10 && wx < W + 10 && wy > -10 && wy < H + 10) return;
-    const cx = W / 2, cy = H / 2, ang = Math.atan2(wy - cy, wx - cx), m = Math.min(W, H) * 0.37;
-    const x = cx + Math.cos(ang) * m, y = cy + Math.sin(ang) * m;
-    const dist = Math.round(Math.hypot(hs.x - view.player.x, hs.y - view.player.y));
+    const cx = W / 2, cy = H / 2, ang = Math.atan2(wy - cy, wx - cx);
+    const pad = Math.min(36, W / 2, H / 2);
+    const m = Math.max(0, Math.min(Math.min(W, H) * 0.37, W / 2 - pad, H / 2 - pad));
+    const x = clamp(cx + Math.cos(ang) * m, pad, W - pad), y = clamp(cy + Math.sin(ang) * m, pad, H - pad);
+    const dist = Math.hypot(hs.x - view.player.x, hs.y - view.player.y);
     const hush = view.phase === 'hush', col = hush ? '#C9C5B8' : C.gold;
     ctx.save(); ctx.translate(x, y);
     ctx.fillStyle = 'rgba(10,16,15,0.86)'; ctx.strokeStyle = col; ctx.lineWidth = 1.6;
@@ -442,9 +448,15 @@ export function createFleetLayer(env) {
     ctx.beginPath(); ctx.moveTo(28, 0); ctx.lineTo(18.5, -6.2); ctx.lineTo(20.6, 0); ctx.lineTo(18.5, 6.2); ctx.closePath(); ctx.fill();
     ctx.restore();
     ctx.font = '600 10px "IBM Plex Mono", ui-monospace, monospace'; ctx.fillStyle = '#F5F4ED'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(`${(dist / 1000).toFixed(1)}k`, 0, -1);
+    ctx.fillText(wakeDistanceLabel(dist), 0, -1);
     ctx.restore();
   }
 
   return { drawFleet, drawCast, drawFight, drawFx, drawOffscreenWake };
+}
+
+/** Off-screen Wake pointer distance: metres below 1 km, one-decimal km above. */
+export function wakeDistanceLabel(dist) {
+  const m = Math.max(0, Number(dist) || 0);
+  return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)}k`;
 }

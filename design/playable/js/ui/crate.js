@@ -17,7 +17,7 @@ export function render(app, dialog) {
     const pct = Math.round(c.boost * 100);
     const on = sel === c.index;
     const label = `${rar.name}. ${st.name} plus ${pct} percent. ${st.description}${on ? ' Selected.' : ''}`;
-    return `<button type="button" class="pick-card" role="radio" aria-checked="${on}" aria-pressed="${on}" data-act="crate-pick" data-fkey="crate-card-${c.index}" data-index="${c.index}" aria-label="${esc(label)}">
+    return `<button type="button" class="pick-card" role="radio" aria-checked="${on}" data-act="crate-pick" data-fkey="crate-card-${c.index}" data-index="${c.index}" aria-label="${esc(label)}">
       <span class="pick-mark" aria-hidden="true">${icon(STAT_ICON[c.stat] || 'crate', 'ic ic--lg')}</span>
       <span class="pick-info"><span class="pick-tier tier-${esc(rar.name.toLowerCase())}">${tierChip(rar.name)}</span><span class="pick-name">${esc(st.name)} <b>+${pct}%</b></span><span class="pick-desc">${esc(st.description)}</span></span>
       <span class="pick-sel">${icon('check', 'ic ic--xs')} Selected</span>
