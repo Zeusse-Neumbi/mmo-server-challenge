@@ -108,7 +108,7 @@ export function createInitialState(ctx, { seed, callSign }) {
     tidebook: {
       balanceTenths: ctx.tidebookCfg.allowanceTenths,
       slip: null,
-      pendingSettlement: null,
+      unsettled: new Map(),
       resultCache: new Map(),
       lastResult: null,
       session: {

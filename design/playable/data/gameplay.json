@@ -34,7 +34,7 @@
     "minPayout": 1.01,
     "courtesyBelowTenths": 10,
     "courtesyCreditTenths": 10,
-    "candidatesRays": 2048,
+    "candidatesRays": 4096,
     "lockTick": 1000,
     "quickStakes": [
       1,

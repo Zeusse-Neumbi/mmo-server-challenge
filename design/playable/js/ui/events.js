@@ -170,12 +170,13 @@ export function handleSimEvent(app, ev) {
       app.glance = ev;
       break;
     case 'S_TIDE_SIGNED': {
-      app.lastSlip = { period: ev.period, atoll: ev.atoll, stake: ev.stake, multiplier: ev.multiplier, percent: ev.percent };
+      app.lastSlip = { period: ev.period, atoll: ev.atoll, stake: ev.stake, multiplierCents: ev.multiplierCents, multiplier: ev.multiplier, percent: ev.percent };
       app.sfx('slip'); app.haptic('slip'); app.markStep(4);
       announce(`Slip stamped: ${ev.stake} ${ev.stake === 1 ? 'chit' : 'chits'} on ${atollName(app, ev.atoll)} at ${ev.percent} percent.`);
       break;
     }
     case 'S_TIDE_TORN':
+      app.glance = null;
       app.sfx('soft'); app.toast('Slip torn up. Stake returned.');
       break;
     case 'S_TIDE_LOCKED':

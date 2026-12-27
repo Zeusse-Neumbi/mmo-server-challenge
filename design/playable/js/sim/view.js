@@ -21,6 +21,7 @@ function copySlip(slip) {
     stakeTenths: slip.stakeTenths,
     period: slip.period,
     percent: slip.percent,
+    multiplierCents: slip.multiplierCents,
     multiplier: slip.multiplier,
     returnsTenths: slip.returnsTenths,
     locked: !!slip.locked,
@@ -82,7 +83,8 @@ export function buildView(state, ctx) {
   const candidates = candidatesForPeriod(state, ctx, state.period).map((c) => ({ ...c }));
   const locked = periodTick >= ctx.lockTick;
   const slip = copySlip(tb.slip);
-  const pending = tb.pendingSettlement ? copySlip(tb.pendingSettlement) : null;
+  const pendingKeys = tb.unsettled && tb.unsettled.size ? [...tb.unsettled.keys()] : [];
+  const pending = pendingKeys.length ? copySlip(tb.unsettled.get(Math.max(...pendingKeys))) : null;
   const result = tb.lastResult ? { ...tb.lastResult } : null;
   const session = tb.session;
 

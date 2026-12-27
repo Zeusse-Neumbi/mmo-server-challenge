@@ -1,11 +1,15 @@
 // Tidebook command handlers (sign / tear up / glance / settle) and the
 // per-tide hooks for the lock tick and the Turn. All chits are integer
 // tenths of a chit; stakes are whole chits 1..maxStake. The Pool returns
-// `returnRate` (0.95): return_tenths = floor(stake_chits * 10 * multiplier).
+// `returnRate` (0.95): returnsTenths = floor(stake * multiplierCents / 10).
 // One signed slip per period; signing again replaces it (old escrow is
-// refunded first). Settlement is idempotent per period and cached.
+// refunded first). Turn carries slips into a bounded per-period map awaiting
+// C_TIDE_SETTLE; settlement is idempotent per period and cached.
 
+import { returnsTenths } from '../engine/rules.js';
 import { candidatesForPeriod } from './candidates.js';
+
+const UNSETTLED_MAX = 8;
 
 export function tideIsLocked(state, ctx) {
   return state.tick % ctx.periodTicks >= ctx.lockTick;
@@ -42,7 +46,7 @@ export function tideSign(state, ctx, msg, emit, reject) {
   if (existing) tb.balanceTenths += existing.stakeTenths; // refund escrow of the replaced slip
   const stakeTenths = msg.stake * 10;
   tb.balanceTenths -= stakeTenths;
-  const returnsTenths = Math.floor(msg.stake * 10 * cand.multiplier);
+  const slipReturns = returnsTenths(msg.stake, cand.multiplierCents);
   tb.slip = {
     atoll: cand.atoll,
     atollName: cand.atollName,
@@ -50,8 +54,9 @@ export function tideSign(state, ctx, msg, emit, reject) {
     stakeTenths,
     period,
     percent: cand.percent,
+    multiplierCents: cand.multiplierCents,
     multiplier: cand.multiplier,
-    returnsTenths,
+    returnsTenths: slipReturns,
     locked: false,
   };
   emit({
@@ -62,8 +67,9 @@ export function tideSign(state, ctx, msg, emit, reject) {
     stake: msg.stake,
     stakeTenths,
     percent: cand.percent,
+    multiplierCents: cand.multiplierCents,
     multiplier: cand.multiplier,
-    returnsTenths,
+    returnsTenths: slipReturns,
     balanceTenths: tb.balanceTenths,
   });
 }
@@ -115,25 +121,32 @@ export function tideOnLock(state, ctx, emit) {
 }
 
 /**
- * Turn: move any signed slip into `pendingSettlement` (awaiting an explicit
- * C_TIDE_SETTLE) and clear the open slip so the new window starts empty.
- * An older unsettled slip is dropped. Returns { hadSlip } for the radio.
+ * Turn: carry any signed slip into the bounded per-period `unsettled` map
+ * (awaiting an explicit C_TIDE_SETTLE) and clear the open slip so the new
+ * window starts empty. Older unsettled slips survive multi-Turn skips; if
+ * the map exceeds its bound the oldest slip is refunded in full. Returns
+ * { hadSlip } for the radio.
  */
 export function tideOnTurn(state) {
   const tb = state.tidebook;
   const old = tb.slip && tb.slip.period === state.period - 1 ? tb.slip : null;
   tb.slip = null;
-  tb.pendingSettlement = old ? { ...old, locked: true } : null;
+  if (old) tb.unsettled.set(old.period, { ...old, locked: true });
+  while (tb.unsettled.size > UNSETTLED_MAX) {
+    const oldest = Math.min(...tb.unsettled.keys());
+    tb.balanceTenths += tb.unsettled.get(oldest).stakeTenths;
+    tb.unsettled.delete(oldest);
+  }
   return { hadSlip: !!old };
 }
 
 /**
  * C_TIDE_SETTLE {period} -> S_TIDE_RESULT. `period` is the tide whose slip is
  * settled (the tide that just ended; new hotspot is the one realized at its
- * Turn). A client keying by the NEW period instead is also accepted while
- * the locked slip of period-1 awaits settlement. Cached per period; repeats
- * re-emit the same result with no balance change. Outcome 'none' (no slip
- * held) never changes the balance and never pays a courtesy chit.
+ * Turn). A client keying by the NEW period k is also accepted while its
+ * predecessor awaits settlement or has a cached result. Cached per period;
+ * repeats re-emit the same result with no balance change. Outcome 'none' (no
+ * slip held) never changes the balance and never pays a courtesy chit.
  */
 export function tideSettle(state, ctx, msg, emit, reject) {
   const tb = state.tidebook;
@@ -141,23 +154,19 @@ export function tideSettle(state, ctx, msg, emit, reject) {
   const cur = state.period;
   if (!Number.isInteger(msg.period)) return reject('C_TIDE_SETTLE', 'BAD_INPUT', 'Missing tide period.');
   let target = msg.period;
-  if (target === cur && tb.pendingSettlement && tb.pendingSettlement.period === cur - 1) {
-    target = cur - 1; // alias keyed by the new period k
-  }
-  if (target >= cur) {
-    if (tb.resultCache.has(target)) {
-      emit({ ...tb.resultCache.get(target) });
-      return;
-    }
-    return reject('C_TIDE_SETTLE', 'NOT_READY', 'The tide has not turned yet.');
+  if (target === cur && cur > 0 && (tb.unsettled.has(cur - 1) || tb.resultCache.has(cur - 1))) {
+    target = cur - 1; // alias keyed by the new period k, including cached retries
   }
   if (tb.resultCache.has(target)) {
     emit({ ...tb.resultCache.get(target) });
     return;
   }
+  if (target >= cur) {
+    return reject('C_TIDE_SETTLE', 'NOT_READY', 'The tide has not turned yet.');
+  }
   const newHs = state.hotspots[target + 1];
   const newAtoll = newHs ? newHs.atollIndex : state.hotspots[cur].atollIndex;
-  const held = tb.pendingSettlement && tb.pendingSettlement.period === target ? tb.pendingSettlement : null;
+  const held = tb.unsettled.get(target) ?? null;
   const result = {
     type: 'S_TIDE_RESULT',
     period: target,
@@ -188,7 +197,7 @@ export function tideSettle(state, ctx, msg, emit, reject) {
     result.returnTenths = held.stakeTenths;
   } else if (newAtoll === held.atoll) {
     result.outcome = 'win';
-    result.returnTenths = Math.floor(held.stake * 10 * held.multiplier);
+    result.returnTenths = returnsTenths(held.stake, held.multiplierCents);
   } else {
     result.outcome = 'lose';
     result.returnTenths = 0;
@@ -218,7 +227,7 @@ export function tideSettle(state, ctx, msg, emit, reject) {
     s.streak = 0;
   }
   s.netTenths += result.creditTenths - held.stakeTenths;
-  tb.pendingSettlement = null;
+  tb.unsettled.delete(target);
   tb.resultCache.set(target, result);
   tb.lastResult = result;
   emit({ ...result });

@@ -1,5 +1,5 @@
 // Tidebook candidates for a period, computed from that period's hotspot +
-// the deterministic 2,048-ray scan, cached per period and named from atolls.
+// the deterministic 4,096-ray scan, cached per period and named from atolls.
 
 import { candidates } from '../engine/hotspot.js';
 
@@ -15,6 +15,7 @@ export function candidatesForPeriod(state, ctx, period = state.period) {
     hits: c.hits,
     p: c.p,
     percent: c.percent,
+    multiplierCents: c.multiplierCents,
     multiplier: c.multiplier,
   }));
   state.candidatesCache.set(period, list);

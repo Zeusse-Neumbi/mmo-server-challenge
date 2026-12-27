@@ -134,7 +134,7 @@ test('candidates at all 16 atoll centres: 2 corner / 3 edge / 4 centre, percents
   }
   for (let i = 0; i < 16; i++) {
     const c = atollCentre(i);
-    const row = candidates(c.x, c.y, { rays: 2048, gameplay: GAMEPLAY });
+    const row = candidates(c.x, c.y, { rays: 4096, gameplay: GAMEPLAY });
     assert.equal(row.length, expectedNeighbours[i].length, `atoll ${i} candidates`);
     assert.deepEqual(row.map((r) => r.atoll).sort((a, b) => a - b), expectedNeighbours[i]);
     assert.equal(row.reduce((a, r) => a + r.percent, 0), 100);
@@ -148,11 +148,11 @@ test('candidates at all 16 atoll centres: 2 corner / 3 edge / 4 centre, percents
     }
   }
   // Corner: two candidates at 50% / 1.90x. Centre: four at 25% / 3.80x.
-  const corner = candidates(500, 500, { rays: 2048, gameplay: GAMEPLAY });
+  const corner = candidates(500, 500, { rays: 4096, gameplay: GAMEPLAY });
   assert.deepEqual(corner.map((r) => [r.atoll, r.percent, r.multiplier]), [[1, 50, 1.9], [4, 50, 1.9]]);
-  const centre = candidates(3500, 3500, { rays: 2048, gameplay: GAMEPLAY });
+  const centre = candidates(3500, 3500, { rays: 4096, gameplay: GAMEPLAY });
   assert.deepEqual(centre.map((r) => [r.atoll, r.percent, r.multiplier]), [[1, 25, 3.8], [4, 25, 3.8], [6, 25, 3.8], [9, 25, 3.8]]);
-  const edge = candidates(3500, 500, { rays: 2048, gameplay: GAMEPLAY });
+  const edge = candidates(3500, 500, { rays: 4096, gameplay: GAMEPLAY });
   assert.ok(edge.length === 3);
   assert.equal(edge.reduce((a, r) => a + r.percent, 0), 100);
   assert.deepEqual(edge.map((r) => r.percent), [50, 25, 25]);
@@ -164,16 +164,18 @@ test('candidates are deterministic, in range, and always include the realized ne
   for (let seed = 1; seed <= 25; seed++) {
     for (let k = 0; k < 3; k++) {
       const hs = hotspotAt(seed, k, GAMEPLAY);
-      const a = candidates(hs.x, hs.y, { rays: 2048, gameplay: GAMEPLAY });
-      const b = candidates(hs.x, hs.y, { rays: 2048, gameplay: GAMEPLAY });
+      const a = candidates(hs.x, hs.y, { rays: 4096, gameplay: GAMEPLAY });
+      const b = candidates(hs.x, hs.y, { rays: 4096, gameplay: GAMEPLAY });
       assert.deepEqual(a, b);
       assert.ok(a.length >= 2 && a.length <= 4, `seed ${seed} k ${k} has ${a.length} candidates`);
       assert.equal(a.reduce((s, r) => s + r.percent, 0), 100);
+      const totalHits = a.reduce((s, r) => s + r.hits, 0);
       for (const r of a) {
         assert.ok(r.atoll >= 0 && r.atoll <= 15);
         assert.ok(r.percent >= 1 && r.percent <= 100);
-        const formula = Math.max(1.01, Math.floor(100 * (0.95 / r.p)) / 100);
-        assert.equal(r.multiplier, formula);
+        const cents = Math.max(101, Math.floor((95 * totalHits) / r.hits));
+        assert.equal(r.multiplierCents, cents);
+        assert.equal(r.multiplier, cents / 100);
         assert.ok(r.multiplier >= 1.01);
       }
       // The deterministic landing for the next tide is one of the scan's rays.
@@ -184,7 +186,7 @@ test('candidates are deterministic, in range, and always include the realized ne
 });
 
 test('largest-remainder percent rounding is deterministic and sums to 100', () => {
-  // seed 0 tide 1: hits 20/11/11 (total 42) -> exact 47.62/26.19/26.19:
+  // seed 0 tide 1 at 2,048 rays: hits 20/11/11 (total 42) -> exact 47.62/26.19/26.19:
   // the extra percent goes to the largest remainder (atoll 5).
   const hs = hotspotAt(0, 1, GAMEPLAY);
   const row = candidates(hs.x, hs.y, { rays: 2048, gameplay: GAMEPLAY });

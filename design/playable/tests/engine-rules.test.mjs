@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  makeRules, round2, round6, payoutMultiplier, MULTIPLIER,
+  makeRules, round2, round6, payoutMultiplier, payoutMultiplierCents, returnsTenths, MULTIPLIER,
 } from '../js/engine/rules.js';
+import { SplitMix64 as EngineSplitMix64, largestRemainder } from '../js/engine/hotspot.js';
+import { SplitMix64 as SimSplitMix64, largestRemainder as simLargestRemainder } from '../js/sim/util.js';
+import { looksInhuman as ruleLooksInhuman, rollBand } from '../js/engine/rules.js';
+import { looksInhuman as simLooksInhuman, rollBandIndex } from '../js/sim/landing.js';
 
 const load = (name) => JSON.parse(fs.readFileSync(new URL(`../data/${name}`, import.meta.url), 'utf8'));
 const data = { gameplay: load('gameplay.json'), species: load('species.json'), crates: load('crates.json') };
@@ -31,6 +35,16 @@ test('round2 / round6 / payout multipliers', () => {
   assert.equal(rules.payoutMultiplier(0.5), 1.9);
   assert.equal(rules.MULTIPLIER(0.99), 1.01);
   assert.equal(rules.round2(1.999), 1.99);
+});
+
+test('exact integer Tidebook odds helpers and single-source shared math helpers', () => {
+  assert.deepEqual([payoutMultiplierCents(44, 86, 1.01), payoutMultiplierCents(37, 81, 1.01), payoutMultiplierCents(1, 1, 1.01), payoutMultiplierCents(0, 10, 1.01)], [185, 207, 101, 101]);
+  assert.deepEqual([returnsTenths(10, 113), returnsTenths(10, 207), returnsTenths(15, 389)], [113, 207, 583]);
+  assert.deepEqual([rules.payoutMultiplierCents(44, 86), rules.returnsTenths(10, 207)], [185, 207]);
+  assert.deepEqual([EngineSplitMix64 === SimSplitMix64, largestRemainder === simLargestRemainder, ruleLooksInhuman === simLooksInhuman, rollBand === rollBandIndex], [true, true, true, true]);
+  assert.deepEqual(largestRemainder([44, 21, 21], 100), [51, 25, 24]);
+  assert.equal(ruleLooksInhuman(160, 600), true);
+  assert.equal(rollBand([{ weight: 85 }, { weight: 12 }, { weight: 3 }], 0.9), 1);
 });
 
 test('statEff and statEffs match diminishing returns', () => {

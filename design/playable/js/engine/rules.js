@@ -16,11 +16,25 @@ export const round2 = (v) => Math.floor(v * 100 + 1e-9) / 100;
 export const round3 = (v) => Math.round(v * 1000) / 1000;
 export const round6 = (v) => Math.round(v * 1e6) / 1e6;
 
+/** Exact integer Tidebook payout multiplier in hundredths: floor(95 * total / hits). */
+export function payoutMultiplierCents(hits, total, minPayout = 1.01) {
+  const minCents = Math.round(minPayout * 100);
+  if (!(hits > 0) || !(total > 0)) return minCents;
+  return Math.max(minCents, Math.floor((95 * total) / hits));
+}
+
 /** Tidebook payout multiplier: max(minPayout, floor2(0.95 / p)). */
 export function payoutMultiplier(p, minPayout = 1.01) {
-  return Math.max(minPayout, round2(0.95 / p));
+  const minCents = Math.round(minPayout * 100);
+  if (!(p > 0)) return minCents / 100;
+  return Math.max(minCents, Math.floor(95 / p + 1e-9)) / 100;
 }
 export const MULTIPLIER = payoutMultiplier;
+
+/** Exact tenth-chit return for a whole-chit stake and integer-cent multiplier. */
+export function returnsTenths(stake, multiplierCents) {
+  return Math.floor((stake * multiplierCents) / 10);
+}
 
 const DEFAULT_CAPS = [0.6, 0.35, 0.35, 0.5, 1.0, 0.6];
 const DEFAULT_RARITIES = [
@@ -285,6 +299,10 @@ export function makeRules(data) {
     return payoutMultiplier(p, minPayout);
   }
 
+  function bundleMultiplierCents(hits, total) {
+    return payoutMultiplierCents(hits, total, minPayout);
+  }
+
   return {
     statEff,
     statEffs,
@@ -303,8 +321,10 @@ export function makeRules(data) {
     boostAmount,
     computeRank,
     round2,
+    returnsTenths,
     MULTIPLIER: bundleMultiplier,
     payoutMultiplier: bundleMultiplier,
+    payoutMultiplierCents: bundleMultiplierCents,
     wakeForCrowd: (crowd) => wakeForCrowd(wakeRows, crowd),
     looksInhuman,
     rollBand: (u) => rollBand(bands, u),

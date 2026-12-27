@@ -56,6 +56,36 @@ test('Tidebook render uses the live tide number and Change slip refunds before r
   assert.equal(app.view.tidebook.balanceTenths, 50);
 });
 
+test('signed Tidebook receipt has a 1-tap Set course that routes to the picked atoll', () => {
+  const { adapter } = makeAdapter({ seed: DATA.gameplay.demoSeed });
+  join(adapter);
+  const client = new GameClient({ adapter, data: DATA, callSign: 'Tester' });
+  const app = makeApp(adapter, client);
+  const cand = app.view.tidebook.candidates[0];
+  client.signSlip(cand.atoll, 5);
+  app.view = client.view;
+  app.closeSheet = () => {}; app.toast = () => {};
+  const html = tidebook.render(app);
+  assert.match(html, /data-act="tb-course"/);
+  assert.match(html, new RegExp(`data-atoll="${cand.atoll}"`));
+  assert.match(html, />Set course</);
+  tidebook.actions['tb-course'](app, { dataset: { atoll: String(cand.atoll) } });
+  assert.equal(client.course && client.course.atollIndex, cand.atoll);
+  app.glance = { period: 0, totalSlips: 1, split: [], asOfTick: 1 };
+  tidebook.actions['tb-tear'](app);
+  assert.equal(app.glance, null, 'tear-up clears stale glance');
+});
+
+test('void settlement result headline says called off, not missed', () => {
+  const { adapter } = makeAdapter({ seed: 1 });
+  join(adapter);
+  const app = makeApp(adapter);
+  app.ui.tbResult = { period: 0, hadSlip: true, outcome: 'void', pickAtoll: 5, newAtoll: 2, stake: 10, stakeTenths: 100, returnTenths: 100, balanceTenths: 200, courtesy: false, courtesyTenths: 0, creditTenths: 100 };
+  const html = tidebook.render(app);
+  assert.match(html, /Tide called off/); assert.match(html, /Called off\./);
+  assert.doesNotMatch(html, /Missed\.|Turn settled/);
+});
+
 test('Captain Log names the current Titan on join, then each surfaced Titan after the Turn', () => {
   const { adapter } = makeAdapter({ seed: 1 });
   join(adapter);

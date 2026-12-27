@@ -94,6 +94,15 @@ test('a quiet hint announcement never overwrites an event announcement in the sa
   }
 });
 
+test('tearing up a slip clears the stale pool glance', () => {
+  const h = harness();
+  try {
+    h.app.glance = { period: 0, totalSlips: 1, split: [], asOfTick: 5 };
+    handleSimEvent(h.app, { type: 'S_TIDE_TORN', period: 0, refundTenths: 90, balanceTenths: 200 });
+    assert.equal(h.app.glance, null);
+  } finally { h.restore(); }
+});
+
 test('the Hush + lock announce once, and a Turn resets the unsigned Tidebook draft', () => {
   const h = harness();
   try {

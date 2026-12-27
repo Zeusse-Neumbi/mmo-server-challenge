@@ -3,25 +3,11 @@
 // tags (band roll, Wake bonus, bounty, stamps, rank). C_FIGHT_END is never
 // wall-clock checked; C_TAG is idempotent per tide.
 
-import { STAT, fishValueCents, bountyCents } from '../engine/rules.js';
+import { STAT, fishValueCents, bountyCents, looksInhuman, rollBand } from '../engine/rules.js';
 import { replay, replayTitan } from '../engine/fight.js';
 import { bandName, getTitan, validateToggles } from './fishing.js';
 
-/** Inhuman fight input: more than 15 button changes per second (rules.rs). */
-export function looksInhuman(toggles, ticks) {
-  return toggles / Math.max(ticks / 60, 1) > 15;
-}
-
-/** Weighted Titan band roll (gameplay.bands default 85/12/3). */
-export function rollBandIndex(bands, u) {
-  const total = bands.reduce((a, b) => a + b.weight, 0);
-  let acc = 0;
-  for (let i = 0; i < bands.length; i++) {
-    acc += bands[i].weight / total;
-    if (u < acc) return i;
-  }
-  return bands.length - 1;
-}
+export { looksInhuman, rollBand as rollBandIndex } from '../engine/rules.js';
 
 /** Titan weight in hundredths inside the rolled band's ordered sub-range. */
 export function rollTitanWeight(titan, band, u) {
@@ -151,7 +137,7 @@ export function tagTitan(state, ctx, msg, emit, reject, feed) {
   if (p.taggedPeriods.includes(period)) return rej('BAD_STATE', 'This Titan already wears your tag.');
   const titan = getTitan(ctx, f.titanId);
   const bands = ctx.bands;
-  const rolled = rollBandIndex(bands, state.rng.f64());
+  const rolled = rollBand(bands, state.rng.f64());
   const promote = Math.max(0, Math.floor(f.wake?.promoteBand ?? 0));
   const band = Math.min(bands.length - 1, rolled + promote);
   const bandMult = bands[band].mult;

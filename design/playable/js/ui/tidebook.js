@@ -6,7 +6,9 @@ import { surface, scrim, sheetClock, topLine } from './surface.js';
 const RULE = 'The tide turns to the atoll where the Wake surfaces. Odds come from the reef’s geometry, not the crowd.';
 const FOOT_RULE = 'Chits are play money with no cash value. The Pool returns 95%; the other 5% keeps the lamps lit.';
 const chitWord = (n) => `${n} ${n === 1 ? 'chit' : 'chits'}`;
-const ret = (stake, mult) => Math.floor(stake * 10 * mult + 1e-9);
+const multCentsOf = (x) => Number.isInteger(x.multiplierCents) ? x.multiplierCents : Math.round(Number(x.multiplier) * 100);
+export const returnsTenths = (stake, multiplierCents) => Math.floor((stake * multiplierCents) / 10);
+const fmtMult = (x) => { const c = multCentsOf(x); return `${Math.floor(c / 100)}.${String(c % 100).padStart(2, '0')}`; };
 const atollName = (app, idx) => (app.data.atolls[idx] || {}).name || 'Atoll';
 function candName(app, c) { return c.atollName || atollName(app, c.atoll); }
 function maxStake(app) { const tb = app.view.tidebook; return Math.max(0, Math.min(tb.maxStake, Math.floor(tb.balanceTenths / 10))); }
@@ -34,10 +36,10 @@ function candList(app, d, disabled) {
       const inner = `<span class="cand-radio" aria-hidden="true">${sel ? icon('check', 'ic ic--xs') : ''}</span>
         <span class="cand-main"><span class="cand-top"><b class="cand-name">${esc(candName(app, c))}</b><span class="cand-pct">${c.percent}%</span></span>
         <span class="cand-bar" aria-hidden="true"><i style="width:${c.percent}%"></i></span>
-        <span class="cand-bottom"><span>Pays ${Number(c.multiplier).toFixed(2)}× <em>(stake included)</em></span>${sel ? '<span class="cand-sel">Selected</span>' : ''}</span></span>`;
+        <span class="cand-bottom"><span>Pays ${fmtMult(c)}× <em>(stake included)</em></span>${sel ? '<span class="cand-sel">Selected</span>' : ''}</span></span>`;
       return disabled
         ? `<div class="cand is-disabled" aria-disabled="true">${inner}</div>`
-        : `<button type="button" class="cand ${sel ? 'is-sel' : ''}" role="radio" aria-checked="${sel}" data-act="tb-pick" data-fkey="tb-c-${c.atoll}" data-atoll="${c.atoll}" aria-label="${esc(candName(app, c))}, ${c.percent} percent, pays ${Number(c.multiplier).toFixed(2)} times, includes stake.${sel ? ' Selected.' : ''}">${inner}</button>`;
+        : `<button type="button" class="cand ${sel ? 'is-sel' : ''}" role="radio" aria-checked="${sel}" data-act="tb-pick" data-fkey="tb-c-${c.atoll}" data-atoll="${c.atoll}" aria-label="${esc(candName(app, c))}, ${c.percent} percent, pays ${fmtMult(c)} times, includes stake.${sel ? ' Selected.' : ''}">${inner}</button>`;
     }).join('')}
   </div>`;
 }
@@ -62,7 +64,9 @@ function stepper(app, d, max, disabled) {
     <p class="helper">${disabled ? 'Stake opens again after the Turn.' : `Choose 1–${max} chits. A lower stake is as easy as a higher one.`}</p>
     ${val > 0 && d.atoll != null && !disabled ? (() => {
       const c = (app.view.tidebook.candidates || []).find((x) => x.atoll === d.atoll);
-      return c ? `<p class="return-line">Returns ${fmtChits(ret(val, c.multiplier))} chits (+${fmtChits(ret(val, c.multiplier) - val * 10)}) if ${esc(candName(app, c))} lands.</p>` : '';
+      if (!c) return '';
+      const r = returnsTenths(val, multCentsOf(c));
+      return `<p class="return-line">Returns ${fmtChits(r)} chits (+${fmtChits(r - val * 10)}) if ${esc(candName(app, c))} lands.</p>`;
     })() : ''}
   </div>`;
 }
@@ -109,13 +113,13 @@ function editor(app, d, closed) {
 function review(app, d) {
   const c = (app.view.tidebook.candidates || []).find((x) => x.atoll === d.atoll);
   if (!c) return editor(app, d, false);
-  const returns = ret(d.stake, c.multiplier);
+  const returns = returnsTenths(d.stake, multCentsOf(c));
   const body = `<h3 class="tb-q">Review slip</h3>
     <div class="review-slip">
       <div class="review-row"><span>Atoll</span><b>${esc(candName(app, c))}</b></div>
       <div class="review-row"><span>Chance</span><b>${c.percent}%</b></div>
       <div class="review-row"><span>Stake</span><b>${chitWord(d.stake)}</b></div>
-      <div class="review-row"><span>Pays</span><b>${Number(c.multiplier).toFixed(2)}×</b></div>
+      <div class="review-row"><span>Pays</span><b>${fmtMult(c)}×</b></div>
       <div class="review-row is-total"><span>Returns if right</span><b>${fmtChits(returns)} chits</b></div>
       <div class="review-row"><span>Books close</span><b>${fmtClock(Math.max(0, Math.ceil((app.data.gameplay.tidebook.lockTick - app.view.periodTick) / app.data.gameplay.world.tickHz)))}</b></div>
     </div>
@@ -131,13 +135,14 @@ function receipt(app, slip, locked) {
     <div class="receipt-top"><div><div class="dossier-kicker">Tidebook slip · Tide ${fmtTide(slip.period != null ? slip.period : app.view.period)}</div><h3>${esc(slip.atollName || atollName(app, slip.atoll))}</h3></div>
       <span class="stamp stamp--red stamp--lg">${locked ? 'LOCKED' : 'SLIP FILED'}</span></div>
     <div class="receipt-grid">
-      <div><span>Stake</span><b>${chitWord(slip.stake)}</b></div><div><span>Pays</span><b>${Number(slip.multiplier).toFixed(2)}×</b></div>
+      <div><span>Stake</span><b>${chitWord(slip.stake)}</b></div><div><span>Pays</span><b>${fmtMult(slip)}×</b></div>
       <div><span>Chance</span><b>${slip.percent}%</b></div><div><span>Returns</span><b>${returns} chits</b></div>
     </div>
     <div class="perf"></div>
-    <p class="receipt-note">Slip stamped: ${esc(slip.atollName || atollName(app, slip.atoll))} · ${chitWord(slip.stake)} · pays ${Number(slip.multiplier).toFixed(2)}× · returns ${returns} chits. ${locked ? 'Books closed. The tide turns in ' + fmtClock(app.view.secondsToTurn) + '.' : 'Books close in ' + fmtClock(Math.max(0, Math.ceil((app.data.gameplay.tidebook.lockTick - app.view.periodTick) / app.data.gameplay.world.tickHz))) + '.'}</p>
+    <p class="receipt-note">Slip stamped: ${esc(slip.atollName || atollName(app, slip.atoll))} · ${chitWord(slip.stake)} · pays ${fmtMult(slip)}× · returns ${returns} chits. ${locked ? 'Books closed. The tide turns in ' + fmtClock(app.view.secondsToTurn) + '.' : 'Books close in ' + fmtClock(Math.max(0, Math.ceil((app.data.gameplay.tidebook.lockTick - app.view.periodTick) / app.data.gameplay.world.tickHz))) + '.'}</p>
     <p class="receipt-bal">${locked ? 'Slip locked at 0:50. Stakes are escrowed until the Turn.' : `${fmtChits(app.view.tidebook.balanceTenths)} chits available · ${chitWord(slip.stake)} on this slip.`}</p>
-  </div>`;
+  </div>
+  <button type="button" class="btn btn--secondary btn--block" data-act="tb-course" data-fkey="tb-course" data-atoll="${slip.atoll}">Set course</button>`;
   if (locked) {
     return {
       body,
@@ -150,21 +155,21 @@ function receipt(app, slip, locked) {
 
 function resultCard(app, ev) {
   const aName = atollName(app, ev.newAtoll);
-  let lead, glyph, cls, amt;
+  let lead, glyph, cls, amt, kicker, head;
   if (ev.outcome === 'win') {
     const net = ev.returnTenths - ev.stakeTenths;
-    lead = `The tide turned at ${aName}. Your slip returns ${fmtChits(ev.returnTenths)} chits (+${fmtChits(net)}).`; glyph = 'check'; cls = 'is-win'; amt = `+${fmtChits(net)}`;
+    lead = `The tide turned at ${aName}. Your slip returns ${fmtChits(ev.returnTenths)} chits (+${fmtChits(net)}).`; glyph = 'check'; cls = 'is-win'; amt = `+${fmtChits(net)}`; kicker = 'Called it'; head = 'Right.';
   } else if (ev.outcome === 'void') {
-    lead = `The tide was called off at ${aName}. Your ${fmtChits(ev.stakeTenths)}-chit stake was returned.`; glyph = 'refresh'; cls = 'is-lose'; amt = fmtChits(ev.stakeTenths);
+    lead = `The tide was called off at ${aName}. Your ${fmtChits(ev.stakeTenths)}-chit stake was returned.`; glyph = 'refresh'; cls = 'is-lose'; amt = fmtChits(ev.stakeTenths); kicker = 'Tide called off'; head = 'Called off.';
   } else {
-    lead = `The tide turned at ${aName}. The sea keeps this one.`; glyph = 'dash'; cls = 'is-lose'; amt = `−${fmtChits(ev.stakeTenths)}`;
+    lead = `The tide turned at ${aName}. The sea keeps this one.`; glyph = 'dash'; cls = 'is-lose'; amt = `−${fmtChits(ev.stakeTenths)}`; kicker = 'Turn settled'; head = 'Missed.';
   }
   const bal = ev.balanceTenths;
-  const slipMult = (app.lastSlip && app.lastSlip.period === ev.period) ? app.lastSlip.multiplier : null;
-  const multTxt = slipMult != null ? ' · ' + Number(slipMult).toFixed(2) + '×' : '';
+  const slipMult = (app.lastSlip && app.lastSlip.period === ev.period) ? fmtMult(app.lastSlip) : null;
+  const multTxt = slipMult != null ? ' · ' + slipMult + '×' : '';
   const courtesy = ev.courtesy ? `<div class="result-courtesy">${icon('check', 'ic ic--sm')}<span><b>Courtesy chit +1.0 · Balance ${fmtChits(bal)}</b><em>Your balance was under one chit after settlement. No one sits out on the Pool’s account.</em></span></div>` : '';
   const body = `<div class="result-card ${cls}">
-      <div class="result-top"><span class="result-glyph">${icon(glyph, 'ic ic--lg')}</span><div><div class="kicker">${ev.outcome === 'win' ? 'Called it' : 'Turn settled'}</div><h3>${ev.outcome === 'win' ? 'Right.' : 'Missed.'}</h3></div><span class="result-amt">${amt}</span></div>
+      <div class="result-top"><span class="result-glyph">${icon(glyph, 'ic ic--lg')}</span><div><div class="kicker">${kicker}</div><h3>${head}</h3></div><span class="result-amt">${amt}</span></div>
       <p class="result-line">${esc(lead)}</p>
       <div class="result-bal"><span>Balance</span><b>${fmtChits(bal)} chits</b><em>Next window is open.</em></div>
       ${courtesy}
@@ -228,7 +233,15 @@ export const actions = {
   },
   'tb-back': (app) => { if (app.ui.tbEdit) { app.ui.tbEdit = false; app.ui.tbReview = false; } else app.ui.tbReview = false; },
   'tb-sign': (app) => { const d = draft(app); app.client.signSlip(Number(d.atoll), Number(d.stake)); app.ui.tbReview = false; app.ui.tbEdit = false; },
-  'tb-tear': (app) => { app.client.tearSlip(); app.ui.tbDraft = { atoll: null, stake: 0 }; app.ui.tbReview = false; app.ui.tbEdit = false; },
-  'tb-change': (app) => { const s = app.view.tidebook.slip; if (!s) return; app.ui.tbDraft = { atoll: s.atoll, stake: s.stake }; app.ui.tbEdit = true; app.ui.tbReview = false; app.client.tearSlip(); },
+  'tb-course': (app, el) => {
+    const idx = Number(el.dataset.atoll);
+    const a = app.data.atolls[idx];
+    if (!a) return;
+    app.client.setCourseAtoll(idx);
+    app.closeSheet();
+    app.toast(`Course set — sailing to ${a.name}.`);
+  },
+  'tb-tear': (app) => { app.client.tearSlip(); app.glance = null; app.ui.tbDraft = { atoll: null, stake: 0 }; app.ui.tbReview = false; app.ui.tbEdit = false; },
+  'tb-change': (app) => { const s = app.view.tidebook.slip; if (!s) return; app.ui.tbDraft = { atoll: s.atoll, stake: s.stake }; app.ui.tbEdit = true; app.ui.tbReview = false; app.glance = null; app.client.tearSlip(); },
   'tb-next': (app) => { app.ui.tbResult = null; app.tideResult = null; app.ui.tbDraft = { atoll: null, stake: 0 }; app.ui.tbReview = false; app.ui.tbEdit = false; app.client.glance(); },
 };

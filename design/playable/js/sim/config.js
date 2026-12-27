@@ -150,7 +150,7 @@ export function buildContext(data) {
       minPayout: tbCfg.minPayout ?? 1.01,
       courtesyBelowTenths: tbCfg.courtesyBelowTenths ?? 10,
       courtesyCreditTenths: tbCfg.courtesyCreditTenths ?? 10,
-      candidatesRays: tbCfg.candidatesRays ?? 2048,
+      candidatesRays: tbCfg.candidatesRays ?? 4096,
     },
     titanFightCfg: gameplay.titanFight || {},
     use: gameplay.use || null,

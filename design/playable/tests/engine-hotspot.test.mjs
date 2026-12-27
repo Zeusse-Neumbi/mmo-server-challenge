@@ -169,8 +169,9 @@ test('candidates at all 16 atoll centres: 2/3/4 candidates, percentages sum 100,
       assert.equal(r.p, r.hits / totalHits);
       assert.ok(Number.isInteger(r.percent) && r.percent >= 0);
       percentSum += r.percent;
-      const wantMult = Math.max(gameplay.tidebook.minPayout, Math.floor((0.95 / r.p) * 100) / 100);
-      assert.equal(r.multiplier, wantMult);
+      const wantCents = Math.max(101, Math.floor((95 * totalHits) / r.hits));
+      assert.equal(r.multiplierCents, wantCents);
+      assert.equal(r.multiplier, wantCents / 100);
       assert.ok(r.multiplier >= gameplay.tidebook.minPayout);
       if (j > 0) {
         const prev = rows[j - 1];
@@ -184,17 +185,14 @@ test('candidates at all 16 atoll centres: 2/3/4 candidates, percentages sum 100,
 
   // Exact fixture for the corner and centre cases.
   const corner0 = candidates(500, 500, { gameplay });
-  assert.deepEqual(corner0, [
-    { atoll: 1, hits: 20, p: 0.5, percent: 50, multiplier: 1.9 },
-    { atoll: 4, hits: 20, p: 0.5, percent: 50, multiplier: 1.9 },
-  ]);
+  assert.deepEqual(corner0.map((r) => [r.atoll, r.hits, r.p, r.percent, r.multiplierCents, r.multiplier]), [[1, 44, 0.5, 50, 190, 1.9], [4, 44, 0.5, 50, 190, 1.9]]);
   const centre5 = candidates(3500, 3500, { gameplay });
   assert.deepEqual(centre5.map((r) => [r.atoll, r.hits, r.percent, r.multiplier]), [
-    [1, 10, 25, 3.8], [4, 10, 25, 3.8], [6, 10, 25, 3.8], [9, 10, 25, 3.8],
+    [1, 22, 25, 3.8], [4, 22, 25, 3.8], [6, 22, 25, 3.8], [9, 22, 25, 3.8],
   ]);
-  // Default options equal explicit rays=2048 and the gameplay default.
-  assert.deepEqual(candidates(500, 500, { gameplay }), candidates(500, 500, { rays: 2048, gameplay }));
-  assert.deepEqual(candidates(500, 500, { gameplay }), candidates(500, 500, { rays: 2048 }));
+  // Default options equal explicit rays=4096 and the gameplay default.
+  assert.deepEqual(candidates(500, 500, { gameplay }), candidates(500, 500, { rays: 4096, gameplay }));
+  assert.deepEqual(candidates(500, 500, { gameplay }), candidates(500, 500, { rays: 4096 }));
 });
 
 test('candidates at seeded hotspots are sorted, integer-percent and respect minPayout override', () => {

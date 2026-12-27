@@ -4,6 +4,8 @@
 // the Archipelago geometry (sixteen 4x4-cell Reef Atolls, origins
 // 18/138/258/378 cells of 25 u on a 10,000 u world). No data imports, no DOM, no Math.random.
 
+import { payoutMultiplierCents } from './rules.js';
+
 export const TAU = Math.PI * 2;
 export const ORIGINS = [18, 138, 258, 378];
 export const SQUARE_CELLS = 4;
@@ -57,6 +59,17 @@ export class SplitMix64 {
     if (!(n > 0)) return 0;
     return Number(((this.nextU64() >> 32n) * BigInt(Math.trunc(n))) >> 32n);
   }
+
+  /** High 32 bits of the next draw (fight seeds). */
+  u32() {
+    return Number(this.nextU64() >> 32n);
+  }
+
+  clone() {
+    const c = new SplitMix64(0);
+    c.s = this.s;
+    return c;
+  }
 }
 
 function fnv1a64(text) {
@@ -77,7 +90,7 @@ function cfgOf(gameplay) {
     size: w.size ?? WORLD,
     margin: w.hotspotMargin ?? w.margin ?? 500,
     maxJump: w.hotspotMaxJump ?? w.maxJump ?? 3000,
-    rays: t.candidatesRays ?? t.rays ?? 2048,
+    rays: t.candidatesRays ?? t.rays ?? 4096,
     minPayout: t.minPayout ?? 1.01,
     origins: Array.isArray(g.origins) && g.origins.length ? g.origins : ORIGINS,
     squareCells: g.squareCells ?? SQUARE_CELLS,
@@ -227,7 +240,7 @@ export function hotspotAt(seed, period, gameplay) {
   return { k: p.k, x: p.x, y: p.y, atollIndex: hotspotAtoll(p.x, p.y, p.cfg) };
 }
 
-function largestRemainder(weights, total = 100) {
+export function largestRemainder(weights, total = 100) {
   const sum = weights.reduce((a, b) => a + (b > 0 ? b : 0), 0);
   if (!(sum > 0) || !(total > 0)) return weights.map(() => 0);
   const exact = weights.map((w) => ((w > 0 ? w : 0) / sum) * total);
@@ -239,8 +252,6 @@ function largestRemainder(weights, total = 100) {
   for (let k = 0; k < order.length && left > 0; k++, left--) out[order[k].i] += 1;
   return out;
 }
-
-const floor2 = (v) => Math.floor(v * 100) / 100;
 
 /** One reflected max-jump from (x, y) at `angle`. */
 export function hotspotDistanceJump(x, y, angle, gameplay) {
@@ -254,10 +265,10 @@ export function hotspotDistanceJump(x, y, angle, gameplay) {
 
 /**
  * Tidebook candidates from the CURRENT hotspot position (x, y).
- * opts = { rays = gameplay.tidebook.candidatesRays ?? 2048, gameplay }.
+ * opts = { rays = gameplay.tidebook.candidatesRays ?? 4096, gameplay }.
  * Ray i leaves at angle TAU * (i + 0.5) / rays, jumps maxJump and reflects
  * off the [margin, size - margin] box. Returns rows sorted by hits desc then
- * atoll index: { atoll, hits, p, percent, multiplier }.
+ * atoll index: { atoll, hits, p, percent, multiplierCents, multiplier }.
  */
 export function candidates(x, y, opts = {}, legacyGeo) {
   let rays;
@@ -296,8 +307,8 @@ export function candidates(x, y, opts = {}, legacyGeo) {
   for (let at = 0; at < nAtolls; at++) {
     if (hits[at] <= 0) continue;
     const p = hits[at] / total;
-    const multiplier = Math.max(cfg.minPayout, floor2(0.95 / p));
-    out.push({ atoll: at, hits: hits[at], p, percent: percents[at], multiplier });
+    const multiplierCents = payoutMultiplierCents(hits[at], total, cfg.minPayout);
+    out.push({ atoll: at, hits: hits[at], p, percent: percents[at], multiplierCents, multiplier: multiplierCents / 100 });
   }
   out.sort((a, b) => b.hits - a.hits || a.atoll - b.atoll);
   return out;
