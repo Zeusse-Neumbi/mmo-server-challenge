@@ -1,29 +1,40 @@
-# Openwater: Tides of Titans — Design Draft v0.1
+# Openwater: Tides of Titans — Design Package
 
-**Workspace:** `design/titans-tidebook` branch, isolated git worktree
-(`/home/nkz/.local/share/opencode/worktree/5f3dd6/design/titans-tidebook`).
-**Nothing outside `design/` was changed; engine, server and client code are
-untouched so v4 work cannot break.**
+**Status:** the standalone implementation lives in [`playable/`](playable/README.md)
+and is merged to `main` (Epic #205, merge `87036e0`; formerly the
+`design/titans-tidebook` branch).
 
-This folder is the first complete experience draft for the Titans + Tidebook
-gameplay direction: story, game design, desktop/phone UX, visual system, copy
-and a clickable prototype. It is design-only — no implementation code.
+- **Canonical implemented game:** `playable/` — a standalone, zero-dependency,
+  real-time browser game on the **16-site 4×4 “Sixteen Reefs”** Archipelago with
+  a **4,096-ray** Tidebook scan, exact integer settlement, **1 / 2 / 3** Titan
+  stamps (18 total), **$30/$40/$45/$50/$55/$100** base Titan bounties and
+  self-hosted fonts (`design/playable/fonts/`). Its data files in
+  `design/playable/data/` are the canonical gameplay data.
+- **Server wiring:** the playable slice currently runs behind a local
+  deterministic adapter (`LocalAdapter`). The plan to connect it to the Rust
+  server and WebSocket bridge is [`WIRING_PLAN.md`](WIRING_PLAN.md).
+- **Historical v0.1 material:** `prototype/`, `screenshots/` and the first-pass
+  documents (`GAME_DESIGN.md`, `UX_ARCHITECTURE.md`, `UX_MOBILE.md`,
+  `DESIGN_SYSTEM.md`, `STORY_BIBLE.md`, `COPY_DECK.md`, `REVIEW.md`,
+  `ALIGNMENT_AUDIT.md`, `DECISIONS.md`, `BRIEF.md`) are the original 9-reef
+  visual/UX draft. They remain useful for art direction, flows and copy voice,
+  but their 9-atoll counts, 2,048-ray scan, 1/3/6 stamps and older bounties are
+  **superseded by `playable/`**; see [`prototype/README.md`](prototype/README.md)
+  for the canon delta list.
 
-> **Playable slice:** [`playable/`](playable/README.md) is a standalone, real-time,
-> browser-playable implementation of this draft. It runs a local deterministic
-> simulation behind the engine seam, shares no code or runtime with the Rust
-> engine/server/bridge, and changes nothing outside `design/playable/`. Serve
-> `design/` statically and open `/playable/` (see its README for controls and
-> dev flags).
+> **Playable slice:** [`playable/`](playable/README.md) runs a local deterministic
+> simulation behind the `GameClient` ↔ `LocalAdapter` seam and shares no code or
+> runtime with the Rust engine/server/bridge. Serve `design/` statically and open
+> `/playable/` (see its README for controls, tests and dev flags).
 
 ---
 
 ## What we are making, in one screen
 
-**Openwater: Tides of Titans** — a warm, wry 1956 field-bureau MMO on nine
-shared atolls. Every **60 seconds** the tide turns: a **Titan** surfaces at the
-shared **Wake** and the **Tidebook** — the Keepers' Pool play-money almanac —
-settles its slips on where the tide would turn next.
+**Openwater: Tides of Titans** — a warm, wry 1956 field-bureau MMO on sixteen
+shared atolls (the 4×4 “Sixteen Reefs”). Every **60 seconds** the tide turns: a
+**Titan** surfaces at the shared **Wake** and the **Tidebook** — the Keepers'
+Pool play-money almanac — settles its slips on where the tide would turn next.
 
 - **Titans:** cast into the Wake, hook the Titan, hold through 2–3 readable
   fight phases, **tag** it (never kill), stamp it into the Captain's Log, and
@@ -52,17 +63,19 @@ Quartermaster's Table.
 
 | Order | File | What it answers |
 |---:|---|---|
-| 1 | [`STORY_BIBLE.md`](STORY_BIBLE.md) | The world, the Bell Under the Reefs, all nine station dossiers, six Titan dossiers, voices, radio lines, tone, glossary and final copy. Start with its §1 quick canon sheet. |
-| 2 | [`GAME_DESIGN.md`](GAME_DESIGN.md) | Rules, numbers, period timeline (Hush/Turn), Titans, Tidebook chits, economy, progression, first-session script, edge cases, scope and cuts. |
-| 3 | [`UX_ARCHITECTURE.md`](UX_ARCHITECTURE.md) | S0–S15 screen map, navigation/overlay model, complete flows (F1–F11), state/edge matrices, phone/desktop ASCII wireframes. |
+| 0 | [`playable/README.md`](playable/README.md) | **Canonical implementation:** how to run/play the 16-site standalone browser game, controls, local-demo truth, test/E2E commands. Data: `playable/data/*.json`. |
+| 0b | [`WIRING_PLAN.md`](WIRING_PLAN.md) | Proposed protocol/server/client plan for wiring the playable slice to the Rust server and `tide-bridge`. |
+| 1 | [`STORY_BIBLE.md`](STORY_BIBLE.md) | The world, the Bell Under the Reefs, the original nine station dossiers, six Titan dossiers, voices, radio lines, tone, glossary and copy. (Playable adds seven stations in `data/atolls.json`.) |
+| 2 | [`GAME_DESIGN.md`](GAME_DESIGN.md) | Original v0.1 rules/numbers (updated where marked to the playable canon: 16 sites, 4,096 rays, 1/2/3 stamps, updated bounties), period timeline (Hush/Turn), Titans, Tidebook, economy, progression, edge cases, scope and cuts. |
+| 3 | [`UX_ARCHITECTURE.md`](UX_ARCHITECTURE.md) | S0–S15 screen map, navigation/overlay model, complete flows (F1–F11), state/edge matrices, phone/desktop ASCII wireframes (v0.1 draft; 16-site copy lives in `playable/`). |
 | 4 | [`UX_MOBILE.md`](UX_MOBILE.md) | Phone/desktop ergonomics: controls, gestures, safe areas, layout geometry, performance budgets, accessibility gates, sound/haptic table, QA matrix. |
-| 5 | [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) | "Bureau of Titanology" visual language built from Open Design's `kami` + `emil-design-eng`: tokens, type, components, motion, sound, do/don't. |
-| 6 | [`COPY_DECK.md`](COPY_DECK.md) | Build-ready UI strings for every screen/state, aria labels, captions, error copy, QA checklist, open copy questions. |
-| 7 | [`prototype/index.html`](prototype/index.html) + [README](prototype/README.md) | The clickable first draft: phone 390×844 and desktop 1440×900 frames, S0–S15, "Guided watch" stepper, URL params for any screen/state. Captures: [`screenshots/`](screenshots/README.md). |
-| 8 | [`REVIEW.md`](REVIEW.md) | Independent design critique, consistency findings, resolved locks and prototype review. |
-| 9 | [`ALIGNMENT_AUDIT.md`](ALIGNMENT_AUDIT.md) | Independent verification pass against the locked source-of-truth facts (0 blockers, 0 majors — aligned, ready for design review). |
-| — | [`DECISIONS.md`](DECISIONS.md) | Locked/open decision log with rationale (incl. post-review locks). |
-| — | [`BRIEF.md`](BRIEF.md) | Design brief, hard constraints, pillars, deliverable list. |
+| 5 | [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) | "Bureau of Titanology" visual language built from Open Design's `kami` + `emil-design-eng`: tokens, type, components, motion, sound, do/don't; font wiring notes updated for `playable/fonts/`. |
+| 6 | [`COPY_DECK.md`](COPY_DECK.md) | Build-ready UI strings for every screen/state, aria labels, captions, error copy, QA checklist, open copy questions (v0.1 9-reef draft; playable runtime strings/data are canonical). |
+| 7 | [`prototype/index.html`](prototype/index.html) + [README](prototype/README.md) | **Archived** clickable v0.1b visual prototype (9-reef canon): phone/desktop frames, S0–S15, Guided watch, URL params for any state. Captures: [`screenshots/`](screenshots/README.md) (archived). |
+| 8 | [`REVIEW.md`](REVIEW.md) | Historical independent design critique and v0.1b prototype review. |
+| 9 | [`ALIGNMENT_AUDIT.md`](ALIGNMENT_AUDIT.md) | Historical verification pass for the v0.1b prototype (0 blockers, 0 majors at that time). |
+| — | [`DECISIONS.md`](DECISIONS.md) | Historical decision log with rationale (v0.1 draft). |
+| — | [`BRIEF.md`](BRIEF.md) | Historical design brief, hard constraints, pillars, deliverable list. |
 
 Supporting research is in [`research/`](research/):
 `competitive-analysis.md` (18 challenge entries + differentiation),
@@ -71,7 +84,16 @@ Supporting research is in [`research/`](research/):
 `current-product-audit.md` (the existing client's screen inventory + top 12
 issues).
 
-### Opening the prototype
+### Opening the playable slice (canonical)
+
+```bash
+cd design && python3 -m http.server 8123
+# then open http://127.0.0.1:8123/playable/
+# unit tests: node --test design/playable/tests/*.test.mjs
+# E2E gate:   node design/playable/tests/e2e_playtest.mjs
+```
+
+### Opening the archived prototype (visual reference only)
 
 ```bash
 cd design && python3 -m http.server 8123
@@ -83,6 +105,8 @@ Normal mode shows the presentation shell. For a clean screen/state capture:
 (`view=phone|desktop`, `screen=S0..S15`, `state=` as listed in
 [`prototype/README.md`](prototype/README.md)). Curated screenshots and their
 exact URLs are indexed in [`screenshots/README.md`](screenshots/README.md).
+The prototype is historical and does not represent the current 16-reef playable
+gameplay/data.
 
 Open Design binding: `.open-design.json` at the repo root of this worktree
 (`kami` design system + `emil-design-eng` skill, mode `prototype`).
@@ -103,7 +127,7 @@ voice and a broken phone layout. This draft fixes those directly:
 | Modal per fish with 600 ms lockout | Common catches = non-blocking **Catch Ribbon**; Catch Card only for new/personal-best/trophy/record/legendary, 150 ms guard |
 | Shop dead most of the session; away buttons fail with toasts | Quartermaster **browse anywhere, transact docked**; one-tap Dock; disabled reasons inline |
 | No onboarding, no sound/haptics, no name persistence | One-tap join, auto call sign "Warden 27" (optional edit), 6-step action-based orientation ladder, sound/haptic/caption settings persisted locally |
-| No identity or story | **Bureau of Titanology, 1956, the Nine Reefs, the Bell Under the Reefs**; nine station dossiers, named Titans, radio dispatcher voice, optional mysteries that never gate play |
+| No identity or story | **Bureau of Titanology, 1956, the Sixteen Reefs, the Bell Under the Reefs**; sixteen station dossiers, named Titans, radio dispatcher voice, optional mysteries that never gate play |
 | Gambling-adjacent risk | Tidebook uses **chits** (play money, no cash value, 20 starting, courtesy chit when balance is below one chit, 95% return, no purchase/cash-out); plain probability-first rules; calm losses |
 
 The full competitive read (Subota 27k, AGI 23k, Hell Casino 22k, Snow Man's
@@ -122,9 +146,10 @@ Titan + prediction market is an unclaimed lane is in
 - **D3 Titans:** The Commodore, Old Perigee, The Comma, The Harbourmaster, The
   Lampwick, The Ledger (6-period cycle; 2 phases, The Ledger 3). Tag, log,
   release; no health bars, no killing, no combat gore.
-- **D4 Tidebook:** separate **chits** ledger; fixed geometry odds (2,048-ray
-  deterministic scan, 95% return); one slip; closes at t = 50 s; crowd pool is
-  a social glance only (no liquidity dependency, no fake bot bets).
+- **D4 Tidebook:** separate **chits** ledger; fixed geometry odds (4,096-ray
+  deterministic scan, 95% return, exact integer cents/tenths); one slip; closes
+  at t = 50 s; crowd pool is a social glance only (no liquidity dependency, no
+  fake bot bets).
 - **D5 Entry:** one tap, no name wall, no tutorial deck; orientation appears
   only at the moment of the relevant verb and never blocks input.
 - **D6 Visual system:** Open Design bound `kami` + `emil-design-eng` →
@@ -139,14 +164,16 @@ Titan + prediction market is an unclaimed lane is in
 
 ## What is deliberately not here
 
-- No code, schema, opcode numbers, host-seam implementation, crate structure,
-  benchmark results or submission changes. Those belong to the implementation
-  phase and the separate v4 engine worktree.
-- No generated concept art (the image service was unavailable during this
-  draft); visuals are delivered as a working UI prototype in HTML/CSS/canvas.
-- No permanent accounts, saved progress, trading, PvP, parties or extra
-  economies. Sessions are in-memory by challenge rule; the design turns that
-  into a feature of the fiction (a "watch").
+- **Server-side wiring:** the canonical playable slice runs locally behind
+  `LocalAdapter`; the Rust server / WebSocket-bridge wiring is planned in
+  [`WIRING_PLAN.md`](WIRING_PLAN.md). No server, protocol or submission code
+  lives in `design/` beyond the standalone browser slice.
+- Generated concept art (the image service was unavailable during the v0.1
+  draft); visuals are delivered as procedural HTML/CSS/canvas and SVG in the
+  playable slice and archived prototype.
+- Permanent accounts, saved progress, trading, PvP, parties or extra economies.
+  Sessions are in-memory by challenge rule; the design turns that into a feature
+  of the fiction (a "watch").
 
 ---
 
@@ -176,30 +203,34 @@ current draft uses these calls. They are still cheap to change before build.
    non-empty) or `Dock`; tap-water still casts. `Set course` is the only travel
    verb (auto-sail at fixed core speed, cancels on input/new pin/arrival/sheet).
    Waiting line primary = `Reel in`.
-7. **Tidebook ledger:** start 20 chits; balances/returns held in tenths
-   (display ≤1 decimal); whole-chit stakes 1–min(25, floor(balance)); signing
-   debits/escrows stake; `return = floor(stake×10×floor2(0.95/p))` tenths;
-   cancel refunds; courtesy +1.0 chit credited at settlement whenever balance
-   is below one chit (`balance_tenths < 10`); 50 s lock; 95% returned; calm
-   neutral loss; no cash rails, no fake bot liquidity.
+7. **Tidebook ledger (playable canon):** start 20 chits; balances/returns held
+   in tenths (display ≤1 decimal); whole-chit stakes 1–min(25, floor(balance));
+   signing debits/escrows stake; exact integer
+   `multiplierCents = max(101, floor((95 * total) / hits))` and
+   `returnsTenths = floor(stake * multiplierCents / 10)`; cancel refunds;
+   courtesy +1.0 chit credited at settlement whenever balance is below one chit
+   (`balance_tenths < 10`); 50 s lock; 95% returned; calm neutral loss; no cash
+   rails, no fake bot liquidity.
 8. **S1/S12 scope:** S1 compact toggles Sound, Captions, Haptics (omit if
    unsupported); S12 is one scrollable sheet: Sound & feel; Controls &
    reading (Left-handed, Reel Hold/Toggle, Stick Floating/Fixed, Text S/M/L,
    High contrast, Quality, Reduced visuals); Help; About.
-9. **Tunables kept deliberately:** Offshore Cruiser **$750** (was $1,250);
-   Bay Survey Launch $100; Supply Crates stay on day one (Tackle Tin ← Station
-   Skiff, Surveyor's Crate ← Bay Survey Launch, Deep-Sea Case ← Offshore
-   Cruiser); Titan bounties $40/$50/$55/$65/$75/$150; stamps $25/$50/$100;
-   rank 7 requires Full Almanac.
+9. **Tunables kept deliberately (playable canon):** Offshore Cruiser **$750**
+   (was $1,250); Bay Survey Launch $100; Supply Crates stay on day one (Tackle
+   Tin ← Station Skiff, Surveyor's Crate ← Bay Survey Launch, Deep-Sea Case ←
+   Offshore Cruiser); Titan base bounties **$30/$40/$45/$50/$55/$100**
+   (whole-dollar tagged payouts); stamp thresholds **1 / 2 / 3** paying
+   $25/$50/$100; rank 7 requires Full Almanac.
 10. **Crowd identity in V1:** zero-wire client-derived station pennants,
     launch/cosmetic variety and rank chevrons ship in V1; Station-of-the-Tide
     board and File-dispatch export are V1.1.
 
-**Still open for your call:** whether we build this now or after the v4 engine
-push, and any naming or tone preferences you want changed. The Offshore
-Cruiser price stays tunable at $750; Supply Crates, the S1 toggles and the
-S12 set are locked (items 8–10 above). All resolved review items are recorded
-in [`REVIEW.md`](REVIEW.md), [`ALIGNMENT_AUDIT.md`](ALIGNMENT_AUDIT.md) and
+**Implementation status:** the standalone playable slice landed in `playable/`
+and merged to `main` (Epic #205). Server wiring is the next phase
+([`WIRING_PLAN.md`](WIRING_PLAN.md)). The Offshore Cruiser price stays tunable
+at $750; Supply Crates, the S1 toggles and the S12 set are implemented in
+`playable/` (items 8–10 above). Historical review items remain recorded in
+[`REVIEW.md`](REVIEW.md), [`ALIGNMENT_AUDIT.md`](ALIGNMENT_AUDIT.md) and
 [`DECISIONS.md`](DECISIONS.md) under "Post-review locks".
 
 ---
@@ -219,6 +250,6 @@ terrain or movement changes, real-money anything.
 
 ---
 
-*Draft generated Dec 22, 2026 in the isolated worktree. Next: resolve the
-review points above, then hand the docs + prototype to the build team for the
-extension-layer/host-seam implementation alongside v4.*
+*Draft generated Dec 22, 2026; playable slice implemented Dec 27, 2026 and
+merged to `main` at `87036e0`. Next: [`WIRING_PLAN.md`](WIRING_PLAN.md) — wire
+the playable game to the Rust server.*

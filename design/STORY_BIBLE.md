@@ -1,6 +1,15 @@
 # STORY BIBLE — Openwater: Tides of Titans
 
-**Status:** canonical draft v1.0, Dec 2026. Build-ready lore and copy for writers, UX, prototype and gameplay text. Systems and numbers belong to `GAME_DESIGN.md`; this file never overrides them. Lines in §9 are final copy; use placeholders as marked.
+**Status:** v0.1 narrative draft (9-reef canon), Dec 2026.
+
+> **Canon status:** the canonical implemented slice is
+> [`playable/`](playable/README.md), which uses the **16-site 4×4 “Sixteen
+> Reefs”** roster in `playable/data/atolls.json` (the original nine station
+> dossiers here are preserved; seven new stations were added in the playable
+> data). Voice, tone and character canon in this file remain the reference;
+> gameplay/numbers are owned by `playable/` and the playable-updated
+> [`GAME_DESIGN.md`](GAME_DESIGN.md). Server wiring:
+> [`WIRING_PLAN.md`](WIRING_PLAN.md).
 
 **One line:** Every sixty seconds the sea keeps its appointment; a Titan rises at the Wake, and the Nine Reefs turn to see who called.
 

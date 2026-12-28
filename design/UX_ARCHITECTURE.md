@@ -1,6 +1,10 @@
 # Openwater: Tides of Titans — UX Architecture
 
-**Status:** first draft for review. Interaction, navigation, screen and state specification; visual tokens live in `DESIGN_SYSTEM.md`, touch ergonomics budgets in `UX_MOBILE.md`, rules and numbers in `GAME_DESIGN.md`.
+**Status:** v0.1 draft (historical 9-reef canon; canonical implemented UX is in
+[`playable/`](playable/README.md), with 16 stations and the deltas listed in
+[`prototype/README.md`](prototype/README.md)). Interaction, navigation, screen
+and state specification; visual tokens live in `DESIGN_SYSTEM.md`, touch
+ergonomics budgets in `UX_MOBILE.md`, rules and numbers in `GAME_DESIGN.md`.
 **Canonical nouns:** Tide Dial, The Hush, Wake, Captain's Log, Tidebook, chits, Dredge, Tide Marks, Quartermaster's Table, launches, Supply Crates, hold. **Canonical screen IDs:** S0–S15 as listed in §3.
 
 ---

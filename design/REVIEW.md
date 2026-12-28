@@ -1,5 +1,10 @@
 # Design Review — Openwater: Tides of Titans (draft v0.1)
 
+> **Historical record:** this review covers the v0.1 design draft and the
+> archived 9-reef prototype. The canonical implemented 16-site slice is
+> [`playable/`](playable/README.md) (see `prototype/README.md` for canon deltas
+> and `WIRING_PLAN.md` for server wiring).
+
 **Reviewer:** independent design director + UX review · **Date:** 22 Dec 2026 (docs pass 04:24–05:01; prototype follow-up 10:06–10:35).
 **Scope:** §1–§9 are the docs review (line references to the 05:01 snapshot — several docs were edited concurrently, so re-check line numbers when patching). §10 was replaced with the prototype/screenshot review after the prototype froze; docs were reconciled in between (see addendum below).
 **Shorthand:** R=README · B=BRIEF · SB=STORY_BIBLE · GD=GAME_DESIGN · UXA=UX_ARCHITECTURE · UXM=UX_MOBILE · DS=DESIGN_SYSTEM · CD=COPY_DECK · TOK=tokens.css.

@@ -7,10 +7,13 @@ player-facing overview & benchmarks: [`README.md`](README.md).
 
 ![Live playable Openwater Archipelago client (join screen)](docs/images/archipelago-live.png)
 
-> The capture above is the **live playable 16-site Archipelago client** (`web/`). The upcoming
-> *Openwater: Tides of Titans* preview screens in `README.md` are a separate gameplay layer,
-> prototyped on the earlier 9-reef canon and being adapted onto the 16-site map; see
-> [Upcoming gameplay host seam](#upcoming-gameplay-host-seam-tides-of-titans).
+> The capture above is the **live server-connected 16-site Archipelago client** (`web/`).
+> *Tides of Titans* is now a **standalone playable browser slice** in
+> [`design/playable/`](design/playable/README.md) (16-site 4×4 “Sixteen Reefs”, 60 s tides,
+> 4,096-ray Tidebook, 1/2/3 stamps, 190 unit tests + Chrome E2E) behind the
+> `GameClient` ↔ `LocalAdapter` seam. It is **not yet wired to the Rust server**; see
+> [Tides of Titans gameplay layer](#tides-of-titans-gameplay-layer-standalone-slice--wiring) and
+> [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md).
 
 ## System overview
 
@@ -100,7 +103,8 @@ entries (comment only) and the gate exits 0. Line counts below are the actual
 | `crates/bridge/src/` | `main.rs` 221 (WS↔UDP proxy for core + `0xA0–0xFF`, serves `web/`) |
 | `web/` | `app.js`, `fish.js`, `sim.js`, `terrain.js`, `style.css`, `index.html` (+ `client/`, `fish/` subdirs) — zero-CDN modular client |
 | `research/` | `bench/*.sh|py` (each ≤500), `experiments/NNNN/README.md`, `plans/` |
-| `scripts/` | `dev.sh`, `sync_submission.sh`, `check_file_limits.sh`, `check_pr_size.sh`, `check_bot_loopback.sh` |
+| `design/` | *Tides of Titans* design package: `playable/` canonical standalone browser slice (data, fonts, tests, E2E), `prototype/` archived v0.1b 9-reef prototype, design docs and `WIRING_PLAN.md` |
+| `scripts/` | `dev.sh`, `sync_submission.sh`, `check_file_limits.sh`, `check_pr_size.sh`, `check_pr_size_selftest.sh`, `check_bot_loopback.sh` |
 
 `crates/bot/` (`tide-bot`) is the load generator/referee; it is deliberately not
 counted in the table above because the ≤500-line gate covers every tracked source
@@ -127,33 +131,42 @@ Sync tooling (`scripts/sync_submission.sh`):
 | `--verify` | Exit 1 on any drift, then run `scripts/check_file_limits.sh` |
 | `--check-isolation [BASE]` | Exit 0 only if every change vs `BASE...HEAD` (default `origin/main`) is under `submissions/openwater-zeusse-neumbi/` |
 
-## Upcoming gameplay host seam (*Tides of Titans*)
+## Tides of Titans gameplay layer (standalone slice + wiring)
 
-The next vertical slice — *Openwater: Tides of Titans* (60 s Titans at the Wake,
-the Tidebook chit market, Quartermaster's Table, phone-first HUD; previewed in
-`README.md`) — is designed to live **outside the engine hot path** behind a thin
-host seam. The assumed host primitives are only: current tick, hotspot
-(x, y, radius), player position/layer, count of players near a point, core `USE`
-balance, actor-only reliable frames, nearby-viewer frames, and the free extension
-flag bits. All game rules, timers, wire extensions, story and UI live in a separate
-gameplay layer; shared world visuals derive client-side from seed/tick/hotspot.
+The *Tides of Titans* gameplay lives in [`design/playable/`](design/playable/README.md):
+a zero-dependency browser slice with pure deterministic rules (`js/engine/*`) and a
+`LocalAdapter` simulation behind the `GameClient` seam (`js/sim/*`, `js/ui/*`). It covers
+the 16-site 4×4 Sixteen Reefs, 60 s tides, six Titans at the Wake, the 4,096-ray exact-integer
+Tidebook, Quartermaster/Supply Crates, Captain's Log/Radio, phone/desktop presentation, 190 unit
+tests and a real-Chrome CDP E2E gate. The `design/prototype/` tree is the archived v0.1b 9-reef
+visual prototype and does not represent current gameplay/data.
+
+The gameplay layer is designed to stay **outside the engine hot path** behind a thin host seam.
+The assumed host primitives are only: current tick, hotspot (x, y, radius), player position/layer,
+count of players near a point, core `USE` balance, actor-only reliable frames, nearby-viewer
+frames, and the free extension flag bits. All game rules, timers, wire extensions, story and UI
+live in the gameplay layer; shared world visuals derive client-side from seed/tick/hotspot.
 
 Consequences by construction:
 
-- **Zero bot wire cost**: bots never send extension messages, and official bot runs
-  add no extension bytes (~0 B/player/s budget unchanged).
-- **Zero hot-path CPU cost**: no per-tick gameplay calls, per-viewer extension
-  fan-out, or join snapshots unless a human client explicitly asks (action-reply).
-- **Frozen-core safety**: movement, tick, AOI, hotspot-jump and conformance rules
-  are untouched, so the V5.3 engine keeps its measured behaviour whether or not
-  the gameplay layer is present.
-- **Canon migration**: prototype visuals were authored on the earlier 9-reef map
-  and are being adapted onto the live 16-site Archipelago map as the vertical
-  slice lands; until then the preview images must not be read as the live client.
+- **Zero bot wire cost**: bots never send extension messages, and official bot runs add no
+  extension bytes (~0 B/player/s budget unchanged).
+- **Zero hot-path CPU cost**: no per-tick gameplay calls, per-viewer extension fan-out, or join
+  snapshots unless a human client explicitly asks (action-reply).
+- **Frozen-core safety**: movement, tick, AOI, hotspot-jump and conformance rules are untouched,
+  so the V5.3 engine keeps its measured behaviour whether or not the gameplay layer is present.
+- **Wiring contract**: the standalone slice currently speaks to `LocalAdapter`; connecting it to
+  the Rust server uses a new `C_TITANS`/`S_TITANS` reliable extension envelope, a ported pure Rust
+  rules module, sparse server session state, and a `WsAdapter` in the browser. Full protocol map,
+  milestones, exit gates and rollback are in [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md).
+  The archived prototype's 9-reef images in `README.md` are historical only; the canonical slice
+  is 16-reef.
 
 ## References
 
-- [`README.md`](README.md) — playable game, quick start, benchmark proof, *Tides of Titans* preview
+- [`README.md`](README.md) — playable game, quick start, benchmark proof, Tides of Titans slice
+- [`design/playable/README.md`](design/playable/README.md) — canonical standalone Tides of Titans slice
+- [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md) — server/gameplay wiring plan
 - [`docs/CORE.md`](docs/CORE.md), [`docs/PROTOCOL.md`](docs/PROTOCOL.md), [`PRD.md`](PRD.md)
 - [`docs/UPSTREAM_CHALLENGE.md`](docs/UPSTREAM_CHALLENGE.md) — upstream README verbatim
 - [`research/plans/README.md`](research/plans/README.md) — five-step plan, exit gates

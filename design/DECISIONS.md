@@ -1,5 +1,11 @@
 # Decision Log — design draft v0.1
 
+> **Historical draft log:** the standalone playable build is
+> [`playable/`](playable/README.md) (merged to `main` in Epic #205) and its
+> data is canonical where it differs from these v0.1 calls (16 atolls,
+> 4,096 rays, 1/2/3 stamps, $30–$100 bounties, self-hosted fonts in
+> `playable/fonts/`). Server wiring: [`WIRING_PLAN.md`](WIRING_PLAN.md).
+
 Short record of product/experience decisions made while drafting. "Locked"
 means downstream docs/prototype assume it; "Open" means flagged in `REVIEW.md`
 or `GAME_DESIGN.md §12` for the user's review.
