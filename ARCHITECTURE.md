@@ -110,7 +110,7 @@ file repo-wide regardless (see `CONTRIBUTING.md`).
 
 | Branch | Contents | Rules |
 |---|---|---|
-| `origin/main` (this fork) | Engine, bot, bridge, web, `research/`, governance, CI | PR-only, protected; ≤500-line gate and ≤500 code-LOC PR gate on every PR |
+| `origin/main` (this fork) | Engine, bot, bridge, web, `research/`, governance, CI | PR-only, protected; ≤500-line gate (incl. `.mjs`/`.html`) and ≤500 code-LOC PR gate on every PR; sole exception is the bounded one-time `design/` bootstrap in `CONTRIBUTING.md` |
 | `origin/submission/openwater-zeusse-neumbi` | Self-contained copy under `submissions/openwater-zeusse-neumbi/` (`install/build/run.sh`, `web/`, `terrain.txt`, sources) | Upstream PR #13 diff must touch **only** that folder relative to upstream `main`; no `research/`, no root `crates/`, no `target/` |
 
 Promotion flow: experiment in `research/` → land on fork `main` → sync the

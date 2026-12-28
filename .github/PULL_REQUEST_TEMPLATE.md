@@ -12,8 +12,9 @@
 
 <!-- Paste commands + results. Local numbers are A/B deltas only. -->
 
-- [ ] `bash scripts/check_file_limits.sh` passes (≤500 lines/file; allowlist entry removed if a file shrank ≤500)
-- [ ] PR diff is ≤500 changed code LOC (add+del over `.rs`/`.js`/`.mjs`/`.html`/`.sh`/`.py`/`.css`/`.toml`/`.yml`/`.yaml`; excl. `Cargo.lock`, `*.md` docs, byte-identical mirror copies — divergent mirrors count); `bash scripts/check_pr_size.sh` + CI PR-size gate green — this resulting PR is ≤500 (if the issue was oversized it was split into smaller leaves before opening; see `CONTRIBUTING.md`)
+- [ ] `bash scripts/check_file_limits.sh` passes (≤500 lines/file, incl. `.mjs`/`.html`; allowlist entry removed if a file shrank ≤500)
+- [ ] PR diff is ≤500 changed code LOC (add+del over `.rs`/`.js`/`.mjs`/`.html`/`.sh`/`.py`/`.css`/`.toml`/`.yml`/`.yaml`; excl. `Cargo.lock`, `*.md` docs, bounded one-time design bootstrap when base lacks `design/` capped at 25,000 design code LOC, byte-identical mirror copies — divergent mirrors count); `bash scripts/check_pr_size.sh` + CI PR-size gate green — this resulting PR is ≤500 (if the issue was oversized it was split into smaller leaves before opening; see `CONTRIBUTING.md`)
+- [ ] If `design/` changed: `node --test design/playable/tests/*.test.mjs` passes (plus `node design/playable/tests/e2e_playtest.mjs` when Chrome is available)
 - [ ] `bash -n` on touched `*.sh`; `node --check` on touched `web/*.js`; `py_compile` on touched `*.py`
 - [ ] `cargo test --release` passes
 - [ ] Benchmark/experiment evidence recorded (`research/results.csv`, `INDEX.md`, `SESSION.md`) or N/A — explain:

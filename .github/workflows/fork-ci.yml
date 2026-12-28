@@ -18,6 +18,9 @@ jobs:
       - name: File-size modularity gate (<= 500 lines/file)
         run: bash scripts/check_file_limits.sh
 
+      - name: PR-size gate selftest
+        run: bash scripts/check_pr_size_selftest.sh
+
       - name: Shell syntax (scripts/ and research/bench/)
         run: |
           set -euo pipefail
@@ -60,6 +63,31 @@ jobs:
           else
             bash scripts/check_pr_size.sh origin/main HEAD
           fi
+
+  design-playable-tests:
+    name: Design playable tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for design playable tests
+        id: design
+        run: |
+          if [ -d design/playable/tests ] && ls design/playable/tests/*.test.mjs >/dev/null 2>&1; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node
+        if: steps.design.outputs.present == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run design playable unit tests
+        if: steps.design.outputs.present == 'true'
+        run: node --test design/playable/tests/*.test.mjs
 
   rust-tests:
     name: Rust tests

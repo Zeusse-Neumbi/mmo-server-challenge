@@ -23,7 +23,9 @@ labels: enhancement
 <!-- Estimated add+del over .rs/.js/.mjs/.html/.sh/.py/.css/.toml/.yml/.yaml
      (excl. Cargo.lock, *.md docs, byte-identical mirror copies; divergent
      mirrors count). MUST be ≤500: if the change would exceed 500 changed
-     code LOC, STOP and split into smaller leaf issues before implementation. -->
+     code LOC, STOP and split into smaller leaf issues before implementation.
+     Sole exception: one-time maintainer-approved design/ bootstrap when base
+     lacks design/, capped at 25,000 design code LOC (CONTRIBUTING.md). -->
 
 ## CPU-bench-first gate
 
@@ -36,7 +38,7 @@ labels: enhancement
 
 - [ ]
 - [ ] `bash scripts/check_file_limits.sh` + `cargo test --release` green
-- [ ] PR diff ≤500 changed code LOC (`bash scripts/check_pr_size.sh` + CI PR-size gate green) — an oversized issue must be split into smaller leaves before the PR, so the resulting PR is ≤500
+- [ ] PR diff ≤500 changed code LOC (`bash scripts/check_pr_size.sh` + CI PR-size gate green) — an oversized issue must be split into smaller leaves before the PR, so the resulting PR is ≤500 (sole exception: one-time maintainer-approved `design/` bootstrap ≤25,000 design code LOC per `CONTRIBUTING.md`)
 - [ ] Benchmark/conformance evidence attached or N/A
 - [ ] Evidence recorded (experiment README, `research/cpu_results.csv`/`results_v2.csv` if applicable, `research/INDEX.md`, `research/SESSION.md`) and verdict (`kept`/`rejected`/`rolled back`) stated, or N/A explained
 
