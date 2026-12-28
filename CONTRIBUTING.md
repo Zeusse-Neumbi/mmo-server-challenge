@@ -51,20 +51,24 @@ later.
 Definition (plan §2 rule 5): sum of additions + deletions from
 `git diff --numstat origin/main...HEAD` over hand-written code files
 (`.rs`, `.js`, `.mjs`, `.html`, `.sh`, `.py`, `.css`, `.toml`, `.yml`, `.yaml`).
-Excluded: `Cargo.lock`, docs (`*.md`), standalone `design/` assets (below), and
-mirror copies under `submissions/openwater-zeusse-neumbi/` **only when
-byte-identical** to the corresponding already-reviewed root file. A divergent
-mirror copy counts in full. This PR-size gate is separate from the ≤500-lines/file
-modularity gate below (which does not count `.html`); both must pass.
+Excluded: `Cargo.lock`, docs (`*.md`), the bounded one-time design bootstrap
+(below), and mirror copies under `submissions/openwater-zeusse-neumbi/` **only
+when byte-identical** to the corresponding already-reviewed root file. A
+divergent mirror copy counts in full. This PR-size gate is separate from the
+≤500-lines/file modularity gate below; both must pass.
 
-**Standalone design package exception:** the self-contained `design/` directory
-(design docs/assets, `design/prototype`, and the `design/playable` browser slice)
-is excluded from the changed-code-LOC total by `scripts/check_pr_size.sh`; a
-design-package Epic may land as one integration PR to `main`. Renames into or out
-of `design/` still count at the non-design endpoint. The ≤500-lines/file gate,
-no-external-runtime-URL rules, UI/sim seam, and design checks still apply:
-`node --test design/playable/tests/*.test.mjs`, plus
-`node design/playable/tests/e2e_playtest.mjs` when Chrome is available.
+**Bounded one-time design-package bootstrap exception:** when the base branch has
+no `design/` tree, one maintainer-approved integration PR that first introduces
+the standalone `design/` package is excluded from changed-code-LOC accounting up
+to **25,000 design code LOC** (`PR_SIZE_DESIGN_CAP`, enforced by
+`scripts/check_pr_size.sh`; fixture tests in `scripts/check_pr_size_selftest.sh`).
+Moves into or out of `design/` still count at the non-design endpoint. Once
+`design/` exists on the base branch, normal ≤500-LOC rules apply to `design/`
+changes. The ≤500-lines/file gate (including `.mjs`/`.html`), design unit tests
+(`node --test design/playable/tests/*.test.mjs`, run by Fork CI; its
+`limits.test.mjs` enforces the UI/sim seam and no-external-runtime-URL rules),
+and `node design/playable/tests/e2e_playtest.mjs` when Chrome is available still
+apply.
 
 Check locally before opening a PR:
 
@@ -82,6 +86,7 @@ split in the PR. Docs-only PRs are 0 code LOC by this definition.
 
 ```bash
 bash scripts/check_file_limits.sh   # ≤500 lines per tracked source file (see below)
+bash scripts/check_pr_size_selftest.sh
 for f in scripts/*.sh; do bash -n "$f"; done
 python3 -m py_compile research/bench/*.py   # if present
 for f in web/*.js; do node --check "$f"; done
@@ -91,8 +96,8 @@ cargo test --release
 
 ## Modularity gate: ≤ 500 lines/file
 
-`scripts/check_file_limits.sh` scans all git-tracked `.rs`, `.js`, `.py`, `.sh`,
-`.css` files (excluding `target/`, `node_modules/`) and fails if:
+`scripts/check_file_limits.sh` scans all git-tracked `.rs`, `.js`, `.mjs`, `.py`,
+`.sh`, `.css`, `.html` files (excluding `target/`, `node_modules/`) and fails if:
 
 - any non-allowlisted file exceeds 500 lines, **or**
 - an allowlisted file was deleted or shrunk to ≤500 lines (remove its allowlist entry

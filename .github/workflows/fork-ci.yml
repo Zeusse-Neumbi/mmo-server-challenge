@@ -18,6 +18,9 @@ jobs:
       - name: File-size modularity gate (<= 500 lines/file)
         run: bash scripts/check_file_limits.sh
 
+      - name: PR-size gate selftest
+        run: bash scripts/check_pr_size_selftest.sh
+
       - name: Shell syntax (scripts/ and research/bench/)
         run: |
           set -euo pipefail

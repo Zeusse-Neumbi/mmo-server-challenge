@@ -22,7 +22,8 @@ labels: benchmark
      (excl. Cargo.lock, *.md docs, byte-identical mirror copies; divergent
      mirrors count). MUST be ≤500: if it would exceed 500, STOP and split this
      issue into smaller leaf issues before opening a PR. Evidence-only/reject
-     PRs are 0 code LOC. -->
+     PRs are 0 code LOC. Sole exception: one-time maintainer-approved design/
+     bootstrap when base lacks design/, capped at 25,000 design code LOC. -->
 
 ## Controls
 
@@ -34,7 +35,7 @@ labels: benchmark
 - [ ] CPU-bench-first gate (plan §4.2): ≥3 ABBA pairs (pilot pair may only binary-reject); primary metric ≥5% in predicted direction, `total_tick_ms_p50` regression ≤2%, traffic/correctness invariants within ±3% — or the preparatory-leaf neutrality gate (≤2% p50/p99 regression, tests green, bounded memory), or N/A (docs/tooling-only leaf) explained
 - [ ] Win rule: bot-observed tick/input p95+p99 improve on valid runs (see `research/METHOD.md`)
 - [ ] Verdict (`kept`/`rejected`/`inconclusive`) in `research/experiments/NNNN-<slug>/README.md` + `research/INDEX.md` row + `research/SESSION.md`; CSV rows in `research/cpu_results.csv` and/or `research/results_v2.csv` as applicable
-- [ ] PR diff ≤500 changed code LOC (`bash scripts/check_pr_size.sh` + CI PR-size gate green) — an oversized issue must be split before the PR so the resulting PR is ≤500; CodeRabbit majors resolved (zero unresolved major threads); deferred minors → `coderabbit-minor` issue + `research/CODE_REVIEW_FOLLOWUPS.md`
+- [ ] PR diff ≤500 changed code LOC (`bash scripts/check_pr_size.sh` + CI PR-size gate green; sole exception: one-time maintainer-approved `design/` bootstrap ≤25,000 design code LOC per `CONTRIBUTING.md`) — an oversized issue must be split before the PR so the resulting PR is ≤500; CodeRabbit majors resolved (zero unresolved major threads); deferred minors → `coderabbit-minor` issue + `research/CODE_REVIEW_FOLLOWUPS.md`
 
 ## Results
 

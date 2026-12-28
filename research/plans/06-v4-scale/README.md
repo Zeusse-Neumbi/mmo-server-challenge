@@ -21,7 +21,10 @@ Fallback/best-proven snapshot: v3 `37d1723` (19,000); v1 `3db025b` (11,500); v2
 This plan replaces the ad-hoc experiment queue with **6 epics → 27 leaf issues**.
 Each phase is an epic issue; each leaf is one small, benchmark-first PR. A leaf
 whose diff would exceed **500 changed lines of code** is not a leaf: split the
-issue/PR before implementation. Every PR is reviewed by **CodeRabbit** and every
+issue/PR before implementation. Sole exception: a maintainer-approved one-time
+design-package bootstrap PR introducing `design/` when the base lacks it, capped
+at 25,000 design code LOC by `scripts/check_pr_size.sh` (see `CONTRIBUTING.md`).
+Every PR is reviewed by **CodeRabbit** and every
 actionable comment must be addressed and resolved before merge.
 
 ---
@@ -128,7 +131,14 @@ Comparisons:
    `git diff --numstat origin/main...HEAD` over hand-written code files
    (`.rs`, `.js`, `.mjs`, `.html`, `.sh`, `.py`, `.css`, `.toml`, `.yml`, `.yaml`), excluding
    `Cargo.lock` and generated/mirror copies that are byte-identical to already
-   reviewed root files. The existing ≤500 lines/file gate remains.
+   reviewed root files. The existing ≤500 lines/file gate remains (now covering
+   `.mjs` and `.html` too). **Bounded one-time design bootstrap exception:** when
+   the base branch has no `design/` tree, a single maintainer-approved PR that
+   first introduces the standalone `design/` package is excluded from this LOC
+   total up to 25,000 design code LOC (`PR_SIZE_DESIGN_CAP`, enforced by
+   `scripts/check_pr_size.sh` with fixture tests in
+   `scripts/check_pr_size_selftest.sh`); once `design/` exists on the base branch,
+   normal ≤500-LOC rules apply. See `CONTRIBUTING.md`.
 6. **CodeRabbit before merge (major-blocking, minor-deferrable):** every PR
    keeps CodeRabbit enabled and waits for review. **Major/critical/blocking**
    findings are merge stoppers: fix them (or explicitly justify/waive in the
@@ -348,6 +358,7 @@ Leaf issue map (all are GitHub sub-issues of their epic):
 - Map chase-rule failure/legal edges → multi-seed `chase-hold` ≥65% and
   validator across 1,000 seeds before map PR.
 - Official run variance (~1k) → target margin; freeze/rollback; keep best-proven.
-- PR size creep → E0 gate blocks >500 code LOC; split leaf/PR before coding.
+- PR size creep → E0 gate blocks >500 code LOC; split leaf/PR before coding
+  (sole exception: bounded one-time `design/` bootstrap per `CONTRIBUTING.md`).
 - Fair-play audit failure → no bot special-casing, identical code path, normal
   kernel networking only; audit every PR.
