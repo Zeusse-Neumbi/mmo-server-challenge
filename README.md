@@ -200,7 +200,7 @@ A warm, wry 1956 field-bureau fiction: a drowned bell tolls once every sixty sec
 | `research/` | Lab archive: `INDEX.md`, `SESSION.md`, `results.csv`, `plans/`, `experiments/`, `bench/` |
 | `submissions/` | Self-contained upstream PR #13 entry (lives on the submission branch; see `ARCHITECTURE.md`) |
 
-**Gates:** every tracked `.rs`/`.js`/`.py`/`.sh`/`.css` file ≤ 500 lines (`bash scripts/check_file_limits.sh`, currently **0 allowlisted God-files**) and every PR ≤ 500 changed code LOC (`bash scripts/check_pr_size.sh`). Protected `main`: PR-only, no force-push.
+**Gates:** every tracked `.rs`/`.js`/`.mjs`/`.py`/`.sh`/`.css`/`.html` file ≤ 500 lines (`bash scripts/check_file_limits.sh`, currently **0 allowlisted God-files**) and every PR ≤ 500 changed code LOC (`bash scripts/check_pr_size.sh`; sole exception: one-time maintainer-approved `design/` bootstrap ≤25,000 design code LOC per `CONTRIBUTING.md`). Protected `main`: PR-only, no force-push.
 
 **Further reading:** [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`PRD.md`](PRD.md) · [`docs/CORE.md`](docs/CORE.md) · [`docs/PROTOCOL.md`](docs/PROTOCOL.md) · [`docs/UPSTREAM_CHALLENGE.md`](docs/UPSTREAM_CHALLENGE.md) · [`research/plans/README.md`](research/plans/README.md)
 

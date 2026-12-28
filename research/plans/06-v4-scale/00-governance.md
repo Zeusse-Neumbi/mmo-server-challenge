@@ -3,7 +3,9 @@
 **Goal:** make the plan's process rules mechanically enforced before any engine
 work lands. No behavior code in this epic.
 
-**Exit gate:** CI enforces ≤500 changed lines of hand-written code per PR;
+**Exit gate:** CI enforces ≤500 changed lines of hand-written code per PR
+(sole exception: a maintainer-approved one-time `design/` bootstrap when the base
+has no `design/` tree, capped at 25,000 design code LOC; see `CONTRIBUTING.md`);
 templates/CONTRIBUTING state the leaf + CodeRabbit + CPU-bench-first + rollback
 rules; docs PRs merged with CodeRabbit green.
 
@@ -17,13 +19,17 @@ rules; docs PRs merged with CodeRabbit green.
   exclude `Cargo.lock`, docs (`*.md`), and mirror copies under
   `submissions/openwater-zeusse-neumbi/` only when byte-identical to the
   corresponding root file (sync PRs verify hashes; anything divergent counts).
+  One-time `design/` bootstrap when the base tree has no `design/` is excluded
+  up to `PR_SIZE_DESIGN_CAP` (25,000 design code LOC); after `design/` exists on
+  the base, normal rules count it.
 - **Acceptance:** local script tests (fixture diffs: 500 passes, 501 fails,
   including fixtures adding 501 lines to a `.mjs` file such as
   `tools/sim_parity.mjs` **and 501 lines of inline JavaScript to
-  `web/index.html`**; mirror-copy exception verified only when identical);
-  CI job runs on PRs; PR template checkbox added; `bash -n` passes; PR ≤500
-  code LOC itself. (Note: the existing file-size gate's extension list is
-  separate; this PR-size gate counts `.html` too.)
+  `web/index.html`**; mirror-copy exception verified only when identical;
+  design-bootstrap cap/one-time/completed fixtures in
+  `scripts/check_pr_size_selftest.sh`); CI job runs on PRs; PR template checkbox
+  added; `bash -n` passes; PR ≤500 code LOC itself. (The file-size gate now also
+  covers `.mjs`/`.html`; this PR-size gate counts `.html` too.)
 - **Benchmark:** N/A (tooling/docs only; record `N/A` in evidence).
 - **Rollback:** revert PR.
 

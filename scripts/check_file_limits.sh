@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Modularity gate: every git-tracked .rs/.js/.py/.sh/.css file must be <= 500 lines.
+# Modularity gate: every git-tracked .rs/.js/.mjs/.py/.sh/.css/.html file must be <= 500 lines.
 # Legacy oversized files may be listed in .file-size-allowlist (one path per line,
 # '#' comments allowed). The gate FAILS if an allowlisted file is deleted or has
 # shrunk to <= 500 lines -- remove its entry in that PR so the allowlist only ever
@@ -49,7 +49,7 @@ while IFS= read -r file_path; do
   [ -z "$file_path" ] && continue
   file_path="$file_path" scan
 done <<EOF
-$(git ls-files -- '*.rs' '*.js' '*.py' '*.sh' '*.css' 2>/dev/null)
+$(git ls-files -- '*.rs' '*.js' '*.mjs' '*.py' '*.sh' '*.css' '*.html' 2>/dev/null)
 EOF
 
 for path in "${!allowed[@]}"; do
