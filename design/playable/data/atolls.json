@@ -1,0 +1,242 @@
+[
+  {
+    "index": 0,
+    "name": "Coral Keys",
+    "station": "Station One",
+    "local": "the Keys",
+    "originCell": 18,
+    "cx": 500,
+    "cy": 500,
+    "crest": "keys",
+    "dossier": [
+      "Bureau headquarters: the Chart Room, Quartermaster's stores and the mail counter share a converted coaling shed.",
+      "Nine pink islets ring the lagoon, and the Keys have the best-stamped mail in the Reefs."
+    ],
+    "heard": "Old Ferrer filed his 1948 catch for the Sixty again. The clerk had the stamp ready."
+  },
+  {
+    "index": 1,
+    "name": "Pelican Shoal",
+    "station": "Station Two",
+    "local": "the Shoal",
+    "originCell": 138,
+    "cx": 3500,
+    "cy": 500,
+    "crest": "shoal",
+    "dossier": [
+      "A shifting sandbar, a chowder counter and a weather perch tended by a pelican with a brass leg band.",
+      "The pelican is a Grade II tide marker paid one fish per hour; the Bureau says the back pay is 'in committee.'"
+    ],
+    "heard": "The pelican is still owed back pay from 1953. It has not commented, but it stands near the pay desk."
+  },
+  {
+    "index": 2,
+    "name": "Siren Atoll",
+    "station": "Station Three",
+    "local": "the Sirens",
+    "originCell": 258,
+    "cx": 6500,
+    "cy": 500,
+    "crest": "sirens",
+    "dossier": [
+      "Three standing rocks hum when the wind backs west, around a hut of hydrophones and one patient keeper.",
+      "Wardens bring their ears here; the instruments are careful not to say too much."
+    ],
+    "heard": "The hydrophone heard the Bell twice last night. The Bureau sent a plumber."
+  },
+  {
+    "index": 3,
+    "name": "Driftwood Cay",
+    "station": "Station Four",
+    "local": "the Drift",
+    "originCell": 378,
+    "cx": 9500,
+    "cy": 500,
+    "crest": "drift",
+    "dossier": [
+      "A raft of sun-bleached timber, a tide-clock salvaged from a schooner's wheelhouse and one clerk who files everything twice.",
+      "The Bureau denies the shanty on stilts is a second office; the shanty has a filing cabinet, so the matter is under review."
+    ],
+    "heard": "The shanty filed a weather report before the Bureau's relay did. The clerk has been asked to stop being helpful."
+  },
+  {
+    "index": 4,
+    "name": "Tidebreaker",
+    "station": "Station Five",
+    "local": "the Breaker",
+    "originCell": 18,
+    "cx": 500,
+    "cy": 3500,
+    "crest": "breaker",
+    "dossier": [
+      "A wide lagoon and a floating market where launches tie up side by side.",
+      "The official Tidebook board hangs on the main dock; the Commodore is traditionally sulking under its steps."
+    ],
+    "heard": "The Commodore spent the morning under the dock steps, glaring at the Tidebook board. He'll get over it."
+  },
+  {
+    "index": 5,
+    "name": "Emerald Reef",
+    "station": "Station Six",
+    "local": "the Glass",
+    "originCell": 138,
+    "cx": 3500,
+    "cy": 3500,
+    "crest": "glass",
+    "dossier": [
+      "Shallow emerald water so clear the Wardens say you can read the date on a lost watch.",
+      "The oldest Long Watch logbook is kept behind glass here, open to a page about patience."
+    ],
+    "heard": "The Long Watch opened its oldest logbook to a page nobody remembers writing. The ink is still blue."
+  },
+  {
+    "index": 6,
+    "name": "Gale Harbor",
+    "station": "Station Seven",
+    "local": "the Gale",
+    "originCell": 258,
+    "cx": 6500,
+    "cy": 3500,
+    "crest": "gale",
+    "dossier": [
+      "The windiest atoll in the Sixteen, held together by Gale Harbor Light, a radio mast and Keeper Silas Tull.",
+      "The first Tidebook notebook was kept at this light; the Pool keeps a blank replacement ready in case the wind wins."
+    ],
+    "heard": "Keeper Tull says the wind is backing. He has told it not to."
+  },
+  {
+    "index": 7,
+    "name": "Amber Shoal",
+    "station": "Station Eight",
+    "local": "the Amber",
+    "originCell": 378,
+    "cx": 9500,
+    "cy": 3500,
+    "crest": "amber",
+    "dossier": [
+      "A broad shelf of honey-coloured coral where the water keeps a late-afternoon warmth long after the sun has gone.",
+      "Amber Shoal's keepers trade in resin and rumours; the Bureau buys neither, but takes a careful note of both."
+    ],
+    "heard": "A jar of amber resin arrived at the Quartermaster's with no sender and a Bureau seal. It is now catalogued as 'miscellaneous weather'."
+  },
+  {
+    "index": 8,
+    "name": "Sunken Spire",
+    "station": "Station Nine",
+    "local": "the Spire",
+    "originCell": 18,
+    "cx": 500,
+    "cy": 6500,
+    "crest": "spire",
+    "dossier": [
+      "A drowned volcanic plug lies below the waterline, marked by one buoy and a deep-sound cable.",
+      "Long Watch says the Bell lies under the Spire; the Bureau's circular says otherwise, and the circular is shorter."
+    ],
+    "heard": "The Sexton was logged at the edge of the Wake again. The form has a column for it; nobody likes to fill it in."
+  },
+  {
+    "index": 9,
+    "name": "Marlin Cay",
+    "station": "Station Ten",
+    "local": "the Cay",
+    "originCell": 138,
+    "cx": 3500,
+    "cy": 6500,
+    "crest": "cay",
+    "dossier": [
+      "The smallest atoll in the Sixteen: one jetty, one breakfast counter and Auntie Ines's odds board, all within sight of each other.",
+      "Marlin leap in the pass at dawn; the griddle starts earlier."
+    ],
+    "heard": "The Bellwether went by Marlin Cay heading north this morning. Auntie Ines says that is weather, not a tip."
+  },
+  {
+    "index": 10,
+    "name": "Kraken Reach",
+    "station": "Station Eleven",
+    "local": "the Reach",
+    "originCell": 258,
+    "cx": 6500,
+    "cy": 6500,
+    "crest": "reach",
+    "dossier": [
+      "The farthest atoll, one jetty, one tall mast and the clearest radio signal in the Sixteen — a fact the Bureau calls 'provisional.'",
+      "There is no kraken here; the Bureau's file says so twice, and the Landlady keeps the mooring lines tidy regardless."
+    ],
+    "heard": "The Landlady had the mooring lines coiled before the mail launch arrived. No bill. That is how you know she is not Bureau."
+  },
+  {
+    "index": 11,
+    "name": "Pearl Basin",
+    "station": "Station Twelve",
+    "local": "the Basin",
+    "originCell": 378,
+    "cx": 9500,
+    "cy": 6500,
+    "crest": "pearl",
+    "dossier": [
+      "A deep, round lagoon where divers work in shifts for the Pearl Syndicate and surface only to sneeze.",
+      "The Bureau's lease says 'shellfish survey'; the divers' ledger says otherwise, and the ledger has better handwriting."
+    ],
+    "heard": "The Pearl Syndicate measured the basin tide gauge twice this morning. Both readings were 'low', which is what they say when they are busy."
+  },
+  {
+    "index": 12,
+    "name": "Stormwatch",
+    "station": "Station Thirteen",
+    "local": "the Watch",
+    "originCell": 18,
+    "cx": 500,
+    "cy": 9500,
+    "crest": "storm",
+    "dossier": [
+      "The westernmost weather station, built on stilts above a reef that goes under at every spring tide.",
+      "Its barometer is older than the Bureau, and its keeper files forecasts in triplicate before the storm arrives to test them."
+    ],
+    "heard": "Stormwatch called the squall four hours before it landed and sent the bill for the warning with the next mail launch."
+  },
+  {
+    "index": 13,
+    "name": "Cobalt Reef",
+    "station": "Station Fourteen",
+    "local": "the Blue",
+    "originCell": 138,
+    "cx": 3500,
+    "cy": 9500,
+    "crest": "cobalt",
+    "dossier": [
+      "Cobalt water over a maze of coral arches that turn a diver's lamp the colour of a Bureau ink stamp.",
+      "The Reef's patience is local legend: the keepers say the fish here bite when they are good and ready, which is usually never."
+    ],
+    "heard": "A Cobalt diver surfaced with a blue postbox and no explanation. The mail within was postmarked 1951 and delivered anyway."
+  },
+  {
+    "index": 14,
+    "name": "Trident Key",
+    "station": "Station Fifteen",
+    "local": "the Tines",
+    "originCell": 258,
+    "cx": 6500,
+    "cy": 9500,
+    "crest": "trident",
+    "dossier": [
+      "Three thin spits of sand point south like a trident, sheltering a mooring pool the launch pilots call the safest in the Reefs.",
+      "Bureau surveys count the Key as one atoll; the pilots count it as three and charge accordingly."
+    ],
+    "heard": "A Trident pilot swore the southern spit has moved eleven feet since spring. The chart office has filed the complaint under 'tides'."
+  },
+  {
+    "index": 15,
+    "name": "Abyssal Gate",
+    "station": "Station Sixteen",
+    "local": "the Gate",
+    "originCell": 378,
+    "cx": 9500,
+    "cy": 9500,
+    "crest": "gate",
+    "dossier": [
+      "The last charted atoll, a broken ring of dark reef where the shelf drops away without warning.",
+      "The Bureau's standing order is to sail past the Gate at full speed; the keepers' standing order is to tie up and compare barometers."
+    ],
+    "heard": "The Gate's bell was heard at slack water by two separate launches. The Bureau's circular says the Gate has no bell. The launches agree it is tuned in C."
+  }
+]
