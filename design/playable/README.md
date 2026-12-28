@@ -121,7 +121,7 @@ a different Wake path).
 ## Tests
 
 ```bash
-# Unit suite — 189 tests: engine ports, hotspot, fight parity, adapter contract, view,
+# Unit suite — 190 tests: engine ports, hotspot, fight parity, adapter contract, view,
 # UI render/events, first-session E2E, responsive/a11y/touch regressions, UI hygiene.
 node --test design/playable/tests/*.test.mjs
 
