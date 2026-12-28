@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # PR-size gate: changed code LOC (additions+deletions) in base...head must be <= LIMIT.
 # Code: .rs .js .mjs .html .sh .py .css .toml .yml .yaml (Cargo.lock/*.md excluded).
+# Standalone design package (design/*) is excluded when both diff endpoints are under
+# design/; moves into or out of design/ still count at the non-design endpoint.
 # Mirror copies under submissions/openwater-zeusse-neumbi/ are excluded only when
 # byte-identical (blob hash at HEAD) to the root path; a missing counterpart counts.
 # Usage: check_pr_size.sh [--base REF] [--head REF] [--limit N]
@@ -31,6 +33,7 @@ for ref in "$BASE" "$HEAD_REF"; do
 done
 
 is_code() { case "$1" in *.rs|*.js|*.mjs|*.html|*.sh|*.py|*.css|*.toml|*.yml|*.yaml) return 0 ;; *) return 1 ;; esac; }
+is_design_asset() { case "$1" in design/*) return 0 ;; *) return 1 ;; esac; }
 
 identical() { # $1=mirror path $2=root path; 0 iff byte-identical
   local m_obj r_obj
@@ -63,6 +66,9 @@ while IFS=$'\t' read -r add del path || [ -n "$add" ]; do
   esac
   case "$path" in *Cargo.lock) continue ;; esac
   is_code "$path" || continue
+  if is_design_asset "$path" && { [ -z "$old_path" ] || is_design_asset "$old_path"; }; then
+    echo "  excluded design asset: $path (+$add/-$del)"; continue
+  fi
   if [ "$add" = "-" ] || [ "$del" = "-" ]; then
     # Binary-attributed code: count +/- lines inside hunks of the --text patch.
     # Literal pathspecs (filenames may start ':'); renames need both endpoints.

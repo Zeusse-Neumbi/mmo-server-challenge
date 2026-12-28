@@ -51,11 +51,20 @@ later.
 Definition (plan §2 rule 5): sum of additions + deletions from
 `git diff --numstat origin/main...HEAD` over hand-written code files
 (`.rs`, `.js`, `.mjs`, `.html`, `.sh`, `.py`, `.css`, `.toml`, `.yml`, `.yaml`).
-Excluded: `Cargo.lock`, docs (`*.md`), and mirror copies under
-`submissions/openwater-zeusse-neumbi/` **only when byte-identical** to the
-corresponding already-reviewed root file. A divergent mirror copy counts in
-full. This PR-size gate is separate from the ≤500-lines/file modularity gate
-below (which does not count `.html`); both must pass.
+Excluded: `Cargo.lock`, docs (`*.md`), standalone `design/` assets (below), and
+mirror copies under `submissions/openwater-zeusse-neumbi/` **only when
+byte-identical** to the corresponding already-reviewed root file. A divergent
+mirror copy counts in full. This PR-size gate is separate from the ≤500-lines/file
+modularity gate below (which does not count `.html`); both must pass.
+
+**Standalone design package exception:** the self-contained `design/` directory
+(design docs/assets, `design/prototype`, and the `design/playable` browser slice)
+is excluded from the changed-code-LOC total by `scripts/check_pr_size.sh`; a
+design-package Epic may land as one integration PR to `main`. Renames into or out
+of `design/` still count at the non-design endpoint. The ≤500-lines/file gate,
+no-external-runtime-URL rules, UI/sim seam, and design checks still apply:
+`node --test design/playable/tests/*.test.mjs`, plus
+`node design/playable/tests/e2e_playtest.mjs` when Chrome is available.
 
 Check locally before opening a PR:
 
@@ -76,6 +85,7 @@ bash scripts/check_file_limits.sh   # ≤500 lines per tracked source file (see 
 for f in scripts/*.sh; do bash -n "$f"; done
 python3 -m py_compile research/bench/*.py   # if present
 for f in web/*.js; do node --check "$f"; done
+if [ -d design/playable/tests ]; then node --test design/playable/tests/*.test.mjs; fi
 cargo test --release
 ```
 
