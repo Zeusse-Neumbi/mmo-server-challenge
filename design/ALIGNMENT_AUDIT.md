@@ -1,5 +1,10 @@
 # Alignment Audit — Openwater: Tides of Titans (final closure, prototype v0.1b)
 
+> **Historical record:** this audit covers the archived v0.1b 9-reef prototype.
+> The canonical implemented 16-site slice is [`playable/`](playable/README.md)
+> (see `prototype/README.md` for canon deltas and `WIRING_PLAN.md` for server
+> wiring).
+
 **Auditor:** independent alignment re-verification (final closure pass), 22 Dec 2026 16:16–16:30. **Scope:** docs, tokens.css, REVIEW, prototype source/README, screenshots + README, rendered-DOM checks. Read-only except this file.
 **Verdict:** **Aligned — ready for design review.** 0 blockers · 0 majors · 0 open minors. All earlier audit items (P0–P4, M1–M3/m1–m9) and REVIEW §10.2 items H1–H5/M1–M9/L1–L3 are closed in source, docs and final captures. Only the documented prototype simulation limits remain (`prototype/README.md:69–80`).
 

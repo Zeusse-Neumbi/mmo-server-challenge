@@ -1,6 +1,15 @@
 # COPY_DECK — Openwater: Tides of Titans
 
-**Status:** canonical build-ready UI copy, Dec 2026. Copy verbatim: `{}` = live value, ` / ` = state alternatives, `·` = separator. **Precedence:** canon names/spelling `STORY_BIBLE.md` §1/§9; UX state wording `UX_ARCHITECTURE.md`; numbers/rules `GAME_DESIGN.md`. Conflicts, chosen wording and new copy are listed in §17.
+**Status:** v0.1 build-ready copy draft (historical 9-reef canon).
+
+> **Canon status:** the canonical implemented runtime copy lives in
+> [`playable/`](playable/README.md) and its data (`playable/data/feed.json`,
+> UI modules). This deck keeps the original v0.1 wording; where it says
+> “Nine Reefs”, `1 / 3 / 6` stamp thresholds or older bounties, the playable
+> canon is **Sixteen Reefs**, **1 / 2 / 3** stamps and
+> **$30/$40/$45/$50/$55/$100** base bounties (see
+> [`prototype/README.md`](prototype/README.md) deltas and
+> [`WIRING_PLAN.md`](WIRING_PLAN.md)).
 ## 1. Global voice, format and terminology quick map
 | Key | Surface/State | Copy | Notes |
 |---|---|---|---|

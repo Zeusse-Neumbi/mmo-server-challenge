@@ -1,5 +1,28 @@
 # Openwater: Tides of Titans — design prototype v0.1b
 
+> **Archived visual/flow prototype — historical 9-reef canon.** This is the
+> original simulated-state design prototype kept for visual/interaction
+> reference. It is **not** the current gameplay/data canon and is not wired to
+> the server. The canonical standalone game is
+> [`../playable/`](../playable/README.md) (16-site 4×4 “Sixteen Reefs”,
+> 4,096-ray Tidebook, exact integer settlement, 1/2/3 stamps, $30–$100 base
+> bounties, self-hosted fonts in `../playable/fonts/`). Server wiring is planned
+> in [`../WIRING_PLAN.md`](../WIRING_PLAN.md).
+>
+> | Area | Archived prototype (v0.1b) | Canonical `../playable/` |
+> |---|---|---|
+> | World | 9 atolls | **16 atolls** (4×4, `ORIGINS=[18,138,258,378]`, `S=4`) |
+> | Tidebook geometry scan | 2,048 rays | **4,096 rays** |
+> | Tidebook math / settlement | float `floor2` | **exact integer** cents/tenths |
+> | Titan stamp thresholds | 1 / 3 / 6 | **1 / 2 / 3** (18 total) |
+> | Titan base bounties | $40/$50/$55/$65/$75/$150 | **$30/$40/$45/$50/$55/$100** |
+> | Stampede crowd bonus | promotes weight band one step | **+30% bounty only** (no band cliff) |
+> | Fonts | `prototype/fonts/` + old token imports | **`playable/fonts/`** self-hosted via `tokens.css` |
+> | Runtime | static snapshot states, no live clock/audio | **live 60 s loop**, audio, 190 unit tests + Chrome CDP E2E |
+>
+> The prototype remains runnable for historical review; all original 9-reef
+> copy, screenshots and numbers below are intentionally left as the v0.1b record.
+
 Self-contained, **no-network**, simulated-state prototype of the Bureau of Titanology interface. Reference captures: phone **390×844** and desktop **1440×900**; responsive checks cover **320×568** portrait and **844×390** landscape. Vanilla HTML/CSS/JS modules, no build step, no engine or server code. Copy and states follow the locked review resolutions (`ALIGNMENT_AUDIT.md` §1–§7) and the §10.2 prototype cleanup.
 
 ## Open it
@@ -105,7 +128,9 @@ prototype/js/overlays.js        S4, S13, S15    js/chrome.js     sheet/rail shel
 prototype/js/icons.js / marks.js / util.js      icons / atoll crests + Titan & fish marks / fmtChits
 ```
 
-All `.js` / `.css` files are ≤ 500 lines; no external requests (fonts are local `fonts/` faces loaded by `../tokens.css`).
+All `.js` / `.css` files are ≤ 500 lines; no external requests. The shared
+`../tokens.css` now imports the self-hosted faces from `../playable/fonts/`;
+the prototype's own `fonts/` folder remains as archived v0.1b material.
 
 ## Screenshots (`design/screenshots/`, 74 files, all regenerated from v0.1b source)
 

@@ -1,4 +1,12 @@
-# Screenshot Index — design prototype v0.1b
+# Screenshot Index — design prototype v0.1b (archived)
+
+> **Archived prototype captures — historical 9-reef canon.** These 74 PNGs are
+> the v0.1b simulated-state prototype screenshots, not captures of the current
+> **16-reef** standalone playable slice in [`../playable/`](../playable/README.md)
+> and not live server screenshots. The canonical playable slice is tested with
+> `node design/playable/tests/e2e_playtest.mjs`, which writes current
+> verification screenshots to `/tmp/opencode/titans-e2e/<config>/`. See
+> [`../prototype/README.md`](../prototype/README.md) for the canon delta table.
 
 **74 captures** regenerated from the v0.1b source after the `REVIEW.md §10.2` cleanup (22 Dec 2026). Every file is fresh from the final code; no pre-cleanup captures remain.
 

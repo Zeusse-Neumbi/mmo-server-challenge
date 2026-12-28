@@ -1,7 +1,11 @@
 # Design Brief — Openwater: Tides of Titans
 
-**Status:** first-draft brief, Dec 2026. Design-only workspace (`design/titans-tidebook`).
-No engine, server, or client implementation changes belong in this branch.
+**Status:** first-draft brief, Dec 2026 (historical v0.1 design brief).
+
+> The standalone playable build has since landed in
+> [`playable/`](playable/README.md) (merged to `main` in Epic #205), with server
+> wiring planned in [`WIRING_PLAN.md`](WIRING_PLAN.md). Values from the v0.1
+> 9-reef draft are superseded by `playable/` where they differ.
 
 ## What we are designing
 

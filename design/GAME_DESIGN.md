@@ -1,7 +1,16 @@
 # Game Design — Openwater: Tides of Titans
 
-**Status:** first draft for review. Engine-agnostic game/UX specification.
-Names marked "(working)" are pending final narrative approval.
+**Status:** v0.1 design draft, **updated to the playable canon where marked**.
+
+> **Canon status:** the implemented standalone game lives in
+> [`playable/`](playable/README.md) and its datasets in `playable/data/*.json`
+> (merged to `main` in Epic #205). The playable canon uses **16 atolls**
+> (4×4 “Sixteen Reefs”), a **4,096-ray** Tidebook scan with **exact integer**
+> cents/tenths settlement, **1 / 2 / 3** Titan stamp thresholds (18 total),
+> base Titan bounties **$30/$40/$45/$50/$55/$100** paid in whole dollars, and
+> Stampede **+30% bounty without band promotion**. Rows below are updated to
+> those values; any remaining 9-reef/2,048-ray prose is historical v0.1 draft.
+> Server wiring is planned in [`WIRING_PLAN.md`](WIRING_PLAN.md).
 
 This document defines *what the player does and why*. Visual/interaction
 specification lives in `UX_ARCHITECTURE.md`, `UX_MOBILE.md` and
@@ -68,7 +77,7 @@ Nothing else is required to play. Every other system is optional depth.
   `k = floor(tick / 1200)`. Every client computes the same `k` and phase from
   core ticks.
 - Hotspot jump follows the frozen core rule (3,000 u hop, reflected, snapped
-  to hotspot cells; in the archipelago that means one of the nine atoll
+  to hotspot cells; in the archipelago that means one of the sixteen atoll
   squares). The hotspot's current atoll is the one containing its x/y.
 - **Phase map inside each period** (`t` = seconds since period start):
 
@@ -116,12 +125,12 @@ alternate fight styles and moods.
 
 | # | Titan | Fight style(s) | Form & visual ID | Fantasy | Base bounty |
 |---|---|---|---|---|---:|
-| 0 | **The Commodore** | steady → bulldog | colossal, pompous grouper; old hat-like barnacle; sulks under Tidebreaker's dock steps | the first titan most Wardens tag; tells the others (tutorial anchor) | $40 |
-| 1 | **Old Perigee** | jumper → jumper | manta so wide she carries her own weather; slow wingbeats, church-calm | the one nobody minds waiting for | $50 |
-| 2 | **The Comma** | darter → darter | ribbon eel with a question-mark scar; curls around the line and pauses for exactly one second | live punctuation; fake-out lunges | $55 |
-| 3 | **The Harbourmaster** | bulldog → steady | hermit crab carrying lost buoys, boots, one postbox and a bell | inspections, tolls and immovable opinions | $65 |
-| 4 | **The Lampwick** | runner → darter | angler titan whose lure looks exactly like Gale Harbor Light; the arena dims in phase 2 | a lighthouse that learned to swim; collects boats, neatly, by size | $75 |
-| 5 | **The Ledger** | steady → bulldog → runner | ancient coelacanth, scale rows like columns of figures; 3 phases; the first titan in the Bureau's books | the one on the Bureau seal; counts slowly, always arrives | $150 |
+| 0 | **The Commodore** | steady → bulldog | colossal, pompous grouper; old hat-like barnacle; sulks under Tidebreaker's dock steps | the first titan most Wardens tag; tells the others (tutorial anchor) | $30 |
+| 1 | **Old Perigee** | jumper → jumper | manta so wide she carries her own weather; slow wingbeats, church-calm | the one nobody minds waiting for | $40 |
+| 2 | **The Comma** | darter → darter | ribbon eel with a question-mark scar; curls around the line and pauses for exactly one second | live punctuation; fake-out lunges | $45 |
+| 3 | **The Harbourmaster** | bulldog → steady | hermit crab carrying lost buoys, boots, one postbox and a bell | inspections, tolls and immovable opinions | $50 |
+| 4 | **The Lampwick** | runner → darter | angler titan whose lure looks exactly like Gale Harbor Light; the arena dims in phase 2 | a lighthouse that learned to swim; collects boats, neatly, by size | $55 |
+| 5 | **The Ledger** | steady → bulldog → runner | ancient coelacanth, scale rows like columns of figures; 3 phases; the first titan in the Bureau's books | the one on the Bureau seal; counts slowly, always arrives | $100 |
 
 - Cycle index 0–5 is visible on the Tide Dial forecast as three upcoming
   glyphs and names ("Next: Old Perigee in 0:42").
@@ -191,10 +200,11 @@ cast).
 
 **Bounty band.** On each landed Titan the server rolls the weight band from
 that Titan's band odds (default ordinary/trophy/record 85/12/3, per-titan and
-tunable). Stampede promotes one step (ordinary→trophy→record; record stays
-record). The band, Wake bonus and final round(base × band multiplier × Wake
-bonus) bounty are returned in the Tag reply. Weight is flavour and personal
-best only, never a bounty input.
+tunable). Stampede adds its flat +30% bounty bonus and **does not promote the
+band** (the original v0.1 one-step promotion was removed to smooth the crowd-50
+cliff). The band, Wake bonus and final whole-dollar
+`round(base × band multiplier × Wake bonus)` bounty are returned in the Tag
+reply. Weight is flavour and personal best only, never a bounty input.
 
 ### 3.4 Captain's Log stamps and bounties
 
@@ -203,8 +213,8 @@ Each titan has three stamps in the Captain's Log:
 | Stamp | Requirement | Stamps pay | Unlocks |
 |---|---|---:|---|
 | **Sighted** (bronze) | 1 landing | +$25 | Field note I (appears in log entry) |
-| **Documented** (silver) | 3 landings | +$50 | Field note II + tail sketch |
-| **Certified** (gold) | 6 landings | +$100 | Field note III + gold nameplate trim |
+| **Documented** (silver) | 2 landings | +$50 | Field note II + tail sketch |
+| **Certified** (gold) | 3 landings | +$100 | Field note III + gold nameplate trim |
 
 - "Landings" count per session (no accounts).
 - Bounty = round(base × band multiplier (ordinary 1.0, trophy 1.5, record
@@ -252,20 +262,21 @@ redraw). There are **2 candidates from a corner atoll, 3 from an edge atoll,
 4 from the centre atoll** (occasionally 3–4 elsewhere because of reflection).
 
 - Both server and client compute the candidate set from the current hotspot
-  position with a deterministic 2,048-ray scan of the exact core jump/reflect/
+  position with a deterministic 4,096-ray scan of the exact core jump/reflect/
   redraw geometry and the same atoll-square rule the engine uses. Rays that
   never hit an allowed cell are ignored (conditional probabilities).
 - `p_i = hits_i / Σ hits`. Probabilities are displayed as whole percents that
-  sum to 100% (largest remainder). Payout multiplier = `floor2(0.95 / p_i)`
-  (rounded down to 2 decimals, minimum 1.01×). "Pays 1.90×" includes the
-  returned stake. The odds **do not** depend on how the crowd bets: the reef
-  decides, the crowd only keeps score.
+  sum to 100% (largest remainder). Exact integer math:
+  `multiplierCents = max(101, floor((95 * total) / hits))` and
+  `returnsTenths = floor(stake * multiplierCents / 10)`. "Pays 1.90×" includes
+  the returned stake. The odds **do not** depend on how the crowd bets: the
+  reef decides, the crowd only keeps score.
 - **Hidden future draw.** The next hotspot jump draw is server-held and
   unrevealed until the Turn. Clients preview candidate odds only from current
   hotspot geometry; no tick, hotspot field, forecast or seed exposes a
   derivable next position.
 - Server is authoritative for candidates, p, payout and settlement. Its scan
-  uses the identical 2,048-ray grid as the client; a cross-language parity test
+  uses the identical 4,096-ray grid as the client; a cross-language parity test
   guards it.
 - **Crowd pool (social only):** the server tracks chits staked per candidate
   for the current tide (`pool_i`). When the Tidebook sheet opens, the client
@@ -384,7 +395,7 @@ reuses the current game data and feel, renamed and reorganized.
 
 ### 5.2 Stations & Quartermaster
 
-- Nine atolls are the nine Bureau stations. Docking range ≤140 u of station
+- Sixteen atolls are the sixteen Bureau stations. Docking range ≤140 u of station
   centre. In range the primary becomes `Dock & sell` (hold non-empty) or
   `Dock` (hold empty), opening S8 docked; direct tap-water still casts when
   idle. `Set course` is the one travel verb (water or station pins): it
@@ -446,10 +457,10 @@ stamps, session clock). Badges on tabs when something new is added.
 
 | Tab | Entry structure | Empty / mystery states |
 |---|---|---|
-| **Titans** | 6 entries: big numbered silhouette, name, style pip, 3 stamp slots, personal best weight, 3 field-note lines (unlock per stamp), bounty table | Undiscovered: "Unrecorded" + silhouette + "Surfaces on tide 1 of 6" style hint? Forecast teaches; show name after first sighting (period passed) or first landing. Stamp slots show requirements "1 / 3 / 6". |
+| **Titans** | 6 entries: big numbered silhouette, name, style pip, 3 stamp slots, personal best weight, 3 field-note lines (unlock per stamp), bounty table | Undiscovered: "Unrecorded" + silhouette + "Surfaces on tide 1 of 6" style hint? Forecast teaches; show name after first sighting (period passed) or first landing. Stamp slots show requirements "1 / 2 / 3". |
 | **Sea Life** | 23 species grouped by 3 zones; progress bar per zone + completion reward ($50/$400/$2500); row with art/silhouette, rarity, size range, price, personal best | Unseen silhouette; "Not yet recorded"; zone complete state with stamp. |
-| **Tidebook** | Record: wins/losses, net, best call, streak; 9 atoll landing-count rows; explainer | No slips yet: "Your first slip is on the Bureau"; no shaming. |
-| **Stations** | 9 atolls: crest, name, call sign, 2-line dossier, "Visited / Not yet visited", station perk line (flavour only) | Locked dossiers are shown as tantalizing one-liners (not hidden). |
+| **Tidebook** | Record: wins/losses, net, best call, streak; 16 atoll landing-count rows; explainer | No slips yet: "Your first slip is on the Bureau"; no shaming. |
+| **Stations** | 16 atolls: crest, name, call sign, 2-line dossier, "Visited / Not yet visited", station perk line (flavour only) | Locked dossiers are shown as tantalizing one-liners (not hidden). |
 
 ### 5.5 Warden rank (visible status)
 
@@ -490,7 +501,7 @@ Keeper of the Almanac".
   courtesy chit at settlement when balance_tenths is below 10; no connection to `$`.
 - **Session pacing targets** (to validate in playtest/prototype):
   - 0–1 min: Start → first catch → Turn bell, first sight of Wake/Titan.
-  - 1–3 min (first session): first Titan tag ($40–$200 range incl.
+  - 1–3 min (first session): first Titan tag ($30–$125 range incl.
     bounty/stamp), first Tidebook slip signed before 0:50 and settled at Turn.
   - 5–10 min: Bay Survey Launch ($100) within reach; first crate opened;
     2–4 stamps.

@@ -138,6 +138,7 @@ and chart pan, and asserts 0 console errors, 0 failed network/font requests (Fra
 and IBM Plex Mono loaded), and 0 overlapping visible HUD boxes. Screenshots are written to
 `/tmp/opencode/titans-e2e/<config>/` (override with `E2E_OUT`).
 
-Static checks: every `.js`/`.css` file is ≤ 500 lines; `bash scripts/check_file_limits.sh` passes
-once the slice is committed; `bash scripts/check_pr_size.sh <base> <head>` keeps each leaf within
-500 changed code LOC; no external URLs at runtime.
+Static checks: every tracked `.js`/`.mjs`/`.css`/`.html` file is ≤ 500 lines
+(`bash scripts/check_file_limits.sh`); Fork CI runs this unit suite as the
+`Design playable tests` job; no external URLs at runtime. Server wiring for
+this slice is planned in [`../WIRING_PLAN.md`](../WIRING_PLAN.md).

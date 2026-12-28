@@ -7,7 +7,7 @@
 ![Live playable Openwater Archipelago client](docs/images/archipelago-live.png)
 
 > **Live playable 16-site Archipelago client (`web/`) — join screen captured from the running local server + bridge at 1280×800.**
-> The *Tides of Titans* screens below are a separate, upcoming UI/gameplay preview (see [What's Coming Next](#whats-coming-next-openwater-tides-of-titans)). They are not the live `web/` client.
+> The *Tides of Titans* standalone playable slice is merged under [`design/playable/`](design/playable/README.md) (Epic #205): a self-contained 16-site browser game with deterministic local simulation, 190 unit tests and a Chrome E2E gate. It is **not yet wired to the Rust server**; see [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md). The live server-connected client remains `web/`. The preview images below are archived v0.1b 9-reef prototype captures.
 
 Openwater is a 100% bot-identical, action-reply MMO: humans and load-generator bots take exactly the same code path, extensions are answered only to the initiating player, and the server moves and shows thousands of nearby players to each other at 20 Hz without missing a visibility check. The goal is not just a bigger number — it is a fast, playable, fair-play game that survives the official 5-minute hold.
 
@@ -48,6 +48,21 @@ Local dev ports: server UDP 7100–7115, bridge `http://127.0.0.1:8090` (`script
 | `E` | Anchor & auto-sell at a Reef Atoll |
 | `Enter` | Chat (talk to anglers nearby) |
 | `/cash` | Local-dev cheat for $10,000 (`DEV_CHEATS=1`, local only) |
+
+### Play the Tides of Titans standalone slice (`design/playable/`)
+
+```bash
+cd design && python3 -m http.server 8123
+# open http://127.0.0.1:8123/playable/  (phone portrait or desktop)
+
+node --test design/playable/tests/*.test.mjs   # 190 unit tests
+node design/playable/tests/e2e_playtest.mjs    # real-Chrome E2E, 5 configs
+```
+
+The slice is a zero-dependency local 16-site game (The Sixteen Reefs, 60 s tides, six Titans at
+the Wake, 4,096-ray Tidebook, Quartermaster/Supply Crates, Captain's Log/Radio); see
+[`design/playable/README.md`](design/playable/README.md) and
+[`design/WIRING_PLAN.md`](design/WIRING_PLAN.md) for server wiring.
 
 ### Build & verify
 
@@ -144,9 +159,11 @@ flowchart LR
     TX --> WEB
 ```
 
-## What's Coming Next: *Openwater: Tides of Titans*
+## Tides of Titans — Standalone Playable Slice & Server Wiring
 
-> **Upcoming gameplay preview — not the live client.** The screens in this section are a design/prototype preview of the next vertical slice. The prototype visuals were authored on the earlier **9-reef canon** and are being **adapted onto the 16-site Archipelago map** as the next vertical slice. Design/prototype is complete in an isolated branch; it is **not yet the playable `web/` client** shown at the top of this page.
+> **Standalone playable slice merged to `main`.** [`design/playable/`](design/playable/README.md) is the canonical *Tides of Titans* game: a zero-dependency browser slice on the **16-site 4×4 “Sixteen Reefs” Archipelago** with live 60 s tides, the fight bar/Jumper telegraph/Lampwick dim, exact-integer Tidebook settlement (4,096-ray geometry scan), 1/2/3 stamps, self-hosted fonts and 190 unit tests + a 5-config real-Chrome E2E gate. It runs behind `GameClient` ↔ `LocalAdapter` today; **wiring it to the Rust server and `tide-bridge` is the next phase** — plan in [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md).
+>
+> The live server-connected client remains `web/` shown at the top of this page. The preview captures below are **archived v0.1b design-prototype images (9-reef canon)**, kept for visual reference; playable deltas are listed in [`design/prototype/README.md`](design/prototype/README.md).
 >
 > The gameplay layer is deliberately **decoupled from the engine hot path** through a thin host seam (tick, hotspot, player position/layer, nearby-player counts, core `USE` balance, actor-only reliable frames). Bots never send extension messages, so official bot runs pay **zero wire bytes and zero per-tick CPU** for gameplay systems.
 
@@ -154,15 +171,19 @@ flowchart LR
 
 A warm, wry 1956 field-bureau fiction: a drowned bell tolls once every sixty seconds; where its note breaks the surface is the **Wake**; the Bureau of Titanology officially denies the Bell, and nothing mechanical depends on believing it. You are a newly deputed **Tide Warden**. The minute is the monster: every 60 s the world changes.
 
+**World — The Sixteen Reefs.** A 4×4 Archipelago of 16 named station atolls (Coral Keys through Abyssal Gate) on the 10,000×10,000 ocean; the standalone playable slice renders all 16 with their own crests and Bureau dossiers.
+
 **Titans — every 60 s at the Wake.** A colossal creature surfaces at the shared hotspot (the Wake). Sail there, cast, hook it, and hold through **2–3 readable phases**. You **tag** it — never kill it — stamp it into your **Captain's Log**, and earn a Bureau bounty. Six rotating residents run on a fixed cycle:
 
 - *The Commodore* · *Old Perigee* · *The Comma* · *The Harbourmaster* · *The Lampwick* · *The Ledger*
 
-**Tidebook — the Keepers' Pool.** Before each tide jump, stake play-money **chits** on which atoll the tide will turn to next; settle at the Turn. Chits have **zero cash value**: 20-chit starting allowance, a courtesy chit when the balance falls below 1, 95% return on winnings, books **close at 0:50** and settle at the Turn. Odds are probability-first, derived from reef geometry (2,048-ray deterministic scan), with calm, plain-language losses — no cash rails, no purchase, no cash-out.
+**Tidebook — the Keepers' Pool.** Before each tide jump, stake play-money **chits** on which atoll the tide will turn to next; settle at the Turn. Chits have **zero cash value**: 20-chit starting allowance, a courtesy chit when the balance falls below 1, 95% return on winnings, books **close at 0:50** and settle at the Turn. Odds are probability-first, derived from reef geometry (4,096-ray deterministic scan, exact integer cents/tenths), with calm, plain-language losses — no cash rails, no purchase, no cash-out.
 
 **Quartermaster's Table & phone-first UX.** Browse the market anywhere, transact docked; launches, Supply Crates and gear skills; **23 sea-life species** for the Captain's Log. One-tap entry, a floating left thumbstick, and one contextual **88 px right-thumb verb**; sheets that never hide the tide clock. Budgeted for **60 fps with 1,000+ bots** in the world — a crowd you can read, not noise.
 
-### Visual preview (upcoming *Tides of Titans* UI — 9-reef prototype, adapting to 16 sites)
+### Archived visual preview (v0.1b design prototype — 9-reef canon)
+
+> These captures are from the archived `design/prototype/` v0.1b visual draft, not the current 16-reef `design/playable/` slice. The current slice is verified by `design/playable/tests/e2e_playtest.mjs` (screenshots to `/tmp/opencode/titans-e2e/`).
 
 | Desktop HUD | Titan fight at the Wake |
 |---|---|
@@ -193,8 +214,9 @@ A warm, wry 1956 field-bureau fiction: a drowned bell tolls once every sixty sec
 | Path | What it is |
 |---|---|
 | `crates/` | Workspace: `common` (core rules/protocol/UDP), `server` (engine), `bot` (`tide-bot` load generator/referee), `bridge` (`tide-bridge` WebSocket↔UDP) |
-| `web/` | Browser client — the live playable 16-site Archipelago client (zero-CDN modular JS/CSS) |
-| `docs/images/` | Screenshots: live client capture + upcoming *Tides of Titans* preview |
+| `web/` | Browser client — the live server-connected 16-site Archipelago client (zero-CDN modular JS/CSS) |
+| `design/` | *Tides of Titans* design package: `playable/` canonical standalone browser slice + tests/E2E + data/fonts, `prototype/` archived v0.1b 9-reef visual prototype, `screenshots/`, design docs, `WIRING_PLAN.md` |
+| `docs/images/` | Screenshots: live server client capture + archived *Tides of Titans* v0.1b prototype previews |
 | `docs/` | `CORE.md` / `PROTOCOL.md` (frozen v1 contract), `UPSTREAM_CHALLENGE.md` (original upstream README, verbatim) |
 | `scripts/` | `dev.sh`, `sync_submission.sh`, `check_bot_loopback.sh`, and the gates below |
 | `research/` | Lab archive: `INDEX.md`, `SESSION.md`, `results.csv`, `plans/`, `experiments/`, `bench/` |
@@ -202,7 +224,7 @@ A warm, wry 1956 field-bureau fiction: a drowned bell tolls once every sixty sec
 
 **Gates:** every tracked `.rs`/`.js`/`.mjs`/`.py`/`.sh`/`.css`/`.html` file ≤ 500 lines (`bash scripts/check_file_limits.sh`, currently **0 allowlisted God-files**) and every PR ≤ 500 changed code LOC (`bash scripts/check_pr_size.sh`; sole exception: one-time maintainer-approved `design/` bootstrap ≤25,000 design code LOC per `CONTRIBUTING.md`). Protected `main`: PR-only, no force-push.
 
-**Further reading:** [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`PRD.md`](PRD.md) · [`docs/CORE.md`](docs/CORE.md) · [`docs/PROTOCOL.md`](docs/PROTOCOL.md) · [`docs/UPSTREAM_CHALLENGE.md`](docs/UPSTREAM_CHALLENGE.md) · [`research/plans/README.md`](research/plans/README.md)
+**Further reading:** [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`design/playable/README.md`](design/playable/README.md) · [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md) · [`PRD.md`](PRD.md) · [`docs/CORE.md`](docs/CORE.md) · [`docs/PROTOCOL.md`](docs/PROTOCOL.md) · [`docs/UPSTREAM_CHALLENGE.md`](docs/UPSTREAM_CHALLENGE.md) · [`research/plans/README.md`](research/plans/README.md)
 
 ## Credits & Acknowledgments
 
