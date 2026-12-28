@@ -218,3 +218,30 @@ submission copy on `origin/submission/openwater-zeusse-neumbi` (see `ARCHITECTUR
 
 Frozen v1 core (`docs/CORE.md`); zero bot special-casing; action-reply extensions only;
 normal kernel networking only (no AF_XDP/DPDK/raw sockets/eBPF). See `ARCHITECTURE.md`.
+
+## Deadline Sprint Mode (temporary fast-path)
+
+During tight deadline sprints only, paperwork is batched; the hard gates are
+never batched or waived:
+
+- **Hard gates always kept:** `scripts/check_file_limits.sh`,
+  `scripts/check_pr_size.sh` (≤500 changed code LOC), `cargo test`,
+  `scripts/check_bot_loopback.sh`, and the fair-play rules (`docs/CORE.md`).
+- **Paperwork batched once per Stage:** `research/INDEX.md`,
+  `research/SESSION.md`, experiment READMEs, and CSV rows are updated once per
+  Stage instead of per leaf during deadline sprints.
+- **Review:** fast local `/pre-review` for routine leaves; the
+  `opencode-review` label is reserved for milestone or high-risk PRs
+  (`unsafe`, concurrency, wire protocol, zero-copy).
+- **Submission mirroring:** strictly via `scripts/sync_submission.sh`, then
+  `bash scripts/sync_submission.sh --verify` and
+  `bash scripts/sync_submission.sh --check-isolation`. Submission-owned
+  `Cargo.toml`/`Cargo.lock` and `run.sh`/`build.sh`/`setup.sh`/`install.sh`
+  stay preserved (never overwritten by the sync).
+- **Upstream PR #13 benchmark tip:** request/trigger the `benchmark` label
+  right after `:24` past the hour — the upstream reaper (Issue #27, cron
+  `:23`) kills runs started before that.
+- **Fast local builds:** use the local `fast` Cargo profile
+  (`cargo … --profile fast`) for rapid edit-compile-test loops; keep
+  `[profile.release]` (`lto = "fat"`, `codegen-units = 1`) for final/official
+  builds.

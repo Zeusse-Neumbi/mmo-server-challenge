@@ -5,11 +5,15 @@
 //!
 //! What it measures that `bench_fanout --mode pack` excludes: kernel
 //! send cost of the *production* path — buffers are packed with the
-//! production `tide_server::udp::Packer` and sent with `sendmmsg` +
-//! UDP_SEGMENT GSO staging in the example-local `send` module, which
-//! replicates production `send_batch` (the staging `flush_one` uses)
-//! exactly without touching engine files (issue #65); no packer
-//! implementation is duplicated here.
+//! production `tide_server::udp::Packer` and sent with the exact
+//! production `sendmmsg` + UDP_SEGMENT GSO staging via
+//! `tide_server::udp::send_packed_batch` (the same `send_batch`
+//! `flush_one`/`flush_workers` use, Bench v2 B3/#82); no packer or
+//! send implementation is duplicated here.
+//!
+//! Requires the `bench` feature: run with `cargo run --release --features
+//! bench -p tide-server --example bench_tx`, and test with `cargo test
+//! --release --features bench`.
 //!
 //! Traffic: synthetic per-viewer STATE record counts from a fixed
 //! mixture (see `record_count`), scaled by `--profile`
@@ -36,11 +40,7 @@ use std::net::{SocketAddr, UdpSocket};
 use std::time::Instant;
 use tide::proto::STATE_RECORD;
 use tide::rng::SplitMix64;
-use tide::udp::DGRAM_MAX;
-use tide_server::udp::Packer;
-
-mod send;
-use send::send_packed_batch;
+use tide_server::udp::{send_packed_batch, Packer, STATE_SEG};
 
 const REC_POOL: usize = 8192;
 const REL_BODY: [u8; 36] = [7u8; 36];
@@ -64,7 +64,7 @@ fn bad(f: &str) -> ! {
 
 fn parse_args() -> Args {
     let raw: Vec<String> = std::env::args().collect();
-    let mut a = Args { players: 20000, ticks: 100, warmup: 10, batch: 32, seed: 42, profile_scale: 850, profile: "steady".into(), json: false };
+    let mut a = Args { players: 27000, ticks: 100, warmup: 10, batch: 32, seed: 42, profile_scale: 850, profile: "steady".into(), json: false };
     let mut i = 1;
     while i < raw.len() {
         let val = |i: usize, raw: &Vec<String>| raw.get(i + 1).cloned().unwrap_or_else(|| bad(&raw[i][2..]));
@@ -178,6 +178,8 @@ fn main() {
     let dest = sink.local_addr().expect("sink addr");
     let sock = UdpSocket::bind("127.0.0.1:0").expect("send socket");
     sock.set_nonblocking(true).expect("nonblocking");
+    // Socket-level UDP_SEGMENT once (TIDE_SOCK_GSO=0 or a refusal keeps cmsg).
+    let gso = tide_server::udp::bench_enable_socket_gso(&sock);
     #[cfg(unix)]
     unsafe {
         use std::os::fd::AsRawFd;
@@ -213,7 +215,7 @@ fn main() {
         sa = 1;
         pack_viewer(&mut a, &mut sa, 0, 7, &rec_pool, off, count, rel);
         assert_eq!((&a.1, a.2), (&fresh.0, fresh.1), "reused-slot pack must equal fresh pack (buffer cleared)");
-        assert!(a.2 > 0 && (a.2 - 1) * DGRAM_MAX < a.1.len() && a.1.len() <= a.2 * DGRAM_MAX, "only the final GSO segment may be short");
+        assert!(a.2 > 0 && (a.2 - 1) * STATE_SEG < a.1.len() && a.1.len() <= a.2 * STATE_SEG, "only the final GSO segment may be short");
     }
 
     let (mut tick_ms, mut pack_ms, mut send_tick_ms, mut send_batch_ms) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -240,7 +242,7 @@ fn main() {
             let att: u64 = chunk.iter().map(|s| s.1.len() as u64).sum();
             let segs: u64 = chunk.iter().map(|s| s.2 as u64).sum();
             let tb = Instant::now();
-            let (d, b, calls) = send_packed_batch(&sock, chunk);
+            let (d, b, calls) = send_packed_batch(&sock, chunk, gso);
             let dt = tb.elapsed().as_secs_f64() * 1000.0;
             if !warm {
                 send_batch_ms.push(dt);
@@ -309,14 +311,56 @@ mod tests {
         assert!(mean(1200) > mean(850) * 1.3, "peak must exceed steady {}", mean(1200));
     }
 
+    /// The bench send entry point must deliver exactly the production
+    /// `Packer` buffer over a real loopback socket through the shared
+    /// staging. On Linux that is `sendmmsg` + UDP_SEGMENT GSO (one syscall
+    /// per batch, one datagram per GSO segment); on other targets it is the
+    /// shared `send_to` fallback (one datagram per `STATE_SEG` chunk).
+    /// Either way the reassembled payload must equal the Packer output.
+    #[test]
+    fn send_packed_batch_delivers_packer_buffer_byte_identical() {
+        use std::time::Duration;
+        let recv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        recv.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let dest = recv.local_addr().unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender.set_nonblocking(true).unwrap();
+        let recs = vec![[9u8; tide::proto::STATE_RECORD]; 300];
+        let mut pk = Packer::new(Vec::new(), (7, 1, 42, 2));
+        assert!(pk.rel(2, &[1, 0, 0xA0]));
+        pk.push_state_slice(42, &recs);
+        pk.push_tick_end(42, 3, 1.5, -2.5, 1, 0);
+        let (buf, segs) = pk.finish();
+        assert!(segs > 1, "300 records must span multiple STATE_SEG segments, segs={segs}");
+        assert!((segs - 1) * STATE_SEG < buf.len() && buf.len() <= segs * STATE_SEG, "only the final segment may be short");
+        let expect = buf.clone();
+        let batch = vec![(dest, buf, segs)];
+        let (dropped, bytes, calls) = send_packed_batch(&sender, &batch, false);
+        assert_eq!((dropped, bytes), (0, expect.len()), "calls={calls}");
+        assert!(calls >= 1);
+        // Linux GSO stages the whole batch into one sendmmsg call; the
+        // non-Linux fallback issues one send_to per STATE_SEG chunk.
+        #[cfg(target_os = "linux")]
+        assert_eq!(calls, 1, "one sendmmsg call for one staged GSO message");
+        let mut got = Vec::new();
+        let mut dgram = vec![0u8; STATE_SEG];
+        for i in 0..segs {
+            let want = if i + 1 == segs { expect.len() - (segs - 1) * STATE_SEG } else { STATE_SEG };
+            let (n, _) = recv.recv_from(&mut dgram).expect("every sent segment arrives");
+            assert_eq!(n, want, "segment {i}/{segs} size (only the final one may be short)");
+            got.extend_from_slice(&dgram[..n]);
+        }
+        assert_eq!(got, expect, "loopback segments byte-identical to Packer output");
+    }
+
     #[test]
     fn pack_viewer_matches_packers_segment_shape() {
         let pool: Vec<[u8; STATE_RECORD]> = vec![[3u8; STATE_RECORD]; REC_POOL];
         let mut slot: Slot = ("127.0.0.1:9".parse().unwrap(), Vec::new(), 0);
         let mut seq = 1u32;
         pack_viewer(&mut slot, &mut seq, 5, 9, &pool, 10, 300, true);
-        assert!(slot.2 > 0 && (slot.2 - 1) * DGRAM_MAX < slot.1.len() && slot.1.len() <= slot.2 * DGRAM_MAX);
-        assert!(slot.2 > 1 && slot.2 <= 40, "segs={}", slot.2);
+        assert!(slot.2 > 0 && (slot.2 - 1) * STATE_SEG < slot.1.len() && slot.1.len() <= slot.2 * STATE_SEG);
+        assert!(slot.2 > 1 && slot.2 <= 46, "segs={}", slot.2);
         assert_eq!(seq, 2, "one reliable frame consumed one seq");
         // Repacking into the recycled slot must not append to stale bytes.
         let first = slot.1.clone();

@@ -84,6 +84,30 @@ pub(super) fn chat_introduced(c: &FanCtx, v: usize, qid: u32, prev_t: u32, upto:
     false
 }
 
+/// Exact per-viewer chat window: did any chat speaker in `(prev_t, upto)`
+/// stand within AOI of viewer `v` at that tick? This is the per-viewer
+/// replacement for the old global "any chat anywhere in the window"
+/// flag: it is a superset of "some speaker id could be
+/// `chat_introduced`", so when it is false `chat_introduced` is false
+/// for every id and the survey fast paths may treat `known` as
+/// `in_prev`. Same window and ring rows as `chat_introduced`.
+pub(super) fn chat_in_view_window(c: &FanCtx, v: usize, prev_t: u32, upto: u32) -> bool {
+    let span = upto.wrapping_sub(prev_t);
+    debug_assert!(span <= HIST_LEN as u32 - 1, "chat_in_view_window span {span} exceeds ring");
+    for off in 1..span {
+        let m = (prev_t.wrapping_add(off) as usize) & HIST_MASK;
+        let bucket = &c.chat_ring[m];
+        if bucket.is_empty() {
+            continue;
+        }
+        let (vx, vy) = (c.hist_x[m][v], c.hist_y[m][v]);
+        if bucket.iter().any(|&(_, sx, sy)| in_disc(sx, sy, vx, vy, AOI2)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Exact "was this candidate already known to the client" test for a
 /// live candidate on a survey tick, given its `in_prev` result.
 pub(super) fn alive_known(

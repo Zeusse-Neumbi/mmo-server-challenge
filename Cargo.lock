@@ -734,6 +734,7 @@ dependencies = [
  "libc",
  "mio",
  "rayon",
+ "serde_json",
  "tide",
 ]
 

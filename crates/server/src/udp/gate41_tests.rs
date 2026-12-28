@@ -5,13 +5,13 @@
 //! (`0xA0..=0xFF`, `CMsg::Ext`) is accepted silently and a valid
 //! core frame is delivered normally.
 
-use super::session::{IoThread, Local, SessState, Session};
+use super::session::{IoThread, Local, Session};
 use crate::net::{IoHandle, NetEv, NetStats};
 use mio::{Poll, Token, Waker};
 use std::collections::hash_map::RandomState;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tide::proto::{C_MOVE, CMsg};
 use tide::udp::{put_data_header, put_rel, set_nrel, K_BYE};
@@ -40,11 +40,11 @@ fn thread_with_session() -> (IoThread, SocketAddr, std::net::UdpSocket, Arc<Sess
         addr,
         sock: 0,
         kill: AtomicBool::new(false),
-        st: Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
+        peer_ack: AtomicU32::new(1), recv_next: AtomicU32::new(1),
     });
     th.sessions.insert(
         (addr, 0),
-        Local { s: s.clone(), conn: 7, nonce: 9, sock_local: 0, last_rx: Instant::now(), rl_tick: 0, rl_count: 0, bytes: 0 },
+        Local { s: s.clone(), conn: 7, nonce: 9, sock_local: 0, last_rx: Instant::now(), rl_tick: 0, rl_count: 0, bytes: 0, recv_next: 1, ooo: Default::default() },
     );
     (th, addr, recv_sock, s)
 }

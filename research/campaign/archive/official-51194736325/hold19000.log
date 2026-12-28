@@ -1,0 +1,40 @@
+terrain: /root/bench/terrain.txt (2 layers, 0.0% blocked, connected)
+tide-bot: 32 shards -> 172.31.13.231:7000..7015 | mode hold | seed 562176535
+  warmup: 1000 players
+  warmup: 2000 players
+  warmup: 3000 players
+  warmup: 4000 players
+  warmup: 5000 players
+  warmup: 6000 players
+  warmup: 7000 players
+  warmup: 8000 players
+  warmup: 9000 players
+  warmup: 10000 players
+  warmup: 11000 players
+  warmup: 12000 players
+  warmup: 13000 players
+  warmup: 14000 players
+  warmup: 15000 players
+  warmup: 16000 players
+  warmup: 17000 players
+  warmup: 18000 players
+  warmup: 19000 players
+  .. PASS so far: 
+  hotspot period: 3386 of 7602 chasers inside the radius (45%), 7441 within 1.5 radii where they aim (98%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 3441 of 7610 chasers inside the radius (45%), 7559 within 1.5 radii where they aim (99%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 3356 of 7593 chasers inside the radius (44%), 7538 within 1.5 radii where they aim (99%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 3502 of 7589 chasers inside the radius (46%), 7546 within 1.5 radii where they aim (99%)
+  .. PASS so far: 
+  .. PASS so far: 
+  hotspot period: 3388 of 7577 chasers inside the radius (45%), 7532 within 1.5 radii where they aim (99%)
+  .. PASS so far: 
+  19000 players | PASS | tick jitter p50 12 p95 26 p99 54 ms | input p95 84 ms | vis 100.000% (101393426 checks) | moves 114025149 uses 817087 | chasers at the hotspot 45% | 
+odds over the whole run: PASS 
+SCORE (highest passing step): 19000 players | tie-break: 52155 bytes/player/s
+report written to /root/bench/out/hold19000.json

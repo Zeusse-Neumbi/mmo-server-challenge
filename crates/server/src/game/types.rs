@@ -3,6 +3,9 @@
 //!
 //! Split from the former monolithic `game.rs` (Step 02, Issue #4 PR1).
 
+use super::InfoRow;
+use super::simd::List;
+use super::row_buckets::RowBuckets;
 use crate::net::Peer;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -43,18 +46,20 @@ pub(super) fn resolve_archipelago(map: &TerrainMap, rules: Option<&str>) -> bool
     }
 }
 pub(super) fn spawn_uniform() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("TIDE_SPAWN").map(|s| s != "beach").unwrap_or(true))
+    super::spawn::spawn_mode() != super::spawn::SpawnMode::Beach
 }
-/// Exp 0010: rebase the tick schedule when this many ticks behind (stock 20
-/// = 1 s, matches the original hopelessly-behind reset). Lower = drop the
-/// catch-up backlog instead of bursting stale ticks. Default 2 (measured
-/// neutral locally; insurance against official-box tail spirals). Bot tick
-/// latency is relative to a best-observed schedule, so a rebase offset is
-/// absorbed rather than poisoning p95.
-pub(super) fn rebase_ticks() -> u32 {
+/// Exp 0010 / Issue #143: rebase the tick schedule when this many ticks
+/// behind. Default 20 (= 1 s, matching stock Tidepool and AGI). `tide-bot`
+/// measures tick jitter relative to its best offset in a 30 s rolling
+/// window, so rebasing after 2 late ticks shifts the schedule and poisons
+/// `p50` to ~106 ms for the rest of the step.
+pub const DEFAULT_REBASE_TICKS: u32 = 20;
+pub(super) fn parse_rebase_ticks(raw: Option<&str>) -> u32 {
+    raw.and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_REBASE_TICKS).clamp(1, 1000)
+}
+pub fn rebase_ticks() -> u32 {
     static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("TIDE_REBASE_TICKS").ok().and_then(|s| s.parse().ok()).unwrap_or(2).clamp(1, 1000))
+    *V.get_or_init(|| parse_rebase_ticks(std::env::var("TIDE_REBASE_TICKS").ok().as_deref()))
 }
 /// Exp 0010: when behind, shed cosmetic work (minimap density rebuild).
 /// Default on; TIDE_SHED=0 disables.
@@ -71,7 +76,6 @@ pub(super) fn bobber_gate() -> bool {
     *V.get_or_init(|| std::env::var("TIDE_BOBBER_GATE").map(|s| s != "0").unwrap_or(true))
 }
 pub(super) const NEAR: f32 = 50.0;
-pub(super) const FAR_EVERY: u32 = 4;
 pub(super) const CELL: f32 = 25.0;
 pub(super) const GRID: usize = (WORLD / CELL) as usize; // 400
 // Each row of cells is scanned only across the width of the AOI_KEEP circle
@@ -142,13 +146,15 @@ pub struct View {
     pub last_survey_y: f32,
     pub out: Vec<u8>,
     pub events: Vec<u8>, // self events produced during the sim phase
+    pub rel: crate::udp::RelArena, // lock-free reliable arena (#147)
+    pub urgent_use: bool,          // USE issued this tick: deliver first, unpaced
 }
 
 impl Default for View {
     fn default() -> Self {
         // `last_survey_tick = NONE` is load-bearing: build_view treats
         // it as "first survey this tick" (full INFO scan, no LEAVE).
-        View { phase: 0, last_survey_tick: NONE, last_survey_x: 0.0, last_survey_y: 0.0, out: Vec::new(), events: Vec::new() }
+        View { phase: 0, last_survey_tick: NONE, last_survey_x: 0.0, last_survey_y: 0.0, out: Vec::new(), events: Vec::new(), rel: crate::udp::RelArena::default(), urgent_use: false }
     }
 }
 
@@ -181,6 +187,7 @@ pub struct Grid {
     pub gid: Vec<u32>, // player id
     pub fl: Vec<u8>,   // FL_* flags for this tick
     pub rec: Vec<[u8; STATE_RECORD]>, // packed STATE record per k
+    pub info_rows: Vec<InfoRow>, // grid-order INFO rows per k
     pub slot_to_grid: Vec<u32>,       // per slot: its grid-order index k
     /// Grid-order position/id at `tick - 4` (Phase 2.3 `prev4` fast
     /// path; all zero when `tick < 4`).
@@ -207,6 +214,9 @@ pub struct Grid {
     pub chat_speakers: Vec<(usize, f32, f32, u32)>,
     /// Alive players with a bobber in the water this tick.
     pub active_bobbers: usize,
+    /// V5-1.7 row-bucket index (fine/coarse buckets + summaries),
+    /// rebuilt in place by `encode_and_grid` Steps 1-5.
+    pub row_buckets: RowBuckets,
 }
 
 /// LEAVE ids per frame over UDP (one frame must fit a datagram).
@@ -214,7 +224,6 @@ pub(super) const LEAVE_UDP_IDS: usize = 300;
 
 pub(super) const FL_CHANGED: u8 = 1; // state byte changed: send to every viewer this tick
 pub(super) const FL_BOB: u8 = 2; // bobber in the water (bob[q] != (0,0) this tick)
-pub(super) const FL_DUE: u8 = 4; // this player's 5 Hz far-ring turn
 /// Cell-level only (`Grid.cell_fl`): some entity in the cell has both
 /// FL_BOB and FL_CHANGED, so a near-tick bulk copy would drop its
 /// bobber update and must fall back to the per-entity loop.
@@ -252,6 +261,7 @@ impl Grid {
             gid: Vec::new(),
             fl: Vec::new(),
             rec: Vec::new(),
+            info_rows: Vec::new(),
             slot_to_grid: Vec::new(),
             prev4_x: Vec::new(),
             prev4_y: Vec::new(),
@@ -265,6 +275,7 @@ impl Grid {
             work_units: Vec::new(),
             chat_speakers: Vec::new(),
             active_bobbers: 0,
+            row_buckets: RowBuckets::new(),
         }
     }
 }
@@ -287,6 +298,18 @@ pub(crate) struct ZoneFrenzy {
     pub(crate) next_start: u32,
 }
 
+/// Cached steady UDP partition (V5-2.1a): rebuilt only when player
+/// membership, socket count or chunk count changes.
+#[derive(Default)]
+pub(crate) struct SteadyCache {
+    pub(crate) viewers: Vec<u32>,
+    pub(crate) ranges: Vec<(u32, u32)>,
+    pub(crate) dirty: bool,
+    pub(crate) ok: bool,
+    pub(crate) ports: usize,
+    pub(crate) nchunks: usize,
+}
+
 pub struct World {
     pub tick: u32,
     pub(crate) rng: SplitMix64,
@@ -301,6 +324,7 @@ pub struct World {
     pub(crate) next_event: Vec<u32>,
     pub move_seq: Vec<u32>,
     pub names: Vec<String>,
+    pub info_rows: Vec<InfoRow>,
     pub(crate) boat_lv: Vec<u8>,
     /// core terrain layer (Tidepool: 0 on foot, 1 in a boat)
     pub layers: Vec<u8>,
@@ -334,8 +358,12 @@ pub struct World {
     // world
     /// core terrain: which layers may stand in each cell (data/tidepool_terrain.txt)
     pub map: TerrainMap,
+    /// Whether every cell allows layer `l` (fast `step_pos` movement path).
+    pub(crate) layer_all_open: [bool; 4],
     /// cells allowing layer 0 (for guaranteed-legal uniform spawns, exp 0006)
     pub spawn_cells: Vec<u32>,
+    /// Deterministic rotated Halton spawn state for Archipelago mode (Issue #156).
+    pub(crate) spawn: super::spawn::HaltonSpawn,
     pub grid: Grid,
     pub(crate) stock: Vec<f32>,
     pub big: HotspotPath, // the core hotspot; Tidepool's Big Frenzy
@@ -358,6 +386,12 @@ pub struct World {
     /// Exp 0010: set by the tick loop when the previous tick finished late;
     /// simulate() skips cosmetic work (minimap rebuild) while set.
     pub(crate) shed_now: bool,
+    pub(crate) last_tick_bytes: u64,
+    /// Cached steady UDP fan-out partition (see `SteadyCache`).
+    pub(crate) steady: SteadyCache,
+    /// Last tick's per-worker fan-out busy time, `(max, avg, min)` ms.
+    pub(crate) fan_busy: (f64, f64, f64),
+    pub(crate) tick_start: std::time::Instant,
 }
 
 thread_local! {
@@ -371,15 +405,13 @@ thread_local! {
 /// per-entity spans) — STATE records are copied exactly once.
 #[derive(Default)]
 pub struct Tl {
-    pub enters: Vec<u32>, // slots owed an INFO frame this tick
+    pub enters: Vec<u32>, // grid-order indices k owed an INFO frame this tick
     pub leaves: Vec<u32>,  // ids owed a LEAVE frame this tick
     pub chat_from: Vec<u32>,
     pub state_spans: Vec<(u32, u32)>,
+    pub edge_k: List, // ragged sliver STATE records (grid-order k), self removed at scan end
+    pub(super) edge_e: List, pub(super) edge_l: List, // SIMD scratch lists
     pub bobs: Vec<(u32, (i8, i8))>,
-    /// Serialized reliable frames (INFO/LEAVE/CHAT) for UDP; for TCP
-    /// `build_view` writes the full wire stream into `view.out` and
-    /// leaves this empty.
-    pub rel_buf: Vec<u8>,
     /// Serialized S_BOBBERS frames for the UDP unreliable tail.
     pub bob_buf: Vec<u8>,
 }
@@ -398,6 +430,7 @@ pub struct FanCtx<'a> {
     pub layers: &'a [u8],
     pub move_seq: &'a [u32],
     pub names: &'a [String],
+    pub info_rows: &'a [InfoRow],
     pub chat_idx: &'a [u32],
     pub chats: &'a [String],
     pub bob: &'a [(i8, i8)],

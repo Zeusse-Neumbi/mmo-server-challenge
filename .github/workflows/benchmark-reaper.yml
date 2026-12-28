@@ -11,6 +11,7 @@ permissions: {}
 
 jobs:
   reap:
+    if: github.repository == 'arjaythedev/mmo-server-challenge'
     runs-on: ubuntu-24.04
     environment: benchmark
     permissions:

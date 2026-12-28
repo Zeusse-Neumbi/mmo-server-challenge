@@ -4,14 +4,14 @@
 
 use super::aoi::build_view;
 use super::types::*;
-use crate::net::{ConnShared, Outbox, Peer};
+use crate::net::{ConnShared, NetStats, Outbox, Peer, Seg};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tide::archipelago::archipelago_map;
 use tide::map::TerrainMap;
-use tide::proto::{for_each_frame, S_CHAT, S_FEED, S_HOTSPOT, S_INFO, S_RESULT, S_WALLET, S_WORLD};
+use tide::proto::{for_each_frame, S_CHAT, S_FEED, S_HOTSPOT, S_INFO, S_LEAVE, S_RESULT, S_WALLET, S_WORLD};
 
-fn peer() -> Peer {
+pub(super) fn peer() -> Peer {
     Peer::Tcp(Arc::new(ConnShared { out: Mutex::new(Outbox::default()), kill: AtomicBool::new(false) }))
 }
 
@@ -26,10 +26,10 @@ fn world_with(n: usize) -> (World, Vec<usize>) {
     (w, slots)
 }
 
-fn ctx_of<'a>(w: &'a World, bcast: &'a Arc<Vec<u8>>) -> FanCtx<'a> {
+pub(super) fn ctx_of<'a>(w: &'a World, bcast: &'a Arc<Vec<u8>>) -> FanCtx<'a> {
     FanCtx {
         tick: w.tick, alive: &w.alive, ids: &w.ids, xs: &w.xs, ys: &w.ys, states: &w.states,
-        layers: &w.layers, move_seq: &w.move_seq, names: &w.names, chat_idx: &w.chat_idx,
+        layers: &w.layers, move_seq: &w.move_seq, names: &w.names, info_rows: &w.info_rows, chat_idx: &w.chat_idx,
         chats: &w.chats, bob: &w.bob, grid: &w.grid, bcast, udp: false,
         hist_x: &w.hist_x, hist_y: &w.hist_y, hist_id: &w.hist_id, join_tick: &w.join_tick,
         dead_ring: &w.dead_ring, chat_ring: &w.chat_ring,
@@ -93,7 +93,8 @@ fn chat_speaker_delivered_on_near_tick() {
         assert_eq!(view.last_survey_tick, NONE, "fresh viewer has not surveyed");
         build_view(v, &mut view, &ctx, &mut tl);
         assert_eq!(view.last_survey_tick, 0, "first tick is a full survey");
-        assert_eq!(tl.enters, vec![q as u32], "first survey introduces the speaker");
+        let got: Vec<u32> = tl.enters.iter().map(|&k| w.grid.items[k as usize]).collect();
+        assert_eq!(got, vec![q as u32], "first survey introduces the speaker");
         w.views[v] = view;
     }
     w.end_tick(); // tick 1; v's phase is 0, so tick 1 is a near tick
@@ -122,6 +123,116 @@ fn chat_speaker_delivered_on_near_tick() {
         assert!(!saw_info, "no spurious INFO on the near tick");
         assert_eq!(view.last_survey_tick, 0, "near tick does not move the survey");
     }
+}
+
+/// The per-viewer chat window is exact: a speaker counts only when it was
+/// inside that viewer's AOI at the window tick, and a false window really
+/// implies no candidate could have been chat-introduced (the invariant the
+/// survey fast paths rely on to treat `known` as `in_prev`).
+#[test]
+fn chat_window_is_exact_per_viewer() {
+    let (mut w, s) = world_with(3);
+    let (v, q, f) = (s[0], s[1], s[2]);
+    for m in 0..HIST_LEN {
+        w.hist_x[m][v] = 5000.0; w.hist_y[m][v] = 5000.0;
+        w.hist_x[m][q] = 5100.0; w.hist_y[m][q] = 5000.0; // inside v's AOI
+        w.hist_x[m][f] = 8000.0; w.hist_y[m][f] = 8000.0;
+    }
+    w.chat_ring[1].push((w.ids[q], 5100.0, 5000.0));
+    w.chat_ring[2].push((w.ids[q], 8000.0, 8000.0)); // near f, not v
+    let bcast = Arc::new(Vec::new());
+    let ctx = ctx_of(&w, &bcast);
+    let win = |vv: usize, prev_t: u32, upto: u32| super::history::chat_in_view_window(&ctx, vv, prev_t, upto);
+    assert!(win(v, 0, 4), "row 1 speaker is inside v's AOI");
+    assert!(win(f, 0, 4), "row 2 speaker is inside f's AOI");
+    assert!(win(v, 0, 2), "window (0,2) still covers row 1");
+    assert!(!win(f, 0, 2), "row 2 is outside the (0,2) window");
+    assert!(!win(v, 0, 1), "empty window has no chat");
+    for upto in 1..=4u32 {
+        for vv in [v, f] {
+            if win(vv, 0, upto) {
+                continue;
+            }
+            for qq in [v, q, f] {
+                assert!(
+                    !super::history::chat_introduced(&ctx, vv, w.ids[qq], 0, upto),
+                    "chat_introduced({}) must be false when viewer {vv}'s window is empty",
+                    w.ids[qq]
+                );
+            }
+        }
+    }
+}
+
+/// One `build_view` run, returning everything that can reach the wire.
+fn scan_view(w: &World, v: usize, view: &mut View, tl: &mut Tl, bcast: &Arc<Vec<u8>>) -> (Vec<u32>, Vec<u32>, Vec<u32>, Vec<(u32, u32)>, Vec<(u32, (i8, i8))>, Vec<u8>) {
+    let ctx = ctx_of(w, bcast);
+    build_view(v, view, &ctx, tl);
+    let enters = tl.enters.iter().map(|&k| w.grid.items[k as usize]).collect();
+    let mut spans = tl.state_spans.clone(); spans.extend(tl.edge_k.all().iter().map(|&k| (k, k + 1)));
+    (enters, tl.leaves.clone(), tl.chat_from.clone(), spans, tl.bobs.clone(), view.out.clone())
+}
+
+/// A chat far from the viewer flips the old global window (disabling the
+/// survey fast paths) but not the exact per-viewer window. Forcing the
+/// per-viewer window true with a self chat (which can never introduce a real
+/// candidate: ids are unique and self is excluded everywhere) must not change
+/// a single emitted byte. This is the differential proof that the narrowed
+/// window is behavior-preserving on the survey scan.
+#[test]
+fn exact_chat_window_matches_conservative_scan() {
+    let (mut w, s) = world_with(3);
+    let (v, near, far) = (s[0], s[1], s[2]);
+    for slot in &s {
+        w.xs[*slot] = 5000.0;
+        w.ys[*slot] = 5000.0;
+    }
+    w.xs[near] = 5100.0; // inside v's AOI
+    w.xs[far] = 8000.0; // chats from far away
+    w.ys[far] = 8000.0;
+    let bcast = Arc::new(Vec::new());
+    let mut tl = Tl::default();
+    // Ticks 0..=3: v surveys at tick 0 (phase 0), then near ticks; the far
+    // player chats on ticks 1..=3 so the global window is non-empty.
+    for t in 0..4u32 {
+        assert_eq!(w.tick, t);
+        if t >= 1 {
+            w.chats.push("far".into());
+            w.chat_idx[far] = 0;
+        }
+        w.encode_and_grid();
+        if t == 0 {
+            let mut view = std::mem::take(&mut w.views[v]);
+            let ctx = ctx_of(&w, &bcast);
+            build_view(v, &mut view, &ctx, &mut tl);
+            w.views[v] = view;
+        }
+        w.end_tick();
+    }
+    assert_eq!(w.tick, 4);
+    w.encode_and_grid();
+    assert!(w.chat_ring[1..4].iter().any(|b| !b.is_empty()), "global window non-empty");
+    {
+        let ctx = ctx_of(&w, &bcast);
+        assert!(!super::history::chat_in_view_window(&ctx, v, 0, 4), "far chat is outside v's exact window");
+    }
+    let mut view = std::mem::take(&mut w.views[v]);
+    let saved = (view.phase, view.last_survey_tick, view.last_survey_x, view.last_survey_y);
+    let mut tl1 = Tl::default();
+    let narrow = scan_view(&w, v, &mut view, &mut tl1, &bcast);
+    // Force the exact window true for v only (self id never matches a candidate).
+    w.chat_ring[1].push((w.ids[v], w.xs[v], w.ys[v]));
+    {
+        let ctx = ctx_of(&w, &bcast);
+        assert!(super::history::chat_in_view_window(&ctx, v, 0, 4), "self chat forces the window true");
+    }
+    view = View { phase: saved.0, last_survey_tick: saved.1, last_survey_x: saved.2, last_survey_y: saved.3, out: Vec::new(), events: Vec::new(), rel: Default::default(), urgent_use: false };
+    let mut tl2 = Tl::default();
+    let conservative = scan_view(&w, v, &mut view, &mut tl2, &bcast);
+    w.chat_ring[1].pop();
+    w.views[v] = view;
+    assert_eq!(narrow, conservative, "narrowed chat window changed the scan output");
+    assert!(!narrow.3.is_empty() || !narrow.0.is_empty() || !narrow.1.is_empty(), "scan exercised something");
 }
 
 fn ops_in(buf: &[u8]) -> Vec<u8> {
@@ -155,6 +266,7 @@ fn active_casts_lifecycle_join_cast_cancel_disconnect() {
     assert_eq!(w.active_casts, vec![slot]);
     w.remove_player(slot);
     assert!(w.active_casts.is_empty() && w.cast_idx[slot] == NONE);
+    assert_eq!(w.info_rows[slot].body_len(), 0, "disconnect clears stale InfoRow");
     w.add_player(2000, peer(), "reuse");
     let slot2 = *w.conn_slot.get(&2000).unwrap();
     assert_eq!(slot2, slot, "slot reused from the free pool");
@@ -214,6 +326,10 @@ fn archipelago_zero_unsolicited_ext_and_action_reply_wallet() {
     assert!(ops.contains(&S_RESULT), "USE replies S_RESULT, got {ops:?}");
     assert!(!ops.contains(&S_WALLET), "USE must not emit S_WALLET, got {ops:?}");
     assert_eq!(w.states[slot], st0, "USE must not toggle state");
+    assert!(w.views[slot].urgent_use, "accepted USE marks urgent_use");
+    w.views[slot].urgent_use = false;
+    w.on_use(slot, 8);
+    assert!(w.views[slot].urgent_use, "cooldown R_TOO_SOON marks urgent_use");
     // Hotspot jump: core S_HOTSPOT only — no S_FEED, no S_WORLD.
     w.views[slot].events.clear();
     w.bcast.clear();
@@ -241,6 +357,11 @@ fn archipelago_zero_unsolicited_ext_and_action_reply_wallet() {
     assert!(ops_in(&w.views[slot].events).contains(&S_WALLET), "auto-sell replies S_WALLET");
     assert!(w.players[slot].as_ref().unwrap().cooler.is_empty());
     assert_eq!(w.players[slot].as_ref().unwrap().cents >= 500, true);
+    w.remove_player(slot);
+    assert!(!w.views[slot].urgent_use, "remove_player clears urgent_use");
+    w.add_player(4001, peer(), "reused");
+    assert_eq!(w.free.len(), 0, "reused slot popped from free list");
+    assert!(!w.views[slot].urgent_use, "add_player clears urgent_use on reused slot");
 }
 
 #[test]
@@ -264,4 +385,88 @@ fn gen_wrap_restarts_at_one_and_counts_both_cells() {
     let mut want = vec![w.ids[s[0]], w.ids[s[1]]];
     want.sort_unstable();
     assert_eq!(ids, want, "both players present exactly once in grid order");
+}
+
+/// Skipped survey tick: tick 4 is the phase-0 viewer's survey tick; skipping
+/// it (history row recorded, bcast/events preserved, no encode/fanout) makes
+/// tick 5 a catch-up survey with delta == 5. Exact `in_prev_hist` from the
+/// tick-0 ring row must deliver the entrant's INFO and the leaver's LEAVE
+/// exactly once, with no duplicate for the stayer.
+#[test]
+fn skipped_survey_tick_catches_up_with_delta_five() {
+    let (mut w, s) = world_with(4);
+    let (v, entrant, leaver, stayer) = (s[0], s[1], s[2], s[3]);
+    assert_eq!(w.views[v].phase, 0, "tick 4 is this viewer's survey tick");
+    // 5 u/tick trajectories from the tick-0 survey: entrant 160u -> 135u
+    // (outside AOI -> inside), leaver 140u -> 165u (inside -> outside).
+    let ex = [5160.0, 5155.0, 5150.0, 5145.0, 5140.0, 5135.0];
+    let lx = [5140.0, 5145.0, 5150.0, 5155.0, 5160.0, 5165.0];
+    let (bcast_mark, event_mark): (Vec<u8>, Vec<u8>) = (b"tick4-bcast".to_vec(), b"tick4-event".to_vec());
+    let bcast = Arc::new(Vec::new());
+    let mut tl = Tl::default();
+    for t in 0..=5u32 {
+        assert_eq!(w.tick, t);
+        for slot in s.iter() { w.xs[*slot] = 5000.0; w.ys[*slot] = 5000.0; }
+        w.xs[entrant] = ex[t as usize];
+        w.xs[leaver] = lx[t as usize];
+        w.xs[stayer] = 5040.0;
+        if t == 4 {
+            w.bcast = bcast_mark.clone();
+            w.views[v].events.extend_from_slice(&event_mark);
+            w.chat_ring[4].push((999, 0.0, 0.0)); // stale snapshot from 8 ticks ago
+            let events_before = w.views[v].events.clone();
+            super::pacing::skip_tick(&mut w); // record_history_row + tick += 1, no encode/fanout
+            assert_eq!(w.tick, 5);
+            assert_eq!(w.hist_x[4][entrant], ex[4], "skipped tick still records history");
+            assert_eq!(w.hist_id[4][leaver], w.ids[leaver]);
+            assert!(w.chat_ring[4].is_empty(), "stale chat snapshot must not leak");
+            assert_eq!(w.bcast, bcast_mark, "bcast preserved for tick 5");
+            assert_eq!(w.views[v].events, events_before, "events preserved for tick 5");
+            continue;
+        }
+        w.encode_and_grid();
+        if t < 5 {
+            let mut view = std::mem::take(&mut w.views[v]);
+            let got = scan_view(&w, v, &mut view, &mut tl, &bcast);
+            w.views[v] = view;
+            if t == 0 {
+                let mut enters = got.0;
+                enters.sort_unstable();
+                let mut want = vec![leaver as u32, stayer as u32];
+                want.sort_unstable();
+                assert_eq!(enters, want, "first survey introduces only in-AOI players");
+                assert!(got.1.is_empty());
+            } else {
+                assert!(got.0.is_empty() && got.1.is_empty(), "near ticks {t} owe no INFO/LEAVE, got enters {:?} leaves {:?}", got.0, got.1);
+            }
+            w.end_tick();
+            continue;
+        }
+        // Tick 5: catch-up survey (delta == 5) delivers the preserved buffers.
+        assert_eq!(w.bcast, bcast_mark);
+        assert!(w.views[v].events.windows(event_mark.len()).any(|x| x == &event_mark[..]), "events survive encode");
+        assert_eq!(w.views[v].last_survey_tick, 0);
+        w.fanout(&NetStats::default());
+        assert_eq!(w.views[v].last_survey_tick, 5, "off-phase catch-up survey at delta 5");
+        let Peer::Tcp(sh) = &w.players[v].as_ref().unwrap().shared else { panic!("fixture peers are TCP") };
+        let segs: Vec<Vec<u8>> = sh.out.lock().unwrap().segs.iter().map(|seg| match seg {
+            Seg::Own(b) => b.clone(),
+            Seg::Shared(a) => (**a).clone(),
+        }).collect();
+        assert!(segs.iter().any(|b| b.windows(event_mark.len()).any(|x| x == &event_mark[..])), "tick-4 events delivered");
+        assert!(segs.iter().any(|b| b.as_slice() == &bcast_mark[..]), "tick-4 bcast delivered as shared seg");
+        let (mut infos, mut leaves) = (Vec::new(), Vec::new());
+        for seg in &segs {
+            let _ = for_each_frame(seg, |op, body| {
+                if op == S_INFO && body.len() >= 4 { infos.push(u32::from_le_bytes(body[0..4].try_into().unwrap())); }
+                if op == S_LEAVE && body.len() >= 6 {
+                    let n = u16::from_le_bytes(body[4..6].try_into().unwrap()) as usize;
+                    for i in 0..n { leaves.push(u32::from_le_bytes(body[6 + 4 * i..10 + 4 * i].try_into().unwrap())); }
+                }
+                true
+            });
+        }
+        assert_eq!(infos, vec![w.ids[entrant]], "entrant INFO exactly once");
+        assert_eq!(leaves, vec![w.ids[leaver]], "leaver LEAVE exactly once");
+    }
 }

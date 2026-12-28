@@ -2,7 +2,7 @@
 //!
 //! Drives the exact production hot path (`World::simulate`,
 //! `World::encode_and_grid`, parallel `game::build_view`, and
-//! `udp::Packer` into `DGRAM_MAX` GSO segments) at official crowd density.
+//! `udp::Packer` into `STATE_SEG` GSO segments) at official crowd density.
 //! No sockets except in `--mode send-null`.
 //!
 //! Modules: `cli` (flags), `scenario` (bots/kinematics), `metrics`
@@ -11,22 +11,26 @@
 
 mod cli;
 mod metrics;
+mod nav;
 mod scenario;
+mod sender_bench;
 
 use rayon::prelude::*;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Instant;
-use tide::core::HotspotPath;
+use tide::core::{core, HotspotPath};
 use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
-use tide::udp::{split_frames, DATA_HDR, DGRAM_MAX};
+use tide::udp::{DATA_HDR, REL_HDR};
 use tide_server::game::{build_view, FanCtx, Tl, World};
-use tide_server::udp::{chunk_broadcast, Packer, StateOut};
+use tide_server::net::NetStats;
+use tide_server::udp::{chunk_broadcast, enqueue, init_tx_queues, producer_wakeups, set_tx_mode, txq_snapshot, Packer, StateOut, TxMode, STATE_SEG};
 
 use cli::parse_args;
 use metrics::build_report;
 use scenario::{apply_converge_jump, apply_jump, churn_step, seed_population, should_jump, think_step};
+use sender_bench::SenderBench;
 
 // ------------------------------------------------------------ counting allocator
 
@@ -65,6 +69,8 @@ mod counting {
 
 thread_local! {
     static BENCH_TL: RefCell<Tl> = RefCell::new(Tl::default());
+    /// One reusable pack buffer per worker for sender mode (never per slot).
+    static SENDER_SPARE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Phase timers (scan/pack/send) are sampled every Nth viewer per
@@ -73,6 +79,9 @@ thread_local! {
 /// fanout time being measured). Reported as summed `*_worker_ms`,
 /// never wall time.
 const PHASE_SAMPLE_EVERY: u64 = 16;
+
+/// Ports the sender-mode stub spreads clients over (production default).
+const BENCH_PORTS: usize = 16;
 
 /// Count framed messages in a byte stream (cpu-mode wire estimate).
 fn count_frames_light(buf: &[u8]) -> u64 {
@@ -92,6 +101,16 @@ fn count_frames_light(buf: &[u8]) -> u64 {
 
 fn main() {
     let args = parse_args();
+    let sender = args.tx_mode == "sender";
+    if sender {
+        set_tx_mode(TxMode::Sender);
+        init_tx_queues(BENCH_PORTS);
+    }
+    let net_stats = Arc::new(NetStats::default());
+    // E2.4b: real sender threads. `send-null` attaches loopback sink sockets;
+    // `pack` drains/recycles only, matching inline pack (no kernel send).
+    let mut sbench = sender.then(|| SenderBench::start(args.mode == "send-null", BENCH_PORTS, Arc::clone(&net_stats)));
+    let tx_dest = sbench.as_ref().map(|s| s.dest()).unwrap_or_else(|| "127.0.0.1:9".parse().unwrap());
 
     rayon::ThreadPoolBuilder::new()
         .num_threads(args.workers)
@@ -149,6 +168,9 @@ fn main() {
     #[allow(unused_mut)]
     let (mut alloc_tot, mut alloc_bytes_tot) = (0u64, 0u64);
     let mut churn_cursor: usize = 0;
+    // E4.1: one cached BFS flow per converge hotspot period (flow mode only).
+    let mut flow: Option<nav::Flow> = None;
+    let mut flow_k = path.k;
 
     let total_iters = args.warmup + args.ticks;
     for iter in 0..total_iters {
@@ -170,6 +192,13 @@ fn main() {
         } else if jump {
             apply_jump(&mut world, &mut bots, &bench_map, &mut rng, &mut path, &mut spots);
         }
+        // Rebuild the cached flow whenever path.k advances (scenario jump or
+        // the world's own hotspot schedule), so it never steers at a stale spot.
+        if args.converge_nav == "flow" && flow_k != path.k {
+            let (x, y) = spots[path.k as usize];
+            flow = Some(nav::Flow::toward(&bench_map, x, y, core().hotspot.radius as f32));
+            flow_k = path.k;
+        }
         let cur_spot = spots[path.k as usize];
 
         // ---- bot think: churn + directions/actions, untimed server work ----
@@ -179,7 +208,7 @@ fn main() {
             seqs.resize(world.alive.len(), 1);
             pack_bufs.resize_with(world.alive.len(), Vec::new);
         }
-        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, args.scenario == "converge", tick_no);
+        think_step(&mut world, &mut bots, &bench_map, &legal_cells, &mut rng, cur_spot, jump, args.scenario == "converge", flow.as_ref(), tick_no, true);
 
         // ---- timed server tick ----
         #[cfg(feature = "count-allocs")]
@@ -192,15 +221,9 @@ fn main() {
 
         let bcast_arc = Arc::new(std::mem::take(&mut world.bcast));
         let bchunks = if args.mode == "cpu" { Vec::new() } else { chunk_broadcast(&bcast_arc) };
-        world.grid.work_cells.clear();
-        world.grid.work_cells.extend_from_slice(&world.grid.dirty);
-        {
-            let cells = &world.grid.cells;
-            world
-                .grid
-                .work_cells
-                .par_sort_unstable_by_key(|&c| std::cmp::Reverse(cells[c as usize].len));
-        }
+        let views_ptr = world.views.as_mut_ptr() as usize;
+        let units_ref = world.work_units();
+        let (units_ptr, units_len) = (units_ref.as_ptr(), units_ref.len());
         let ctx = FanCtx {
             tick: tick_no,
             alive: &world.alive,
@@ -211,6 +234,7 @@ fn main() {
             layers: &world.layers,
             move_seq: &world.move_seq,
             names: &world.names,
+            info_rows: &world.info_rows,
             chat_idx: &world.chat_idx,
             chats: &world.chats,
             bob: &world.bob,
@@ -239,13 +263,12 @@ fn main() {
         let (scan_a, pack_a, send_a, sampled_a) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
         let nm_a = AtomicU32::new(0);
         let cursor = AtomicUsize::new(0);
-        let units: &[u32] = &world.grid.work_cells;
         let items: &[u32] = &world.grid.items;
-        let cells_meta = &world.grid.cells;
-        // SAFETY: grid.items is a permutation of the alive slots, cell
+        // SAFETY: grid.items is a permutation of the alive slots, work
         // units partition it and are claimed once via the cursor, so
-        // views/seqs/pack_bufs slot accesses below are disjoint.
-        let views_ptr = world.views.as_mut_ptr() as usize;
+        // views/seqs/pack_bufs slot accesses below are disjoint; work_units
+        // is immutable until the next tick.
+        let units: &[(u32, u32)] = unsafe { std::slice::from_raw_parts(units_ptr, units_len) };
         let seqs_ptr = seqs.as_mut_ptr() as usize;
         let bufs_ptr = pack_bufs.as_mut_ptr() as usize;
         let null_sock_ref = &null_sock;
@@ -258,8 +281,7 @@ fn main() {
                 if i >= units.len() {
                     break;
                 }
-                let meta = &cells_meta[units[i] as usize];
-                let (a, b) = (meta.off, meta.off + meta.len);
+                let (a, b) = units[i];
                 for k in a..b {
                     let slot = items[k as usize] as usize;
                     if !ctx.alive[slot] {
@@ -272,6 +294,7 @@ fn main() {
                         let tl = &mut *tl.borrow_mut();
                         // SAFETY: see views_ptr note above.
                         let view = unsafe { &mut *(views_ptr as *mut tide_server::game::View).add(slot) };
+                        view.rel.begin_tick(&mut view.events, &bchunks, None);
                         let t_scan = sampled.then(Instant::now);
                         let nsent = build_view(slot, view, &ctx, tl);
                         if let Some(t) = t_scan { scan_l += t.elapsed().as_nanos() as u64; }
@@ -283,31 +306,37 @@ fn main() {
                         if args.mode == "cpu" {
                             let t_pack = sampled.then(Instant::now);
                             // No-Packer wire estimate (pre-2.4 cpu semantics):
-                            // frame bytes + REL_HDR per reliable frame.
-                            let rel_frames = (count_frames_light(&view.events) + count_frames_light(&tl.rel_buf)) as usize;
-                            let payload = view.events.len() + tl.rel_buf.len() + tl.bob_buf.len()
+                            // frame bytes + REL_HDR per reliable message.
+                            view.rel.close();
+                            let rel_len = view.rel.backlog() + view.rel.len() * REL_HDR;
+                            view.rel.prune_acked(view.rel.next_seq());
+                            let payload = view.events.len() + rel_len + tl.bob_buf.len()
                                 + nsent as usize * tide::proto::STATE_RECORD + 21 + bcast_arc.len()
-                                + rel_frames * 6 + DATA_HDR;
-                            let dg = ((payload + DGRAM_MAX - 1) / DGRAM_MAX).max(1) as u64;
+                                + count_frames_light(&view.events) as usize * REL_HDR + DATA_HDR;
+                            let dg = ((payload + STATE_SEG - 1) / STATE_SEG).max(1) as u64;
                             wl += payload as u64 + dg * 28;
                             dgl += dg;
                             if let Some(t) = t_pack { pack_l += t.elapsed().as_nanos() as u64; }
-                            view.events.clear();
                             return;
                         }
                         let t_pack = sampled.then(Instant::now);
                         // SAFETY: disjoint per-slot bench state.
                         let seq = unsafe { &mut *(seqs_ptr as *mut u32).add(slot) };
                         let buf_slot = unsafe { &mut *(bufs_ptr as *mut Vec<u8>).add(slot) };
-                        let mut buf = std::mem::take(buf_slot);
+                        let mut buf = if sender {
+                            SENDER_SPARE.with(|s| std::mem::take(&mut *s.borrow_mut()))
+                        } else {
+                            std::mem::take(buf_slot)
+                        };
                         buf.clear();
                         let id = ctx.ids[slot];
+                        view.rel.close();
+                        *seq = view.rel.next_seq();
                         let mut pk = Packer::new(buf, (id, 1, tick_no, *seq));
-                        split_frames(&view.events, |c| { pk.rel(*seq, c); *seq += 1; });
-                        for chunk in &bchunks { pk.rel(*seq, chunk); *seq += 1; }
-                        split_frames(&tl.rel_buf, |c| { pk.rel(*seq, c); *seq += 1; });
+                        view.rel.pack_due(tick_no, &mut pk);
                         let out = StateOut {
                             spans: &tl.state_spans,
+                            edge: &tl.edge_k.all(),
                             rec: &ctx.grid.rec,
                             bob_frames: &tl.bob_buf,
                             tick: tick_no,
@@ -318,9 +347,11 @@ fn main() {
                             layer: ctx.layers[slot],
                         };
                         pk.push_state_spans(out.tick, out.spans, out.rec);
+                        pk.push_state_edge(out.tick, out.rec, out.edge);
                         pk.unrel(out.bob_frames);
                         pk.push_tick_end(out.tick, out.move_seq, out.x, out.y, out.state, out.layer);
                         let (buf, segs) = pk.finish();
+                        view.rel.prune_acked(view.rel.next_seq());
                         if let Some(t) = t_pack { pack_l += t.elapsed().as_nanos() as u64; }
                         let w = buf.len() as u64 + (segs as u64) * 28; // +28 IPv4/UDP header per datagram
                         wl += w;
@@ -328,14 +359,22 @@ fn main() {
                         // Send phase: real sends only in send-null mode;
                         // in pack mode this is the documented 0 placeholder.
                         if let Some(sock) = null_sock_ref {
-                            let t_send = sampled.then(Instant::now);
-                            for chunk in buf.chunks(DGRAM_MAX) {
-                                let _ = sock.send_to(chunk, discard);
+                            if !sender {
+                                let t_send = sampled.then(Instant::now);
+                                for chunk in buf.chunks(STATE_SEG) {
+                                    let _ = sock.send_to(chunk, discard);
+                                }
+                                if let Some(t) = t_send { send_l += t.elapsed().as_nanos() as u64; }
                             }
-                            if let Some(t) = t_send { send_l += t.elapsed().as_nanos() as u64; }
                         }
-                        *buf_slot = buf;
-                        view.events.clear();
+                        if sender {
+                            // E2.3/E2.4b: enqueue exact bytes; sender threads drain.
+                            let mut buf = buf;
+                            enqueue(slot % BENCH_PORTS, tx_dest, &mut buf, segs, &net_stats);
+                            SENDER_SPARE.with(|s| *s.borrow_mut() = buf);
+                        } else {
+                            *buf_slot = buf;
+                        }
                         view.out.clear();
                     });
                 }
@@ -352,6 +391,11 @@ fn main() {
             nn_a.fetch_add(nnl, Ordering::Relaxed);
             nm_a.fetch_max(nml, Ordering::Relaxed);
         });
+        // E2.4b tick-end handoff: wake sender threads once all enqueues are done.
+        if let Some(sb) = &sbench {
+            sb.wake(&net_stats);
+        }
+        let sender_busy_ms = sbench.as_mut().map(|s| s.busy_delta()).unwrap_or(0.0);
         let (mut wire, mut dgrams, mut enters, mut leaves, mut neigh_sum, mut neigh_n, mut neigh_max_tick) = (
             wire_a.into_inner(), dg_a.into_inner(), e_a.into_inner(), l_a.into_inner(),
             ns_a.into_inner(), nn_a.into_inner(), nm_a.into_inner(),
@@ -382,7 +426,7 @@ fn main() {
             fan_ms.push((t3 - t2).as_secs_f64() * 1000.0);
             scan_worker_ms.push(scan_tick);
             pack_worker_ms.push(pack_tick);
-            send_worker_ms.push(send_tick);
+            send_worker_ms.push(if sender { sender_busy_ms } else { send_tick });
             tot_ms.push((t3 - t0).as_secs_f64() * 1000.0);
             tick_wire.push(wire);
             tick_dgrams.push(dgrams);
@@ -390,6 +434,14 @@ fn main() {
             max_neigh = max_neigh.max(neigh_max_tick);
             enters_tot += enters;
             leaves_tot += leaves;
+        }
+    }
+
+    if let Some(mut sb) = sbench.take() {
+        // Stop, final-drain and join, then attribute residual busy time.
+        let residual = sb.finish();
+        if let Some(last) = send_worker_ms.last_mut() {
+            *last += residual;
         }
     }
 
@@ -414,5 +466,8 @@ fn main() {
         report.print_json(&args);
     } else {
         report.print_human(&args);
+    }
+    if sender {
+        eprintln!("txq: {:?} producer wakeups: {}", txq_snapshot(), producer_wakeups());
     }
 }

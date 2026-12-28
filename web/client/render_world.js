@@ -1,6 +1,6 @@
 // World rendering: layered ocean depth shading around the nearest Reef
 // Atoll (turquoise shallows <=450u, deep-teal mid-sea 450..1150u, abyssal
-// indigo beyond, with zone-ring buoys), the 9 coral-sand Reef Atolls with
+// indigo beyond, with zone-ring buoys), the 16 coral-sand Reef Atolls with
 // wooden floating Fish Market platforms, structures, the Big Frenzy from
 // core S_HOTSPOT, splash effects and the cast aim reticle.
 import * as T from '../terrain.js';

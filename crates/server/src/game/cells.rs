@@ -7,20 +7,15 @@ use super::history::*;
 use super::types::*;
 
 impl<'a> Viewer<'a> {
-    pub(super) fn cell_first(&mut self, cx: usize, gy: usize) {
+    pub(super) fn bucket_first(&mut self, a: u32, b: u32, bx0: f32, bx1: f32, ry0: f32, ry1: f32, fl: u8) {
         let g = self.c.grid;
-        let cell = gy * GRID + cx;
-        let (xlo, ylo) = (cx as f32 * CELL, gy as f32 * CELL);
-        if box_near2(xlo, xlo + CELL, ylo, ylo + CELL, self.vx, self.vy) > AOI2 {
+        if box_near2(bx0, bx1, ry0, ry1, self.vx, self.vy) > AOI2 {
             return;
         }
-        let meta = &g.cells[cell];
-        let (a, len) = (meta.off, meta.len);
-        let b = a + len;
-        if box_far2(xlo, xlo + CELL, ylo, ylo + CELL, self.vx, self.vy) <= AOI2 && g.cell_fl[cell] & FL_BOB == 0 {
-            for &q in &g.items[a as usize..b as usize] {
-                if q as usize != self.v {
-                    self.tl.enters.push(q);
+        if box_far2(bx0, bx1, ry0, ry1, self.vx, self.vy) <= AOI2 && fl & FL_BOB == 0 {
+            for k in a as usize..b as usize {
+                if g.items[k] as usize != self.v {
+                    self.tl.enters.push(k as u32);
                 }
             }
             self.push_span_cell(a, b);
@@ -36,7 +31,7 @@ impl<'a> Viewer<'a> {
             let kk = k as usize;
             unsafe {
                 if in_disc(*g.px.get_unchecked(kk), *g.py.get_unchecked(kk), self.vx, self.vy, AOI2) {
-                    self.tl.enters.push(q);
+                    self.tl.enters.push(k);
                     self.push_span(k, k + 1);
                     self.bobber(*g.fl.get_unchecked(kk), q as usize, *g.gid.get_unchecked(kk));
                 }
@@ -44,28 +39,39 @@ impl<'a> Viewer<'a> {
         }
     }
 
-    pub(super) fn cell_near(&mut self, cx: usize, gy: usize) {
+    pub(super) fn cell_first(&mut self, cx: usize, gy: usize) {
         let g = self.c.grid;
         let cell = gy * GRID + cx;
-        let (xlo, ylo) = (cx as f32 * CELL, gy as f32 * CELL);
-        if box_near2(xlo, xlo + CELL, ylo, ylo + CELL, self.vx, self.vy) > NEAR2 {
+        let meta = &g.cells[cell];
+        self.bucket_first(meta.off, meta.off + meta.len, cx as f32 * CELL, (cx + 1) as f32 * CELL, gy as f32 * CELL, (gy + 1) as f32 * CELL, g.cell_fl[cell]);
+    }
+
+    pub(super) fn bucket_near(&mut self, a: u32, b: u32, bx0: f32, bx1: f32, ry0: f32, ry1: f32, mj: u32, fl: u8) {
+        let g = self.c.grid;
+        if box_near2(bx0, bx1, ry0, ry1, self.vx, self.vy) > NEAR2 {
             return;
         }
-        let meta = &g.cells[cell];
-        let (a, len) = (meta.off, meta.len);
-        let b = a + len;
         // INSIDE_NEAR bulk copy: every entity is within NEAR now and
         // spawned no later than the last survey (hence known). The
         // FL_BOBCHANGED guard keeps bobber updates lossless.
-        if box_far2(xlo, xlo + CELL, ylo, ylo + CELL, self.vx, self.vy) <= NEAR2
-            && !spawned_after(g.cell_max_join[cell], self.prev_t, self.delta)
-            && g.cell_fl[cell] & FL_BOBCHANGED == 0
-            && (!self.bob_always || g.cell_fl[cell] & FL_BOB == 0)
+        if box_far2(bx0, bx1, ry0, ry1, self.vx, self.vy) <= NEAR2
+            && !spawned_after(mj, self.prev_t, self.delta)
+            && fl & FL_BOBCHANGED == 0
+            && (!self.bob_always || fl & FL_BOB == 0)
         {
             self.push_span_cell(a, b);
             return;
         }
         let (a8, b8) = (a as usize, b as usize);
+        // Hoisted near scan (old-gen, no bobber-change): known lanes only, no bobber frame can fire.
+        if !spawned_after(mj, self.prev_t, self.delta) && fl & FL_BOBCHANGED == 0 && (!self.bob_always || fl & FL_BOB == 0) {
+            super::simd::for_each_disc_mask(&g.px[a8..b8], &g.py[a8..b8], self.vx, self.vy, NEAR2, |off, len, mask| {
+                if mask == 0 { return; }
+                if mask == (1u32 << len) - 1 { self.push_span_cell(a + off as u32, a + (off + len) as u32); return; }
+                let mut m = mask; while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let kk = a8 + off + bit; if g.items[kk] as usize != self.v { self.push_span(kk as u32, kk as u32 + 1); } }
+            });
+            return;
+        }
         // SAFETY: equal-length grid-order slices (see cell_first).
         for (i, &q) in g.items[a8..b8].iter().enumerate() {
             let kk = a8 + i;
@@ -79,18 +85,22 @@ impl<'a> Viewer<'a> {
         }
     }
 
-    pub(super) fn cell_survey(&mut self, cx: usize, gy: usize) {
+    pub(super) fn cell_near(&mut self, cx: usize, gy: usize) {
         let g = self.c.grid;
         let cell = gy * GRID + cx;
-        let (xlo, ylo) = (cx as f32 * CELL, gy as f32 * CELL);
-        let near_now2 = box_near2(xlo, xlo + CELL, ylo, ylo + CELL, self.vx, self.vy);
+        let meta = &g.cells[cell];
+        self.bucket_near(meta.off, meta.off + meta.len, cx as f32 * CELL, (cx + 1) as f32 * CELL, gy as f32 * CELL, (gy + 1) as f32 * CELL, g.cell_max_join[cell], g.cell_fl[cell]);
+    }
+
+    pub(super) fn bucket_survey(&mut self, a: u32, b: u32, bx0: f32, bx1: f32, ry0: f32, ry1: f32, mj: u32, fl: u8, ab: [f32; 4]) {
+        let g = self.c.grid;
+        let near_now2 = box_near2(bx0, bx1, ry0, ry1, self.vx, self.vy);
         let fast_prev = self.delta == 4 && self.tick >= 4;
         let mut prev_skip = if fast_prev {
-            let ab = g.cell_prev4_aabb[cell];
             box_near2(ab[0], ab[1], ab[2], ab[3], self.pvx, self.pvy) > AOI2
         } else {
             let leave_r = AOI + 5.0 * self.delta as f32;
-            box_near2(xlo, xlo + CELL, ylo, ylo + CELL, self.pvx, self.pvy) > leave_r * leave_r
+            box_near2(bx0, bx1, ry0, ry1, self.pvx, self.pvy) > leave_r * leave_r
         };
         if fast_prev && self.window_chat && prev_skip {
             // Chat-introduced entities may be owed a LEAVE even though
@@ -98,29 +108,32 @@ impl<'a> Viewer<'a> {
             // current cell can still be within leave_r of pv (they
             // were within 150 of the viewer at the chat tick).
             let leave_r = AOI + 5.0 * self.delta as f32;
-            prev_skip = box_near2(xlo, xlo + CELL, ylo, ylo + CELL, self.pvx, self.pvy) > leave_r * leave_r;
+            prev_skip = box_near2(bx0, bx1, ry0, ry1, self.pvx, self.pvy) > leave_r * leave_r;
         }
         if near_now2 > AOI2 && prev_skip {
             return; // SKIP: nobody in now, nobody was in at prev_t
         }
-        let meta = &g.cells[cell];
-        let (a, len) = (meta.off, meta.len);
-        let b = a + len;
-        let far_now2 = box_far2(xlo, xlo + CELL, ylo, ylo + CELL, self.vx, self.vy);
-        if fast_prev && far_now2 <= AOI2 && !spawned_after(g.cell_max_join[cell], self.prev_t, self.delta) && g.cell_fl[cell] & FL_BOB == 0 {
-            let ab = g.cell_prev4_aabb[cell];
+        let far_now2 = box_far2(bx0, bx1, ry0, ry1, self.vx, self.vy);
+        if fast_prev && far_now2 <= AOI2 && !spawned_after(mj, self.prev_t, self.delta) && fl & FL_BOB == 0 {
             if box_far2(ab[0], ab[1], ab[2], ab[3], self.pvx, self.pvy) <= AOI2 {
                 self.push_span_cell(a, b); // INSIDE_BOTH bulk memcpy
                 return;
             }
         }
         let (a8, b8) = (a as usize, b as usize);
-        if far_now2 <= AOI2 && !spawned_after(g.cell_max_join[cell], self.prev_t, self.delta) && g.cell_fl[cell] & FL_BOB == 0 {
+        if far_now2 <= AOI2 && !spawned_after(mj, self.prev_t, self.delta) && fl & FL_BOB == 0 {
             // INSIDE_NOW bulk span: every entity is in AOI now and
             // old-gen, so records copy in bulk; only the INFO check
             // (`!in_prev`, plus chat-introduced in chat windows)
             // needs the per-entity prev4 test.
             self.push_span_cell(a, b);
+            if fast_prev && !self.window_chat {
+                // Hoisted prev-disc scan: `!in_prev` lanes are the rare new entrants.
+                super::simd::for_each_disc_mask(&g.prev4_x[a8..b8], &g.prev4_y[a8..b8], self.pvx, self.pvy, AOI2, |off, len, mask| {
+                    let mut m = (!mask) & ((1u32 << len) - 1); while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let kk = a8 + off + bit; let q = g.items[kk]; if q as usize != self.v { self.tl.enters.push(kk as u32); } }
+                });
+                return;
+            }
             // SAFETY: equal-length grid-order slices (see cell_first).
             for (i, &q) in g.items[a8..b8].iter().enumerate() {
                 let kk = a8 + i;
@@ -136,7 +149,7 @@ impl<'a> Viewer<'a> {
                         self.in_prev_hist(q as usize, id)
                     };
                     if !in_prev && (!self.window_chat || !self.known(q as usize, id, *g.join_tick.get_unchecked(kk), false)) {
-                        self.tl.enters.push(q);
+                        self.tl.enters.push(kk as u32);
                     }
                 }
             }
@@ -145,44 +158,11 @@ impl<'a> Viewer<'a> {
         if near_now2 > AOI2 {
             // LEAVE_RING: prev4 test only.
             // SAFETY: equal-length grid-order slices (see cell_first).
-            if fast_prev && !self.window_chat && !spawned_after(g.cell_max_join[cell], self.prev_t, self.delta) {
-                // Old-gen + no chats: known == in_prev exactly.
-                if super::simd::level() > 0 && len >= 8 {
-                    // Phase 2.6 LEAVE_ONLY vector path: non-FMA prev
-                    // masks (bit-identical to scalar, see simd.rs);
-                    // emits only for mask lanes, in lane order.
-                    let (p4xs, p4ys) = (&g.prev4_x[a8..b8], &g.prev4_y[a8..b8]);
-                    let (p4ids, gids) = (&g.prev4_id[a8..b8], &g.gid[a8..b8]);
-                    let mut i = 0usize;
-                    while i < p4xs.len() {
-                        let (n, mut mp) = super::simd::mask_prev(&p4xs[i..], &p4ys[i..], &p4ids[i..], &gids[i..], self.pvx, self.pvy, AOI2);
-                        while mp != 0 {
-                            let bit = mp.trailing_zeros() as usize;
-                            mp &= mp - 1;
-                            let kk = a8 + i + bit;
-                            let q = g.items[kk];
-                            if q as usize != self.v {
-                                self.tl.leaves.push(gids[i + bit]);
-                            }
-                        }
-                        i += n;
-                    }
-                } else {
-                    for (i, &q) in g.items[a8..b8].iter().enumerate() {
-                        if q as usize == self.v {
-                            continue;
-                        }
-                        let kk = a8 + i;
-                        unsafe {
-                            let id = *g.gid.get_unchecked(kk);
-                            if *g.prev4_id.get_unchecked(kk) == id
-                                && in_disc(*g.prev4_x.get_unchecked(kk), *g.prev4_y.get_unchecked(kk), self.pvx, self.pvy, AOI2)
-                            {
-                                self.tl.leaves.push(id);
-                            }
-                        }
-                    }
-                }
+            if fast_prev && !self.window_chat && !spawned_after(mj, self.prev_t, self.delta) {
+                // Old-gen + no chats: known == in_prev; mask lanes are the owed LEAVEs.
+                super::simd::for_each_disc_mask(&g.prev4_x[a8..b8], &g.prev4_y[a8..b8], self.pvx, self.pvy, AOI2, |off, _len, mask| {
+                    let mut m = mask; while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let kk = a8 + off + bit; let q = g.items[kk]; if q as usize != self.v { self.tl.leaves.push(g.gid[kk]); } }
+                });
             } else if fast_prev {
                 for (i, &q) in g.items[a8..b8].iter().enumerate() {
                     let kk = a8 + i;
@@ -228,40 +208,34 @@ impl<'a> Viewer<'a> {
             // PARTIAL_PERIMETER: exact both-disc test.
             // SAFETY: equal-length grid-order slices (see cell_first).
             if fast_prev {
-                if super::simd::level() > 0 && len >= 8 && !self.window_chat {
-                    // Phase 2.6 PARTIAL_PERIMETER vector path: both-disc
-                    // masks computed 8/16 lanes at a time (non-FMA,
-                    // bit-identical to scalar); per-lane emit logic is
-                    // exactly the scalar loop's, driven by mask bits.
-                    // `!window_chat` is load-bearing: a chat-introduced
-                    // entity can sit outside BOTH discs yet still be
-                    // owed a LEAVE via `chat_introduced` in the scalar
-                    // `survey_leave_ent` — mask-union lanes would skip
-                    // it, so chat windows take the scalar loop (as the
-                    // LEAVE_ONLY branch above already does).
-                    let (pxs, pys) = (&g.px[a8..b8], &g.py[a8..b8]);
-                    let (p4xs, p4ys) = (&g.prev4_x[a8..b8], &g.prev4_y[a8..b8]);
-                    let (p4ids, gids) = (&g.prev4_id[a8..b8], &g.gid[a8..b8]);
-                    let mut i = 0usize;
-                    while i < pxs.len() {
-                        let (n, mn, mp) =
-                            super::simd::masks_both(&pxs[i..], &pys[i..], &p4xs[i..], &p4ys[i..], &p4ids[i..], &gids[i..], self.vx, self.vy, self.pvx, self.pvy, AOI2);
+                if !self.window_chat {
+                    // Hoisted both-disc scan; per-lane emit logic is the
+                    // scalar loop's, driven by mask bits. `!window_chat` is
+                    // load-bearing (chat-introduced LEAVEs outside both discs).
+                    super::simd::for_each_both_mask(&g.px[a8..b8], &g.py[a8..b8], &g.prev4_x[a8..b8], &g.prev4_y[a8..b8], self.vx, self.vy, self.pvx, self.pvy, AOI2, |off, len, mn, mp| {
+                        if mn == 0 && mp == 0 { return; }
+                        if mn == (1u32 << len) - 1 && !spawned_after(mj, self.prev_t, self.delta) && fl & FL_BOB == 0 {
+                            // Full-now chunk, old-gen, no bobbers: known
+                            // == in_prev, so one span + `mn & !mp` enters.
+                            self.push_span_cell(a + off as u32, a + (off + len) as u32);
+                            let mut m = mn & !mp; while m != 0 { let bit = m.trailing_zeros() as usize; m &= m - 1; let kk = a8 + off + bit; let q = g.items[kk]; if q as usize != self.v { self.tl.enters.push(kk as u32); } }
+                            return;
+                        }
                         let mut todo = mn | mp;
                         while todo != 0 {
                             let bit = todo.trailing_zeros() as usize;
                             todo &= todo - 1;
-                            let kk = a8 + i + bit;
+                            let kk = a8 + off + bit;
                             let q = g.items[kk];
-                            let id = gids[i + bit];
+                            let id = g.gid[kk];
                             let (fl, join) = unsafe { (*g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk)) };
                             if (mn >> bit) & 1 == 1 {
-                                self.survey_in_ent(a + (i + bit) as u32, q, id, fl, join, (mp >> bit) & 1 == 1);
+                                self.survey_in_ent(a + (off + bit) as u32, q, id, fl, join, (mp >> bit) & 1 == 1);
                             } else {
                                 self.survey_leave_ent(q, id, join, true);
                             }
                         }
-                        i += n;
-                    }
+                    });
                 } else {
                     for (i, &q) in g.items[a8..b8].iter().enumerate() {
                         let kk = a8 + i;
@@ -296,4 +270,10 @@ impl<'a> Viewer<'a> {
         }
     }
 
+    pub(super) fn cell_survey(&mut self, cx: usize, gy: usize) {
+        let g = self.c.grid;
+        let cell = gy * GRID + cx;
+        let meta = &g.cells[cell];
+        self.bucket_survey(meta.off, meta.off + meta.len, cx as f32 * CELL, (cx + 1) as f32 * CELL, gy as f32 * CELL, (gy + 1) as f32 * CELL, g.cell_max_join[cell], g.cell_fl[cell], g.cell_prev4_aabb[cell]);
+    }
 }

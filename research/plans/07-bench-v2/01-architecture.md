@@ -220,8 +220,9 @@ should fork production scheduler/packing into `bench_v2`.
   baseline; do not merge fake sender copies.
 - Matched-budget comparison:
   - `--core-budget matched`: for inline mode `workers = cores`; for sender mode
-    `workers = max(1, cores - senders) + senders = cores` (record exact
-    mapping). Also allow explicit `--workers`/`--senders` for sweeps and label
+    `workers = cores - senders` so `workers + senders = cores` (reject
+    `senders >= cores` rather than clamp; record exact mapping). Also allow
+    explicit `--workers`/`--senders` for sweeps and label
     oversubscribed configs (`active_threads > cores`).
   - Report `wall_ms`, per-worker total time, normalized `wall_ms * active_threads`
     / parallel efficiency, plus host topology; classification:

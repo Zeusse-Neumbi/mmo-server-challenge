@@ -1,0 +1,2 @@
+[{"schema": 3, "mode": "full", "fanout_full_ms_p50": 10.0, "avg_bytes_per_player_s": 100, "peak_bytes_per_player_s": 200},
+ {"schema": 3, "mode": "full", "fanout_full_ms_p50": 20.0, "avg_bytes_per_player_s": 300, "peak_bytes_per_player_s": 400}]

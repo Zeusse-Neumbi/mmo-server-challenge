@@ -5,14 +5,16 @@ use crate::net::{next_conn_id, IoHandle, NetEv, NetStats, Peer, MAX_BYTES_PER_TI
 use mio::net::UdpSocket as MioUdp;
 use mio::{Interest, Poll, Token, Waker};
 use std::collections::hash_map::RandomState;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tide::proto::{for_each_frame, parse_client, CMsg};
 use tide::udp::*;
+
+use super::sockopt;
 
 
 /// Resend an unacked reliable message after this many ticks.
@@ -20,7 +22,6 @@ pub(super) const RESEND_TICKS: u32 = 5;
 /// Drop a client we haven't heard from in this long.
 pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const NEVER: u32 = u32::MAX;
-const SOCK_BUF: usize = 32 << 20;
 
 /// Current server tick (stored once per tick by `game::run`).
 pub(crate) static CURRENT_TICK: AtomicU32 = AtomicU32::new(0);
@@ -83,49 +84,19 @@ fn rl_roll(rl_tick: &mut u32, rl_count: &mut u16, bytes: &mut usize, now: u32) {
     }
 }
 
-pub(super) enum Body {
-    Own(Vec<u8>),
-    Shared(Arc<Vec<u8>>),
-}
-
-impl Body {
-    pub(super) fn bytes(&self) -> &[u8] {
-        match self {
-            Body::Own(v) => v,
-            Body::Shared(a) => a,
-        }
-    }
-}
-
-pub(super) struct RelOut {
-    pub(super) seq: u32,
-    pub(super) body: Body,
-    pub(super) sent_tick: u32,
-}
-
-#[derive(Default)]
-pub struct SessState {
-    pub(super) out: VecDeque<RelOut>,
-    pub(super) next_seq: u32,
-    pub(super) out_bytes: usize,
-    pub(super) recv_next: u32,
-    pub(super) ooo: BTreeMap<u32, Vec<u8>>,
-    /// Pooled reliable-chunk buffers (Phase 2.4): acked `Body::Own`
-    /// allocations are recycled here (capacity kept, contents cleared)
-    /// instead of freed, so `send_tick` stops allocating per frame.
-    pub(super) spare_rel: Vec<Vec<u8>>,
-}
-
+/// Lock-free session handle (#147): RX publishes ack + in-order seq via atomics; send queue is in `View`.
 pub struct Session {
     pub id: u32,
     pub addr: SocketAddr,
     pub sock: usize,
     pub kill: AtomicBool,
-    pub(super) st: Mutex<SessState>,
+    pub peer_ack: AtomicU32, // client cumulative ack (`seq < peer_ack` prunable)
+    pub recv_next: AtomicU32, // next in-order inbound seq taken
 }
 
 /// The server's sockets, one per port. Fan-out workers send on them too.
-static SOCKETS: OnceLock<Vec<UdpSocket>> = OnceLock::new();
+/// `pub(super)` so the bench-only loopback installer can fill it without RX threads.
+pub(super) static SOCKETS: OnceLock<Vec<UdpSocket>> = OnceLock::new();
 
 pub(super) fn sockets() -> &'static [UdpSocket] {
     SOCKETS.get().map(|v| v.as_slice()).unwrap_or(&[])
@@ -135,16 +106,22 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, _senders: usize, stats: Ar
     // Phase 2.1: TX is always inline on the fan-out workers. `_senders`
     // (--senders N) is accepted for CLI compatibility and ignored: the
     // async sender pool and its global RETURNED mutex are deleted.
-    let mut socks = Vec::new();
+    let (mut socks, mut gso) = (Vec::new(), Vec::new());
     for port in ports {
         let s = UdpSocket::bind(format!("{bind}:{port}"))?;
         s.set_nonblocking(true)?;
-        set_buffers(&s);
+        let _ = sockopt::set_buffers(&s, sockopt::sndbuf_bytes());
+        // Port 0 is not bind-port locked: disconnecting would drop it.
+        if port != 0 && sockopt::txhash_enabled() {
+            sockopt::fix_txhash(&s)?;
+        }
+        gso.push(sockopt::socket_gso_enabled() && sockopt::enable_socket_gso(&s, super::STATE_SEG as u16));
         socks.push(s);
     }
     let clones: Vec<UdpSocket> = socks.iter().map(|s| s.try_clone()).collect::<Result<_, _>>()?;
     let nports = clones.len();
     SOCKETS.set(socks).map_err(|_| std::io::Error::other("udp already started"))?;
+    sockopt::set_socket_gso(gso);
     // Phase 2.5: `min(ports, 2)` epoll RX threads, contiguous port
     // chunks (8/thread at 16 ports; `--ports 1` gets one thread).
     let num_rx = nports.min(2);
@@ -170,26 +147,6 @@ pub fn start(bind: &str, ports: std::ops::Range<u16>, _senders: usize, stats: Ar
     Ok(handles)
 }
 
-fn set_buffers(s: &UdpSocket) {
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        let v = SOCK_BUF as libc::c_int;
-        let sz = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-        unsafe {
-            libc::setsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, &v as *const _ as *const _, sz);
-            libc::setsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVBUF, &v as *const _ as *const _, sz);
-            // Don't-fragment: our datagrams are small enough, and the kernel then
-            // skips the hashed IP-id generation it does for every datagram
-            #[cfg(target_os = "linux")]
-            {
-                let df: libc::c_int = libc::IP_PMTUDISC_DO;
-                libc::setsockopt(s.as_raw_fd(), libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, &df as *const _ as *const _, sz);
-            }
-        }
-    }
-}
-
 pub(super) struct Local {
     pub(super) s: Arc<Session>,
     pub(super) conn: u32,
@@ -201,6 +158,8 @@ pub(super) struct Local {
     pub(super) rl_tick: u32,
     pub(super) rl_count: u16,
     pub(super) bytes: usize,
+    /// RX-only (#147): in-order delivery cursor + out-of-order hold.
+    pub(super) recv_next: u32, pub(super) ooo: BTreeMap<u32, Vec<u8>>,
 }
 
 /// Session key: remote addr AND local socket index — clients sharing
@@ -249,8 +208,7 @@ impl IoThread {
     pub(super) fn close(&mut self, addr: SocketAddr, sock_local: usize, say_bye: bool) {
         if let Some(l) = self.sessions.remove(&(addr, sock_local)) {
             if say_bye {
-                let mut d = vec![K_BYE];
-                d.extend_from_slice(&l.s.id.to_le_bytes());
+                let mut d = [0u8; 5]; d[0] = K_BYE; d[1..5].copy_from_slice(&l.s.id.to_le_bytes());
                 self.reply(l.sock_local, addr, &d);
             }
             l.s.kill.store(true, Ordering::Relaxed);
@@ -267,9 +225,7 @@ impl IoThread {
         match d[0] {
             K_HELLO if d.len() >= HELLO_MIN => {
                 let nonce = u64at(1);
-                let mut r = vec![K_CHALLENGE];
-                r.extend_from_slice(&nonce.to_le_bytes());
-                r.extend_from_slice(&self.cookie(addr, nonce, self.epoch()).to_le_bytes());
+                let mut r = [0u8; 17]; r[0] = K_CHALLENGE; r[1..9].copy_from_slice(&nonce.to_le_bytes()); r[9..17].copy_from_slice(&self.cookie(addr, nonce, self.epoch()).to_le_bytes());
                 self.reply(sock_local, addr, &r);
             }
             K_CONNECT if d.len() >= 17 => {
@@ -281,9 +237,7 @@ impl IoThread {
                 if let Some(l) = self.sessions.get(&(addr, sock_local)) {
                     if l.nonce == nonce {
                         // our ACCEPT was lost: say it again
-                        let mut r = vec![K_ACCEPT];
-                        r.extend_from_slice(&nonce.to_le_bytes());
-                        r.extend_from_slice(&l.s.id.to_le_bytes());
+                        let mut r = [0u8; 13]; r[0] = K_ACCEPT; r[1..9].copy_from_slice(&nonce.to_le_bytes()); r[9..13].copy_from_slice(&l.s.id.to_le_bytes());
                         self.reply(sock_local, addr, &r);
                         return;
                     }
@@ -296,18 +250,16 @@ impl IoThread {
                     addr,
                     sock: self.base + sock_local,
                     kill: AtomicBool::new(false),
-                    st: Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
+                    peer_ack: AtomicU32::new(1), recv_next: AtomicU32::new(1),
                 });
                 let now_tick = CURRENT_TICK.load(Ordering::Relaxed);
                 self.sessions.insert(
                     (addr, sock_local),
-                    Local { s: s.clone(), conn, nonce, sock_local, last_rx: Instant::now(), rl_tick: now_tick, rl_count: 0, bytes: 0 },
+                    Local { s: s.clone(), conn, nonce, sock_local, last_rx: Instant::now(), rl_tick: now_tick, rl_count: 0, bytes: 0, recv_next: 1, ooo: BTreeMap::new() },
                 );
                 self.stats.accepted.fetch_add(1, Ordering::Relaxed);
                 self.inbox.push(NetEv::Open { conn, shared: Peer::Udp(s) });
-                let mut r = vec![K_ACCEPT];
-                r.extend_from_slice(&nonce.to_le_bytes());
-                r.extend_from_slice(&id.to_le_bytes());
+                let mut r = [0u8; 13]; r[0] = K_ACCEPT; r[1..9].copy_from_slice(&nonce.to_le_bytes()); r[9..13].copy_from_slice(&id.to_le_bytes());
                 self.reply(sock_local, addr, &r);
             }
             K_DATA => {
@@ -330,40 +282,20 @@ impl IoThread {
                 let conn = l.conn;
                 let mut ok = l.bytes <= MAX_BYTES_PER_TICK;
                 let mut count = 0u32;
-                {
-                    let mut st = l.s.st.lock().unwrap();
-                    while st.out.front().is_some_and(|m| m.seq < data.ack) {
-                        let m = st.out.pop_front().unwrap();
-                        st.out_bytes -= m.body.bytes().len();
-                        // Recycle the chunk buffer for the next reliable
-                        // frame (Phase 2.4 pooled staging; cap the pool).
-                        if let Body::Own(mut v) = m.body {
-                            if st.spare_rel.len() < 8 {
-                                v.clear();
-                                st.spare_rel.push(v);
-                            }
-                        }
-                    }
-                    for (seq, body) in data.rel {
-                        if seq < st.recv_next {
-                            continue;
-                        }
-                        if seq > st.recv_next {
-                            if st.ooo.len() < 64 {
-                                st.ooo.entry(seq).or_insert_with(|| body.to_vec());
-                            }
-                            continue;
-                        }
-                        ok &= deliver(body, conn, &mut self.inbox, &mut count);
-                        st.recv_next += 1;
-                        loop {
-                            let next = st.recv_next;
-                            let Some(b) = st.ooo.remove(&next) else { break };
-                            ok &= deliver(&b, conn, &mut self.inbox, &mut count);
-                            st.recv_next += 1;
-                        }
-                    }
+                // Single-writer: only this RX thread ever writes `peer_ack`.
+                if data.ack > l.s.peer_ack.load(Ordering::Relaxed) {
+                    l.s.peer_ack.store(data.ack, Ordering::Release);
                 }
+                let prev_recv = l.recv_next;
+                for (seq, body) in data.rel {
+                    if seq < l.recv_next { continue; }
+                    if seq > l.recv_next { if l.ooo.len() < 64 { l.ooo.entry(seq).or_insert_with(|| body.to_vec()); } continue; }
+                    ok &= deliver(body, conn, &mut self.inbox, &mut count); l.recv_next += 1;
+                    loop {
+                        let next = l.recv_next; let Some(b) = l.ooo.remove(&next) else { break };
+                        ok &= deliver(&b, conn, &mut self.inbox, &mut count); l.recv_next += 1;
+                    }
+                } if l.recv_next != prev_recv { l.s.recv_next.store(l.recv_next, Ordering::Release); }
                 l.rl_count = l.rl_count.saturating_add(count.min(u16::MAX as u32) as u16);
                 if !ok || u32::from(l.rl_count) > MAX_MSGS_PER_TICK {
                     self.close(addr, sock_local, true);
@@ -427,11 +359,11 @@ mod tests {
             addr,
             sock: 0,
             kill: AtomicBool::new(false),
-            st: Mutex::new(SessState { next_seq: 1, recv_next: 1, ..Default::default() }),
+            peer_ack: AtomicU32::new(1), recv_next: AtomicU32::new(1),
         });
         th.sessions.insert(
             (addr, 0),
-            Local { s, conn: 7, nonce: 9, sock_local: 0, last_rx: Instant::now(), rl_tick: 0, rl_count: 0, bytes: 0 },
+            Local { s, conn: 7, nonce: 9, sock_local: 0, last_rx: Instant::now(), rl_tick: 0, rl_count: 0, bytes: 0, recv_next: 1, ooo: BTreeMap::new() },
         );
         (th, addr)
     }
@@ -494,5 +426,47 @@ mod tests {
         other.hash(&mut h2);
         assert_ne!(h1.finish(), h2.finish());
         assert!(th.sessions.remove(&(copy, 0)).is_some());
+    }
+
+    fn data_dgram_ack(session_id: u32, seq: u32, ack: u32) -> Vec<u8> {
+        let mut d = Vec::new();
+        let at = put_data_header(&mut d, session_id, ack, 0, 0, 0, 0);
+        set_nrel(&mut d, at, 1);
+        put_rel(&mut d, seq, &EXT_FRAME);
+        d
+    }
+
+    #[test]
+    fn peer_ack_stays_monotonic() {
+        let (mut th, addr) = test_thread();
+        for (seq, ack, want) in [(1, 5, 5), (2, 3, 5), (3, 5, 5), (4, 7, 7)] {
+            th.on_datagram(&data_dgram_ack(43, seq, ack), addr, 0);
+            assert_eq!(th.sessions[&(addr, 0)].s.peer_ack.load(Ordering::Relaxed), want, "ack {ack} must not regress peer_ack");
+        }
+    }
+
+    #[test]
+    fn handshake_replies_match_wire_format() {
+        let (mut th, _) = test_thread();
+        let recv_sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        recv_sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let addr = recv_sock.local_addr().unwrap();
+        let mut buf = [0u8; 32];
+        let mut hello = vec![0u8; 32]; hello[0] = K_HELLO; hello[1..9].copy_from_slice(&9u64.to_le_bytes());
+        th.on_datagram(&hello, addr, 0);
+        let (n, _) = recv_sock.recv_from(&mut buf).unwrap();
+        assert_eq!((n, buf[0]), (17, K_CHALLENGE));
+        assert_eq!(u64::from_le_bytes(buf[1..9].try_into().unwrap()), 9);
+        let mut conn = vec![0u8; 17]; conn[0] = K_CONNECT; conn[1..9].copy_from_slice(&9u64.to_le_bytes()); conn[9..17].copy_from_slice(&th.cookie(addr, 9, th.epoch()).to_le_bytes());
+        th.on_datagram(&conn, addr, 0);
+        let (n, _) = recv_sock.recv_from(&mut buf).unwrap();
+        assert_eq!((n, buf[0]), (13, K_ACCEPT));
+        assert_eq!(u64::from_le_bytes(buf[1..9].try_into().unwrap()), 9);
+        let id = u32::from_le_bytes(buf[9..13].try_into().unwrap());
+        assert_eq!(th.sessions[&(addr, 0)].s.id, id);
+        th.close(addr, 0, true);
+        let (n, _) = recv_sock.recv_from(&mut buf).unwrap();
+        let mut want = [0u8; 5]; want[0] = K_BYE; want[1..5].copy_from_slice(&id.to_le_bytes());
+        assert_eq!(&buf[..n], &want);
     }
 }

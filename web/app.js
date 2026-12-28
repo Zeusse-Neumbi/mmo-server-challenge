@@ -34,7 +34,7 @@ fetch('data/core.json').then((r) => r.json()).then((c) => { st.core = c; }).catc
 fetch('data/game_data.json').then((r) => r.json()).then((g) => {
   st.G = g;
   buildMinimapBase();
-  const emerald = T.ATOLLS[4]; // the join screen floats over Emerald Reef
+  const emerald = T.ATOLLS[5]; // the join screen floats over Emerald Reef
   me.rx = me.x = emerald.cx + 220; me.ry = me.y = emerald.cy + 60;
   renderHUD();
   $('#join-name').focus();

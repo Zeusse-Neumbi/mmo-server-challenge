@@ -2,7 +2,7 @@
 //! the core USE/LAYER actions (Step 02 split of the former `game.rs`).
 
 use super::types::*;
-use tide::core::{core, step_terrain};
+use tide::core::{core, step_pos, step_terrain};
 use crate::net::{IoHandle, NetEv};
 use std::sync::Arc;
 use tide::data::{game, NUM_STATS};
@@ -20,6 +20,7 @@ impl super::World {
         let tick = self.tick;
         let p = self.players[slot].as_mut().unwrap();
         if p.last_use.is_some_and(|t| tick.wrapping_sub(t) < c.use_.cooldown_ticks) {
+            self.views[slot].urgent_use = true;
             return self.reject(slot, C_USE, R_TOO_SOON);
         }
         p.last_use = Some(tick);
@@ -31,6 +32,7 @@ impl super::World {
         let a = begin(ev, S_RESULT);
         ev.u32(seq).u16(i as u16).u64(total);
         end(ev, a);
+        self.views[slot].urgent_use = true;
         // Fair-play (Archipelago): NO S_WALLET on USE; the client updates
         // cash from S_RESULT. States are untouched, so no far-ring STATE.
         if !self.archipelago { self.send_wallet(slot, W_UPDATE, |_| {}); }
@@ -137,7 +139,11 @@ impl super::World {
             // Core movement: 5 units a tick, except into a cell the map
             // doesn't allow on your layer (Tidepool: water on foot, land in
             // a boat), where you slide along the edge or stop.
-            let (nx, ny) = step_terrain(&self.map, self.xs[slot], self.ys[slot], dx, dy, self.layers[slot]);
+            let (nx, ny) = if self.layer_all_open[self.layers[slot] as usize] {
+                step_pos(self.xs[slot], self.ys[slot], dx, dy)
+            } else {
+                step_terrain(&self.map, self.xs[slot], self.ys[slot], dx, dy, self.layers[slot])
+            };
             self.xs[slot] = nx;
             self.ys[slot] = ny;
         }
@@ -421,6 +427,20 @@ impl super::World {
             }
             keep
         });
+    }
+
+    /// Bench-only ingress (B8): dispatch through the exact production `handle`
+    /// arm `drain` uses, then run the production pending sweep. No rule bypass.
+    #[cfg(feature = "bench")]
+    pub fn bench_drain_msgs(&mut self, msgs: Vec<(u32, CMsg)>) {
+        for (conn, msg) in msgs { if let Some(&slot) = self.conn_slot.get(&conn) { self.handle(slot, msg); } }
+        self.sweep_pending();
+    }
+
+    /// Bench-only: current connection id of a live slot (B8 workload ingress).
+    #[cfg(feature = "bench")]
+    pub fn bench_conn(&self, slot: usize) -> Option<u32> {
+        self.players.get(slot).and_then(|p| p.as_ref()).map(|p| p.conn)
     }
 
     fn handle(&mut self, slot: usize, msg: CMsg) {

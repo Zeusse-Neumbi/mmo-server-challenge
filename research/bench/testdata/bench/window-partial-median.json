@@ -1,0 +1,1 @@
+{"schema": 3, "mode": "inline-send", "fanout_full_ms_p50": 20.0, "window5s_mean_fanout_ms": [10.0, 20.0, 100.0], "window5s_mean_fanout_ms_median": 100.0, "window5s_count": 3}

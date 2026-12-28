@@ -18,20 +18,33 @@ mod cells;
 mod fanout;
 mod fishing;
 mod grid;
+mod grid_chord;
 mod history;
+mod info_table;
+pub mod pacing;
+mod row_buckets;
 mod ser;
 mod sim;
 mod simd;
+mod spawn;
 mod types;
 
 #[cfg(test)]
+mod simd_tests;
+#[cfg(test)]
 mod gate41_tests;
+#[cfg(test)]
+mod fanout_tests;
 #[cfg(test)]
 mod oracle_tests;
 #[cfg(test)]
 mod tests;
 
 pub use aoi::build_view;
+#[cfg(feature = "bench")]
+pub use fanout::{FanSink, ProdSink};
+pub use info_table::InfoRow;
+pub use simd::List;
 pub use types::*;
 
 use crate::net::{IoHandle, NetStats, Peer};
@@ -67,6 +80,7 @@ impl World {
         let zone_frenzy = [zf(&mut rng), zf(&mut rng)];
         let archipelago = resolve_archipelago(&map, std::env::var("TIDE_RULES").ok().as_deref());
         World {
+            spawn: spawn::HaltonSpawn::new(&mut rng),
             tick: 0,
             rng,
             alive: Vec::new(),
@@ -79,6 +93,7 @@ impl World {
             next_event: Vec::new(),
             move_seq: Vec::new(),
             names: Vec::new(),
+            info_rows: Vec::new(),
             boat_lv: Vec::new(),
             layers: Vec::new(),
             dirs: Vec::new(),
@@ -98,6 +113,7 @@ impl World {
             conn_slot: HashMap::new(),
             pending: HashMap::new(),
             spawn_cells: map.cells.iter().enumerate().filter(|(_, c)| *c & 1 == 1).map(|(i, _)| i as u32).collect(),
+            layer_all_open: std::array::from_fn(|l| !map.cells.is_empty() && map.cells.iter().all(|&c| (c >> l) & 1 == 1)),
             map,
             grid: Grid::new(),
             stock: vec![1.0; STOCK_GRID * STOCK_GRID],
@@ -115,6 +131,10 @@ impl World {
             cast_idx: Vec::new(),
             udp: false,
             shed_now: false,
+            last_tick_bytes: 0,
+            steady: SteadyCache { dirty: true, ..Default::default() },
+            fan_busy: (0.0, 0.0, 0.0),
+            tick_start: Instant::now(),
         }
     }
 
@@ -132,6 +152,7 @@ impl World {
             self.next_event.push(NONE);
             self.move_seq.push(0);
             self.names.push(String::new());
+            self.info_rows.push(InfoRow::default());
             self.boat_lv.push(0);
             self.layers.push(0);
             self.dirs.push((0.0, 0.0));
@@ -184,6 +205,7 @@ impl World {
             }
         }
         self.alive[slot] = true;
+        self.steady.dirty = true;
         self.cast_idx[slot] = NONE;
         self.ids[slot] = id;
         self.xs[slot] = x as f32;
@@ -194,6 +216,7 @@ impl World {
         self.next_event[slot] = NONE;
         self.move_seq[slot] = 0;
         self.names[slot] = name;
+        self.info_rows[slot] = InfoRow::encode(id, &self.names[slot]);
         self.boat_lv[slot] = 0;
         self.layers[slot] = terrain::LAYER_FOOT;
         self.dirs[slot] = (0.0, 0.0);
@@ -207,6 +230,8 @@ impl World {
         v.last_survey_y = 0.0;
         v.out.clear();
         v.events.clear();
+        v.rel.reset();
+        v.urgent_use = false;
         self.players[slot] = Some(Player {
             conn,
             shared,
@@ -269,20 +294,26 @@ impl World {
             self.conn_slot.remove(&p.conn);
         }
         self.alive[slot] = false;
+        self.steady.dirty = true;
         self.ids[slot] = 0;
+        self.info_rows[slot] = InfoRow::default();
         self.next_event[slot] = NONE;
         self.chat_idx[slot] = NONE;
         let v = &mut self.views[slot];
         v.out.clear();
         v.events.clear();
+        v.rel.reset();
+        v.urgent_use = false;
         self.free.push(slot);
         self.online -= 1;
     }
 
 
     pub fn end_tick(&mut self) {
-        for i in 0..self.chat_idx.len() {
-            self.chat_idx[i] = NONE;
+        if !self.chats.is_empty() {
+            for i in 0..self.chat_idx.len() {
+                self.chat_idx[i] = NONE;
+            }
         }
         self.chats.clear();
         self.bcast.clear();
@@ -332,7 +363,7 @@ struct Prof {
     grid: Duration,
     fan: Duration,
     worst: Duration,
-    late: u64,
+    late: u64, skipped: u64,
     bytes: u64,
 }
 
@@ -342,7 +373,7 @@ struct Prof {
 /// avoids the overshoot drift of repeated relative `thread::sleep`
 /// calls, keeping tick jitter (`tick_p95/p99` at the bot) razor-flat.
 #[cfg(target_os = "linux")]
-fn mono_timespec() -> libc::timespec {
+pub fn mono_timespec() -> libc::timespec {
     unsafe {
         let mut ts: libc::timespec = std::mem::zeroed();
         libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
@@ -353,7 +384,7 @@ fn mono_timespec() -> libc::timespec {
 /// Absolute deadline timespec for schedule instant `next`, given the
 /// `(mono0, start)` pair sampled together at loop start.
 #[cfg(target_os = "linux")]
-fn deadline_timespec(base: libc::timespec, start: Instant, next: Instant) -> libc::timespec {
+pub fn deadline_timespec(base: libc::timespec, start: Instant, next: Instant) -> libc::timespec {
     let off = next.duration_since(start);
     let mut sec = base.tv_sec + off.as_secs() as libc::time_t;
     let mut nsec = base.tv_nsec + off.subsec_nanos() as libc::c_long;
@@ -367,7 +398,7 @@ fn deadline_timespec(base: libc::timespec, start: Instant, next: Instant) -> lib
 /// Sleep until an absolute `CLOCK_MONOTONIC` deadline, retrying on
 /// `EINTR`. A deadline already in the past returns immediately.
 #[cfg(target_os = "linux")]
-fn sleep_until_abs(ts: &libc::timespec) {
+pub fn sleep_until_abs(ts: &libc::timespec) {
     loop {
         let r = unsafe { libc::clock_nanosleep(libc::CLOCK_MONOTONIC, libc::TIMER_ABSTIME, ts, std::ptr::null_mut()) };
         if r == 0 || r != libc::EINTR {
@@ -381,48 +412,54 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
     let start = Instant::now();
     #[cfg(target_os = "linux")]
     let mono0 = mono_timespec();
-    let mut next = start;
+    let mut pacer = pacing::TickPacer::production(start);
+    let mut skipper = pacing::TickSkipper::production(); eprintln!("{}", pacing::tick_skip_startup_line(&skipper));
     let mut prof = Prof::default();
     let mut last_report = Instant::now();
     let mut shed_next = false;
     loop {
         let t0 = Instant::now();
+        w.tick_start = t0;
         w.drain(&ios, &mut scratch);
         w.sweep_pending();
         w.shed_now = shed_next && shed_on();
         w.simulate();
+        let tick_skipped = skipper.should_skip(pacer.behind(t0));
+        if tick_skipped { pacing::skip_tick(&mut w); prof.skipped += 1; }
         let t1 = Instant::now();
-        w.encode_and_grid();
-        let t2 = Instant::now();
-        let bytes = w.fanout(&stats);
-        if w.udp {
-            // Phase 2.5: UDP RX threads roll rate-limit windows lazily
-            // from CURRENT_TICK — no per-tick wake/scan of all sessions.
-            // Publish tick+1 so the FIRST boundary advances the
-            // generation past the initial 0 (sessions that connected
-            // and sent during startup get their counters reset after
-            // fanout 0, exactly like the old tick_flush did).
-            crate::udp::CURRENT_TICK.store(w.tick.wrapping_add(1), Ordering::Relaxed);
-        } else {
-            for io in &ios {
-                io.tick_flush();
+        if !tick_skipped {
+            w.encode_and_grid();
+            let t2 = Instant::now();
+            let bytes = w.fanout(&stats);
+            if w.udp {
+                // Phase 2.5: UDP RX threads roll rate-limit windows lazily
+                // from CURRENT_TICK — no per-tick wake/scan of all sessions.
+                // Publish tick+1 so the FIRST boundary advances the
+                // generation past the initial 0 (sessions that connected
+                // and sent during startup get their counters reset after
+                // fanout 0, exactly like the old tick_flush did).
+                crate::udp::CURRENT_TICK.store(w.tick.wrapping_add(1), Ordering::Relaxed);
+            } else {
+                for io in &ios {
+                    io.tick_flush();
+                }
             }
-        }
-        w.end_tick();
-        let t3 = Instant::now();
+            w.end_tick();
+            let t3 = Instant::now();
 
-        prof.ticks += 1;
-        prof.sim += t1 - t0;
-        prof.grid += t2 - t1;
-        prof.fan += t3 - t2;
-        prof.worst = prof.worst.max(t3 - t0);
-        prof.bytes += bytes;
+            prof.ticks += 1;
+            prof.sim += t1 - t0;
+            prof.grid += t2 - t1;
+            prof.fan += t3 - t2;
+            prof.worst = prof.worst.max(t3 - t0);
+            prof.bytes += bytes;
+        }
 
         if last_report.elapsed() >= Duration::from_secs(5) {
             let n = prof.ticks.max(1) as u32;
             let secs = last_report.elapsed().as_secs_f64();
             eprintln!(
-                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | conns +{} -{} slow-kicks {} udp-tx-drops {}",
+                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | conns +{} -{} slow-kicks {} udp-tx-drops {} | busy max/avg/min {:.2}/{:.2}/{:.2}ms | skipped {}",
                 w.tick,
                 w.online,
                 (prof.sim / n).as_secs_f64() * 1e3,
@@ -436,28 +473,27 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
                 stats.closed.load(Ordering::Relaxed),
                 stats.slow_kicks.load(Ordering::Relaxed),
                 stats.tx_drops.load(Ordering::Relaxed),
+                w.fan_busy.0,
+                w.fan_busy.1,
+                w.fan_busy.2, prof.skipped,
             );
             prof = Prof::default();
             last_report = Instant::now();
         }
 
-        next += TICK;
-        let now = Instant::now();
-        if next > now {
-            // Phase 2.5: absolute monotonic pacing (no relative-sleep
-            // drift). The late/rebase logic below is unchanged.
-            #[cfg(target_os = "linux")]
-            sleep_until_abs(&deadline_timespec(mono0, start, next));
-            #[cfg(not(target_os = "linux"))]
-            std::thread::sleep(next - now);
-            shed_next = false;
-        } else {
-            prof.late += 1;
-            shed_next = true;
-            // Exp 0010: rebase once this many ticks behind instead of bursting
-            // stale catch-up ticks into the network (stock: 20 ticks = 1 s).
-            if now - next > TICK * rebase_ticks() {
-                next = now;
+        match pacer.advance(Instant::now()) {
+            pacing::Pace::OnTime { deadline } => {
+                // Phase 2.5: absolute monotonic pacing (no relative-sleep
+                // drift). The late/rebase policy lives in `pacing.rs`.
+                #[cfg(target_os = "linux")]
+                sleep_until_abs(&deadline_timespec(mono0, start, deadline));
+                #[cfg(not(target_os = "linux"))]
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                shed_next = false;
+            }
+            pacing::Pace::Late { .. } => {
+                prof.late += 1;
+                shed_next = true;
             }
         }
     }

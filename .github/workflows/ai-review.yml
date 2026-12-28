@@ -31,9 +31,9 @@ jobs:
     if: >
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success'
-    uses: Zeusse-Neumbi/opencode-review-app/.github/workflows/review.yml@2c66ba20eb44776aa4619b2d4ec9c6583bb923db
+    uses: Zeusse-Neumbi/opencode-review-app/.github/workflows/review.yml@48beb84ef8d4cb29eb086b62b0bb03b654c690a9
     with:
-      kit_ref: "2c66ba20eb44776aa4619b2d4ec9c6583bb923db"
+      kit_ref: "48beb84ef8d4cb29eb086b62b0bb03b654c690a9"
       dry_run: ${{ vars.OPENCODE_REVIEW_DRY_RUN == 'true' }}
       enable_graph: true
     secrets:

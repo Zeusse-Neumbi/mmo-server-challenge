@@ -5,3 +5,5 @@ research/runs/
 research/runs-cpu/
 submissions/*/target/
 /tmp/
+!research/bench/testdata/server/logs/*.log
+!research/campaign/archive/official-*/*.log

@@ -1,0 +1,1 @@
+{"schema": 3, "mode": 123, "gate_scope": {"bad": true}, "valid": "yes", "host": {"governor": {"bad": true}}, "seeds": "42", "periods": {"bad": true}, "fanout_full_ms_p50": "not-a-number", "window5s_mean_fanout_ms": [10.0, "x", {}], "window5s_mean_bytes_per_player_s": [1000.0], "avg_bytes_per_player_s": 2000}

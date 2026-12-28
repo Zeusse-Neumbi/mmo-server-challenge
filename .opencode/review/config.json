@@ -5,5 +5,24 @@
   },
   "instruction_files": [
     ".opencode/review/instructions.md"
-  ]
+  ],
+  "require_thinking_variant": true,
+  "allowed_model_bases": [
+    "opencode-go/hy4-flash",
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/muse-ember-1.1"
+  ],
+  "model_families": {
+    "opencode-go/hy4-flash": "hy4",
+    "opencode-go/deepseek-v4.1-flash": "deepseek",
+    "opencode-go/muse-ember-1.1": "muse"
+  },
+  "models": {
+    "reviewer": "opencode-go/hy4-flash#high",
+    "risk_reviewer": "opencode-go/hy4-flash#high"
+  },
+  "families": {
+    "reviewer": "hy4",
+    "risk_reviewer": "hy4"
+  }
 }

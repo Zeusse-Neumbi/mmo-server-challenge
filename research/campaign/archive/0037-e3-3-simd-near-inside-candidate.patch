@@ -1,0 +1,349 @@
+diff --git a/crates/server/src/game/cells.rs b/crates/server/src/game/cells.rs
+index 48f3df5..e8cfa5f 100644
+--- a/crates/server/src/game/cells.rs
++++ b/crates/server/src/game/cells.rs
+@@ -66,14 +66,35 @@ impl<'a> Viewer<'a> {
+             return;
+         }
+         let (a8, b8) = (a as usize, b as usize);
+-        // SAFETY: equal-length grid-order slices (see cell_first).
+-        for (i, &q) in g.items[a8..b8].iter().enumerate() {
+-            let kk = a8 + i;
+-            unsafe {
+-                let dx = *g.px.get_unchecked(kk) - self.vx;
+-                let dy = *g.py.get_unchecked(kk) - self.vy;
+-                if dx * dx + dy * dy <= NEAR2 {
+-                    self.near_ent(a + i as u32, q, *g.gid.get_unchecked(kk), *g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk));
++        if super::simd::level() > 0 && len >= 8 {
++            // E3.3 NEAR vector path: non-FMA distance masks (bit-identical
++            // to scalar, see simd.rs); only mask lanes run the unchanged
++            // per-entity body.
++            let (pxs, pys) = (&g.px[a8..b8], &g.py[a8..b8]);
++            let mut i = 0usize;
++            while i < pxs.len() {
++                let (n, mut mn) = super::simd::mask_now(&pxs[i..], &pys[i..], self.vx, self.vy, NEAR2);
++                while mn != 0 {
++                    let bit = mn.trailing_zeros() as usize;
++                    mn &= mn - 1;
++                    let kk = a8 + i + bit;
++                    let q = g.items[kk];
++                    unsafe {
++                        self.near_ent(a + (i + bit) as u32, q, *g.gid.get_unchecked(kk), *g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk));
++                    }
++                }
++                i += n;
++            }
++        } else {
++            // SAFETY: equal-length grid-order slices (see cell_first).
++            for (i, &q) in g.items[a8..b8].iter().enumerate() {
++                let kk = a8 + i;
++                unsafe {
++                    let dx = *g.px.get_unchecked(kk) - self.vx;
++                    let dy = *g.py.get_unchecked(kk) - self.vy;
++                    if dx * dx + dy * dy <= NEAR2 {
++                        self.near_ent(a + i as u32, q, *g.gid.get_unchecked(kk), *g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk));
++                    }
+                 }
+             }
+         }
+@@ -121,22 +142,51 @@ impl<'a> Viewer<'a> {
+             // (`!in_prev`, plus chat-introduced in chat windows)
+             // needs the per-entity prev4 test.
+             self.push_span_cell(a, b);
+-            // SAFETY: equal-length grid-order slices (see cell_first).
+-            for (i, &q) in g.items[a8..b8].iter().enumerate() {
+-                let kk = a8 + i;
+-                if q as usize == self.v {
+-                    continue;
++            if fast_prev && super::simd::level() > 0 && len >= 8 {
++                // E3.3 INSIDE_NOW prev4 vector path: non-FMA masks
++                // (bit-identical to scalar, see simd.rs). Only lanes
++                // outside prev4 can owe an INFO, so in-prev lanes are
++                // skipped exactly like the scalar body's no-op branch.
++                let (p4xs, p4ys) = (&g.prev4_x[a8..b8], &g.prev4_y[a8..b8]);
++                let (p4ids, gids) = (&g.prev4_id[a8..b8], &g.gid[a8..b8]);
++                let mut i = 0usize;
++                while i < p4xs.len() {
++                    let (n, mp) = super::simd::mask_prev(&p4xs[i..], &p4ys[i..], &p4ids[i..], &gids[i..], self.pvx, self.pvy, AOI2);
++                    let mut todo = !mp & (u32::MAX >> (32 - n));
++                    while todo != 0 {
++                        let bit = todo.trailing_zeros() as usize;
++                        todo &= todo - 1;
++                        let kk = a8 + i + bit;
++                        let q = g.items[kk];
++                        if q as usize == self.v {
++                            continue;
++                        }
++                        unsafe {
++                            if !self.window_chat || !self.known(q as usize, gids[i + bit], *g.join_tick.get_unchecked(kk), false) {
++                                self.tl.enters.push(q);
++                            }
++                        }
++                    }
++                    i += n;
+                 }
+-                unsafe {
+-                    let id = *g.gid.get_unchecked(kk);
+-                    let in_prev = if fast_prev {
+-                        *g.prev4_id.get_unchecked(kk) == id
+-                            && in_disc(*g.prev4_x.get_unchecked(kk), *g.prev4_y.get_unchecked(kk), self.pvx, self.pvy, AOI2)
+-                    } else {
+-                        self.in_prev_hist(q as usize, id)
+-                    };
+-                    if !in_prev && (!self.window_chat || !self.known(q as usize, id, *g.join_tick.get_unchecked(kk), false)) {
+-                        self.tl.enters.push(q);
++            } else {
++                // SAFETY: equal-length grid-order slices (see cell_first).
++                for (i, &q) in g.items[a8..b8].iter().enumerate() {
++                    let kk = a8 + i;
++                    if q as usize == self.v {
++                        continue;
++                    }
++                    unsafe {
++                        let id = *g.gid.get_unchecked(kk);
++                        let in_prev = if fast_prev {
++                            *g.prev4_id.get_unchecked(kk) == id
++                                && in_disc(*g.prev4_x.get_unchecked(kk), *g.prev4_y.get_unchecked(kk), self.pvx, self.pvy, AOI2)
++                        } else {
++                            self.in_prev_hist(q as usize, id)
++                        };
++                        if !in_prev && (!self.window_chat || !self.known(q as usize, id, *g.join_tick.get_unchecked(kk), false)) {
++                            self.tl.enters.push(q);
++                        }
+                     }
+                 }
+             }
+@@ -204,13 +254,34 @@ impl<'a> Viewer<'a> {
+             // Inside now: prev4/INFO test only.
+             // SAFETY: equal-length grid-order slices (see cell_first).
+             if fast_prev {
+-                for (i, &q) in g.items[a8..b8].iter().enumerate() {
+-                    let kk = a8 + i;
+-                    unsafe {
+-                        let id = *g.gid.get_unchecked(kk);
+-                        let in_prev = *g.prev4_id.get_unchecked(kk) == id
+-                            && in_disc(*g.prev4_x.get_unchecked(kk), *g.prev4_y.get_unchecked(kk), self.pvx, self.pvy, AOI2);
+-                        self.survey_in_ent(a + i as u32, q, id, *g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk), in_prev);
++                if super::simd::level() > 0 && len >= 8 {
++                    // E3.3 INSIDE_NOW prev4 vector path: non-FMA masks
++                    // (bit-identical to scalar, see simd.rs); per-lane
++                    // emit logic is exactly the scalar loop's.
++                    let (p4xs, p4ys) = (&g.prev4_x[a8..b8], &g.prev4_y[a8..b8]);
++                    let (p4ids, gids) = (&g.prev4_id[a8..b8], &g.gid[a8..b8]);
++                    let mut i = 0usize;
++                    while i < p4xs.len() {
++                        let (n, mp) = super::simd::mask_prev(&p4xs[i..], &p4ys[i..], &p4ids[i..], &gids[i..], self.pvx, self.pvy, AOI2);
++                        for bit in 0..n {
++                            let kk = a8 + i + bit;
++                            let q = g.items[kk];
++                            let in_prev = (mp >> bit) & 1 == 1;
++                            unsafe {
++                                self.survey_in_ent(a + (i + bit) as u32, q, gids[i + bit], *g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk), in_prev);
++                            }
++                        }
++                        i += n;
++                    }
++                } else {
++                    for (i, &q) in g.items[a8..b8].iter().enumerate() {
++                        let kk = a8 + i;
++                        unsafe {
++                            let id = *g.gid.get_unchecked(kk);
++                            let in_prev = *g.prev4_id.get_unchecked(kk) == id
++                                && in_disc(*g.prev4_x.get_unchecked(kk), *g.prev4_y.get_unchecked(kk), self.pvx, self.pvy, AOI2);
++                            self.survey_in_ent(a + i as u32, q, id, *g.fl.get_unchecked(kk), *g.join_tick.get_unchecked(kk), in_prev);
++                        }
+                     }
+                 }
+             } else {
+diff --git a/crates/server/src/game/simd.rs b/crates/server/src/game/simd.rs
+index f445979..cb9cf20 100644
+--- a/crates/server/src/game/simd.rs
++++ b/crates/server/src/game/simd.rs
+@@ -1,6 +1,7 @@
+-//! Phase 2.6 perimeter distance kernels: non-FMA AVX2 (8-wide) /
++//! Phase 2.6 / E3.3 perimeter distance kernels: non-FMA AVX2 (8-wide) /
+ //! AVX-512F (16-wide) squared-distance masks for the `PARTIAL_PERIMETER`
+-//! and `LEAVE_ONLY` (LEAVE_RING) cell scans in `cells.rs`.
++//! and `LEAVE_ONLY` (LEAVE_RING) cell scans, the `NEAR` perimeter filter
++//! (`cell_near`) and the `INSIDE_NOW` prev4 tests in `cells.rs`.
+ //!
+ //! Bit-exactness contract: lanes compute `dx = x - cx` (sub), `dx*dx`
+ //! (mul), `dy*dy` (mul), sum (add), then `<= r2` — strictly no FMA
+@@ -113,6 +114,60 @@ pub(super) fn mask_prev(p4x: &[f32], p4y: &[f32], p4id: &[u32], gid: &[u32], pvx
+     mask_prev_scalar(p4x, p4y, p4id, gid, pvx, pvy, r2)
+ }
+ 
++/// Scalar fallback for `mask_now` over up to 8 lanes.
++fn mask_now_scalar(px: &[f32], py: &[f32], vx: f32, vy: f32, r2: f32) -> (usize, u32) {
++    let n = min_len(&[px.len(), py.len()]).min(8);
++    let mut mn = 0u32;
++    for i in 0..n {
++        if in_disc(px[i], py[i], vx, vy, r2) {
++            mn |= 1 << i;
++        }
++    }
++    (n, mn)
++}
++
++/// Distance-only mask `(n, now_mask)` for the NEAR perimeter filter
++/// (same lane count and bit-exactness contract as `masks_both`, no id
++/// test).
++pub(super) fn mask_now(px: &[f32], py: &[f32], vx: f32, vy: f32, r2: f32) -> (usize, u32) {
++    #[cfg(target_arch = "x86_64")]
++    {
++        if level() == 2 && px.len() >= 16 {
++            return (16, unsafe { mask_now_avx512(px, py, vx, vy, r2) });
++        }
++        if level() >= 1 && px.len() >= 8 {
++            return (8, unsafe { mask_now_avx2(px, py, vx, vy, r2) });
++        }
++    }
++    mask_now_scalar(px, py, vx, vy, r2)
++}
++
++#[cfg(target_arch = "x86_64")]
++#[target_feature(enable = "avx2")]
++unsafe fn mask_now_avx2(px: &[f32], py: &[f32], vx: f32, vy: f32, r2: f32) -> u32 {
++    use std::arch::x86_64::*;
++    // SAFETY (caller + dispatch): target has AVX2; slices have >= 8 lanes.
++    unsafe {
++        let dx = _mm256_sub_ps(_mm256_loadu_ps(px.as_ptr()), _mm256_set1_ps(vx));
++        let dy = _mm256_sub_ps(_mm256_loadu_ps(py.as_ptr()), _mm256_set1_ps(vy));
++        let d2 = _mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy));
++        _mm256_movemask_ps(_mm256_cmp_ps(d2, _mm256_set1_ps(r2), _CMP_LE_OQ)) as u32
++    }
++}
++
++#[cfg(target_arch = "x86_64")]
++#[target_feature(enable = "avx512f")]
++unsafe fn mask_now_avx512(px: &[f32], py: &[f32], vx: f32, vy: f32, r2: f32) -> u32 {
++    use std::arch::x86_64::*;
++    // SAFETY (caller + dispatch): target has AVX512F; slices have >= 16 lanes.
++    unsafe {
++        let dx = _mm512_sub_ps(_mm512_loadu_ps(px.as_ptr()), _mm512_set1_ps(vx));
++        let dy = _mm512_sub_ps(_mm512_loadu_ps(py.as_ptr()), _mm512_set1_ps(vy));
++        let d2 = _mm512_add_ps(_mm512_mul_ps(dx, dx), _mm512_mul_ps(dy, dy));
++        _mm512_cmp_ps_mask(d2, _mm512_set1_ps(r2), _CMP_LE_OQ) as u32
++    }
++}
++
+ #[cfg(target_arch = "x86_64")]
+ #[target_feature(enable = "avx2")]
+ unsafe fn masks_avx2(px: &[f32], py: &[f32], p4x: &[f32], p4y: &[f32], p4id: &[u32], gid: &[u32], vx: f32, vy: f32, pvx: f32, pvy: f32, r2: f32) -> (u32, u32) {
+@@ -282,4 +337,116 @@ mod tests {
+             assert_eq!(mp1, expected(&px, &py, &p4x, &p4y, &p4id, &gid, vx, vy, pvx, pvy, r2, 16).1);
+         }
+     }
++
++    fn lcg(state: &mut u64) -> u64 {
++        *state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
++        *state
++    }
++
++    fn expected_now(px: &[f32], py: &[f32], vx: f32, vy: f32, r2: f32, n: usize) -> u32 {
++        let mut mn = 0u32;
++        for i in 0..n {
++            let dx = px[i] - vx;
++            let dy = py[i] - vy;
++            if dx * dx + dy * dy <= r2 {
++                mn |= 1 << i;
++            }
++        }
++        mn
++    }
++
++    fn expected_prev(p4x: &[f32], p4y: &[f32], p4id: &[u32], gid: &[u32], pvx: f32, pvy: f32, r2: f32, n: usize) -> u32 {
++        let mut mp = 0u32;
++        for i in 0..n {
++            let dx = p4x[i] - pvx;
++            let dy = p4y[i] - pvy;
++            if p4id[i] == gid[i] && dx * dx + dy * dy <= r2 {
++                mp |= 1 << i;
++            }
++        }
++        mp
++    }
++
++    /// Deterministic mixed-magnitude coordinates with adversarial lanes:
++    /// exact boundary, 1 ulp in/out, NaN, ±inf, -0.0, subnormal, huge,
++    /// diagonal in/out. Run over many slice offsets so both the 8-wide
++    /// and 16-wide chunks (and short scalar tails) are exercised.
++    fn adversarial_coords() -> (Vec<f32>, Vec<f32>) {
++        let (vx, vy) = (1000.0f32, 2000.0f32);
++        let mut st = 0x5EED_1234_ABCD_9876u64;
++        let (mut px, mut py) = (Vec::new(), Vec::new());
++        for i in 0..96 {
++            let a = (lcg(&mut st) >> 40) as f32 - 8_388_608.0;
++            let b = (lcg(&mut st) >> 40) as f32 - 8_388_608.0;
++            let scale = match i % 6 {
++                0 => 0.0,
++                1 => 1e-30,
++                2 => 1e-3,
++                3 => 1.0,
++                4 => 1e6,
++                _ => 1e30,
++            };
++            px.push(vx + a * scale);
++            py.push(vy + b * scale);
++        }
++        px[0] = vx + 150.0;
++        py[0] = vy; // exact boundary -> in
++        px[1] = vx + 150.000_02;
++        py[1] = vy; // just outside
++        px[2] = vx + 149.999_98;
++        py[2] = vy; // just inside
++        px[3] = f32::NAN;
++        py[3] = vy; // NaN -> out
++        px[4] = vx;
++        py[4] = vy; // zero distance -> in
++        px[5] = f32::INFINITY;
++        py[5] = vy;
++        px[6] = f32::NEG_INFINITY;
++        py[6] = vy;
++        px[7] = -0.0;
++        py[7] = -0.0;
++        px[8] = vx + f32::from_bits(1);
++        py[8] = vy; // subnormal offset -> in
++        px[9] = vx + 106.0;
++        py[9] = vy + 106.0; // diagonal in
++        px[10] = vx + 107.0;
++        py[10] = vy + 107.0; // diagonal out
++        px[11] = 1e30;
++        py[11] = -1e30; // huge -> out (overflow to inf)
++        (px, py)
++    }
++
++    #[test]
++    fn mask_now_bit_identical_random_and_adversarial() {
++        let (vx, vy, r2) = (1000.0f32, 2000.0f32, 150.0f32 * 150.0);
++        let (px, py) = adversarial_coords();
++        for off in [0usize, 1, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 79, 80] {
++            let (x, y) = (&px[off..], &py[off..]);
++            let (n, m) = mask_now(x, y, vx, vy, r2);
++            assert!(n == 8 || n == 16, "vector chunk must be full-width, got n={n}");
++            assert_eq!(m, expected_now(x, y, vx, vy, r2, n), "mask_now diverges at off {off} n {n}");
++            let (ns, ms) = mask_now_scalar(x, y, vx, vy, r2);
++            assert_eq!(ms, expected_now(x, y, vx, vy, r2, ns), "scalar fallback diverges at off {off}");
++        }
++    }
++
++    #[test]
++    fn mask_prev_bit_identical_random_and_adversarial() {
++        let (vx, vy, r2) = (1000.0f32, 2000.0f32, 150.0f32 * 150.0);
++        let (px, py) = adversarial_coords();
++        // prev coordinates reuse the adversarial pairs, shifted like exp 0012.
++        let p4x: Vec<f32> = px.iter().enumerate().map(|(i, &x)| if i % 7 == 0 { f32::NAN } else { x }).collect();
++        let p4y: Vec<f32> = py.iter().enumerate().map(|(i, &y)| if i % 11 == 0 { vy } else { y }).collect();
++        let mut st = 0xDEAD_BEEF_0BAD_F00Du64;
++        let gid: Vec<u32> = (0..p4x.len()).map(|i| if i % 5 == 0 { 0 } else if i % 5 == 1 { u32::MAX } else { (lcg(&mut st) % 1000) as u32 }).collect();
++        let p4id: Vec<u32> = gid.iter().enumerate().map(|(i, &id)| match i % 4 { 0 => id, 1 => id.wrapping_add(1), 2 => id.wrapping_sub(1), _ => id }).collect();
++        for off in [0usize, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 79, 80] {
++            let (a, b, c, d) = (&p4x[off..], &p4y[off..], &p4id[off..], &gid[off..]);
++            let (n, m) = mask_prev(a, b, c, d, vx, vy, r2);
++            assert!(n == 8 || n == 16, "vector chunk must be full-width, got n={n}");
++            assert_eq!(m, expected_prev(a, b, c, d, vx, vy, r2, n), "mask_prev diverges at off {off} n {n}");
++            let (ns, ms) = mask_prev_scalar(a, b, c, d, vx, vy, r2);
++            assert_eq!(ms, expected_prev(a, b, c, d, vx, vy, r2, ns), "scalar fallback diverges at off {off}");
++        }
++    }
+ }

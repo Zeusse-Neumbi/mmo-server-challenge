@@ -9,6 +9,9 @@ pub struct Args {
     pub warmup: usize,
     pub scenario: String,
     pub mode: String,
+    pub tx_mode: String,
+    /// `converge` Swarmer steering: `direct` (pre-E4.1 default) or `flow`.
+    pub converge_nav: String,
     pub json: bool,
 }
 
@@ -20,14 +23,16 @@ fn bad(f: &str) -> ! {
 pub fn parse_args() -> Args {
     let raw: Vec<String> = std::env::args().collect();
     let mut a = Args {
-        players: 20000,
+        players: 27000,
         workers: 4,
-        terrain: "data/tidepool_terrain.txt".into(),
+        terrain: "data/archipelago_terrain.txt".into(),
         seed: 42,
         ticks: 200,
         warmup: 20,
-        scenario: "mixed".into(),
+        scenario: "converge".into(),
         mode: "pack".into(),
+        tx_mode: "inline".into(),
+        converge_nav: "direct".into(),
         json: false,
     };
     let mut i = 1;
@@ -48,9 +53,11 @@ pub fn parse_args() -> Args {
             "--warmup" => { a.warmup = val(i, &raw).parse().unwrap_or_else(|_| bad("warmup")); i += 2; }
             "--scenario" => { a.scenario = val(i, &raw); i += 2; }
             "--mode" => { a.mode = val(i, &raw); i += 2; }
+            "--tx-mode" => { a.tx_mode = val(i, &raw); i += 2; }
+            "--converge-nav" => { a.converge_nav = val(i, &raw); i += 2; }
             "--json" => { a.json = true; i += 1; }
             "--help" | "-h" => {
-                println!("usage: bench_fanout [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge] [--mode cpu|pack|send-null] (cpu = no-Packer wire estimate; pack = direct Packer path; scan/pack/send worker-ms timers sampled every 16th viewer, JSON schema v2) [--json]");
+                println!("usage: bench_fanout [--players N] [--workers W] [--terrain PATH] [--seed U64] [--ticks T] [--warmup W] [--scenario steady|transit|mixed|converge] [--mode cpu|pack|send-null] [--tx-mode inline|sender] [--converge-nav direct|flow] (cpu = no-Packer wire estimate; pack = direct Packer path; sender = pack + bounded per-port TxBlock enqueue drained by real sender threads, E2.4b; send-null attaches loopback sink sockets to the senders; scan/pack/send worker-ms timers sampled every 16th viewer, send_worker_ms = sender-thread busy ms in sender mode, converge-nav flow = terrain-aware BFS steering for converge Swarmers, E4.1, default direct, JSON schema v2) [--json]");
                 std::process::exit(0);
             }
             other => { eprintln!("unknown flag {other}"); std::process::exit(2); }
@@ -64,8 +71,12 @@ pub fn parse_args() -> Args {
         eprintln!("--scenario must be steady|transit|mixed|converge");
         std::process::exit(2);
     }
-    if !matches!(a.mode.as_str(), "cpu" | "pack" | "send-null") {
-        eprintln!("--mode must be cpu|pack|send-null");
+    if !matches!(a.mode.as_str(), "cpu" | "pack" | "send-null") || !matches!(a.tx_mode.as_str(), "inline" | "sender") {
+        eprintln!("--mode must be cpu|pack|send-null; --tx-mode must be inline|sender");
+        std::process::exit(2);
+    }
+    if !matches!(a.converge_nav.as_str(), "direct" | "flow") {
+        eprintln!("--converge-nav must be direct|flow");
         std::process::exit(2);
     }
     if a.warmup >= 1200 {

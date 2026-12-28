@@ -12,6 +12,7 @@
 //! (no bounds checks) over the cell's grid-order range.
 
 use super::history::*;
+use super::row_buckets::{AoiMode, aoi_mode};
 use super::types::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -36,7 +37,10 @@ pub(super) struct Viewer<'a> {
     pub(super) self_k: u32,
     pub(super) nsent: u32,
     pub(super) bob_always: bool, // TIDE_BOBBER_GATE=0: bobber on every STATE send
-    pub(super) window_chat: bool, // any chat snapshot in (prev_t, tick)?
+    /// Any chat snapshot in `(prev_t, tick)` within this viewer's AOI?
+    /// Only survey paths read it; when false, `chat_introduced` is false
+    /// for every candidate, so `known == in_prev` on the fast paths.
+    pub(super) window_chat: bool,
 }
 
 impl<'a> Viewer<'a> {
@@ -104,7 +108,7 @@ impl<'a> Viewer<'a> {
             true
         };
         if !known {
-            self.tl.enters.push(q);
+            self.tl.enters.push(k);
         }
         self.push_span(k, k + 1);
         if !known || self.bob_always || fl & FL_CHANGED != 0 {
@@ -114,15 +118,23 @@ impl<'a> Viewer<'a> {
 
     /// Survey candidate known to be `in_now` (cell fully inside AOI).
     #[inline(always)]
-    pub(super) fn survey_in_ent(&mut self, k: u32, q: u32, id: u32, fl: u8, join: u32, in_prev: bool) {
+    pub(super) fn survey_in_hit(&mut self, k: u32, q: u32, id: u32, fl: u8, join: u32, in_prev: bool) {
         if q as usize == self.v {
             return;
         }
         if !self.known(q as usize, id, join, in_prev) {
-            self.tl.enters.push(q);
+            self.tl.enters.push(k);
         }
-        self.push_span(k, k + 1);
         self.bobber(fl, q as usize, id);
+    }
+
+    #[inline(always)]
+    pub(super) fn survey_in_ent(&mut self, k: u32, q: u32, id: u32, fl: u8, join: u32, in_prev: bool) {
+        if q as usize == self.v {
+            return;
+        }
+        self.survey_in_hit(k, q, id, fl, join, in_prev);
+        self.push_span(k, k + 1);
     }
 
     /// Survey candidate known to be outside AOI now (LEAVE ring).
@@ -183,7 +195,7 @@ impl<'a> Viewer<'a> {
                         Mode::Near => in_disc(sx, sy, self.vx, self.vy, NEAR2),
                     };
                     if !known_before && !scanned {
-                        self.tl.enters.push(q as u32);
+                        self.tl.enters.push(k as u32);
                         self.push_span(k as u32, k as u32 + 1);
                         self.bobber(g.fl[k], q, id);
                     }
@@ -210,6 +222,17 @@ impl<'a> Viewer<'a> {
 
 /// Build one viewer's tick; returns STATE records sent this tick.
 pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
+    build_view_mode(v, view, c, tl, aoi_mode())
+}
+
+/// Test entry point: run one tick in an explicit AOI mode on the
+/// exact same `World`/`Grid` (differential proof in `row_buckets`).
+#[cfg(test)]
+pub(super) fn build_view_with_mode(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, mode: AoiMode) -> u32 {
+    build_view_mode(v, view, c, tl, mode)
+}
+
+fn build_view_mode(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, aoi_: AoiMode) -> u32 {
     let tick = c.tick;
     let (vx, vy) = (c.xs[v], c.ys[v]);
     tl.enters.clear();
@@ -217,7 +240,7 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
     tl.chat_from.clear();
     tl.state_spans.clear();
     tl.bobs.clear();
-    tl.rel_buf.clear();
+    tl.edge_k.clear();
     tl.bob_buf.clear();
     view.out.clear();
 
@@ -235,7 +258,10 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
         "build_view: grid payload arrays shorter than items"
     );
     let first = view.last_survey_tick == NONE;
-    let survey = first || (tick & 3) as u8 == view.phase;
+    // Catch-up: a skipped survey tick (opt-in tick skip) makes the next
+    // tick survey even off-phase, so delta grows by one (5) instead of
+    // leaving the view stale until the next phase slot.
+    let survey = first || (tick & 3) as u8 == view.phase || tick.wrapping_sub(view.last_survey_tick) >= SURVEY_EVERY;
     let mode = if first {
         Mode::First
     } else if survey {
@@ -245,7 +271,7 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
     };
     let prev_t = if first { tick } else { view.last_survey_tick };
     let delta = if first { 0 } else { tick.wrapping_sub(prev_t) };
-    debug_assert!(first || (1..=SURVEY_EVERY).contains(&delta), "survey delta {delta} out of ring range");
+    debug_assert!(first || (1..HIST_LEN as u32).contains(&delta), "survey delta {delta} out of ring range");
 
     let mut vw = Viewer {
         c,
@@ -262,9 +288,12 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
         self_k: g.slot_to_grid[v],
         nsent: 0,
         bob_always: !bobber_gate(),
-        window_chat: (1..delta).any(|off| !c.chat_ring[(prev_t.wrapping_add(off) as usize) & HIST_MASK].is_empty()),
+        window_chat: mode == Mode::Survey && chat_in_view_window(c, v, prev_t, tick),
     };
 
+    if aoi_ == AoiMode::Chord {
+        vw.scan_rows();
+    } else {
     let (_xlo, _xhi, ylo, yhi) = match mode {
         Mode::First => (vx - AOI, vx + AOI, vy - AOI, vy + AOI),
         Mode::Near => (vx - NEAR, vx + NEAR, vy - NEAR, vy + NEAR),
@@ -320,6 +349,7 @@ pub fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) -> u32 {
                 Mode::Survey => vw.cell_survey(cx, gy),
             }
         }
+    }
     }
     vw.chat();
     if mode == Mode::Survey {

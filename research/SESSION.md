@@ -27,6 +27,44 @@ fresh boxes, seed random, check→ramp→holds stepping down 1,000. Details: ups
   counting-sort grid, recvmmsg RX, uniform spawns, openwest terrain, native build,
   sysctl setup.sh. Local conformance 25/25 PASS.
 
+## Bench v2 B11 (0057, issue #90) — fast UX wrapper/profiles/caps/verdict/docs: KEPT (replacement PR on main)
+
+Branch `feat/benchv2-b11-ux-v2-rebased` off `origin/main` (`4f4cf8c`) after B7,
+B8 v2, B9 v3 and B10 v2 merged; replaces closed PR #114. B6 (sender adapter)
+remains conditional/blocked. New
+`research/bench/bench_v2.sh` wraps the `bench_v2` example with
+`smoke`/`quick`/`ab`/`standard`/`full`/`paced` profiles, hard caps
+(5/60/300/600/3600/90 s) enforced by `timeout`, `--allow-long` for long runs
+(`full` refuses without it), host-wide `flock` + preflight report, build
+reuse/staleness (`SKIP_BUILD`, `--allow-stale`), stderr progress/ETA,
+gitignored raw artifacts, JSON as the last stdout line and exit codes
+0/1/2/64/130. `ab` maps schema-v3 JSON to `cpu_ab.sh`/`cpu_verdict.py`
+(`total_tick_ms_p50`; drift `avg_payload_bytes_per_player_s,avg_neighbors`).
+Measured: smoke 1.2 s, quick 8.1 s, paced 24.2 s cited from the B10
+binary-direct run (not re-measured through `bench_v2.sh paced`; shipped 20k
+default, 7.1 s at a 10k `--players` override), standard 45.3 s, default AB
+122 s (INCONCLUSIVE on CV 6.2%>5%); cap/stale/lock refusals verified.
+METHOD/v4 addendum/PR template now separate hard pack gates from full-send/
+topology/official evidence and mark legacy pack conclusions historical.
+Details:
+`research/experiments/0057-benchv2-b11-ux/README.md`.
+
+## Bench v2 B5 (0053, issue #84) — topology/core-budget + host fingerprint: KEPT (rebuilt on main)
+Branch `feat/benchv2-b5-topology` rebased onto main after B1–B4c merged.
+`bench_v2` now resolves `--core-budget all|matched|explicit` + `--senders` into a
+`Topology` (workers/senders/rx/active/total, `oversubscribed`,
+`topology_limited`), records an expanded host fingerprint (physical cores/SMT/
+arch/freq-max), prints gate scope + next step in human output, supports
+`--explain`, and emits `normalized_wall_ms`/`parallel_efficiency`
+(`sum_phase_worker_ms/(fanout_wall_ms*active_threads)`). Matched formula:
+inline workers=cores; sender workers=cores−senders (senders<cores is required). Local 4-core
+inline/sender runs are `topology_limited=true`; 8-vCPU matched is not limited.
+Quick pack 4.31–5.91 s, quick inline 8.01–8.94 s (cap 60 s), smoke ≤0.98 s
+(cap 5 s); content/defaults unchanged; 500 code LOC; bench_v2 example 29 tests
+(19 owned: 6 cli + 8 metrics + 4 topology + 1 main).
+PR #119 targets main. Details:
+`research/experiments/0053-benchv2-b5-topology/README.md`.
+
 ## Step 03A (0022, Dec 14) — Archipelago map + fair-play rules: KEPT (PR1 of 2 for #5)
 Branch `feat/step-03a-archipelago-map-server`. New `crates/common/src/archipelago.rs`
 (9 named atolls, zones/town/water helpers, `is_archipelago_map`: blocked0/layers2/
@@ -549,6 +587,38 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   none needed (nothing merged); revive only by re-gating the
   described 218-LOC candidate in a staging-dominated design.
 
+## 2026-12-16 — E2.3 sender-mode fanout enqueue, local drain stub (#36, exp 0034): KEPT (default inline)
+- `--tx-mode inline|sender` (default inline) in `main.rs`, `bench_fanout` and
+  `cpu_bench.sh` passthrough; new `udp/txmode.rs` (mode + bounded per-port queues
+  + enqueue/backpressure counters); `udp/tx.rs` sender branch (pack exactly as
+  inline, then enqueue; no kernel send on workers) + `drain_local` (game-thread
+  stub, batched sendmmsg); `game/fanout.rs` skips the `flush_workers` broadcast
+  barrier in sender mode. Reliable `sent_tick`/resend, `MAX_BACKLOG` slow-kick
+  precheck, per-client/port FIFO unchanged; inline path/default untouched.
+- Bounds: 32 queued x 56,000 B and 40 blocks/port; 16 ports <=27.3 MiB queued /
+  <=34.2 MiB pool, lazily allocated; `Full` -> explicit dropped_blocks/bytes
+  counter + recycle, never blocks or grows.
+- Gate (preparatory neutrality, locked ABBA x3 = 6 pairs, 20k converge 700
+  ticks/warmup 40, taskset 0-3, native release, seed 42, openwater terrain,
+  powersave, CV 3.50/2.41% valid): total_tick p50 39.383 -> 36.551 ms
+  (**-7.19%**, 5/6 pairs; runner PASS), p99 78.808 -> 77.428 (**-1.75%**; runner
+  NO-WIN only on the win-hunting sign rule 3/6<4, median inside the <=2% gate),
+  guard p50 pass; bytes/dgrams/neighbours EXACTLY identical (drift 0); RSS
+  640 -> 59 MiB. No win claimed: the p50 delta is a stub artifact (one spare per
+  worker vs per-slot buffers, `pack_worker_ms_p50` -31.8%); E2.4 claims the
+  send-path win.
+- Pilot (pre-fix, disclosed): +11.6% p50, RSS 1.63 GB — the buffer swap pinned
+  one 56 KB block buffer per viewer slot; fixed with one spare/worker and a
+  32-entry production spare cap.
+- Tests: `cargo test --release` 80 pass (new: FIFO across ticks + explicit
+  backpressure, packed-bytes identity via local drain, resend
+  stamp/defer/re-stamp/ack, backlog kick, default-inline parsing); clippy clean
+  on touched files; file limits OK; PR 500 code LOC.
+- Conformance: inline tidepool **25/25**, inline openwater **24/24 applicable**
+  (no locked layers there), sender-mode openwater **24/24** CONFORMANT;
+  oracle 0 violations in `cargo test`.
+- Rollback: inline is the default and sender is opt-in; revert the PR otherwise.
+
 ## 2026-12-17 — Bench v2 plan published (Epic #79, leaves #80–#90)
 - New plan: `research/plans/07-bench-v2/README.md` + `01-architecture.md`,
   `02-workload-and-calibration.md`, `03-cli-ux-and-profiles.md`,
@@ -569,3 +639,360 @@ from stderr `avg sim/grid/fanout` lines. Local ramp params: start500 step500 sec
   CodeRabbit/CI/evidence/rollback policy. Historical `bench_fanout`/`bench_tx`
   M0 evidence preserved; old pack-mode E2/E3.2 conclusions marked provisional
   pending Bench v2 re-gate.
+
+## 2026-12-17 — Bench v2 B1: shared production fanout core (#80, exp 0045)
+- `game/fanout.rs`: extracted pure LPT `build_work_units` (dense-first,
+  ≤64-viewer units), a generic per-viewer `FanSink` seam with monomorphized
+  `ProdSink` (exact production UDP `send_tick` and TCP outbox/slow-kick
+  hand-off), and `fanout_with_sink` keeping the exact Rayon atomic-cursor
+  schedule; `World::fanout` remains the production entry and still calls
+  `flush_workers` for UDP. `bench`-gated hook + re-exports only (no bench mode;
+  B2/B4 build pack/full-send sinks on it).
+- Tests: work-unit 1/63/64/65/500 viewers (dense-first, gap-free, deterministic,
+  all ≤64; equal-size tie case asserts coverage/size multisets since tie order is
+  unspecified); deterministic fixture parity for real `ProdSink` UDP (packed
+  datagrams, queued frames, stats, return total, events clear) and TCP outbox/
+  slow-kick/segments/return/residual vs the sequential/old hand-off. `cargo test
+  --release` all green (server lib 33), oracle 0 violations, clippy no new
+  warnings, file limits OK, PR 497 code LOC.
+- Correction (round-1 review): B1 tests now live in `game/fanout_tests.rs`
+  (tests.rs 267, fanout_tests 270); the UDP parity test drives real `Peer::Udp`
+  sessions through `ProdSink`, and the TCP test pre-seeds the backlog boundary.
+- Conformance both terrains CONFORMANT (Tidepool 25/25 checks; Openwater 24/24
+  applicable on its 2-layer terrain), 0 violations. Loopback `ab-hold`: 6000
+  VOID (bot-saturated), 5000 validity-edge/VOID, 3000 ABBA n=8/side fanout
+  −0.75% / peak −1.12% but CV 8–9% (invalid for a strict perf claim, disclosed;
+  no systematic regression). Rollback: revert the PR.
+
+## 2026-12-17 — Bench v2 B2: fast pack mode + schema v3 + smoke/quick (#81, exp 0047)
+- New `crates/server/examples/bench_v2/` (main/cli/sink/metrics, all ≤500 lines)
+  runs pack mode through the B1 production `fanout_with_sink` core (exact
+  ≤64-viewer work units) with a sink over the production `Packer`; no scheduler
+  or packer copy. Workload and percentile/window/RSS helpers are shared with the
+  historical `bench_fanout` modules by path include (no copy), so parity is
+  apples-to-apples. `smoke` (2k×100) and `quick` (20k×120 converge screening)
+  profiles, schema-v3 JSON envelope with host/gate-scope/workload/phase/payload-
+  vs-wire/control fields, concise human output.
+- Exact legacy content parity at 2k×30 seed 42 on steady/transit/mixed/converge:
+  wire bytes, dgrams, neighbors, enters/leaves bit-identical; payload matches
+  `wire − 28·dgrams` within 1e-5 (legacy reports wire only).
+- Runtime: smoke 0.26–0.29 s; quick 4.2–4.9 s (caps 5 s / 45–60 s). Content CV
+  0.00% across reps; timing CV 24% quick / 4% smoke on this powersave host (bimodal; screening only).
+- `cargo test --release --features bench` green (bench_v2 12 tests incl. schema
+  fixture/CLI), clippy no new warnings, file limits OK. Conformance both terrains
+  CONFORMANT (Tidepool 25/25, Openwater 24/24 applicable, 0 violations).
+  No CSV rows (legacy header; B11 owns schema-v3 CSV mapping). Rollback: revert
+  the leaf.
+
+## 2026-12-21 — Bench v2 B2 review follow-up (#105, exp 0047)
+- Honesty fixes in `bench_v2`: pack mode emits `fanout_full_ms_*`,
+  `flush_worker_ms_*` and `send_worker_ms_*` as `null` (unmeasured; only
+  full-send/B4 populates them). The downstream B9 comparator (separate stack
+  leaf, not in this PR) must keep accepting null/missing as unmeasured.
+- `valid` is completion/content validity; `timing_cv` (per-tick total) and
+  `timing_valid` (`<=5%`) are separate. `build_flags` is the compile-time
+  `RUSTFLAGS` (`option_env!`), not the runtime env.
+- Production `Packer` truncation is no longer dropped: sink tracks
+  `truncated`/`truncated_rel`, JSON exposes `pack_truncated`/
+  `pack_truncated_rel` (and `drops` = sum), and any non-zero value sets
+  `status:"invalid"`, `valid:false`, `invalid_reason:"pack_truncated:N"`.
+- Scope completion: 1 s stderr progress cadence; `--out` documented as the
+  per-rep raw JSON path (raw dirs gitignored); `--compare LEGACY_JSON` reads old
+  `bench_fanout` JSON and prints PASS/DIFF per shared content field (verified
+  all-PASS on a fresh steady run).
+- `quick` is 20k×120 and explicitly labelled `screening_window:"transit"`:
+  120 ticks after the jump is not settled convergence. A 700-tick convergence
+  window measured 38.2 / 54.6 / 70.8 s (3 reps); the worst rep exceeds the 60 s
+  quick cap, so it was not adopted.
+- Timing correction: README/INDEX previously said smoke 0.13–0.14 s / quick
+  3.28–5.57 s, SESSION said 0.26–0.29 s / 4.2–4.9 s. The raw JSONs are
+  gitignored and no longer present, so the rep coverage cannot be verified;
+  both were samples of the same 120-tick workload on a bimodal host. Fresh
+  host-locked 3-rep runs: smoke 0.26–0.38 s, quick 7.10–8.78 s. Both supersede
+  the old ranges; no old artifact was edited.
+- `cargo test --release` and `--features bench` green (bench_v2 13 tests),
+  clippy no new `bench_v2` warnings, file limits OK, PR 499 code LOC vs the B1
+  base. Content CV 0.00%; timing CV 20–55% (`timing_valid=false`, disclosed).
+
+## 2026-12-17 — Bench v2 B3 (0046, #82): share production TX send staging
+- One send-staging implementation in `crates/server/src/udp/tx.rs`
+  (`SendScratch`/`stage_addr`/`send_batch`, now counting `sendmmsg` calls).
+  Production `Tx::flush_one`/`flush_workers` call `send_batch` directly;
+  `bench_tx` reaches the same function through the `bench`-feature-gated
+  `udp::send_packed_batch` wrapper (the example declares
+  `required-features = ["bench"]`). Duplicate `examples/bench_tx/send.rs`
+  deleted; its loopback byte-identity test moved to `bench_tx/main.rs` and
+  now exercises the production implementation.
+- Neutrality A/B, 20k steady ×3 interleaved, host-locked, powersave:
+  counters byte-identical every run (62,500 syscalls, 6,162,891 segments,
+  7,307,954,308 B attempted=sent, 0 dropped); tick p50 median −0.54%
+  (CV 0.52/1.05%), send_tick p50 −0.48%, RSS 378.5 MiB. Absolute tick
+  times (~108 ms) sit above historical M0 rows (~68–70 ms) on the current
+  slower host; same-session ratio is the signal.
+- `cargo test --release` all default suites pass; `cargo test --release
+  --features bench` adds bench_tx 3 (incl. moved byte test), and CI now runs
+  that bench-example test explicitly in ci.yml/fork-ci.yml. Clippy no new
+  warnings in touched files, `tide-bot --mode check` CONFORMANT both
+  terrains, file limits OK.
+- Non-Linux compile path cross-checked for `x86_64-pc-windows-gnu` (lib, with
+  and without `--features bench`): the `send_to` fallback and the gated bench
+  wrapper compile; runtime non-Linux behavior is not exercised.
+- Verdict: **kept** (exact refactor, no win claimed). Rollback: revert PR.
+
+## 2026-12-17 — Bench v2 B4a: loopback/session/TX hooks (#94, exp 0050)
+- Bench-only `udp/bench_support.rs`: installs loopback port sockets into the
+  production `SOCKETS` table without RX threads, records actual
+  `SO_SNDBUF`/`SO_RCVBUF` via `getsockopt` (clamped to 425,984 B on this host),
+  builds synthetic production `Session`s and exposes ack/queue helpers. Tx
+  gains bench-gated staging counters and session/pack/queue phase timers
+  (pack includes reliable packing; queue excludes inline send).
+  `SOCK_BUF`/`set_buffers` are shared with the bench hooks and
+  `SessState::prune_acked` is the one ack-prune/recycle path. Default startup
+  is unchanged (`udp::start` keeps best-effort `setsockopt`; bench-only
+  helpers return `io::Result`).
+- Reliable/ack fixtures green: lock/enqueue, suppression inside
+  `RESEND_TICKS`, resend at `RESEND_TICKS`, shared ack prune/recycle
+  (`spare_rel` cap 8) plus `recv_next` advance, no re-pack, no false
+  slow-kick, exact loopback datagram count via `flush_workers`, 0 tx drops.
+  The loopback fixture lives in `tests/bench_support.rs` (own process) because
+  `install_ports` fills the global `SOCKETS`; the `on_datagram` fixture stays
+  in the lib.
+- `cargo test --release --features bench` 34 lib + 1 integration bench test
+  (oracle 0) and default `cargo test --release` 33 green; clippy no new
+  warnings in touched files; file limits OK; CI runs the bench feature tests;
+  check CONFORMANT both terrains. Rollback: revert PR.
+
+## 2026-12-17 — Bench v2 B4b: full-send metrics/schema fields (#95, exp 0051)
+- `bench_v2/metrics.rs` gains the full-send reporting surface: `Full` field
+  group and schema-v3 keys for phase attribution (scan/pack/queue/session/
+  flush/send/barrier), `fanout_full_ms_*`, `flush_worker_ms_*`, `barrier_ms_*`,
+  send calls/messages/segments/attempted/sent/dropped/errors, payload-vs-wire,
+  socket/sink and validity diagnostics. One-line `full: None` placeholder in
+  `main.rs` keeps pack mode unchanged (send fields 0, `gate_scope=pack-local`).
+- Parsed pack/full field-mapping, invalid-reason, topology and mode fixtures
+  green; bench_v2 18 tests pass (after rebasing onto main's pack tests); pack
+  smoke 2k×30 content identical to the B2
+  reference. Production untouched (example-only), so server conformance/oracle
+  checks are N/A. Rollback: revert PR.
+
+## 2026-12-17 — Bench v2 B4c: inline-send loopback mode (#96, exp 0052)
+- `bench_v2 --mode inline-send` on top of B4a hooks and B4b fields: CLI
+  mode/ports/profile caps (no silent pack fallback), 16 production loopback
+  port sockets, drained discard sink, per-slot production `Session`s,
+  `FullSendSink` through production `send_tick`/Tx inline queue, tick-end
+  `flush_workers` barrier, phase/wall timing and real send/drop stats.
+- Exact pack-vs-full parity on smoke 2k×30 and quick 20k×60 (payload
+  5,981,119,200 B, 5,038,809 segments, neighbors/enters/leaves identical);
+  quick full 6.15/6.52/8.03 s (cap 60 s, fanout CV 27.1%; host-locked sets
+  range 1.76-36.5%, screening only), smoke 0.85 s (cap 5 s); 0 sender drops/
+  errors/slow-kicks/truncation; `flush_worker_ms` p50 1.59 ms with
+  `send_max_worker_ms` 1.50 ms → barrier join wait 0.06 ms; socket buffers
+  clamped to 425,984 B. One drained sink per port still discards 20–21% at
+  quick scale, so quick reports status=invalid (smoke 0 missing, valid);
+  delivered ratio/surplus disclosed.
+- cargo tests bench (lib 33 incl. fixture + oracle 0, bench_v2 20) and default
+  green; the parity/determinism/phase test is split to follow-up #115
+  (PR #116); clippy no new warnings; file limits OK; conformance inherited from
+  B4a (production code identical). Stacked on B4a/B4b; PR held until
+  predecessors merge. Rollback: revert PR (inline-send opt-in).
+  (Corrects the pre-fix 8.21 s / CV 3.38% / smoke 0.19 s / flush 2.31 ms /
+  bench_v2 14 entries; latest host-locked set quoted above.)
+
+## 2026-12-17 — Bench v2 B7 (#86, exp 0054): seed sets + multi-period hold
+- `bench_v2` seed sets are explicit and recorded (`seed_manifest`): official v3
+  `684978865`, regression `42/567781045/1337/987654321`, reproducible `random`
+  (`--random-root`), numeric tokens; `--seed` remains one deterministic run.
+  quick/smoke default stays the named screening seed 42; standard defaults to
+  official-v3. Multi-seed runs one isolated child process per seed and wraps the
+  schema-v3 envelopes (same seed list for A/B pairing).
+- New `hold`/`multi` scenario: `--periods P` (2..8) × `--period-ticks`
+  (default 1200 = 60 s at 20 Hz) with a converge jump at each period start,
+  `--converge-window` steady/converge split (default 300 clamped; 0 = none) and
+  a per-period JSON breakdown (hold only; windows, fanout/payload means+peaks,
+  phases, late). quick/smoke and >2 periods or >1 seed require `--allow-long`.
+  `hold` owns the hotspot schedule (mirror sync skipped, `big_k` pinned), so
+  the production 1200-tick schedule cannot add jumps inside a period.
+- Runs (host locked, powersave): smoke 0.15 s; quick 20k×120 3.44 s (cap 45 s);
+  hold-smoke 2×100 0.24 s; hold 500 players 2×1200 0.83 s and 2×2400 1.67 s;
+  multi-seed smoke 0.29 s. Fixed-seed content bytes/neighbours identical across
+  repeats, seed order and direct-vs-wrapper; legacy scenarios still run.
+- 38 bench_v2 tests (28 owned + 10 shared) + all release tests green; clippy
+  no bench_v2 warning; file limits OK; **499 changed code LOC vs origin/main**
+  (≤500). Correction: earlier 428 LOC / 19 tests (B4c), 498/26 and 500/27
+  (B5 branch) were stale or mixed-base and are superseded by 499/38 against
+  `origin/main`. No engine change.
+  Evidence: `research/experiments/0054-benchv2-b7-seeds/`. PR #110 (base `main`).
+
+## 2026-12-17 — Bench v2 B8 (#87, exp 0055): realistic timed workload + reliable/ack
+- New `bench_v2/workload.rs` with two selectable versions: legacy
+  `b2-legacy-workload-v1` and realistic `b8-realistic-v1`. Realistic User
+  clients emit MOVE/USE/CAST/HOOK/FIGHT_END/CHAT/town messages through the real
+  production `handle` dispatch (bench-gated `bench_drain_msgs` hook) inside the
+  timed tick; Swarmers flow to the hotspot over a BFS `tide::map::Field`, and
+  Wanderers roam 32 shared waypoint `Field`s (repicking on arrival) instead of
+  straight vectors. Rates live in one documented `Rates` table (bot-code
+  sources where they exist, approximations otherwise).
+- Full-send sessions run a deterministic delayed cumulative ack policy: each
+  viewer acks `seq < next_seq` as sampled `age` ticks earlier (default 1..5 ≤
+  RESEND_TICKS) via production-equivalent `ack_upto`, so late acks still prune
+  after resends, and peak queued bytes are recorded. Schema v3 reports
+  `reliable_depth_max`, `reliable_resends`, `reliable_queued_bytes_max`,
+  ingress counts (including accepted/rejected), input p50 and an
+  order-sensitive `workload_fingerprint`; `workload_version` is no longer
+  hardcoded and the multi-seed aggregate carries the workload metadata.
+  `--workload realistic|legacy` selects the path.
+- `ingress_input_ms_p50` times only the production handler drain; generation is
+  loadgen and is excluded from `total_tick_ms`, which folds the drain in once.
+  `sim_ms` starts after the drain; `observe`/ack run after `t2` and are excluded
+  from both fanout and total. Fishing phases follow server
+  `F_CAST_OK`/`F_BITE`/`F_FIGHT`/outcome events instead of open-loop timers;
+  Tester USE/LAYER probes are routed through the same production handler as
+  User actions at documented `Rates`. Reliable stats are sampled before the
+  ack so the post-send peak is recorded, while due resends are counted after
+  the ack but before fanout's pack-cap/slow-kick filtering.
+- Runs (host locked, powersave, load ~5): smoke pack 0.2 s; quick pack 9.3 s
+  (cap 45–60 s) vs legacy 4.0 s; smoke inline 0.3 s (depth 5, resends 3,097);
+  quick inline 12.2 s (cap 60 s) with depth 18, 21,162 queued B, 83,563 resend
+  events, 0 slow-kicks/0 tx drops. Content is deterministic: smoke
+  payload/segments/neighbours/fingerprint (`f42f171c80e5596e`) identical
+  across repeats (realistic quick payload 19.21 GB vs legacy 13.78 GB, +39.4%).
+  Inline quick is **screening-only**: its timing CV ≈13–17% is above the 5%
+  powersave bar.
+- cargo tests default and `--features bench` green (bench_v2 45, server lib 34
+  with bench / 33 default, oracle 0); clippy no bench_v2 warning; file limits
+  OK; **484 changed code LOC** vs main (≤500); CONFORMANT both terrains. No
+  production rule change (hook is bench-only). Evidence:
+  `research/experiments/0055-benchv2-b8-workload/`. Rebased on main 45fab63
+  (B7 merged as #110); replacement PR for closed #111, base main.
+## 2026-12-21 — Bench v2 B9 comparator v3 (#88, exp 0048): KEPT tooling, Closes #88 (B7/B8 merged)
+- New `research/bench/compare_bench_log.py` (461 lines) + fixture runner
+  `research/bench/compare_bench_log_selftest.py` (38 lines), 499 code LOC
+  total: stdlib parser/comparator for official 5 s server lines and bench
+  schema v3 JSON (seeds/periods, closed `window5s_*` arrays, multi-file/dir/
+  glob, every JSON-object log line), normalized table/JSON with support flags
+  (pack-only fanout unmatched, wire official-missing, modeled late, relative
+  sim/grid/phases), and plan §4.3 tolerance checks.
+- Round-3 fixes: a SKIP no longer yields overall PASS (`--allow-unmatched`
+  pack-only is WARN/exit 2); `worst_fanout_ms` is comparable only from
+  `total_tick_ms_max` on a full-send run (pack-only is unmatched, absent is
+  missing, fanout-phase max is relative); `closed_count=0` is authoritative;
+  zero-sum phase shares are guarded; sim/grid is relative only when present;
+  JSON is written before the verdict is printed so process exit and report
+  agree; self-test moved to the sibling runner.
+- Round-1 v2 fixes: zero-match dirs/globs and empty bench files are input
+  errors (fail closed, no tolerance PASS from silence); duplicate inputs are
+  deduped; over-long tick numbers and wrong-typed closed-window metadata are
+  handled without crashing or silently including a partial window; late
+  `per_window_max` prefers the closed-window array; all-invalid runs report
+  `worst` support; the runner cleans up in `finally` and can read back the JSON
+  file; the test runner is imported lazily; the case matrix is compact JSON
+  data (repo size gate counts code extensions only).
+- Round-2 v2 fixes: removed the `spins` fallback (no fabricated
+  `late_ticks_total=0`); `num` also rejects `OverflowError`; malformed
+  JSON-object log lines are counted in `bad_lines` and become input errors;
+  non-v3 `schema` warns; the self-test spec is validated (non-empty, known
+  keys) instead of passing vacuously; B2-real assertions pin steady/phase
+  numerics, `contains` tokens target values, the README wire caveat is
+  corrected, latin-1 invalid-byte setup is documented, and the B2 smoke
+  artifact is pretty-printed.
+- Real B2 artifact: merged main `4c83733` `bench_v2` smoke (2000 players, 100
+  ticks, pack, 4 cores) committed as
+  `research/bench/testdata/bench/b2-real-smoke.json`; B7 (#86) was unmerged at
+  review time, but B7/B8 are now merged on main, so this PR closes #88
+  (full-send/real-bot fields still need a real artifact).
+- Round-3 v3 fixes (this branch): server float tokens go through `num` (no
+  `inf`), int counters are capped at u64 (no median overflow), and `json.loads`
+  `ValueError` (>4300-digit ints) fails closed; phase shares use positive
+  values only; payload uses the run avg/peak scalars (window bytes feed wire
+  only) and late scalars are not used when a closed-window array exists but is
+  empty; existing inputs dedup by canonical path; the runner
+  fails one case on a missing JSON output. New fixtures pin a 400-digit fanout
+  token, an over-long tick, a 5000-digit JSON int, bad closed-window metadata,
+  mixed-sign phases, schema-v3 no-warning and canonical dedup.
+- Pre-PR review fixes: arithmetic results are finite-checked (`med` rejects a
+  non-finite median, `ratio`/offset guard overflow, `rnd` maps non-finite to
+  null) with a two-huge-token fixture; the runner supports `not_contains`, so
+  schema-v3 warning absence is pinned directly; README wire/payload wording
+  corrected (wire 14010.2471 > payload 13313.3859 in the real B2 artifact).
+- Self-test 50/50 (see README for the full list); baseline M0 29.1/38.84 ms
+  window fanout vs official fixture 36.55/47.3 (−7.45/−8.46), ratios
+  1.334/1.656 vs 1.294/1.827, peak payload 186k vs 105.8k B/p/s (+75.8%), late
+  8 vs 75 (plan 213). Verdict: ratios calibrated, absolutes NOT official.
+- No `research/cpu_results.csv` rows (no CPU benchmark). No Rust touched →
+  cargo/clippy/oracle N/A. `check_file_limits` OK; `check_pr_size` 499 ≤500.
+  Details: `research/experiments/0048-benchv2-b9-comparator/README.md`.
+
+## 2026-12-17 — Bench v2 B10: paced real-wall mode + model-vs-real late (#89, exp 0056)
+- Extracted the production absolute-deadline schedule into `game/pacing.rs`
+  (`TickPacer`: `next += 50 ms`, late/rebase counters); the tick loop keeps the
+  `clock_nanosleep` helpers and uses the pacer, so production behavior is
+  unchanged. `bench_v2 --pace`/`--profile paced` runs full-send under the same
+  pacer for 120 ticks (90 s wall guard) and records real tick wall, late/rebase
+  and real-elapsed 5 s windows beside the offline `model_late_windows` model,
+  with difference/offset fields (schema v3) and human output.
+- Vectors unchanged (`[55,46]→2`, `[40,20,15,60]→1`, `[10,60]→1`,
+  `[99×40,60]→[0,1]`, `[100×40,99×40,60,40]→[0,1,1]`), asserted both on the
+  production pacer and against the bench model.
+- Paced rep (20k×120, host locked, powersave): 24.2 s; real late 120 exactly
+  equals model 120 (Δ 0), window late Δ `[0,0,0,0,0]`, peak fanout Δ 0.000 ms,
+  elapsed offset +0.24 ms; 108 rebases flagged `pace_valid=false`. `--pace`
+  smoke 1.5 s is the on-time path (0 late/rebase, tick p50 49.997 ms), flagged
+  only for host noise (pre-run load1 8.95 > 4 cores). Conformance Tidepool
+  25/25 + Openwater 24/24.
+- All release tests green (`--features bench` too); file limits OK; **497
+  changed code LOC** vs the B8 parent after rebase (≤500). Earlier 10k rows
+  and their +8/+12/+20 ms offsets were teardown-inclusive and are superseded
+  by the pre-teardown clock above. Evidence:
+  `research/experiments/0056-benchv2-b10-paced/`. After B9 merged, #113 auto-closed
+  and the replacement PR is rebased on `main` (`38c235e`): **482 code LOC**,
+  bench_v2 52 tests, file limits OK.
+
+## 2026-12-22 — E3.5 exact per-viewer chat window (exp 0058): PASS locally (pack gate; not merged)
+- Branch `feat/e3-5-chat-window-v2` (`3b058bd`, base `d226914`). Survey
+  `window_chat` is now exact per-viewer `chat_in_view_window` (same ring rows,
+  window and AOI predicate as `chat_introduced`), so a false value proves no
+  candidate can be introduced and the LEAVE/PARTIAL/prev fast paths stay exact;
+  the conservative path is kept when true. Unit + differential scan tests pin
+  the invariant; oracle 0 violations. Earlier E3.5 grid-metadata try was a dead
+  end (no code); this was a new hypothesis.
+- Screening (20k×120 quick pack, 3 alternating reps, not a gate): total
+  41.51→22.49 ms, scan 135.53→61.46 ms, deterministic output identical.
+- ABBA gate (20k×700 converge pack realistic, seed 42, Archipelago, taskset
+  0-3, powersave, 3 blocks/6 pairs vs `d226914`): total 47.09→26.05 ms
+  (**−44.69%**), scan 153.66→72.88 (−52.57%), fanout 45.30→24.27 (−46.42%),
+  peak-window mean fanout 46.93→25.67 (−45.30%), max 144.98→79.70 (−45.03%),
+  late ticks 367.5→38.5 (−89.52%), pack flat (−0.33%), bytes/neighbours exact,
+  RSS 57.6 MiB flat, CV 1.76/3.95% PASS, guard PASS, verdict PASS (exit 0).
+  First attempt was INCONCLUSIVE (candidate CV 11.48% > 5%, short warmups).
+- Caveats: local 4-core powersave, pack mode only, **not proven on official
+  8-vCPU AWS**; conformance CI required before merge. 139 code LOC. Evidence:
+  `research/experiments/0058-e3-5-chat-window/`.
+
+## 0041 — e4-1-terrain-nav (E4.1 #46): terrain-aware converge flow
+
+- New `crates/server/examples/bench_fanout/nav.rs` (200 lines): one
+  `tide::map::Field` BFS per converge hotspot jump, seeded on the hotspot
+  circle over `TerrainMap::restricted()`; per Swarmer deterministic descent
+  (layer switch when strictly shorter, else lowest-distance legal
+  4-neighbour, ties toward the target), 8-cell straight-leg lookahead bounded
+  by `line_clear`, and a direct `unit_dir` fallback when unreachable. Movement
+  stays production `step_terrain` at 5 u/tick.
+- `--converge-nav direct|flow` (default `direct`, so M0 stays reproducible);
+  `direct` keeps the old branch and RNG draws exactly. `steady`/`transit`/
+  `mixed` untouched.
+- Gate (20k converge, 700 ticks, warmup 40, seed 42, archipelago, pack,
+  native, cores 0-3, powersave, interleaved under the host-wide flock):
+  p50 CV **0.46% direct / 0.35% flow**; closed-window median ratios (M0
+  definition) direct **1.9068x bytes / 1.4542x fanout**, flow **1.5101x /
+  1.4486x**; runtime ~24-30 s per rep (<45 s); flow p50 25.223 ms = **-30.0%**
+  vs direct 36.014 ms (no regression). Flow spreads arrivals, so its peak
+  bytes anchor ~90.3k vs direct ~189.2k B/p/s.
+- Preservation: direct 20k converge deterministic fields identical to the
+  pre-change binary; `steady`/`transit`/`mixed` deterministic fields identical
+  old vs new (only timing keys differ).
+- Tests/checks: workspace `cargo test --release` 84 pass (14 bench_fanout
+  incl. 4 new nav tests); clippy clean on touched files; file limits OK;
+  PR size **252** code LOC (base `origin/feat/e2-3-enqueue`).
+- Verdict **kept**. Default stays `direct`; E4.2/E4.3 use `flow`. Raw:
+  `research/runs-cpu/0041/`; CSV exp `0041`; README
+  `research/experiments/0041-e4-1-terrain-nav/`.
