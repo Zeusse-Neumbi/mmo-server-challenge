@@ -22,7 +22,7 @@ pub struct TitansData {
     pub feed: FeedData,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GameplayData {
     pub version: u32,
     pub demo_seed: u64,
@@ -44,7 +44,7 @@ pub struct GameplayData {
     pub tidebook_ranks: BTreeMap<String, serde_json::Value>,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct World {
     pub size: f64,
     pub tick_hz: u32,
@@ -60,26 +60,26 @@ pub struct World {
     pub phase_ticks: PhaseTicks,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PhaseTicks {
     pub surfacing_end: u32,
     pub open_end: u32,
     pub last_call_end: u32,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Spawn {
     pub atoll: u8,
     pub offset_x: f64,
     pub offset_y: f64,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bots {
     pub react_max_s: f64,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Tidebook {
     pub allowance_tenths: u32,
     pub max_stake: u32,
@@ -92,30 +92,24 @@ pub struct Tidebook {
     pub quick_stakes: Vec<u32>,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Stamp {
     pub landings: u32,
     pub name: String,
     pub bonus_cents: u64,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Band {
     pub key: String,
     pub name: String,
     pub weight: f64,
     pub mult: f64,
-    pub min_lb: Option<BandBound>,
-    pub max_lb: Option<BandBound>,
+    pub min_lb: Option<String>,
+    pub max_lb: Option<String>,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(untagged)]
-pub enum BandBound {
-    Lb(f64),
-    Expr(String),
-}
-#[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WakeBonus {
     pub badge: Option<String>,
     pub min_crowd: u32,
@@ -125,25 +119,26 @@ pub struct WakeBonus {
     pub promote_band: Option<u8>,
 }
 #[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Rank {
     pub threshold: u32,
     pub name: String,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Chat {
     pub max_bytes: u32,
     pub cooldown_ms: u32,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Callsign {
     pub max_chars: u32,
     #[serde(rename = "default")]
     pub default_callsign: String,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Combat {
     pub fish_bite_min_s: f64,
     pub fish_bite_max_s: f64,
@@ -162,13 +157,14 @@ pub struct Combat {
     pub ledger_target_max_s: f64,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TitanFight {
     pub base: FightTuning,
     pub per_titan: BTreeMap<u8, FightTuning>,
     pub max_ticks: u32,
 }
 #[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct FightTuning {
     pub h: f64,
     pub fill: f64,
@@ -177,6 +173,7 @@ pub struct FightTuning {
     pub rs: f64,
 }
 #[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct SpeciesData {
     pub zones: Vec<Zone>,
     pub rarities: Vec<Rarity>,
@@ -185,7 +182,7 @@ pub struct SpeciesData {
     pub species: Vec<Species>,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Zone {
     pub id: u8,
     pub key: String,
@@ -193,7 +190,7 @@ pub struct Zone {
     pub reward_cents: u64,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Rarity {
     pub id: u8,
     pub key: String,
@@ -202,6 +199,7 @@ pub struct Rarity {
     pub boost_hi: f64,
 }
 #[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Structure {
     pub kind: String,
     pub x: f64,
@@ -209,7 +207,7 @@ pub struct Structure {
     pub r: f64,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Species {
     pub id: u8,
     pub zone: u8,
@@ -224,7 +222,7 @@ pub struct Species {
     pub spawn_weight: u32,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Atoll {
     pub index: u8,
     pub name: String,
@@ -238,7 +236,7 @@ pub struct Atoll {
     pub heard: String,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Titan {
     pub id: u8,
     pub name: String,
@@ -259,13 +257,14 @@ pub struct Titan {
     pub board_line: String,
 }
 #[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct CratesData {
     pub launches: Vec<Launch>,
     pub stats: Vec<Stat>,
     pub crates: Vec<Crate>,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Launch {
     pub level: u8,
     pub key: String,
@@ -275,6 +274,7 @@ pub struct Launch {
     pub zone_max: u8,
 }
 #[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Stat {
     pub key: String,
     pub name: String,
@@ -282,7 +282,7 @@ pub struct Stat {
     pub description: String,
 }
 #[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Crate {
     pub tier: u8,
     pub key: String,
@@ -300,10 +300,12 @@ pub struct Crate {
     pub legendary_soft: Option<u32>,
 }
 #[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct FeedData {
     pub dispatch: Vec<DispatchLine>,
 }
 #[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct DispatchLine {
     pub id: String,
     pub voice: String,
@@ -343,6 +345,16 @@ fn validate(data: &TitansData) {
     assert_ordered(&data.species.species, "species", |s| s.id as usize);
     assert_ordered(&data.species.zones, "zone", |z| z.id as usize);
     assert_ordered(&data.species.rarities, "rarity", |r| r.id as usize);
+    for species in &data.species.species {
+        assert!(
+            (species.zone as usize) < data.species.zones.len() && (species.rarity as usize) < data.species.rarities.len() && (species.fight as usize) < data.species.styles.len(),
+            "species {} references an unknown zone, rarity, or style",
+            species.id
+        );
+    }
+    assert!(data.gameplay.tidebook_ranks.is_empty(), "tidebookRanks must stay empty until typed");
+    assert_eq!(data.gameplay.titan_fight.per_titan.len(), 6, "expected 6 perTitan entries");
+    assert!(data.gameplay.titan_fight.per_titan.keys().copied().eq(0u8..6), "perTitan keys must be 0..6");
     assert_eq!(data.crates.launches.len(), 3, "expected 3 launches");
     assert_ordered(&data.crates.launches, "launch level", |l| l.level as usize);
     assert_eq!(data.crates.stats.len(), 6, "expected 6 stats");
