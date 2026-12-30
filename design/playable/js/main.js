@@ -3,6 +3,24 @@ import { createApp } from './ui/app.js';
 
 const DATA = ['gameplay', 'species', 'atolls', 'titans', 'crates', 'feed'];
 
+export function resolveServerUrl(loc) {
+  if (!loc) return null;
+  const params = new URLSearchParams(loc.search || '');
+  if (params.get('local') === '1') return null;
+  const raw = params.get('server');
+  if (raw) {
+    if (raw.startsWith('ws://') || raw.startsWith('wss://')) return raw;
+    if (raw.startsWith('/') && !raw.startsWith('//')) {
+      return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}${raw}`;
+    }
+    return null;
+  }
+  if ((loc.pathname || '').startsWith('/playable')) {
+    return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}/ws`;
+  }
+  return null;
+}
+
 async function loadData() {
   const pairs = await Promise.all(DATA.map(async (name) => {
     const res = await fetch(`./data/${name}.json`, { cache: 'no-store' });
@@ -42,6 +60,7 @@ async function run() {
   }
   const root = document.getElementById('app');
   const app = createApp({ root, data, seedOverride, debug: params.get('debug') === '1' });
+  app.serverUrl = resolveServerUrl(location);
   if (app.debug) {
     window.__oott = {
       app,

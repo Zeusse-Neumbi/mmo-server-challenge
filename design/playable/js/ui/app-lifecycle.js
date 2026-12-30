@@ -1,5 +1,6 @@
 // App lifecycle, boot flow, preferences and core actions (mixed into app.js).
 import { createLocalAdapter } from '../sim/adapter.local.js';
+import { createWsAdapter } from '../sim/adapter.ws.js';
 import { createGameClient } from '../client.js';
 import { savePrefs, loadCallSign, saveCallSign, loadOrientation, saveOrientation, sanitizeCallSign } from '../store.js';
 import { announce, remifyFontSizes } from './dom.js';
@@ -28,6 +29,7 @@ export function coreActions() {
     'session-fresh': (app) => app.startFreshWatch(),
     'session-cancel': (app) => app.closeDialog(true),
     'retry-boot': () => window.location.reload(),
+    'reconnect-ws': (app) => app.reconnectWatch(),
   };
 }
 
@@ -61,11 +63,15 @@ async init() {
     },
     startWatch(seed) {
       if (this.client) this.client.unsubscribe && this.client.unsubscribe();
-      this.adapter = createLocalAdapter({ seed, data: this.data, callSign: this.callSign, dev: !!this.debug });
+      if (this.adapter && this.adapter.close) this.adapter.close();
+      this.adapter = this.serverUrl
+        ? createWsAdapter({ url: this.serverUrl, data: this.data, callSign: this.callSign })
+        : createLocalAdapter({ seed, data: this.data, callSign: this.callSign, dev: !!this.debug });
       this.client = createGameClient({ adapter: this.adapter, data: this.data, callSign: this.callSign });
       this.view = this.client.view;
       this.client.reelMode = this.prefs.reelMode;
       this.client.subscribe((ev) => {
+        if (ev && ev.type === 'S_REJECT' && ev.op === 'WS' && this.serverUrl) { this.showReconnect(); return; }
         if (ev && typeof ev.type === 'string' && ev.type.startsWith('L_')) this.onLocalEvent(ev);
         else handleSimEvent(this, ev);
       });
@@ -77,6 +83,25 @@ async init() {
       this.turnBanner = null; this.settleRibbon = null; this.pendingTurnAnnounce = null; this.lastFeedLine = null;
       this.hint = null; this.hintKey = ''; this.hintAnnounceKey = ''; this.caption = null; this.lastSlip = null; this.lastSell = null; this.lastBought = null; this.lastKept = null; this.glance = null; this.tideResult = null;
       this._lastHudAt = 0; this._lastHintAt = 0; this._sheetFresh = false; this._dialogFresh = false;
+    },
+    showReconnect() {
+      if (!this.bootLayer) return;
+      const html = `<div class="scene scene--load" data-device="${this.device || 'phone'}">
+        <div class="load-shade"></div>
+        <div class="load-error-card almanac" role="alertdialog" aria-modal="true" aria-labelledby="reconnect-title">
+          <div class="err-glyph">!</div>
+          <div class="kicker">Station One · Tide desk</div>
+          <h2 id="reconnect-title">Lost the line to Station One.</h2>
+          <p>The tide link dropped. Reconnect to keep watching, or play offline.</p>
+          <div class="load-error-actions">
+            <button type="button" class="btn btn--primary btn--lg" data-act="reconnect-ws">Reconnect</button>
+            <a class="btn btn--lg" href="?local=1">Play offline</a>
+          </div>
+        </div>
+      </div>`;
+      this.bootLayer.innerHTML = html; this.bootLayer.__html = html;
+      const btn = this.bootLayer.querySelector && this.bootLayer.querySelector('[data-act="reconnect-ws"]');
+      if (btn && btn.focus) btn.focus();
     },
     showBoot() {
       this.screen = 'boot';
@@ -131,6 +156,12 @@ async init() {
       this.startJoin();
       const token = (this._watchToken = (this._watchToken || 0) + 1);
       window.setTimeout(() => { if (this._watchToken === token && this.screen === 'boot') this.enterWorld(); }, 320);
+    },
+    reconnectWatch() {
+      if (this.bootLayer) { this.bootLayer.innerHTML = ''; this.bootLayer.__html = ''; }
+      this.screen = 'join';
+      this.startWatch(this.pickSeed());
+      this.startJoin();
     },
 
     // ── layout, prefs, sound ───────────────────────────────────────────

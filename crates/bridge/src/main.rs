@@ -13,21 +13,58 @@
 //! `/data/`, and the game connection is the WebSocket at `/ws` on the same host.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
-use axum::response::IntoResponse;
+use axum::extract::{Request, State};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
+use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use axum::http::{header, HeaderValue};
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
 
-fn arg(name: &str, def: &str) -> String {
+fn arg_opt(name: &str) -> Option<String> {
     let args: Vec<String> = std::env::args().collect();
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned()).unwrap_or_else(|| def.to_string())
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+fn arg(name: &str, def: &str) -> String {
+    arg_opt(name).unwrap_or_else(|| def.to_string())
+}
+
+#[derive(Clone)]
+struct BridgeState {
+    server: Arc<String>,
+    transport: String,
+}
+
+fn build_router(server: Arc<String>, web: String, data: String, playable: Option<String>, transport: String) -> Router {
+    let mut router = Router::new()
+        .route("/ws", get(ws))
+        .nest_service("/data", ServeDir::new(data));
+    if let Some(dir) = playable {
+        let tokens = Path::new(&dir).join("..").join("tokens.css");
+        router = router
+            .nest_service("/playable", ServeDir::new(&dir))
+            .route_service("/tokens.css", ServeFile::new(tokens))
+            .layer(middleware::from_fn(redirect_playable));
+    }
+    router
+        .fallback_service(ServeDir::new(web))
+        .with_state(BridgeState { server, transport })
+        // the client changes often; always revalidate so a reload picks it up
+        .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-cache")))
+}
+
+async fn redirect_playable(req: Request, next: Next) -> Response {
+    if req.uri().path() == "/playable" {
+        return Redirect::permanent("/playable/").into_response();
+    }
+    next.run(req).await
 }
 
 #[tokio::main]
@@ -36,23 +73,23 @@ async fn main() {
     let listen = arg("--listen", "0.0.0.0:8080");
     let web = arg("--web", "web");
     let data = arg("--data", "data");
-    let app = Router::new()
-        .route("/ws", get(ws))
-        .nest_service("/data", ServeDir::new(data))
-        .fallback_service(ServeDir::new(web))
-        .with_state(server.clone())
-        // the client changes often; always revalidate so a reload picks it up
-        .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-cache")));
+    let transport = arg("--transport", "udp");
+    let playable = arg_opt("--playable");
+    let has_playable = playable.is_some();
+    let app = build_router(server.clone(), web, data, playable, transport);
     let l = tokio::net::TcpListener::bind(&listen).await.expect("bind");
     eprintln!("bridge: http://{listen}  ->  game server {server}");
+    if has_playable {
+        eprintln!("playable: http://{listen}/playable/");
+    }
     axum::serve(l, app).await.unwrap();
 }
 
-async fn ws(up: WebSocketUpgrade, State(server): State<Arc<String>>) -> impl IntoResponse {
-    if arg("--transport", "udp") == "udp" {
-        up.on_upgrade(move |sock| pipe_udp(sock, server))
+async fn ws(up: WebSocketUpgrade, State(state): State<BridgeState>) -> impl IntoResponse {
+    if state.transport == "udp" {
+        up.on_upgrade(move |sock| pipe_udp(sock, state.server))
     } else {
-        up.on_upgrade(move |sock| pipe(sock, server))
+        up.on_upgrade(move |sock| pipe(sock, state.server))
     }
 }
 
@@ -217,5 +254,77 @@ mod tests {
         assert!(!rx_timed_out(None, t0 + Duration::from_secs(60)));
         assert!(!rx_timed_out(Some(t0), t0 + Duration::from_secs(9)));
         assert!(rx_timed_out(Some(t0), t0 + RX_TIMEOUT));
+    }
+
+    fn repo_path(rel: &str) -> String {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel).to_string_lossy().into_owned()
+    }
+
+    async fn start_server(router: Router) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        (addr, handle)
+    }
+
+    async fn get(addr: std::net::SocketAddr, path: &str) -> (u16, String) {
+        let mut stream = TcpStream::connect(addr).await.expect("connect");
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+        stream.write_all(req.as_bytes()).await.expect("write");
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.expect("read");
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let status = text.lines().next().and_then(|l| l.split_whitespace().nth(1)).and_then(|s| s.parse().ok()).unwrap_or(0);
+        (status, text)
+    }
+
+    #[tokio::test]
+    async fn playable_routes_serve_assets_tokens_and_redirect() {
+        let router = build_router(
+            Arc::new("127.0.0.1:1".into()),
+            repo_path("web"),
+            repo_path("data"),
+            Some(repo_path("design/playable")),
+            "udp".into(),
+        );
+        let (addr, handle) = start_server(router).await;
+        for path in [
+            "/playable/",
+            "/tokens.css",
+            "/playable/css/base.css",
+            "/playable/fonts/ps-ijwRs572Xtc6ZYQws9YVwnNGfJ4.woff2",
+            "/playable/data/gameplay.json",
+            "/data/core.json",
+            "/",
+        ] {
+            let (status, _) = get(addr, path).await;
+            assert_eq!(status, 200, "GET {path}");
+        }
+        let (status, resp) = get(addr, "/playable").await;
+        assert!((300..400).contains(&status), "GET /playable status {status}");
+        assert!(
+            resp.to_ascii_lowercase().contains("location: /playable/"),
+            "GET /playable missing Location header: {resp}"
+        );
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn legacy_routes_unchanged_without_playable() {
+        let router = build_router(
+            Arc::new("127.0.0.1:1".into()),
+            repo_path("web"),
+            repo_path("data"),
+            None,
+            "udp".into(),
+        );
+        let (addr, handle) = start_server(router).await;
+        for path in ["/", "/data/core.json"] {
+            let (status, _) = get(addr, path).await;
+            assert_eq!(status, 200, "GET {path}");
+        }
+        handle.abort();
     }
 }
