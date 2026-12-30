@@ -1,0 +1,132 @@
+//! Sparse Tides of Titans state attached to `World` (docs/TITANS_PROTOCOL.md).
+#[allow(dead_code)]
+mod sync;
+#[cfg(test)]
+mod tests;
+use super::World;
+use std::collections::HashMap;
+use tide::proto::*;
+use tide::titans::clock::{period_of, TitansHotspotPath};
+use tide::titans::data::titans_data;
+use tide::titans::proto::*;
+use tide::titans::rules;
+use tide::titans::tidebook::Tidebook;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct HoldFish { pub species_id: u8, pub weight_hundredths: u32, pub band: u8, pub value_cents: u64 }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TitansCast { pub x: f64, pub y: f64, pub kind: u8, pub zone: u8, pub phase: u8, pub species_id: u8, pub titan_id: u8, pub cast_tick: u32, pub bite_tick: u32, pub deadline_tick: u32, pub window_ms: u32, pub wake_crowd: u16, pub wake_badge: String, pub wake_promote_band: u8 }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TitansFight { pub is_titan: u8, pub species_id: u8, pub titan_id: u8, pub ready: bool, pub period: u32, pub atoll_index: u8, pub wake_crowd: u16, pub wake_badge: String, pub wake_bounty_mult: f64, pub wake_promote_band: u8, pub phases: Vec<Phase>, pub pause_on_phase_change: bool }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct BestCall { pub atoll: u8, pub atoll_name: String, pub multiplier: f64 }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TideSession { pub staked_chits: u32, pub wins: u32, pub losses: u32, pub net_tenths: i64, pub streak: u32, pub best_streak: u32, pub settled: u32, pub best_call: Option<BestCall>, pub landing_book: Vec<u32> }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PendingPick { pub tier: u8, pub price_cents: u64, pub cards: Vec<Card> }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct CrateState { pub bought: Vec<u16>, pub since_epic: Vec<u32>, pub since_legendary: Vec<u32>, pub pending_pick: Option<PendingPick> }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ChatRecord { pub from_id: u32, pub voice: String, pub text: String, pub tick: u32 }
+
+#[allow(dead_code)]
+pub(crate) struct TitansPlayer {
+    pub call_sign: String, pub tide_marks: u32, pub stats: [f64; 6], pub eff: [f64; 6], pub hold: Vec<HoldFish>,
+    pub stations_visited: [bool; 16], pub stations_visited_tide: [u32; 16], pub seen: Vec<bool>, pub personal_best: Vec<u32>,
+    pub species_counts: Vec<u32>, pub titan_landings: [u32; 6], pub titan_best_wh: [u32; 6], pub titan_stamps: [[bool; 3]; 6],
+    pub titan_sighted: [bool; 6], pub sea_zone_rewards_paid: Vec<bool>, pub tagged_period: Option<u32>,
+    pub first_cast_done: bool, pub titan_lockout_until: u32, pub cast: Option<TitansCast>, pub fight: Option<TitansFight>,
+    pub tidebook: Tidebook, pub tide_session: TideSession, pub crates: CrateState, pub chat_ready_tick: u32, pub last_chat: Option<ChatRecord>,
+}
+
+impl TitansPlayer {
+    pub(crate) fn new(call_sign: String) -> Self {
+        let d = titans_data();
+        let n = d.species.species.len();
+        let mut titan_sighted = [false; 6]; titan_sighted[0] = true;
+        let mut tide_session = TideSession::default(); tide_session.landing_book = vec![0; d.atolls.len()];
+        let c = d.crates.crates.len();
+        Self {
+            call_sign, tide_marks: 0, stats: [0.0; 6], eff: rules::stat_effs(&[0.0; 6]), hold: Vec::new(),
+            stations_visited: [false; 16], stations_visited_tide: [u32::MAX; 16], seen: vec![false; n],
+            personal_best: vec![0; n], species_counts: vec![0; n], titan_landings: [0; 6], titan_best_wh: [0; 6],
+            titan_stamps: [[false; 3]; 6], titan_sighted, sea_zone_rewards_paid: vec![false; d.species.zones.len()],
+            tagged_period: None, first_cast_done: false, titan_lockout_until: 0, cast: None, fight: None,
+            tidebook: Tidebook::new(), tide_session,
+            crates: CrateState { bought: vec![0; c], since_epic: vec![0; c], since_legendary: vec![0; c], pending_pick: None },
+            chat_ready_tick: 0, last_chat: None,
+        }
+    }
+}
+
+pub(crate) struct TitansWorld {
+    pub players: HashMap<usize, TitansPlayer>, pub active_slots: Vec<usize>,
+    pub hotspot: TitansHotspotPath, pub next_sync_id: u32,
+}
+impl TitansWorld {
+    pub(crate) fn new(seed: u64) -> Self { Self { players: HashMap::new(), active_slots: Vec::new(), hotspot: TitansHotspotPath::new(seed), next_sync_id: 1 } }
+    fn alloc_sync_id(&mut self) -> u32 {
+        let id = self.next_sync_id; self.next_sync_id = self.next_sync_id.wrapping_add(1);
+        if self.next_sync_id == 0 { self.next_sync_id = 1; }
+        id
+    }
+}
+
+pub(crate) fn default_call_sign(name: &str) -> String {
+    let s: String = name.bytes().filter(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-' | b'.'))
+        .take(16).map(char::from).collect();
+    if s.is_empty() { titans_data().gameplay.callsign.default_callsign.chars().take(16).collect() } else { s }
+}
+
+pub(crate) fn cmd_kind(cmd: &TitansCmd) -> u8 {
+    match cmd {
+        TitansCmd::Sync { .. } => 0, TitansCmd::Cast { .. } => 1, TitansCmd::ReelIn => 2, TitansCmd::Hook => 3,
+        TitansCmd::FightEnd { .. } => 4, TitansCmd::Tag { .. } => 5, TitansCmd::Sell => 6, TitansCmd::BuyLaunch { .. } => 7,
+        TitansCmd::OpenCrate { .. } => 8, TitansCmd::PickCrate { .. } => 9, TitansCmd::Chat { .. } => 10,
+        TitansCmd::TideGlance => 11, TitansCmd::TideSign { .. } => 12, TitansCmd::TideTear => 13, TitansCmd::TideSettle { .. } => 14,
+    }
+}
+
+impl World {
+    pub(crate) fn simulate_titans(&mut self) {
+        let tick = self.tick as i64;
+        let Some(tw) = self.titans.as_mut() else { return; };
+        if tw.players.is_empty() { return; }
+        tw.hotspot.seek(period_of(tick).max(0) as u64);
+    }
+    pub(crate) fn emit_titans(&mut self, slot: usize, evt: &TitansEvt) {
+        let a = begin(&mut self.views[slot].events, S_TITANS);
+        self.views[slot].events.extend_from_slice(&encode_server(evt));
+        end(&mut self.views[slot].events, a);
+    }
+    pub(crate) fn on_titans(&mut self, slot: usize, raw: &[u8]) {
+        if self.titans.is_none() { return; }
+        let cmd = match decode_client(raw) {
+            Ok(c) => c,
+            Err(TitansDecodeErr::UnknownVersion | TitansDecodeErr::UnknownKind) => return,
+            Err(TitansDecodeErr::Malformed) => return self.emit_titans(slot, &TitansEvt::Reject {
+                cmd_kind: 0xFF, reason: TitansReject::BadInput, message: String::new(),
+            }),
+        };
+        match cmd {
+            TitansCmd::Sync { call_sign } => self.on_titans_sync(slot, &call_sign),
+            other => self.emit_titans(slot, &TitansEvt::Reject {
+                cmd_kind: cmd_kind(&other), reason: TitansReject::NotReady, message: String::new(),
+            }),
+        }
+    }
+    pub(crate) fn cancel_titans_action(&mut self, slot: usize) {
+        let (mut cast, mut fight) = (None, None);
+        let Some(tw) = self.titans.as_mut() else { return; };
+        if let Some(idx) = tw.active_slots.iter().position(|&s| s == slot) { tw.active_slots.swap_remove(idx); }
+        if let Some(tp) = tw.players.get_mut(&slot) { cast = tp.cast.take(); fight = tp.fight.take(); }
+        if let Some(c) = cast {
+            self.emit_titans(slot, &TitansEvt::ReelIn { reason: 0, titan_id: if c.kind == 1 { c.titan_id } else { 0xFF } });
+        }
+        if let Some(f) = fight {
+            self.emit_titans(slot, &TitansEvt::Escaped {
+                kind: f.is_titan, reason: 0, titan_id: if f.is_titan == 1 { f.titan_id } else { 0xFF }, period: f.period, ticks: 0,
+            });
+        }
+    }
+}
