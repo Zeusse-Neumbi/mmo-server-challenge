@@ -1,8 +1,10 @@
 //! Tides of Titans canonical data loader, pure rules, and frozen wire codec.
 
+pub mod clock;
 pub mod data;
 pub mod fight;
 pub mod proto;
+pub mod tidebook;
 
 #[cfg(test)]
 mod data_tests;
@@ -10,3 +12,5 @@ mod data_tests;
 mod fight_tests;
 #[cfg(test)]
 mod proto_tests;
+#[cfg(test)]
+mod tidebook_tests;
