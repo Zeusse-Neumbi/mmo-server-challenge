@@ -60,7 +60,7 @@ impl super::World {
         if self.players[slot].as_ref().unwrap().cast.is_some() {
             self.escape(slot, ESC_MOVED);
         }
-        if self.titans.as_ref().is_some_and(|t| !t.players.is_empty()) { self.cancel_titans_action(slot); }
+        if self.titans.as_ref().is_some_and(|t| t.has_player(slot)) { self.cancel_titans_action(slot); }
         self.update_vessel(slot);
         if self.archipelago {
             // Anchoring (layer 1) inside a Reef Atoll auto-sells a
@@ -120,9 +120,7 @@ impl super::World {
         if dir != (0.0, 0.0) && p.cast.is_some() {
             self.escape(slot, ESC_MOVED);
         }
-        if dir != (0.0, 0.0) && self.titans.as_ref().is_some_and(|t| !t.players.is_empty()) {
-            self.cancel_titans_action(slot);
-        }
+        if dir != (0.0, 0.0) && self.titans.as_ref().is_some_and(|t| t.has_player(slot)) { self.cancel_titans_action(slot); }
     }
 }
 

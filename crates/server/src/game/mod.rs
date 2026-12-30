@@ -71,14 +71,15 @@ impl World {
         Self::with_rng_mix(frenzy_seed, map, 0)
     }
 
-    fn with_rng_mix(frenzy_seed: u64, map: TerrainMap, mix: u64) -> Self {
+    fn with_rng_mix(frenzy_seed: u64, map: TerrainMap, mix: u64) -> Self { Self::with_rng_mix_mode(frenzy_seed, map, mix, resolve_gameplay(std::env::var("TIDE_GAMEPLAY").ok().as_deref())) }
+    #[cfg(test)] pub(crate) fn new_seeded_mode(frenzy_seed: u64, map: TerrainMap, gp: GameplayMode) -> Self { Self::with_rng_mix_mode(frenzy_seed, map, 0, gp) }
+    fn with_rng_mix_mode(frenzy_seed: u64, map: TerrainMap, mix: u64, gameplay: GameplayMode) -> Self {
         let big = HotspotPath::new(frenzy_seed, &map);
         let g = game();
         let mut rng = SplitMix64(frenzy_seed ^ 0xA5A5_5A5A_DEAD_BEEF ^ mix);
         let zf = |rng: &mut SplitMix64| ZoneFrenzy { active: None, next_start: 600 + rng.below(1200) };
         let zone_frenzy = [zf(&mut rng), zf(&mut rng)];
         let archipelago = resolve_archipelago(&map, std::env::var("TIDE_RULES").ok().as_deref());
-        let gameplay = resolve_gameplay(std::env::var("TIDE_GAMEPLAY").ok().as_deref());
         World {
             spawn: spawn::HaltonSpawn::new(&mut rng),
             tick: 0,
@@ -272,7 +273,7 @@ impl World {
 
     pub fn remove_player(&mut self, slot: usize) {
         self.cast_remove(slot);
-        if let Some(tw) = self.titans.as_mut() { tw.players.remove(&slot); tw.active_slots.retain(|&s| s != slot); }
+        if let Some(tw) = self.titans.as_mut() { tw.players.remove(&slot); tw.clear_player_bit(slot); }
         // Phase 2.3 tombstone: snapshot the departed player's ring
         // BEFORE the slot is freed / possibly reused this same tick,
         // so surveys can still decide its exact LEAVE owed.

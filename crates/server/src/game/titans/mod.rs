@@ -56,13 +56,19 @@ impl TitansPlayer {
     }
 }
 pub(crate) struct TitansWorld {
-    pub players: HashMap<usize, TitansPlayer>, pub active_slots: Vec<usize>,
+    pub players: HashMap<usize, TitansPlayer>, pub player_bits: Vec<u64>,
     pub hotspot: TitansHotspotPath, pub next_sync_id: u32, pub cached_candidates: (u32, Vec<Candidate>),
+    pub cached_wake_crowd: (u32, u32, u16),
 }
 impl TitansWorld {
-    pub(crate) fn new(seed: u64) -> Self { Self { players: HashMap::new(), active_slots: Vec::new(), hotspot: TitansHotspotPath::new(seed), next_sync_id: 1, cached_candidates: (u32::MAX, Vec::new()) } }
-    #[allow(dead_code)] pub(crate) fn mark_active(&mut self, slot: usize) { if !self.active_slots.contains(&slot) { self.active_slots.push(slot); } }
-    pub(crate) fn clear_active(&mut self, slot: usize) { if let Some(i) = self.active_slots.iter().position(|&s| s == slot) { self.active_slots.swap_remove(i); } }
+    pub(crate) fn new(seed: u64) -> Self { Self { players: HashMap::new(), player_bits: Vec::new(), hotspot: TitansHotspotPath::new(seed), next_sync_id: 1, cached_candidates: (u32::MAX, Vec::new()), cached_wake_crowd: (u32::MAX, u32::MAX, 0) } }
+    #[inline] pub(crate) fn has_player(&self, slot: usize) -> bool { self.player_bits.get(slot >> 6).is_some_and(|&w| (w >> (slot & 63)) & 1 != 0) }
+    pub(crate) fn set_player_bit(&mut self, slot: usize) {
+        let i = slot >> 6; if i >= self.player_bits.len() { self.player_bits.resize(i + 1, 0); } self.player_bits[i] |= 1u64 << (slot & 63);
+    }
+    pub(crate) fn clear_player_bit(&mut self, slot: usize) {
+        if let Some(w) = self.player_bits.get_mut(slot >> 6) { *w &= !(1u64 << (slot & 63)); }
+    }
     fn alloc_sync_id(&mut self) -> u32 { let id = self.next_sync_id; self.next_sync_id = self.next_sync_id.wrapping_add(1); if self.next_sync_id == 0 { self.next_sync_id = 1; } id }
 }
 pub(crate) fn default_call_sign(name: &str) -> String {
@@ -110,7 +116,6 @@ impl World {
     pub(crate) fn cancel_titans_action(&mut self, slot: usize) {
         let (mut cast, mut fight) = (None, None);
         let Some(tw) = self.titans.as_mut() else { return; };
-        tw.clear_active(slot);
         if let Some(tp) = tw.players.get_mut(&slot) { cast = tp.cast.take(); fight = tp.fight.take(); }
         if let Some(c) = cast {
             self.emit_titans(slot, &TitansEvt::ReelIn { reason: 0, titan_id: if c.kind == 1 { c.titan_id } else { 0xFF } });
