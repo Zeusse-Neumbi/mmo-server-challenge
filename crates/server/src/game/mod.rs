@@ -270,8 +270,6 @@ impl World {
         self.last_world = lw;
     }
 
-    pub fn enable_titans(&mut self, frenzy_seed: u64) { self.titans = Some(titans::TitansWorld::new(frenzy_seed)); }
-
     pub fn remove_player(&mut self, slot: usize) {
         self.cast_remove(slot);
         if let Some(tw) = self.titans.as_mut() { tw.players.remove(&slot); tw.active_slots.retain(|&s| s != slot); }

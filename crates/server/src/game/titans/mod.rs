@@ -10,8 +10,7 @@ use tide::titans::clock::{period_of, TitansHotspotPath};
 use tide::titans::data::titans_data;
 use tide::titans::proto::*;
 use tide::titans::rules;
-use tide::titans::tidebook::Tidebook;
-
+use tide::titans::tidebook::{Candidate, Tidebook};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HoldFish { pub species_id: u8, pub weight_hundredths: u32, pub band: u8, pub value_cents: u64 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -28,7 +27,6 @@ pub(crate) struct PendingPick { pub tier: u8, pub price_cents: u64, pub cards: V
 pub(crate) struct CrateState { pub bought: Vec<u16>, pub since_epic: Vec<u32>, pub since_legendary: Vec<u32>, pub pending_pick: Option<PendingPick> }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ChatRecord { pub from_id: u32, pub voice: String, pub text: String, pub tick: u32 }
-
 #[allow(dead_code)]
 pub(crate) struct TitansPlayer {
     pub call_sign: String, pub tide_marks: u32, pub stats: [f64; 6], pub eff: [f64; 6], pub hold: Vec<HoldFish>,
@@ -36,9 +34,8 @@ pub(crate) struct TitansPlayer {
     pub species_counts: Vec<u32>, pub titan_landings: [u32; 6], pub titan_best_wh: [u32; 6], pub titan_stamps: [[bool; 3]; 6],
     pub titan_sighted: [bool; 6], pub sea_zone_rewards_paid: Vec<bool>, pub tagged_period: Option<u32>,
     pub first_cast_done: bool, pub titan_lockout_until: u32, pub cast: Option<TitansCast>, pub fight: Option<TitansFight>,
-    pub tidebook: Tidebook, pub tide_session: TideSession, pub crates: CrateState, pub chat_ready_tick: u32, pub last_chat: Option<ChatRecord>,
+    pub tidebook: Tidebook, pub tide_session: TideSession, pub crates: CrateState, pub chat_ready_tick: u32, pub sync_ready_tick: u32, pub last_chat: Option<ChatRecord>,
 }
-
 impl TitansPlayer {
     pub(crate) fn new(call_sign: String) -> Self {
         let d = titans_data();
@@ -54,30 +51,25 @@ impl TitansPlayer {
             tagged_period: None, first_cast_done: false, titan_lockout_until: 0, cast: None, fight: None,
             tidebook: Tidebook::new(), tide_session,
             crates: CrateState { bought: vec![0; c], since_epic: vec![0; c], since_legendary: vec![0; c], pending_pick: None },
-            chat_ready_tick: 0, last_chat: None,
+            chat_ready_tick: 0, sync_ready_tick: 0, last_chat: None,
         }
     }
 }
-
 pub(crate) struct TitansWorld {
     pub players: HashMap<usize, TitansPlayer>, pub active_slots: Vec<usize>,
-    pub hotspot: TitansHotspotPath, pub next_sync_id: u32,
+    pub hotspot: TitansHotspotPath, pub next_sync_id: u32, pub cached_candidates: (u32, Vec<Candidate>),
 }
 impl TitansWorld {
-    pub(crate) fn new(seed: u64) -> Self { Self { players: HashMap::new(), active_slots: Vec::new(), hotspot: TitansHotspotPath::new(seed), next_sync_id: 1 } }
-    fn alloc_sync_id(&mut self) -> u32 {
-        let id = self.next_sync_id; self.next_sync_id = self.next_sync_id.wrapping_add(1);
-        if self.next_sync_id == 0 { self.next_sync_id = 1; }
-        id
-    }
+    pub(crate) fn new(seed: u64) -> Self { Self { players: HashMap::new(), active_slots: Vec::new(), hotspot: TitansHotspotPath::new(seed), next_sync_id: 1, cached_candidates: (u32::MAX, Vec::new()) } }
+    #[allow(dead_code)] pub(crate) fn mark_active(&mut self, slot: usize) { if !self.active_slots.contains(&slot) { self.active_slots.push(slot); } }
+    pub(crate) fn clear_active(&mut self, slot: usize) { if let Some(i) = self.active_slots.iter().position(|&s| s == slot) { self.active_slots.swap_remove(i); } }
+    fn alloc_sync_id(&mut self) -> u32 { let id = self.next_sync_id; self.next_sync_id = self.next_sync_id.wrapping_add(1); if self.next_sync_id == 0 { self.next_sync_id = 1; } id }
 }
-
 pub(crate) fn default_call_sign(name: &str) -> String {
     let s: String = name.bytes().filter(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-' | b'.'))
         .take(16).map(char::from).collect();
     if s.is_empty() { titans_data().gameplay.callsign.default_callsign.chars().take(16).collect() } else { s }
 }
-
 pub(crate) fn cmd_kind(cmd: &TitansCmd) -> u8 {
     match cmd {
         TitansCmd::Sync { .. } => 0, TitansCmd::Cast { .. } => 1, TitansCmd::ReelIn => 2, TitansCmd::Hook => 3,
@@ -86,8 +78,8 @@ pub(crate) fn cmd_kind(cmd: &TitansCmd) -> u8 {
         TitansCmd::TideGlance => 11, TitansCmd::TideSign { .. } => 12, TitansCmd::TideTear => 13, TitansCmd::TideSettle { .. } => 14,
     }
 }
-
 impl World {
+    #[cfg(test)] pub(crate) fn enable_titans(&mut self, frenzy_seed: u64) { self.titans = Some(TitansWorld::new(frenzy_seed)); }
     pub(crate) fn simulate_titans(&mut self) {
         let tick = self.tick as i64;
         let Some(tw) = self.titans.as_mut() else { return; };
@@ -118,7 +110,7 @@ impl World {
     pub(crate) fn cancel_titans_action(&mut self, slot: usize) {
         let (mut cast, mut fight) = (None, None);
         let Some(tw) = self.titans.as_mut() else { return; };
-        if let Some(idx) = tw.active_slots.iter().position(|&s| s == slot) { tw.active_slots.swap_remove(idx); }
+        tw.clear_active(slot);
         if let Some(tp) = tw.players.get_mut(&slot) { cast = tp.cast.take(); fight = tp.fight.take(); }
         if let Some(c) = cast {
             self.emit_titans(slot, &TitansEvt::ReelIn { reason: 0, titan_id: if c.kind == 1 { c.titan_id } else { 0xFF } });

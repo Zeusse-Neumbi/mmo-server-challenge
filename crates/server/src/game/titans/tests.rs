@@ -2,7 +2,7 @@
 use super::sync::decode_snapshot;
 use super::{HoldFish, TitansCast, TitansFight};
 use crate::game::tests::peer;
-use crate::game::types::{resolve_gameplay, GameplayMode};
+use crate::game::types::{resolve_gameplay, GameplayMode, TICK_HZ};
 use crate::game::World;
 use tide::archipelago::archipelago_map;
 use tide::map::TerrainMap;
@@ -10,12 +10,7 @@ use tide::proto::{for_each_frame, CMsg, Put, S_RESULT, S_TITANS};
 use tide::titans::proto::{decode_server, encode_client, SyncReassembler, TitansCmd, TitansDecodeErr, TitansEvt, TitansReject};
 fn titans_frames(buf: &[u8]) -> Vec<Vec<u8>> {
     let (mut p, mut out) = (0usize, Vec::new());
-    while p + 2 <= buf.len() {
-        let n = u16::from_le_bytes([buf[p], buf[p + 1]]) as usize;
-        assert!(p + 2 + n <= buf.len(), "truncated frame");
-        if buf[p + 2] == S_TITANS { assert!(n + 2 <= tide::udp::REL_MAX, "S_TITANS frame {n} > REL_MAX"); out.push(buf[p + 3..p + 2 + n].to_vec()); }
-        p += 2 + n;
-    }
+    while p + 2 <= buf.len() { let n = u16::from_le_bytes([buf[p], buf[p + 1]]) as usize; assert!(p + 2 + n <= buf.len(), "truncated frame"); if buf[p + 2] == S_TITANS { assert!(n + 2 <= tide::udp::REL_MAX, "S_TITANS frame {n} > REL_MAX"); out.push(buf[p + 3..p + 2 + n].to_vec()); } p += 2 + n; }
     assert_eq!(p, buf.len(), "stray bytes"); out
 }
 fn sync_frames(w: &mut World, slot: usize, call: &str) -> Vec<Vec<u8>> {
@@ -25,10 +20,7 @@ fn sync_frames(w: &mut World, slot: usize, call: &str) -> Vec<Vec<u8>> {
 }
 fn reassemble(frames: &[Vec<u8>]) -> Vec<u8> {
     let (mut ra, mut out) = (SyncReassembler::new(), None);
-    for f in frames {
-        let TitansEvt::SyncChunk { sync_id, chunk_idx, chunk_count, data } = decode_server(f).expect("decode chunk") else { panic!("not SyncChunk") };
-        let r = ra.push(sync_id, chunk_idx, chunk_count, &data).unwrap(); if r.is_some() { out = r; }
-    }
+    for f in frames { let TitansEvt::SyncChunk { sync_id, chunk_idx, chunk_count, data } = decode_server(f).expect("decode chunk") else { panic!("not SyncChunk") }; let r = ra.push(sync_id, chunk_idx, chunk_count, &data).unwrap(); if r.is_some() { out = r; } }
     out.expect("complete snapshot")
 }
 fn world_titans() -> (World, usize) {
@@ -37,23 +29,22 @@ fn world_titans() -> (World, usize) {
 }
 #[test]
 fn gameplay_flag_resolution() {
-    assert_eq!(resolve_gameplay(None), GameplayMode::Tidepool);
-    assert_eq!(resolve_gameplay(Some("tidepool")), GameplayMode::Tidepool);
-    assert_eq!(resolve_gameplay(Some("bogus")), GameplayMode::Tidepool);
-    assert_eq!(resolve_gameplay(Some("titans")), GameplayMode::Titans);
+    assert_eq!(resolve_gameplay(None), GameplayMode::Tidepool); assert_eq!(resolve_gameplay(Some("tidepool")), GameplayMode::Tidepool);
+    assert_eq!(resolve_gameplay(Some("bogus")), GameplayMode::Tidepool); assert_eq!(resolve_gameplay(Some("titans")), GameplayMode::Titans);
 }
 #[test]
 fn default_tidepool_ignores_titans_and_emits_nothing() {
-    let mut w = World::new_seeded(1, TerrainMap::open()); assert!(w.titans.is_none(), "default gameplay is Tidepool");
+    assert_eq!(resolve_gameplay(None), GameplayMode::Tidepool);
+    let mut w = World::new_seeded(1, TerrainMap::open()); w.titans = None;
     let slot = w.alive.len(); w.add_player(1000, peer(), "p"); w.views[slot].events.clear();
     w.handle(slot, CMsg::Titans(encode_client(&TitansCmd::Sync { call_sign: "Ada".into() })));
     assert!(w.titans.is_none() && w.views[slot].events.is_empty(), "C_TITANS ignored in Tidepool");
 }
 #[test]
-fn bots_under_titans_allocate_nothing() {
+fn bots_under_titans_allocate_no_state_or_bytes() {
     let mut w = World::new_seeded(1, TerrainMap::open()); w.enable_titans(7);
     for i in 0..100 { w.add_player(2000 + i as u32, peer(), &format!("b{i}")); }
-    let tw = w.titans.as_ref().unwrap(); assert!(tw.players.is_empty() && tw.active_slots.is_empty());
+    let tw = w.titans.as_ref().unwrap(); assert!(tw.players.is_empty() && tw.active_slots.is_empty(), "0 TitansPlayer allocations");
     for v in &mut w.views { v.events.clear(); } w.bcast.clear();
     for _ in 0..5 {
         w.simulate(); let tw = w.titans.as_ref().unwrap(); assert!(tw.players.is_empty() && tw.active_slots.is_empty());
@@ -64,14 +55,24 @@ fn bots_under_titans_allocate_nothing() {
 #[test]
 fn sync_chunks_actor_only_round_trip_and_multichunk() {
     let (mut w, slot) = world_titans(); let other = w.alive.len(); w.add_player(1001, peer(), "Other");
-    w.views[other].events.clear(); assert!(w.titans.as_ref().unwrap().players.is_empty());
+    w.xs[other] = 510.0; w.ys[other] = 500.0; w.views[other].events.clear();
+    { let tw = w.titans.as_mut().unwrap(); tw.hotspot.x = 500.0; tw.hotspot.y = 500.0; }
+    w.encode_and_grid(); assert!(w.titans.as_ref().unwrap().players.is_empty());
     let first = sync_frames(&mut w, slot, "Ada"); assert!(w.titans.as_ref().unwrap().players.contains_key(&slot), "SYNC lazily allocates");
     let snap = decode_snapshot(&reassemble(&first)).expect("snapshot decodes");
-    assert_eq!((snap.call_sign.as_str(), snap.cash_cents), ("Ada", 0));
+    assert_eq!((snap.call_sign.as_str(), snap.cash_cents, snap.wake_crowd), ("Ada", 0, 2), "grid wake_crowd");
     assert!(titans_frames(&w.views[other].events).is_empty(), "peer must see no S_TITANS");
     assert!(titans_frames(&w.bcast).is_empty(), "broadcast must see no S_TITANS");
+    assert_eq!(decode_server(&sync_frames(&mut w, slot, "Ada")[0]).unwrap(), TitansEvt::Reject { cmd_kind: 0, reason: TitansReject::Rate, message: String::new() });
+    w.tick += TICK_HZ;
     w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap().hold = vec![HoldFish { species_id: 1, weight_hundredths: 1234, band: 0, value_cents: 55 }; 30];
     let many = sync_frames(&mut w, slot, "Ada"); assert!(many.len() > 1, "snapshot splits into multiple chunks");
+    let (mut sid, mut idxs) = (None, Vec::new());
+    for f in &many {
+        let TitansEvt::SyncChunk { sync_id, chunk_idx, chunk_count, .. } = decode_server(f).unwrap() else { panic!("not chunk") };
+        assert!(sid.replace(sync_id).map_or(true, |old| old == sync_id), "shared sync_id"); assert_eq!(chunk_count as usize, many.len()); idxs.push(chunk_idx);
+    }
+    assert_eq!(idxs, (0..many.len() as u16).collect::<Vec<_>>(), "ascending chunk_idx");
     let raw = reassemble(&many); assert!(raw.len() > 1200, "raw snapshot len {} <= 1200", raw.len());
     assert_eq!(decode_snapshot(&raw).unwrap().call_sign, "Ada"); assert_eq!(w.titans.as_ref().unwrap().players.len(), 1);
 }
@@ -105,7 +106,7 @@ fn core_move_and_layer_cancel_titans_actions_and_remove_cleans_up() {
     let (mut w, slot) = world_titans(); sync_frames(&mut w, slot, "Ada");
     let set_state = |w: &mut World, cast: Option<TitansCast>, fight: Option<TitansFight>| {
         let tw = w.titans.as_mut().unwrap(); let tp = tw.players.get_mut(&slot).unwrap();
-        tp.cast = cast; tp.fight = fight; tw.active_slots.clear(); tw.active_slots.push(slot);
+        tp.cast = cast; tp.fight = fight; tw.active_slots.clear(); tw.mark_active(slot);
     };
     set_state(&mut w, Some(TitansCast { kind: 1, titan_id: 2, ..Default::default() }), None);
     w.views[slot].events.clear(); w.handle(slot, CMsg::Move { seq: 1, dx: 0.0, dy: 0.0 });

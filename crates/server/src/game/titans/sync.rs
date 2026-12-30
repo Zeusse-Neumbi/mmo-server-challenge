@@ -1,11 +1,11 @@
 //! Chunked `SYNC` snapshot codec (docs/TITANS_PROTOCOL.md §4).
 use super::{default_call_sign, TitansPlayer};
-use crate::game::World;
+use crate::game::{types::{CELL, GRID, TICK_HZ}, World};
 use tide::core::core;
 use tide::proto::{Put, Rd};
 use tide::titans::clock::{hotspot_atoll, lock_tick, period_of, phase_at, tick_in_period, titan_id_for_period, Phase as ClockPhase};
 use tide::titans::data::titans_data;
-use tide::titans::proto::{split_sync_chunks, TitansDecodeErr, MAX_SYNC_BYTES};
+use tide::titans::proto::{split_sync_chunks, TitansDecodeErr, TitansEvt, TitansReject, MAX_SYNC_BYTES};
 use tide::titans::rules;
 use tide::titans::tidebook::{candidates, Outcome, SettleResult, Slip};
 const SNAPSHOT_VERSION: u8 = 1;
@@ -13,7 +13,7 @@ const SNAPSHOT_VERSION: u8 = 1;
 pub(crate) struct Snapshot {
     pub tick: u32, pub period: u32, pub period_tick: u32, pub phase: u8, pub hotspot_x: f64, pub hotspot_y: f64, pub hotspot_atoll: u8,
     pub call_sign: String, pub x: f64, pub y: f64, pub launch_level: u8, pub zone: u8, pub docked: bool,
-    pub cash_cents: u64, pub tide_marks: u32, pub dredge_ready_tick: u32, pub balance_tenths: u64, pub fleet_size: u32,
+    pub cash_cents: u64, pub tide_marks: u32, pub dredge_ready_tick: u32, pub balance_tenths: u64, pub fleet_size: u32, pub wake_crowd: u16,
 }
 fn put_slip(b: &mut Vec<u8>, s: &Slip) {
     b.u8(s.atoll as u8).str(s.atoll_name).u16(s.stake as u16).u32(s.stake_tenths as u32).u32(s.period as u32)
@@ -29,10 +29,15 @@ fn put_result(b: &mut Vec<u8>, r: &SettleResult) {
 fn docked_at(x: f64, y: f64) -> bool { tide::archipelago::nearest_atoll(x, y).1 <= titans_data().gameplay.world.dock_radius }
 fn wake_crowd(w: &World, hx: f64, hy: f64) -> u16 {
     let r = titans_data().gameplay.world.wake_crowd_radius; let (r2, mut n) = (r * r, 0u32);
-    for slot in 0..w.alive.len() {
-        if !w.alive[slot] { continue; }
-        let (dx, dy) = (w.xs[slot] as f64 - hx, w.ys[slot] as f64 - hy);
-        if dx * dx + dy * dy <= r2 { n += 1; }
+    if w.grid.gen > 0 {
+        let reach = (r / CELL as f64).ceil() as i64;
+        let (cx, cy) = ((hx / CELL as f64).floor() as i64, (hy / CELL as f64).floor() as i64);
+        for y in (cy - reach).max(0)..=(cy + reach).min(GRID as i64 - 1) { for x in (cx - reach).max(0)..=(cx + reach).min(GRID as i64 - 1) {
+            let cell = &w.grid.cells[y as usize * GRID + x as usize]; if cell.gen != w.grid.gen { continue; }
+            for k in cell.off..cell.off + cell.len { let (dx, dy) = (w.grid.px[k as usize] as f64 - hx, w.grid.py[k as usize] as f64 - hy); if dx * dx + dy * dy <= r2 { n += 1; } }
+        } }
+    } else {
+        for slot in 0..w.alive.len() { if !w.alive[slot] { continue; } let (dx, dy) = (w.xs[slot] as f64 - hx, w.ys[slot] as f64 - hy); if dx * dx + dy * dy <= r2 { n += 1; } }
     }
     n.min(u16::MAX as u32) as u16
 }
@@ -86,8 +91,8 @@ pub(crate) fn encode_snapshot(w: &World, slot: usize) -> Vec<u8> {
     let tb = &tp.tidebook; let locked = period_tick >= lock_tick();
     b.u64(tb.balance_tenths).u16(d.gameplay.tidebook.allowance_tenths as u16)
         .u8(d.gameplay.tidebook.max_stake as u8).u8((!locked) as u8).u8(locked as u8);
-    let cand = candidates(hx, hy); b.u8(cand.len() as u8);
-    for c in &cand { b.u8(c.atoll as u8).u32(c.hits).f64(c.p).u8(c.percent as u8).u32(c.multiplier_cents as u32).f64(c.multiplier); }
+    let cand = &tw.cached_candidates.1; b.u8(cand.len() as u8);
+    for c in cand { b.u8(c.atoll as u8).u32(c.hits).f64(c.p).u8(c.percent as u8).u32(c.multiplier_cents as u32).f64(c.multiplier); }
     match &tb.slip { Some(s) => { b.u8(1); put_slip(&mut b, s); } None => { b.u8(0); } };
     match tb.unsettled.iter().next_back() { Some((_, s)) => { b.u8(1); put_slip(&mut b, s); } None => { b.u8(0); } };
     match tb.results.iter().next_back() { Some((_, r)) => { b.u8(1); put_result(&mut b, r); } None => { b.u8(0); } };
@@ -134,7 +139,7 @@ pub(crate) fn decode_snapshot(raw: &[u8]) -> Res<Snapshot> {
     let mut r = Rd::new(raw);
     if r.r8()? != SNAPSHOT_VERSION { return Err(TitansDecodeErr::UnknownVersion); }
     let (tick, period, period_tick, phase) = (r.r32()?, r.r32()?, r.r32()?, r.r8()?);
-    let (hotspot_x, hotspot_y, hotspot_atoll) = (r.rf()?, r.rf()?, r.r8()?); r.rf()?; r.r8()?; r.r16()?;
+    let (hotspot_x, hotspot_y, hotspot_atoll) = (r.rf()?, r.rf()?, r.r8()?); r.rf()?; r.r8()?; let wake_crowd = r.r16()?;
     let fleet_size = r.r32()?; let call_sign = r.rs(16)?;
     if !call_sign.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-' | b'.')) { return mal(); }
     let (x, y) = (r.rf()?, r.rf()?); r.rf()?; r.rf()?;
@@ -172,23 +177,28 @@ pub(crate) fn decode_snapshot(raw: &[u8]) -> Res<Snapshot> {
     if r.r8()? != 0 { r.r8()?; r.r64()?; if r.r8()? != 3 { return mal(); } for _ in 0..3 { r.r8()?; r.r8()?; r.r8()?; r.rf()?; } }
     r.r32()?; if r.r8()? != 0 { r.r32()?; r.rs(120)?; r.rs(120)?; r.r32()?; }
     if !r.done() { return mal(); }
-    Ok(Snapshot { tick, period, period_tick, phase, hotspot_x, hotspot_y, hotspot_atoll, call_sign, x, y, launch_level, zone, docked, cash_cents, tide_marks, dredge_ready_tick, balance_tenths, fleet_size })
+    Ok(Snapshot { tick, period, period_tick, phase, hotspot_x, hotspot_y, hotspot_atoll, call_sign, x, y, launch_level, zone, docked, cash_cents, tide_marks, dredge_ready_tick, balance_tenths, fleet_size, wake_crowd })
 }
 impl World {
     pub(crate) fn on_titans_sync(&mut self, slot: usize, call_sign: &str) {
-        let default = default_call_sign(&self.names[slot]); let tick = self.tick as i64; let period = period_of(tick);
+        if self.titans.as_ref().and_then(|tw| tw.players.get(&slot)).is_some_and(|tp| self.tick < tp.sync_ready_tick) { return self.emit_titans(slot, &TitansEvt::Reject { cmd_kind: 0, reason: TitansReject::Rate, message: String::new() }); }
+        let default = default_call_sign(&self.names[slot]); let now = self.tick; let tick = now as i64; let period = period_of(tick);
         let (x, y) = (self.xs[slot] as f64, self.ys[slot] as f64);
         let (atoll, dist) = tide::archipelago::nearest_atoll(x, y); let docked = dist <= titans_data().gameplay.world.dock_radius;
         let sync_id = {
             let Some(tw) = self.titans.as_mut() else { return; };
             tw.hotspot.seek(period.max(0) as u64); let (hx, hy) = (tw.hotspot.x, tw.hotspot.y); let id = tw.alloc_sync_id();
+            let key = period.max(0) as u32;
+            if tw.cached_candidates.0 != key { tw.cached_candidates = (key, candidates(hx, hy)); }
             let tp = tw.players.entry(slot).or_insert_with(|| TitansPlayer::new(default));
             if !call_sign.is_empty() { tp.call_sign = call_sign.to_string(); }
-            tp.tidebook.tick = tick; tp.tidebook.period = period; tp.tidebook.set_hotspot(period, hx, hy);
+            tp.tidebook.tick = tick; tp.tidebook.period = period; tp.tidebook.set_hotspot(period, hx, hy); tp.tidebook.hotspots.retain(|&p, _| p + 9 >= period);
+            tp.sync_ready_tick = now.saturating_add(TICK_HZ);
             if docked && !tp.stations_visited[atoll] { tp.stations_visited[atoll] = true; tp.stations_visited_tide[atoll] = period.max(0) as u32; }
             id
         };
-        let payload = encode_snapshot(self, slot); let Ok(chunks) = split_sync_chunks(sync_id, &payload) else { return; };
+        let payload = encode_snapshot(self, slot);
+        let Ok(chunks) = split_sync_chunks(sync_id, &payload) else { return self.emit_titans(slot, &TitansEvt::Reject { cmd_kind: 0, reason: TitansReject::BadState, message: String::new() }); };
         for ev in chunks { self.emit_titans(slot, &ev); }
     }
 }
