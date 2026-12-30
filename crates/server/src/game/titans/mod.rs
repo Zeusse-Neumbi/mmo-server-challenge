@@ -1,16 +1,20 @@
 //! Sparse Tides of Titans state attached to `World` (docs/TITANS_PROTOCOL.md).
 mod economy;
+mod fishing;
 #[allow(dead_code)]
 mod sync;
 mod tidebook;
 #[cfg(test)]
 mod econ_tests;
 #[cfg(test)]
+mod fishing_tests;
+#[cfg(test)]
 mod tests;
 use super::World;
 use std::collections::{BTreeMap, HashMap};
 use tide::proto::*;
-use tide::titans::clock::{period_of, titan_id_for_period, Hotspot, TitansHotspotPath};
+use tide::sim::FightParams;
+use tide::titans::clock::{lock_tick, period_of, tick_in_period, titan_id_for_period, Hotspot, TitansHotspotPath};
 use tide::titans::data::titans_data;
 use tide::titans::proto::*;
 use tide::titans::rules;
@@ -18,9 +22,12 @@ use tide::titans::tidebook::{Candidate, Tidebook};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HoldFish { pub species_id: u8, pub weight_hundredths: u32, pub band: u8, pub value_cents: u64 }
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct TitansCast { pub x: f64, pub y: f64, pub kind: u8, pub zone: u8, pub phase: u8, pub species_id: u8, pub titan_id: u8, pub cast_tick: u32, pub bite_tick: u32, pub deadline_tick: u32, pub window_ms: u32, pub wake_crowd: u16, pub wake_badge: String, pub wake_promote_band: u8 }
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct TitansFight { pub is_titan: u8, pub species_id: u8, pub titan_id: u8, pub ready: bool, pub period: u32, pub atoll_index: u8, pub wake_crowd: u16, pub wake_badge: String, pub wake_bounty_mult: f64, pub wake_promote_band: u8, pub phases: Vec<Phase>, pub pause_on_phase_change: bool }
+pub(crate) struct TitansCast { pub x: f64, pub y: f64, pub kind: u8, pub zone: u8, pub phase: u8, pub species_id: u8, pub titan_id: u8, pub cast_tick: u32, pub bite_tick: u32, pub deadline_tick: u32, pub window_ms: u32, pub wake_crowd: u16, pub wake_badge: String, pub wake_promote_band: u8,
+    pub nibbles: Vec<u32>, pub nib_idx: usize, pub period: u32, pub weight_hundredths: u32, pub band: u8, pub difficulty: f64, pub atoll_index: u8, pub wake_bounty_mult: f64 }
+#[derive(Clone, Debug)]
+pub(crate) struct TitansFight { pub is_titan: u8, pub species_id: u8, pub titan_id: u8, pub ready: bool, pub period: u32, pub atoll_index: u8, pub wake_crowd: u16, pub wake_badge: String, pub wake_bounty_mult: f64, pub wake_promote_band: u8, pub phases: Vec<Phase>, pub pause_on_phase_change: bool,
+    pub seed: u32, pub params: FightParams, pub deadline_tick: u32, pub weight_hundredths: u32, pub band: u8 }
+impl Default for TitansFight { fn default() -> Self { Self { is_titan: 0, species_id: 0xFF, titan_id: 0xFF, ready: false, period: 0, atoll_index: 0xFF, wake_crowd: 0, wake_badge: String::new(), wake_bounty_mult: 0.0, wake_promote_band: 0, phases: Vec::new(), pause_on_phase_change: false, seed: 0, params: FightParams { h: 0.0, fill: 0.0, drain: 0.0, sc: 0.0, rs: 0.0, style: 0, max_ticks: 0 }, deadline_tick: 0, weight_hundredths: 0, band: 0 } } }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct BestCall { pub atoll: u8, pub atoll_name: String, pub multiplier: f64 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -39,6 +46,7 @@ pub(crate) struct TitansPlayer {
     pub titan_sighted: [bool; 6], pub sea_zone_rewards_paid: Vec<bool>, pub tagged_period: Option<u32>,
     pub first_cast_done: bool, pub titan_lockout_until: u32, pub cast: Option<TitansCast>, pub fight: Option<TitansFight>,
     pub tidebook: Tidebook, pub tide_session: TideSession, pub crates: CrateState, pub chat_ready_tick: u32, pub sync_ready_tick: u32, pub last_chat: Option<ChatRecord>,
+    pub tag_cache: BTreeMap<u32, TitansEvt>,
 }
 impl TitansPlayer {
     pub(crate) fn new(call_sign: String) -> Self {
@@ -56,18 +64,19 @@ impl TitansPlayer {
             tidebook: Tidebook::new(), tide_session,
             crates: CrateState { bought: vec![0; c], since_epic: vec![0; c], since_legendary: vec![0; c], pending_pick: None },
             chat_ready_tick: 0, sync_ready_tick: 0, last_chat: None,
+            tag_cache: BTreeMap::new(),
         }
     }
 }
 pub(crate) struct TitansWorld {
     pub players: HashMap<usize, TitansPlayer>, pub player_bits: Vec<u64>,
     pub hotspot: TitansHotspotPath, pub hotspot_history: BTreeMap<u32, Hotspot>, pub last_period: u32, pub last_locked_period: Option<u32>,
-    pub next_sync_id: u32, pub cached_candidates: (u32, Vec<Candidate>), pub cached_wake_crowd: (u32, u32, u16),
+    pub next_sync_id: u32, pub cached_candidates: (u32, Vec<Candidate>), pub cached_wake_crowd: (u32, u32, u64, u64, u16),
 }
 impl TitansWorld {
     pub(crate) fn new(seed: u64) -> Self {
         let hotspot = TitansHotspotPath::new(seed); let mut hotspot_history = BTreeMap::new(); hotspot_history.insert(0, Hotspot::at(hotspot.x, hotspot.y));
-        Self { players: HashMap::new(), player_bits: Vec::new(), hotspot, hotspot_history, last_period: 0, last_locked_period: None, next_sync_id: 1, cached_candidates: (u32::MAX, Vec::new()), cached_wake_crowd: (u32::MAX, u32::MAX, 0) }
+        Self { players: HashMap::new(), player_bits: Vec::new(), hotspot, hotspot_history, last_period: 0, last_locked_period: None, next_sync_id: 1, cached_candidates: (u32::MAX, Vec::new()), cached_wake_crowd: (u32::MAX, u32::MAX, 0, 0, 0) }
     }
     #[inline] pub(crate) fn has_player(&self, slot: usize) -> bool { self.player_bits.get(slot >> 6).is_some_and(|&w| (w >> (slot & 63)) & 1 != 0) }
     pub(crate) fn set_player_bit(&mut self, slot: usize) {
@@ -83,6 +92,7 @@ pub(crate) fn default_call_sign(name: &str) -> String {
         .take(16).map(char::from).collect();
     if s.is_empty() { titans_data().gameplay.callsign.default_callsign.chars().take(16).collect() } else { s }
 }
+#[allow(dead_code)]
 pub(crate) fn cmd_kind(cmd: &TitansCmd) -> u8 {
     match cmd {
         TitansCmd::Sync { .. } => 0, TitansCmd::Cast { .. } => 1, TitansCmd::ReelIn => 2, TitansCmd::Hook => 3,
@@ -105,14 +115,24 @@ impl World {
         tw.set_player_bit(slot);
     }
     pub(crate) fn simulate_titans(&mut self) {
-        let Some(tw) = self.titans.as_ref() else { return; };
-        if tw.players.is_empty() { return; }
+        if self.titans.as_ref().is_none_or(|tw| tw.players.is_empty()) { return; }
         self.advance_titans_clock();
+        let tick = self.tick;
+        let Some(mut tw) = self.titans.take() else { return; };
+        let hush = tick_in_period(tick as i64) == lock_tick();
+        for (&slot, tp) in tw.players.iter_mut() {
+            if !self.alive.get(slot).copied().unwrap_or(false) || (tp.cast.is_none() && tp.fight.is_none()) { continue; }
+            self.step_titans_player(slot, tp, tick, hush);
+        }
+        self.titans = Some(tw);
     }
     pub(crate) fn emit_titans(&mut self, slot: usize, evt: &TitansEvt) {
         let a = begin(&mut self.views[slot].events, S_TITANS);
         self.views[slot].events.extend_from_slice(&encode_server(evt));
         end(&mut self.views[slot].events, a);
+    }
+    pub(super) fn titans_reject(&mut self, slot: usize, cmd: u8, reason: TitansReject) {
+        self.emit_titans(slot, &TitansEvt::Reject { cmd_kind: cmd, reason, message: String::new() });
     }
     pub(crate) fn on_titans(&mut self, slot: usize, raw: &[u8]) {
         if self.titans.is_none() { return; }
@@ -125,6 +145,11 @@ impl World {
         };
         match cmd {
             TitansCmd::Sync { call_sign } => self.on_titans_sync(slot, &call_sign),
+            TitansCmd::Cast { x, y } => self.on_titans_cast(slot, x, y),
+            TitansCmd::ReelIn => self.on_titans_reel_in(slot),
+            TitansCmd::Hook => self.on_titans_hook(slot),
+            TitansCmd::FightEnd { toggles } => self.on_titans_fight_end(slot, &toggles),
+            TitansCmd::Tag { period } => self.on_titans_tag(slot, period),
             TitansCmd::Sell => self.on_titans_sell(slot),
             TitansCmd::BuyLaunch { level } => self.on_titans_buy_launch(slot, level),
             TitansCmd::OpenCrate { tier } => self.on_titans_open_crate(slot, tier),
@@ -134,9 +159,6 @@ impl World {
             TitansCmd::TideSign { atoll, stake } => self.on_titans_tide_sign(slot, atoll, stake),
             TitansCmd::TideTear => self.on_titans_tide_tear(slot),
             TitansCmd::TideSettle { period } => self.on_titans_tide_settle(slot, period),
-            other => self.emit_titans(slot, &TitansEvt::Reject {
-                cmd_kind: cmd_kind(&other), reason: TitansReject::NotReady, message: String::new(),
-            }),
         }
     }
     pub(crate) fn cancel_titans_action(&mut self, slot: usize) {
