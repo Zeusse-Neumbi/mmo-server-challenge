@@ -52,7 +52,7 @@ pub fn box_odds(c: &Crate, since_epic: u32, since_legendary: u32) -> [f64; 4] {
     [(1.0 - l - e - r).max(0.0), r, e, l]
 }
 pub fn tier_from_u(odds: &[f64; 4], u: f64) -> u8 {
-    let u = sanitize(u); if u < odds[3] { 3 } else if u < odds[3] + odds[2] { 2 } else if u < odds[3] + odds[2] + odds[1] { 1 } else { 0 }
+    if u.is_nan() { return 0; } if u < odds[3] { 3 } else if u < odds[3] + odds[2] { 2 } else if u < odds[3] + odds[2] + odds[1] { 1 } else { 0 }
 }
 pub fn boost_amount(rarity: u8, u: f64) -> f64 {
     let r = &titans_data().species.rarities[rarity as usize]; round3(r.boost_lo + sanitize(u) * (r.boost_hi - r.boost_lo))

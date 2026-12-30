@@ -137,7 +137,7 @@ pub struct TagOutcome {
     pub stamp_tier: Option<&'static str>, pub stamp_bonus_cents: u64, pub new_stamp: bool, pub stamps: [bool; 3], pub stamps_total: u32, pub rank: RankInfo, pub cash_cents: u64,
 }
 /// Pure C_TAG resolution: band roll, Wake bounty, weight, stamps and rank.
-pub fn tag_titan(titan: &Titan, wake: &WakeRow, prior_landings: u32, mut stamps: [bool; 3], prior_best: u32, seen_count: u32, cash_cents: u64, rng: &mut SplitMix64) -> TagOutcome {
+pub fn tag_titan(titan: &Titan, wake: &WakeRow, prior_landings: u32, prior_stamps_total: u32, mut stamps: [bool; 3], prior_best: u32, seen_count: u32, cash_cents: u64, rng: &mut SplitMix64) -> TagOutcome {
     let bands = &titans_data().gameplay.bands; let rolled_band = roll_band(bands, rng.f64()); let promote_band = wake.promote_band;
     let band = rolled_band.saturating_add(promote_band as usize).min(bands.len() - 1); let base_bounty_cents = titan.base_bounty_cents;
     let bounty_cents = titan_bounty_cents(titan, bands[band].mult, wake.bounty_mult); let weight_hundredths = roll_titan_weight(titan, band as i32, rng.f64());
@@ -146,7 +146,7 @@ pub fn tag_titan(titan: &Titan, wake: &WakeRow, prior_landings: u32, mut stamps:
         if let Some(slot) = stamps.get_mut(tier) { if !*slot { new_stamp = true; bonus = stamp_bonus_cents(stamp_tier_index); } }
         for slot in stamps.iter_mut().take(tier.saturating_add(1)) { *slot = true; }
     }
-    let stamps_total = stamps.iter().filter(|&&s| s).count() as u32;
+    let stamps_total = prior_stamps_total.saturating_add(u32::from(new_stamp));
     TagOutcome {
         rolled_band, promote_band, band, band_name: &bands[band].name, base_bounty_cents, bounty_cents, weight_hundredths,
         best_weight_hundredths: prior_best.max(weight_hundredths), landings, stamp_tier_index, stamp_tier: stamp_name(stamp_tier_index),

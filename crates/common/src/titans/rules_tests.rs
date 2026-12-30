@@ -62,7 +62,7 @@ fn golden_rules_parity() {
         let got = box_odds(&d.crates.crates[u(v, "tier") as usize], u(v, "sinceEpic") as u32, u(v, "sinceLegendary") as u32);
         for (i, x) in fs(&v["odds"]).into_iter().enumerate() { assert!(close(got[i], x), "{} {}", s(v, "label"), v["tier"]); }
     }
-    for v in arr(r, "tierFromU") { let odds: [f64; 4] = fs(&v["odds"]).try_into().unwrap(); assert_eq!(tier_from_u(&odds, n(v, "u")) as u64, u(v, "tier")); }
+    for v in arr(r, "tierFromU") { let odds: [f64; 4] = fs(&v["odds"]).try_into().unwrap(); assert_eq!(tier_from_u(&odds, n(v, "u")) as u64, u(v, "tier")); } assert_eq!(tier_from_u(&[0.2, 0.42, 0.3, 0.08], f64::NAN), 0);
     for v in arr(r, "rollBand") { assert_eq!(roll_band(&d.gameplay.bands, n(v, "u")) as u64, u(v, "band")); }
     for v in arr(r, "boostAmount") { assert!(close(boost_amount(u(v, "rarity") as u8, n(v, "u")), n(v, "boost"))); }
     for v in arr(r, "biteTimers") {
@@ -151,7 +151,7 @@ fn golden_tag_titan_parity() {
         assert!(close(row.bounty_mult, n(&v["wake"], "bountyMult")));
         let mut stamps = [false; 3]; for slot in stamps.iter_mut().take(prior as usize) { *slot = true; }
         let mut rng = SplitMix64(seed); assert_eq!(rng.0.to_string(), s(v, "rngInitialState"));
-        let out = tag_titan(titan, &row, prior, stamps, 0, 0, 0, &mut rng); assert_eq!(rng.0.to_string(), s(v, "rngAfterState"));
+        let out = tag_titan(titan, &row, prior, stamps.iter().filter(|&&b| b).count() as u32, stamps, 0, 0, 0, &mut rng); assert_eq!(rng.0.to_string(), s(v, "rngAfterState"));
         let r = &v["result"]; assert_eq!(s(r, "type"), "S_TAG_RESULT");
         assert_eq!((u(r, "band") as usize, s(r, "bandName"), u(r, "rolledBand") as usize, u(r, "promoteBand") as u8), (out.band, out.band_name, out.rolled_band, out.promote_band));
         assert_eq!((r["wakeBadge"].as_str(), u(r, "wakeCrowd") as u32, u(r, "promoteBand")), (row.badge, crowd, 0));
@@ -187,6 +187,8 @@ fn economy_launches_rank_and_timer_edges() {
     let dry = fish_bite_delay(1.0, 0.0, false, false, true); assert!(close(dry, 15.0) && close(fish_bite_delay(1.0, 0.0, true, false, true), dry * 0.5));
     assert!(close(fish_bite_delay(1.0, 0.0, true, false, false), 2.5)); assert!(close(titan_bite_delay(0.0, 0.0, 0.5, true), 0.9));
     let (titan, wake) = (&titans_data().titans[0], wake_row_for_crowd(0)); let mut rng = SplitMix64(1);
-    let out = tag_titan(titan, &wake, 0, [true, false, false], 999_999, 5, 1234, &mut rng);
+    let out = tag_titan(titan, &wake, 0, 1, [true, false, false], 999_999, 5, 1234, &mut rng);
     assert_eq!((out.best_weight_hundredths, out.rank.points, out.cash_cents, out.new_stamp, out.stamp_bonus_cents, out.stamp_tier), (999_999, 1 + 5 / 4, 1234 + out.bounty_cents, false, 0, Some("Sighted")));
+    let mut rng18 = SplitMix64(2); let out18 = tag_titan(titan, &wake, 0, 17, [false; 3], 0, 0, 0, &mut rng18);
+    assert_eq!((out18.stamps_total, out18.rank.rank_index, out18.rank.full_almanac, out18.new_stamp), (18, 7, true, true));
 }
