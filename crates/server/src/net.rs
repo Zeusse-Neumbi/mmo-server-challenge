@@ -345,7 +345,7 @@ fn read_conn(c: &mut IoConn, scratch: &mut [u8], inbox: &mut Vec<NetEv>, stats: 
                 let id = c.id;
                 let mut count = 0u32;
                 let res = for_each_frame(&c.rbuf, |op, payload| match parse_client(op, payload) {
-                    Some(CMsg::Ext) | Some(CMsg::Titans(_)) => {
+                    Some(CMsg::Ext) => {
                         count += 1;
                         true
                     }

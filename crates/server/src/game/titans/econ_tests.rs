@@ -9,17 +9,11 @@ use tide::titans::clock::{Hotspot, PERIOD_TICKS};
 use tide::titans::data::titans_data;
 use tide::titans::proto::{decode_server, encode_client, TitansCmd, TitansEvt, TitansReject};
 use tide::titans::tidebook::{candidates, Candidate};
-fn titan_frames(buf: &[u8]) -> Vec<Vec<u8>> {
-    let (mut p, mut out) = (0usize, Vec::new());
-    while p + 2 <= buf.len() { let n = u16::from_le_bytes([buf[p], buf[p + 1]]) as usize; if buf[p + 2] == S_TITANS { out.push(buf[p + 3..p + 2 + n].to_vec()); } p += 2 + n; } out
-}
+fn titan_frames(buf: &[u8]) -> Vec<Vec<u8>> { let (mut p, mut out) = (0usize, Vec::new()); while p + 2 <= buf.len() { let n = u16::from_le_bytes([buf[p], buf[p + 1]]) as usize; if buf[p + 2] == S_TITANS { out.push(buf[p + 3..p + 2 + n].to_vec()); } p += 2 + n; } out }
 fn evs(w: &World, slot: usize) -> Vec<TitansEvt> { titan_frames(&w.views[slot].events).into_iter().map(|f| decode_server(&f).unwrap()).collect() }
 fn send(w: &mut World, slot: usize, cmd: TitansCmd) -> Vec<TitansEvt> { w.views[slot].events.clear(); w.handle(slot, CMsg::Titans(encode_client(&cmd))); evs(w, slot) }
 fn rej(cmd: u8, reason: TitansReject) -> TitansEvt { TitansEvt::Reject { cmd_kind: cmd, reason, message: String::new() } }
-fn world_map(map: TerrainMap) -> (World, usize) {
-    let mut w = World::new_seeded_mode(1, map, GameplayMode::Titans); let s = w.alive.len(); w.add_player(1000, peer(), "Tester");
-    w.xs[s] = 500.0; w.ys[s] = 500.0; w.views[s].events.clear(); (w, s)
-}
+fn world_map(map: TerrainMap) -> (World, usize) { let mut w = World::new_seeded_mode(1, map, GameplayMode::Titans); let s = w.alive.len(); w.add_player(1000, peer(), "Tester"); w.xs[s] = 500.0; w.ys[s] = 500.0; w.views[s].events.clear(); (w, s) }
 fn world_t() -> (World, usize) { world_map(archipelago_map()) }
 fn add(w: &mut World, conn: u32, name: &str) -> usize { let s = w.alive.len(); w.add_player(conn, peer(), name); s }
 fn dock(w: &mut World, s: usize, a: usize) { w.xs[s] = ATOLLS[a].1 as f32; w.ys[s] = ATOLLS[a].2 as f32; }
@@ -38,8 +32,7 @@ fn clear_all(w: &mut World) { for v in &mut w.views { v.events.clear(); } w.bcas
     let mut map = TerrainMap::from_cells(vec![7u8; archipelago_map().cells.len()]).with_layers(0b0011, 0b0010); map.layers = 2;
     let (mut w, s) = world_map(map); w.xs[s] = 0.0; w.ys[s] = 0.0;
     assert_eq!(send(&mut w, s, TitansCmd::BuyLaunch { level: 1 }), vec![rej(7, TitansReject::NotAtTown)]);
-    dock(&mut w, s, 0);
-    assert_eq!(send(&mut w, s, TitansCmd::BuyLaunch { level: 5 }), vec![rej(7, TitansReject::BadInput)]);
+    dock(&mut w, s, 0); assert_eq!(send(&mut w, s, TitansCmd::BuyLaunch { level: 5 }), vec![rej(7, TitansReject::BadInput)]);
     assert_eq!(send(&mut w, s, TitansCmd::BuyLaunch { level: 0 }), vec![rej(7, TitansReject::AlreadyOwned)]);
     assert_eq!(send(&mut w, s, TitansCmd::BuyLaunch { level: 2 }), vec![rej(7, TitansReject::NeedBoat)]);
     assert_eq!(send(&mut w, s, TitansCmd::BuyLaunch { level: 1 }), vec![rej(7, TitansReject::NoMoney)]);
@@ -47,14 +40,12 @@ fn clear_all(w: &mut World) { for v in &mut w.views { v.events.clear(); } w.bcas
     w.players[s].as_mut().unwrap().cents = 10000;
     assert_eq!(send(&mut w, s, TitansCmd::BuyLaunch { level: 1 }), vec![TitansEvt::Bought { kind: 0, level: 1, price_cents: 10000, cash_cents: 0, hold_cap: 15, launch_level: 1 }]);
     let p = w.players[s].as_ref().unwrap(); assert_eq!((p.cents, p.boat_level, w.boat_lv[s]), (0, 1, 1));
-    assert_eq!(tide::proto::state_vessel(w.states[s]), 1, "vessel bits sync");
-    w.on_layer(s, 2); assert_eq!(w.layers[s], 2, "bought launch unlocks next layer");
+    assert_eq!(tide::proto::state_vessel(w.states[s]), 1, "vessel bits sync"); w.on_layer(s, 2); assert_eq!(w.layers[s], 2, "bought launch unlocks next layer");
 }
 #[test] fn crate_gating_reveal_pick_pity_and_soldout() {
     let (mut w, s) = world_t(); w.xs[s] = 0.0; w.ys[s] = 0.0;
     assert_eq!(send(&mut w, s, TitansCmd::OpenCrate { tier: 0 }), vec![rej(8, TitansReject::NotAtTown)]);
-    dock(&mut w, s, 0);
-    assert_eq!(send(&mut w, s, TitansCmd::OpenCrate { tier: 7 }), vec![rej(8, TitansReject::BadInput)]);
+    dock(&mut w, s, 0); assert_eq!(send(&mut w, s, TitansCmd::OpenCrate { tier: 7 }), vec![rej(8, TitansReject::BadInput)]);
     assert_eq!(send(&mut w, s, TitansCmd::OpenCrate { tier: 1 }), vec![rej(8, TitansReject::NeedBoat)]);
     assert_eq!(send(&mut w, s, TitansCmd::OpenCrate { tier: 0 }), vec![rej(8, TitansReject::NoMoney)]);
     assert_eq!(send(&mut w, s, TitansCmd::PickCrate { index: 0 }), vec![rej(9, TitansReject::BadState)]);
@@ -69,17 +60,14 @@ fn clear_all(w: &mut World) { for v in &mut w.views { v.events.clear(); } w.bcas
     let kept = send(&mut w, s, TitansCmd::PickCrate { index: 1 });
     let TitansEvt::CrateKept { index, stat, rarity, boost, eff, stats, .. } = &kept[0] else { panic!("{kept:?}") };
     let card = &cards[1]; assert_eq!((*index, card.stat, card.rarity, card.boost), (1, *stat, *rarity, *boost));
-    let tp = w.titans.as_ref().unwrap().players.get(&s).unwrap();
-    assert!(tp.crates.pending_pick.is_none() && tp.stats == *stats && tp.eff == *eff);
+    let tp = w.titans.as_ref().unwrap().players.get(&s).unwrap(); assert!(tp.crates.pending_pick.is_none() && tp.stats == *stats && tp.eff == *eff);
     assert_eq!(send(&mut w, s, TitansCmd::PickCrate { index: 0 }), vec![rej(9, TitansReject::BadState)]);
-    w.tick = titans_data().gameplay.world.phase_ticks.open_end;
-    assert_eq!(send(&mut w, s, TitansCmd::OpenCrate { tier: 0 }), vec![rej(8, TitansReject::Locked)]);
+    w.tick = titans_data().gameplay.world.phase_ticks.open_end; assert_eq!(send(&mut w, s, TitansCmd::OpenCrate { tier: 0 }), vec![rej(8, TitansReject::Locked)]);
     w.tick = 0; w.players[s].as_mut().unwrap().cents = 1_000_000;
     { let cr = &mut w.titans.as_mut().unwrap().players.get_mut(&s).unwrap().crates; cr.bought[0] = 20; cr.since_epic[0] = 0; }
     assert_eq!(send(&mut w, s, TitansCmd::OpenCrate { tier: 0 }), vec![rej(8, TitansReject::SoldOut)]);
     { let cr = &mut w.titans.as_mut().unwrap().players.get_mut(&s).unwrap().crates; cr.bought[0] = 1; cr.since_epic[0] = 9; }
-    let pity = send(&mut w, s, TitansCmd::OpenCrate { tier: 0 });
-    let TitansEvt::CrateReveal { cards, .. } = &pity[0] else { panic!("{pity:?}") };
+    let pity = send(&mut w, s, TitansCmd::OpenCrate { tier: 0 }); let TitansEvt::CrateReveal { cards, .. } = &pity[0] else { panic!("{pity:?}") };
     assert!(cards.iter().any(|c| c.rarity >= 2), "10th crate since Epic pity floor");
     assert_eq!(w.titans.as_ref().unwrap().players[&s].crates.since_epic[0], 0);
 }
@@ -173,23 +161,33 @@ fn clear_all(w: &mut World) { for v in &mut w.views { v.events.clear(); } w.bcas
     assert_eq!((tp.chat_ready_tick, tp.last_chat.as_ref().map(|c| (c.from_id, c.text.as_str()))), (40, Some((0, "hello"))));
     assert_eq!(send(&mut w, s, TitansCmd::Chat { text: "again".into() }), vec![rej(10, TitansReject::Rate)]);
     w.tick = 40; assert_eq!(send(&mut w, s, TitansCmd::Chat { text: "x".repeat(120) }).len(), 1, "120 bytes accepted");
-    for bad in [String::from("   "), "x".repeat(121), String::from("a\nb")] {
-        let ev = send(&mut w, s, TitansCmd::Chat { text: bad });
-        assert!(ev.iter().any(|e| matches!(e, TitansEvt::Reject { reason: TitansReject::BadInput, .. })), "{ev:?}");
-    }
+    for bad in [String::from("   "), "x".repeat(121), String::from("a\nb")] { let ev = send(&mut w, s, TitansCmd::Chat { text: bad });
+        assert!(ev.iter().any(|e| matches!(e, TitansEvt::Reject { reason: TitansReject::BadInput, .. })), "{ev:?}"); }
     w.tick = 80; clear_all(&mut w); send(&mut w, s, TitansCmd::Chat { text: "ok".into() });
     assert!(evs(&w, bot).is_empty() && titan_frames(&w.bcast).is_empty());
 }
 #[test] fn clock_large_jump_guard_bounds_history_and_bots_only_stay_sparse() {
     let (mut w, s) = world_t(); send(&mut w, s, TitansCmd::TideGlance);
     w.tick = (15 * PERIOD_TICKS) as u32; w.simulate_titans();
-    { let tw = w.titans.as_ref().unwrap(); assert_eq!(tw.last_period, 15); assert!(tw.hotspot_history.len() <= 11 && tw.hotspot_history.keys().all(|&p| p <= 15) && tw.hotspot_history.contains_key(&15)); }
-    w.tick = u32::MAX; w.simulate_titans(); let cur = tide::titans::clock::period_of(u32::MAX as i64) as u32;
-    { let tw = w.titans.as_ref().unwrap(); assert_eq!(tw.last_period, cur); assert!(tw.hotspot_history.len() <= 11 && tw.hotspot_history.keys().all(|&p| p <= cur)); }
+    { let tw = w.titans.as_ref().unwrap(); assert_eq!(tw.last_period, 15); assert!(tw.hotspot_history.len() <= 11 && tw.hotspot_history.keys().all(|&p| p <= 15) && tw.hotspot_history.contains_key(&15));
+      let mut p = tide::titans::clock::TitansHotspotPath::new(1); p.seek(15); assert_eq!((tw.hotspot.x, tw.hotspot.y), (p.x, p.y), "hotspot parity after large jump"); }
+    let cur = 10_050u32; w.tick = cur * PERIOD_TICKS as u32; w.simulate_titans();
+    { let tw = w.titans.as_ref().unwrap(); assert_eq!(tw.last_period, cur); assert!(tw.hotspot_history.len() <= 11 && tw.hotspot_history.keys().all(|&p| p <= cur));
+      let mut p = tide::titans::clock::TitansHotspotPath::new(1); p.seek(cur as u64); assert_eq!((tw.hotspot.x, tw.hotspot.y), (p.x, p.y), "hotspot parity >10k periods"); }
     w.views[s].events.clear(); send(&mut w, s, TitansCmd::TideGlance);
     assert!(w.titans.as_ref().unwrap().players.get(&s).unwrap().tidebook.hotspots.keys().all(|&p| p <= cur as i64), "never store future hotspots");
     let mut wb = World::new_seeded_mode(1, TerrainMap::open(), GameplayMode::Titans);
     for i in 0..100u32 { add(&mut wb, 2000 + i, &format!("b{i}")); }
     clear_all(&mut wb);
     for _ in 0..5 { wb.simulate(); assert!(wb.titans.as_ref().unwrap().players.is_empty() && wb.titans.as_ref().unwrap().player_bits.is_empty()); assert!(titan_frames(&wb.bcast).is_empty()); for v in &wb.views { assert!(titan_frames(&v.events).is_empty()); } wb.end_tick(); }
+}
+#[test] fn tide_results_cache_is_bounded() {
+    let (mut w, s) = world_t(); w.tick = (30 * PERIOD_TICKS) as u32; send(&mut w, s, TitansCmd::TideGlance);
+    for p in 0..30u32 { send(&mut w, s, TitansCmd::TideSettle { period: p }); } assert!(w.titans.as_ref().unwrap().players[&s].tidebook.results.len() <= 17);
+}
+#[test] fn first_join_post_lock_has_no_spurious_tide_locked() {
+    let mut w = World::new_seeded_mode(1, archipelago_map(), GameplayMode::Titans); w.tick = 2200; let s = add(&mut w, 1000, "Tester");
+    let ev = send(&mut w, s, TitansCmd::Chat { text: "hi".into() }); assert_eq!(ev.len(), 1, "chat join emits no lock");
+    w.views[s].events.clear(); w.simulate_titans(); assert!(evs(&w, s).is_empty(), "no spurious TideLocked after simulate");
+    let tp = w.titans.as_ref().unwrap().players.get(&s).unwrap(); assert_eq!((tp.tidebook.tick, tp.tidebook.period), (2200, 1)); assert!(tp.titan_sighted[1]);
 }

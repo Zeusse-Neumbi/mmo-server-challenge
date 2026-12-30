@@ -314,7 +314,7 @@ impl IoThread {
 /// Parse a reliable message's frames into game messages. False on garbage.
 fn deliver(body: &[u8], conn: u32, inbox: &mut Vec<NetEv>, count: &mut u32) -> bool {
     match for_each_frame(body, |op, payload| match parse_client(op, payload) {
-        Some(CMsg::Ext) | Some(CMsg::Titans(_)) => {
+        Some(CMsg::Ext) => {
             *count += 1;
             true
         }
@@ -366,6 +366,14 @@ mod tests {
             Local { s, conn: 7, nonce: 9, sock_local: 0, last_rx: Instant::now(), rl_tick: 0, rl_count: 0, bytes: 0, recv_next: 1, ooo: BTreeMap::new() },
         );
         (th, addr)
+    }
+
+    #[test]
+    fn c_titans_frame_reaches_inbox() {
+        let (mut inbox, mut count) = (Vec::new(), 0u32);
+        assert!(deliver(&[3, 0, 0xB0, 1, 11], 7, &mut inbox, &mut count));
+        assert_eq!(count, 1);
+        assert!(matches!(inbox.as_slice(), [NetEv::Msg { conn: 7, msg: CMsg::Titans(p) }] if p.as_slice() == [1, 11]));
     }
 
     #[test]

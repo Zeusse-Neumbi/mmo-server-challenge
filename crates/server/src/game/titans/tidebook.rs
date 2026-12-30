@@ -19,21 +19,24 @@ impl World {
         {
             let Some(tw) = self.titans.as_mut() else { return; };
             if tw.last_period < cur_period {
-                if cur_period - tw.last_period > 10_000 {
-                    for p in cur_period.saturating_sub(10)..=cur_period { tw.hotspot.advance(); tw.hotspot_history.insert(p, Hotspot::at(tw.hotspot.x, tw.hotspot.y)); }
-                    tw.hotspot_history.retain(|&q, _| q <= cur_period && q + 10 >= cur_period); tw.last_period = cur_period;
+                let old_last = tw.last_period; let start = cur_period.saturating_sub(10).max(old_last.saturating_add(1));
+                if start > old_last.saturating_add(1) {
                     for tp in tw.players.values_mut() {
                         if tp.tidebook.period < cur_period as i64 { tp.tidebook.period = (tp.tidebook.period + 1).min(cur_period as i64); tp.tidebook.on_turn(); tp.tidebook.period = cur_period as i64; }
-                        tp.titan_sighted = [true; 6];
-                    }
-                } else {
-                    while tw.last_period < cur_period {
-                        tw.hotspot.advance(); tw.last_period += 1; let p = tw.last_period;
-                        tw.hotspot_history.insert(p, Hotspot::at(tw.hotspot.x, tw.hotspot.y)); tw.hotspot_history.retain(|&q, _| q + 10 >= cur_period);
-                        let tid = titan_id_for_period(p as i64) as usize;
-                        for tp in tw.players.values_mut() { tp.tidebook.period = p as i64; tp.tidebook.on_turn(); tp.titan_sighted[tid] = true; }
                     }
                 }
+                tw.hotspot.seek(start.saturating_sub(1) as u64);
+                for p in start..=cur_period {
+                    tw.hotspot.advance(); tw.hotspot_history.insert(p, Hotspot::at(tw.hotspot.x, tw.hotspot.y));
+                    tw.hotspot_history.retain(|&q, _| q <= cur_period && q + 10 >= cur_period);
+                    let tid = titan_id_for_period(p as i64) as usize;
+                    for tp in tw.players.values_mut() {
+                        if start == old_last.saturating_add(1) { tp.tidebook.period = p as i64; tp.tidebook.on_turn(); }
+                        tp.titan_sighted[tid] = true;
+                    }
+                }
+                tw.last_period = cur_period;
+                for tp in tw.players.values_mut() { tp.tidebook.results.retain(|&p, _| p + 16 >= cur_period as i64); }
             }
             if tw.last_period == cur_period && pt >= lock_tick() && tw.last_locked_period != Some(cur_period) {
                 tw.last_locked_period = Some(cur_period);
@@ -118,6 +121,7 @@ impl World {
                 Err(e) => Err(e),
             }
         };
+        { let tp = self.titans.as_mut().unwrap().players.get_mut(&slot).unwrap(); tp.tidebook.results.retain(|&p, _| p + 16 >= cur); }
         match res {
             Ok(r) => self.emit_titans(slot, &TitansEvt::TideResult { period: r.period as u32, had_slip: r.had_slip as u8, outcome: outcome_code(r.outcome),
                 pick_atoll: r.pick_atoll.map_or(0xFF, |a| a as u8), new_atoll: if r.new_atoll < 0 { 0xFF } else { r.new_atoll as u8 }, stake: r.stake as u16,

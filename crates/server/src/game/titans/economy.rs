@@ -27,7 +27,7 @@ fn econ_crates(cr: &SrvCrates) -> economy::CrateState {
     out
 }
 fn write_crates(dst: &mut SrvCrates, src: &economy::CrateState) {
-    for i in 0..dst.bought.len().min(3) { dst.bought[i] = src.bought[i] as u16; dst.since_epic[i] = src.since_epic[i]; dst.since_legendary[i] = src.since_legendary[i]; }
+    for i in 0..dst.bought.len().min(3) { dst.bought[i] = src.bought[i].min(u16::MAX as u32) as u16; dst.since_epic[i] = src.since_epic[i]; dst.since_legendary[i] = src.since_legendary[i]; }
     dst.pending_pick = src.pending_pick.as_ref().map(|p: &economy::PendingPick| SrvPending { tier: p.tier, price_cents: p.price_cents, cards: p.cards.iter().map(|c| WireCard { index: c.index, stat: c.stat, rarity: c.rarity, boost: c.boost }).collect() });
 }
 fn reject(w: &mut World, slot: usize, cmd: u8, r: RejectReason) { w.emit_titans(slot, &TitansEvt::Reject { cmd_kind: cmd, reason: map_reject(r), message: String::new() }); }
@@ -38,7 +38,7 @@ impl World {
         match economy::sell_hold(&mut ps, docked) {
             Ok(res) => {
                 self.players[slot].as_mut().unwrap().cents = res.cash_cents; self.titans.as_mut().unwrap().players.get_mut(&slot).unwrap().hold.clear();
-                self.emit_titans(slot, &TitansEvt::Sell { count: res.count as u16, total_cents: res.total_cents, cash_cents: res.cash_cents });
+                self.emit_titans(slot, &TitansEvt::Sell { count: res.count.min(u16::MAX as usize) as u16, total_cents: res.total_cents, cash_cents: res.cash_cents });
             }
             Err(r) => reject(self, slot, 6, r.reason),
         }
@@ -49,7 +49,7 @@ impl World {
             Ok(res) => {
                 { let p = self.players[slot].as_mut().unwrap(); p.cents = res.cash_cents; p.boat_level = res.launch_level; }
                 self.boat_lv[slot] = res.launch_level; self.update_vessel(slot);
-                self.emit_titans(slot, &TitansEvt::Bought { kind: 0, level: res.level, price_cents: res.price_cents, cash_cents: res.cash_cents, hold_cap: res.hold_cap as u16, launch_level: res.launch_level });
+                self.emit_titans(slot, &TitansEvt::Bought { kind: 0, level: res.level, price_cents: res.price_cents, cash_cents: res.cash_cents, hold_cap: res.hold_cap.min(u16::MAX as u32) as u16, launch_level: res.launch_level });
             }
             Err(r) => reject(self, slot, 7, r.reason),
         }

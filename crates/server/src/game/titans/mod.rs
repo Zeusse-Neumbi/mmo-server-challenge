@@ -10,7 +10,7 @@ mod tests;
 use super::World;
 use std::collections::{BTreeMap, HashMap};
 use tide::proto::*;
-use tide::titans::clock::{Hotspot, TitansHotspotPath};
+use tide::titans::clock::{period_of, titan_id_for_period, Hotspot, TitansHotspotPath};
 use tide::titans::data::titans_data;
 use tide::titans::proto::*;
 use tide::titans::rules;
@@ -94,9 +94,14 @@ pub(crate) fn cmd_kind(cmd: &TitansCmd) -> u8 {
 impl World {
     #[cfg(test)] pub(crate) fn enable_titans(&mut self, frenzy_seed: u64) { self.titans = Some(TitansWorld::new(frenzy_seed)); }
     pub(super) fn ensure_titans_player(&mut self, slot: usize) {
-        let cs = default_call_sign(&self.names[slot]);
+        self.ensure_titans_clock_current();
+        let cur = period_of(self.tick as i64).max(0); let tick = self.tick as i64;
         let Some(tw) = self.titans.as_mut() else { return; };
-        if !tw.players.contains_key(&slot) { tw.players.insert(slot, TitansPlayer::new(cs)); }
+        if !tw.players.contains_key(&slot) {
+            let mut tp = TitansPlayer::new(default_call_sign(&self.names[slot]));
+            tp.tidebook.tick = tick; tp.tidebook.period = cur; tp.titan_sighted[titan_id_for_period(cur) as usize] = true;
+            tw.players.insert(slot, tp);
+        }
         tw.set_player_bit(slot);
     }
     pub(crate) fn simulate_titans(&mut self) {
