@@ -11,6 +11,7 @@ pub mod rng;
 pub mod rules;
 pub mod sim;
 pub mod terrain;
+pub mod titans;
 pub mod udp;
 
 pub use data::{game, Game};
