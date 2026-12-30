@@ -1,0 +1,204 @@
+//! M2b tests: server cast/hook/fight/tag lifecycle, timers and fail-closed rejects.
+use super::{HoldFish, TitansFight, World};
+use crate::game::row_buckets::{aoi_mode, AoiMode};
+use crate::game::tests::peer;
+use crate::game::types::GameplayMode;
+use tide::archipelago::archipelago_map;
+use tide::map::TerrainMap;
+use tide::proto::{for_each_frame, CMsg, S_TITANS};
+use tide::rng::SplitMix64;
+use tide::sim::FightParams;
+use tide::titans::data::titans_data;
+use tide::titans::fight::{TitanFight, TitanFightOpts, TitanOutcome, TitanPhase};
+use tide::titans::proto::{decode_server, encode_client, TitansCmd, TitansEvt, TitansReject};
+use tide::titans::{economy, rules};
+fn events(buf: &[u8]) -> Vec<TitansEvt> {
+    let (mut p, mut out) = (0usize, Vec::new());
+    while p + 2 <= buf.len() { let n = u16::from_le_bytes([buf[p], buf[p + 1]]) as usize; if buf[p + 2] == S_TITANS { out.push(decode_server(&buf[p + 3..p + 2 + n]).expect("S_TITANS")); } p += 2 + n; }
+    out
+}
+fn titans_bytes(buf: &[u8]) -> usize { let mut n = 0; let _ = for_each_frame(buf, |op, b| { if op == S_TITANS { n += b.len() + 3; } true }); n }
+fn send(w: &mut World, slot: usize, cmd: &TitansCmd) -> Vec<TitansEvt> { w.views[slot].events.clear(); w.handle(slot, CMsg::Titans(encode_client(cmd))); events(&w.views[slot].events) }
+fn tick_at(w: &mut World, slot: usize, tick: u32) -> Vec<TitansEvt> { w.tick = tick; w.views[slot].events.clear(); w.simulate_titans(); events(&w.views[slot].events) }
+fn world_at(hotspot: (f64, f64)) -> (World, usize) {
+    let mut w = World::new_seeded_mode(1, archipelago_map(), GameplayMode::Titans); w.udp = true; let slot = w.alive.len(); w.add_player(1000, peer(), "Ada"); w.xs[slot] = 500.0; w.ys[slot] = 500.0;
+    { let tw = w.titans.as_mut().unwrap(); tw.hotspot.x = hotspot.0; tw.hotspot.y = hotspot.1; } (w, slot)
+}
+fn fish_world() -> (World, usize) { world_at((3000.0, 3000.0)) }
+fn titan_world() -> (World, usize) { world_at((500.0, 500.0)) }
+fn fish_seed(release: bool, first: bool) -> u64 {
+    (0u64..).find(|&s| { let c = rules::cast_fish(&mut SplitMix64(s), 40, first, 0, 0.0, 0.0, false, false); titans_data().species.species[c.species_id as usize].price.is_none() == release }).unwrap()
+}
+fn cast_fish(w: &mut World, slot: usize, release: bool, tick: u32) -> Vec<TitansEvt> {
+    let first = w.titans.as_ref().and_then(|tw| tw.players.get(&slot)).is_some_and(|tp| tp.first_cast_done); w.rng = SplitMix64(fish_seed(release, first)); w.tick = tick; send(w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 })
+}
+fn hook_fish(w: &mut World, slot: usize, release: bool, tick: u32) {
+    let evs = cast_fish(w, slot, release, tick); let bite = match evs.last().unwrap() { TitansEvt::CastOk { kind: 0, bite_tick, .. } => *bite_tick, e => panic!("{e:?}") };
+    assert!(matches!(tick_at(w, slot, bite).last(), Some(TitansEvt::Bite { is_titan: 0, .. })));
+    assert!(matches!(send(w, slot, &TitansCmd::Hook).last(), Some(TitansEvt::FightStart { is_titan: 0, max_ticks: 7200, .. })));
+}
+fn win_titan(seed: u32, p: FightParams, phases: Vec<TitanPhase>, pause: bool) -> Vec<u16> {
+    let mut tf = TitanFight::new(seed, p, TitanFightOpts::new(phases, pause, p.max_ticks)); let (mut pressed, mut toggles) = (false, Vec::new());
+    for t in 0..p.max_ticks as u32 {
+        let want = tf.sim.bar + p.h * 0.5 < tf.sim.fish; if want != pressed { toggles.push(t as u16); pressed = want; }
+        if let Some(o) = tf.step(pressed) { assert_eq!(o, TitanOutcome::TagReady); return toggles; }
+    } panic!("titan never became tag-ready")
+}
+#[test]
+fn fish_catch_hold_release_flags_and_zone_reward() {
+    let (mut w, slot) = fish_world(); let evs = cast_fish(&mut w, slot, false, 40);
+    assert!(matches!(evs.last(), Some(TitansEvt::CastOk { kind: 0, zone: 0, titan_id: 0xFF, wake_crowd: 0, .. })));
+    let (sid, bite, weight) = { let c = w.titans.as_ref().unwrap().players[&slot].cast.as_ref().unwrap(); (c.species_id, c.bite_tick, c.weight_hundredths) };
+    { let tp = w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap(); for s in &titans_data().species.species { if s.zone == 0 && s.id != sid { tp.seen[s.id as usize] = true; } } }
+    assert!(matches!(tick_at(&mut w, slot, bite).last(), Some(TitansEvt::Bite { is_titan: 0, .. })) && matches!(send(&mut w, slot, &TitansCmd::Hook).last(), Some(TitansEvt::FightStart { is_titan: 0, max_ticks: 7200, .. })));
+    { let f = w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap().fight.as_mut().unwrap(); f.params.h = 1.0; f.params.fill = 1.0; f.params.drain = 0.0; f.band = 2; }
+    let evs = send(&mut w, slot, &TitansCmd::FightEnd { toggles: (0..100).collect() });
+    let sp = &titans_data().species.species[sid as usize];
+    let TitansEvt::Caught { species_id, weight_hundredths, band, value_cents, bounty_cents, dex_reward_cents, flags, hold_count, hold_cap, cash_cents } = evs.last().unwrap() else { panic!("{evs:?}") };
+    assert_eq!((*species_id, *weight_hundredths, *band, *bounty_cents, *dex_reward_cents, *flags, *hold_count, *hold_cap, *cash_cents), (sid, weight, 2, 0, 5000, 51, 1, 6, 5000));
+    assert_eq!(*value_cents, rules::fish_value_cents(sp, weight, 0.0));
+    { let tp = &w.titans.as_ref().unwrap().players[&slot]; assert!(tp.seen[sid as usize] && tp.personal_best[sid as usize] == weight && tp.species_counts[sid as usize] == 1 && tp.sea_zone_rewards_paid[0] && tp.hold.len() == 1 && tp.fight.is_none()); }
+    assert_eq!(w.players[slot].as_ref().unwrap().cents, 5000);
+    let evs = cast_fish(&mut w, slot, true, 40);
+    assert!(matches!(evs.last(), Some(TitansEvt::CastOk { kind: 0, titan_id: 0xFF, .. })));
+    let (rid, rbite, rweight) = { let c = w.titans.as_ref().unwrap().players[&slot].cast.as_ref().unwrap(); assert!(titans_data().species.species[c.species_id as usize].price.is_none()); (c.species_id, c.bite_tick, c.weight_hundredths) };
+    { let tp = w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap(); tp.seen[rid as usize] = true; tp.personal_best[rid as usize] = u32::MAX; }
+    tick_at(&mut w, slot, rbite); send(&mut w, slot, &TitansCmd::Hook);
+    { let f = w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap().fight.as_mut().unwrap(); f.params.h = 1.0; f.params.fill = 1.0; f.params.drain = 0.0; f.band = 0; }
+    let evs = send(&mut w, slot, &TitansCmd::FightEnd { toggles: vec![0] });
+    let TitansEvt::Caught { species_id, value_cents, bounty_cents, dex_reward_cents, flags, hold_count, cash_cents, .. } = evs.last().unwrap() else { panic!("{evs:?}") };
+    assert_eq!((*species_id, *value_cents, *bounty_cents, *dex_reward_cents, *flags, *hold_count, *cash_cents), (rid, 0, rweight as u64, 0, 4, 1, 5000 + rweight as u64));
+    assert_eq!(w.players[slot].as_ref().unwrap().cents, 5000 + rweight as u64);
+}
+#[test]
+fn titan_fight_tag_wake_stamps_rank_and_idempotent_retry() {
+    let (mut w, slot) = titan_world(); for i in 0..10u32 { let s = w.alive.len(); w.add_player(2000 + i, peer(), "bot"); w.xs[s] = 510.0 + i as f32; w.ys[s] = 500.0; }
+    w.tick = 40; w.encode_and_grid(); if aoi_mode() == AoiMode::Chord { assert!(w.grid.dirty.is_empty(), "chord uses row_buckets"); }
+    let evs = send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    let (bite, tid) = match evs.last().unwrap() { TitansEvt::CastOk { kind: 1, zone: 0, titan_id, wake_crowd: 11, wake_badge, bite_tick, .. } => { assert_eq!(wake_badge, "Wake"); (*bite_tick, *titan_id) }, e => panic!("{e:?}") };
+    { let c = w.titans.as_ref().unwrap().players[&slot].cast.as_ref().unwrap(); assert_eq!((c.atoll_index, c.wake_promote_band), (0, 0)); assert!((c.wake_bounty_mult - 1.15).abs() < 1e-12); }
+    let evs = tick_at(&mut w, slot, bite);
+    match evs.last().unwrap() { TitansEvt::Bite { window_ms, deadline_tick, is_titan: 1, titan_id, .. } => { assert_eq!(*titan_id, tid); assert_eq!(*deadline_tick, bite + window_ms.div_ceil(50).max(1)); }, e => panic!("{e:?}") }
+    let evs = send(&mut w, slot, &TitansCmd::Hook);
+    let (seed, params, phases, pause) = match evs.last().unwrap() {
+        TitansEvt::FightStart { seed, h, fill, drain, sc, rs, style, max_ticks, is_titan: 1, titan_id, species_id: 0xFF, phases, pause_on_phase_change, .. } => {
+            assert_eq!((*titan_id, *max_ticks), (tid, 2400));
+            (*seed, FightParams { h: *h, fill: *fill, drain: *drain, sc: *sc, rs: *rs, style: *style, max_ticks: *max_ticks }, phases.iter().map(|p| TitanPhase { style: p.style, threshold: p.threshold }).collect::<Vec<_>>(), *pause_on_phase_change != 0)
+        } e => panic!("{e:?}"),
+    };
+    assert_eq!(w.titans.as_ref().unwrap().players[&slot].fight.as_ref().unwrap().deadline_tick, bite + 800);
+    let evs = send(&mut w, slot, &TitansCmd::FightEnd { toggles: win_titan(seed, params, phases, pause) });
+    let TitansEvt::TagReady { titan_id, period: 0, ticks, phases_reached } = evs.last().unwrap() else { panic!("{evs:?}") };
+    assert!(*titan_id == tid && *ticks > 0 && *phases_reached >= 1 && w.titans.as_ref().unwrap().players[&slot].fight.as_ref().unwrap().ready);
+    let res = send(&mut w, slot, &TitansCmd::Tag { period: u32::MAX }).pop().unwrap();
+    let TitansEvt::TagResult { period, titan_id, band, rolled_band, promote_band, wake_badge, wake_crowd, wake_bounty_mult, base_bounty_cents, bounty_cents, stamp_tier_index, stamp_bonus_cents, landings, personal_best_hundredths, weight_hundredths, new_stamp, rank_index, points, full_almanac, stamps_total, stamps_max, cash_cents } = res.clone() else { panic!("{res:?}") };
+    let d = titans_data(); let titan = &d.titans[tid as usize];
+    assert_eq!((period, titan_id, promote_band, wake_crowd), (0, tid, 0, 11)); assert_eq!(band, rolled_band);
+    assert_eq!((wake_badge.as_str(), wake_bounty_mult, base_bounty_cents), ("Wake", 1.15, titan.base_bounty_cents));
+    assert_eq!(bounty_cents, rules::titan_bounty_cents(titan, d.gameplay.bands[band as usize].mult, 1.15));
+    assert_eq!((stamp_tier_index, stamp_bonus_cents, landings, new_stamp, stamps_total, stamps_max), (0, 2500, 1, 1, 1, 18));
+    assert_eq!((rank_index, points, full_almanac, personal_best_hundredths), (1, 1, 0, weight_hundredths));
+    assert_eq!((cash_cents, bounty_cents + 2500), (w.players[slot].as_ref().unwrap().cents, cash_cents));
+    { let tp = &w.titans.as_ref().unwrap().players[&slot]; assert_eq!((tp.titan_landings[tid as usize], tp.titan_best_wh[tid as usize], tp.titan_stamps[tid as usize][0]), (1, weight_hundredths, true)); assert!(tp.fight.is_none() && tp.tagged_period == Some(0) && tp.tag_cache.len() == 1); }
+    assert_eq!(send(&mut w, slot, &TitansCmd::Tag { period: u32::MAX }), vec![res.clone()]);
+    assert_eq!(send(&mut w, slot, &TitansCmd::Tag { period: 0 }), vec![res.clone()]);
+    { let tp = w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap(); tp.fight = Some(TitansFight { is_titan: 1, ready: true, period: 0, titan_id: 0, ..Default::default() }); }
+    assert_eq!(send(&mut w, slot, &TitansCmd::Tag { period: u32::MAX }), vec![res]);
+    assert!(w.titans.as_ref().unwrap().players[&slot].fight.is_none() && w.players[slot].as_ref().unwrap().cents == cash_cents);
+}
+#[test]
+fn core_move_cancels_cast_and_fight() {
+    let (mut w, slot) = fish_world(); send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    w.views[slot].events.clear(); w.handle(slot, CMsg::Move { seq: 1, dx: 1.0, dy: 0.0 });
+    assert_eq!(events(&w.views[slot].events), vec![TitansEvt::ReelIn { reason: 0, titan_id: 0xFF }]);
+    assert!(w.titans.as_ref().unwrap().players[&slot].cast.is_none());
+    w.dirs[slot] = (0.0, 0.0); hook_fish(&mut w, slot, false, 40); w.views[slot].events.clear(); w.handle(slot, CMsg::Move { seq: 2, dx: 0.0, dy: 1.0 });
+    assert_eq!(events(&w.views[slot].events), vec![TitansEvt::Escaped { kind: 0, reason: 0, titan_id: 0xFF, period: 0, ticks: 0 }]);
+    assert!(w.titans.as_ref().unwrap().players[&slot].fight.is_none());
+}
+#[test]
+fn hush_calm_cancels_titan_cast_without_lockout_spook_or_missed() {
+    let (mut w, slot) = titan_world(); w.tick = 999; assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
+    let evs = tick_at(&mut w, slot, 1000); assert!(matches!(evs.as_slice(), [TitansEvt::TideLocked { .. }, TitansEvt::ReelIn { reason: 1, titan_id: 0 }]), "{evs:?}");
+    let tp = &w.titans.as_ref().unwrap().players[&slot]; assert!(tp.cast.is_none() && tp.titan_lockout_until == 0 && tp.fight.is_none());
+}
+#[test]
+fn hush_tick_hook_calm_cancels_before_simulate() {
+    let (mut w, slot) = titan_world(); w.tick = 999; assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
+    { let c = w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap().cast.as_mut().unwrap(); c.phase = 1; c.deadline_tick = 1005; } w.tick = 1000;
+    assert_eq!(send(&mut w, slot, &TitansCmd::Hook), vec![TitansEvt::ReelIn { reason: 1, titan_id: 0 }]);
+    let tp = &w.titans.as_ref().unwrap().players[&slot]; assert!(tp.cast.is_none() && tp.fight.is_none() && tp.titan_lockout_until == 0);
+}
+#[test]
+fn open_map_cast_uses_archipelago_water() {
+    let mut w = World::new_seeded_mode(1, TerrainMap::open(), GameplayMode::Titans); let slot = w.alive.len(); w.add_player(1000, peer(), "Ada"); w.xs[slot] = 500.0; w.ys[slot] = 500.0;
+    let evs = send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }); assert!(matches!(evs.last(), Some(TitansEvt::CastOk { .. })), "{evs:?}");
+}
+#[test]
+fn early_hook_and_missed_bite_apply_titan_lockout() {
+    let (mut w, slot) = titan_world(); w.tick = 40; let evs = send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    let tid = match evs.last().unwrap() { TitansEvt::CastOk { kind: 1, titan_id, .. } => *titan_id, e => panic!("{e:?}") };
+    assert_eq!(send(&mut w, slot, &TitansCmd::Hook), vec![TitansEvt::Spooked { is_titan: 1, reason: 0, titan_id: tid, lockout_until_tick: 100 }]);
+    { let tp = w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap(); assert!(tp.cast.is_none() && tp.fight.is_none() && tp.titan_lockout_until == 100); } w.tick = 100;
+    let evs = send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    assert!(matches!(evs.last(), Some(TitansEvt::CastOk { kind: 1, titan_id: t, .. }) if *t == tid));
+    let bite = w.titans.as_ref().unwrap().players[&slot].cast.as_ref().unwrap().bite_tick;
+    let evs = tick_at(&mut w, slot, bite);
+    let dead = match evs.last().unwrap() { TitansEvt::Bite { deadline_tick, is_titan: 1, titan_id, .. } => { assert_eq!(*titan_id, tid); *deadline_tick }, e => panic!("{e:?}") };
+    let tick = dead + 1;
+    assert_eq!(tick_at(&mut w, slot, tick), vec![TitansEvt::Missed { is_titan: 1, titan_id: tid }, TitansEvt::Spooked { is_titan: 1, reason: 1, titan_id: tid, lockout_until_tick: tick + 60 }]);
+    let tp = &w.titans.as_ref().unwrap().players[&slot];
+    assert!(tp.cast.is_none() && tp.fight.is_none() && tp.titan_lockout_until == tick + 60);
+}
+#[test]
+fn titan_fight_deadline_times_out_at_800_ticks() {
+    let (mut w, slot) = titan_world(); w.tick = 40; let evs = send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    let bite = match evs.last().unwrap() { TitansEvt::CastOk { kind: 1, bite_tick, .. } => *bite_tick, e => panic!("{e:?}") }; tick_at(&mut w, slot, bite);
+    assert!(matches!(send(&mut w, slot, &TitansCmd::Hook).last(), Some(TitansEvt::FightStart { is_titan: 1, max_ticks: 2400, .. })));
+    let deadline = w.titans.as_ref().unwrap().players[&slot].fight.as_ref().unwrap().deadline_tick; assert_eq!(deadline, bite + 800);
+    assert_eq!(tick_at(&mut w, slot, deadline + 1), vec![TitansEvt::Escaped { kind: 1, reason: 0, titan_id: 0, period: 0, ticks: 2400 }]);
+    assert!(w.titans.as_ref().unwrap().players[&slot].fight.is_none());
+    let (mut w2, s2) = titan_world(); w2.tick = 40; send(&mut w2, s2, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    let bite2 = w2.titans.as_ref().unwrap().players[&s2].cast.as_ref().unwrap().bite_tick; tick_at(&mut w2, s2, bite2); send(&mut w2, s2, &TitansCmd::Hook);
+    let dl = w2.titans.as_ref().unwrap().players[&s2].fight.as_ref().unwrap().deadline_tick; w2.tick = dl + 1;
+    assert_eq!(send(&mut w2, s2, &TitansCmd::FightEnd { toggles: vec![] }), vec![TitansEvt::Escaped { kind: 1, reason: 0, titan_id: 0, period: 0, ticks: 2400 }]);
+    assert!(w2.titans.as_ref().unwrap().players[&s2].fight.is_none());
+}
+#[test]
+fn fail_closed_casts_reel_and_toggles_reject() {
+    let rej = |cmd: u8, reason: TitansReject| TitansEvt::Reject { cmd_kind: cmd, reason, message: String::new() };
+    let (mut w, slot) = fish_world();
+    assert_eq!(send(&mut w, slot, &TitansCmd::Cast { x: 700.0, y: 500.0 }), vec![rej(1, TitansReject::OutOfRange)]);
+    w.xs[slot] = 10.0; w.ys[slot] = 500.0;
+    assert_eq!(send(&mut w, slot, &TitansCmd::Cast { x: -5.0, y: 500.0 }), vec![rej(1, TitansReject::NotWater)]);
+    w.xs[slot] = 940.0; w.ys[slot] = 500.0;
+    assert_eq!(send(&mut w, slot, &TitansCmd::Cast { x: 1000.0, y: 500.0 }), vec![rej(1, TitansReject::ZoneLocked)]);
+    w.xs[slot] = 500.0; w.ys[slot] = 500.0; w.dirs[slot] = (1.0, 0.0);
+    assert_eq!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }), vec![rej(1, TitansReject::BadState)]);
+    w.dirs[slot] = (0.0, 0.0);
+    { let tp = w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap(); tp.hold = vec![HoldFish::default(); economy::hold_cap(w.boat_lv[slot]) as usize]; }
+    assert_eq!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }), vec![rej(1, TitansReject::CoolerFull)]);
+    assert_eq!(send(&mut w, slot, &TitansCmd::ReelIn), vec![rej(2, TitansReject::BadState)]);
+    let (mut w2, s2) = fish_world(); hook_fish(&mut w2, s2, false, 40);
+    assert_eq!(send(&mut w2, s2, &TitansCmd::FightEnd { toggles: vec![5, 5] }), vec![rej(4, TitansReject::BadInput)]);
+    assert_eq!(send(&mut w2, s2, &TitansCmd::FightEnd { toggles: vec![10, 5] }), vec![rej(4, TitansReject::BadInput)]);
+    assert!(w2.titans.as_ref().unwrap().players[&s2].fight.is_some());
+    assert_eq!(send(&mut w2, s2, &TitansCmd::ReelIn), vec![rej(2, TitansReject::BadState)]);
+}
+#[test]
+fn disconnect_mid_fight_cleans_up() {
+    let (mut w, slot) = fish_world(); hook_fish(&mut w, slot, false, 40);
+    let deadline = w.titans.as_ref().unwrap().players[&slot].fight.as_ref().unwrap().deadline_tick; w.remove_player(slot);
+    let tw = w.titans.as_mut().unwrap(); assert!(!tw.has_player(slot) && tw.players.is_empty());
+    w.tick = deadline + 10; w.views[slot].events.clear(); w.simulate_titans();
+    assert!(w.views[slot].events.is_empty() && w.titans.as_ref().unwrap().players.is_empty()); assert_eq!(titans_bytes(&w.bcast), 0);
+}
+#[test]
+fn bots_only_titans_mode_allocates_no_state_or_bytes() {
+    let mut w = World::new_seeded_mode(1, TerrainMap::open(), GameplayMode::Titans); for i in 0..100u32 { w.add_player(2000 + i, peer(), "bot"); }
+    for v in &mut w.views { v.events.clear(); } w.bcast.clear();
+    for _ in 0..3 {
+        w.simulate(); let tw = w.titans.as_ref().unwrap(); assert!(tw.players.is_empty() && tw.player_bits.is_empty());
+        for v in &w.views { assert_eq!(titans_bytes(&v.events), 0); } assert_eq!(titans_bytes(&w.bcast), 0); w.end_tick();
+    }
+}

@@ -117,7 +117,8 @@ fn unknown_or_malformed_frames_never_disconnect_or_allocate() {
     assert_eq!(decode_server(&frames[0]).unwrap(), TitansEvt::Reject { cmd_kind: 0xFF, reason: TitansReject::BadInput, message: String::new() });
     w.views[slot].events.clear(); w.handle(slot, CMsg::Titans(encode_client(&TitansCmd::ReelIn)));
     assert!(w.titans.as_ref().unwrap().players.is_empty());
-    let f = titans_frames(&w.views[slot].events); assert_eq!(decode_server(&f[0]).unwrap(), TitansEvt::Reject { cmd_kind: 2, reason: TitansReject::NotReady, message: String::new() });
+    let f = titans_frames(&w.views[slot].events); assert_eq!(decode_server(&f[0]).unwrap(), TitansEvt::Reject { cmd_kind: 2, reason: TitansReject::BadState, message: String::new() });
+    assert!(w.titans.as_ref().unwrap().players.is_empty(), "unallocated REEL_IN rejects without allocating");
 }
 #[test]
 fn chord_wake_crowd_stations_and_hotspot_pruning() {
