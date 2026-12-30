@@ -10,8 +10,9 @@ import { STYLES, FightSim, TitanFight, replay, replayTitan } from '../js/engine/
 import { periodOf, tickInPeriod, phaseAtTickInPeriod, secondsToTurn } from '../js/sim/clock.js';
 import { buildContext } from '../js/sim/config.js';
 import { createInitialState } from '../js/sim/state.js';
-import { castLine, wakeRowForCrowd, titanFightParams } from '../js/sim/fishing.js';
-import { rollTitanWeight as rollTitanWeightAt } from '../js/sim/landing.js';
+import { castLine, wakeRowForCrowd, titanFightParams, titanForPeriod } from '../js/sim/fishing.js';
+import { rollTitanWeight as rollTitanWeightAt, tagTitan } from '../js/sim/landing.js';
+import { openCrate, pickCrate } from '../js/sim/economy.js';
 import { tideSign, tideTear, tideSettle, tideOnTurn, tideOnLock } from '../js/sim/tidebook.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DATA_FILES = ['gameplay', 'species', 'atolls', 'titans', 'crates', 'feed'];
@@ -62,12 +63,12 @@ const clockFamily = () => [0, 1, 39, 40, 899, 900, 999, 1000, 1199, 1200, 1240, 
   const periodTick = tickInPeriod(tick);
   return { tick, period: periodOf(tick), periodTick, phase: phaseAtTickInPeriod(periodTick), secondsToTurn: secondsToTurn(tick) };
 });
-function hotspotFamily(data) {
+function hotspotFamily(data, ctx) {
   const paths = [42, 45].map((seed) => {
     const p = new HotspotPath(seed, data.gameplay);
     const periods = Array.from({ length: 13 }, (_, period) => {
       if (period > 0) p.advance();
-      return { period, x: p.x, y: p.y, atollIndex: hotspotAtoll(p.x, p.y, p.cfg), titanId: data.titans[period % data.titans.length].id };
+      return { period, x: p.x, y: p.y, atollIndex: hotspotAtoll(p.x, p.y, p.cfg), titanId: titanForPeriod(ctx, period).id };
     });
     return { seed, periods };
   });
@@ -78,11 +79,14 @@ function hotspotFamily(data) {
 }
 function candidatesFamily() {
   const positions = [['seed45-period0', 45, 0], ['seed45-period1', 45, 1], ['seed45-period2', 45, 2], ['seed45-period5', 45, 5], ['center', null, null]];
+  const rays = DATA.gameplay.tidebook.candidatesRays;
   return positions.map(([label, seed, period]) => {
     let x = 5000, y = 5000, atollIndex = -1;
     if (seed !== null) { const p = new HotspotPath(seed, DATA.gameplay).seek(period); x = p.x; y = p.y; atollIndex = hotspotAtoll(x, y, p.cfg); }
-    const rows = candidates(x, y, { gameplay: DATA.gameplay }).map((c) => ({ atoll: c.atoll, hits: c.hits, percent: c.percent, multiplierCents: c.multiplierCents, multiplier: c.multiplier }));
-    return { label, seed, period, x, y, atollIndex, rows };
+    const raw = candidates(x, y, { gameplay: DATA.gameplay });
+    const total = raw.reduce((sum, c) => sum + c.hits, 0);
+    const rows = raw.map((c) => ({ atoll: c.atoll, hits: c.hits, p: c.p, percent: c.percent, multiplierCents: c.multiplierCents, multiplier: c.multiplier }));
+    return { label, seed, period, x, y, atollIndex, rays, total, rows };
   });
 }
 function payoutFamily(ctx) {
@@ -111,6 +115,8 @@ function tidebookScenarios(ctx) {
     run('win', (s, l) => { const atoll = s.hotspots[1].atollIndex; tideSign(s, ctx, { atoll, stake: 5 }, l.emit, l.reject); s.tick = 1000; tideOnLock(s, ctx, l.emit); turn(s); tideSettle(s, ctx, { period: 0 }, l.emit, l.reject); return { atoll, stake: 5 }; }),
     run('lose-above-courtesy', (s, l) => { const atoll = loseAtoll(s); tideSign(s, ctx, { atoll, stake: 5 }, l.emit, l.reject); turn(s); tideSettle(s, ctx, { period: 0 }, l.emit, l.reject); return { atoll, stake: 5 }; }),
     run('lose-courtesy', (s, l) => { const atoll = loseAtoll(s); tideSign(s, ctx, { atoll, stake: 20 }, l.emit, l.reject); turn(s); tideSettle(s, ctx, { period: 0 }, l.emit, l.reject); return { atoll, stake: 20 }; }),
+    run('lose-courtesy-balance-9', (s, l) => { s.tidebook.balanceTenths = 59; const atoll = loseAtoll(s); tideSign(s, ctx, { atoll, stake: 5 }, l.emit, l.reject); turn(s); tideSettle(s, ctx, { period: 0 }, l.emit, l.reject); return { atoll, stake: 5, startingBalanceTenths: 59 }; }),
+    run('lose-courtesy-balance-10', (s, l) => { s.tidebook.balanceTenths = 60; const atoll = loseAtoll(s); tideSign(s, ctx, { atoll, stake: 5 }, l.emit, l.reject); turn(s); tideSettle(s, ctx, { period: 0 }, l.emit, l.reject); return { atoll, stake: 5, startingBalanceTenths: 60 }; }),
     run('torn-refund', (s, l) => { const atoll = candsFor(s)[0].atoll; tideSign(s, ctx, { atoll, stake: 7 }, l.emit, l.reject); tideTear(s, ctx, {}, l.emit, l.reject); return { atoll, stake: 7 }; }),
   ];
 }
@@ -119,7 +125,7 @@ function fishCheckpoints(seed, params, toggles, ticks) {
   for (let t = 0; t < ticks; t++) {
     while (ti < toggles.length && toggles[ti] <= t) { pressed = !pressed; ti++; }
     sim.step(pressed);
-    if (t === 0 || (t + 1) % 360 === 0 || t + 1 === ticks) cps.push({ t: t + 1, bar: sim.bar, fish: sim.fish, tgt: sim.tgt, prog: sim.prog, inside: sim.inside });
+    if (t === 0 || (t + 1) % 120 === 0 || t + 1 === ticks) cps.push({ t: t + 1, bar: sim.bar, fish: sim.fish, tgt: sim.tgt, prog: sim.prog, inside: sim.inside });
   }
   return cps;
 }
@@ -135,6 +141,7 @@ function fishFamily(ctx) {
     const params = ctx.rules.fightParams(sp, ctx.rules.fightDifficulty(sp, weight), 0, 0, 0); params.maxTicks = ctx.maxTicks;
     vectors.push(fishVector(`${style}-landed`, style, landedSeeds[i], sp, params, pickToggles(landedSeeds[i], params, null, 'landed', false)));
     vectors.push(fishVector(`${style}-escaped`, style, 12345, sp, params, pickToggles(12345, params, null, 'escaped', false)));
+    if (i === 0) vectors.push(fishVector('steady-escaped-active', style, 12345, sp, params, runPolicy(12345, params, null, ESC_POLICIES[2], false).toggles));
   }
   const sp = DATA.species.species.find((s) => s.fight === 4);
   const weight = Math.round(Math.sqrt(sp.typicalLo * sp.typicalHi) * 100);
@@ -173,6 +180,81 @@ function titanFamily(ctx) {
   });
   vectors.push(titanVector(ctx, 'titan-0-timeout-2400', 0, 7, Array.from({ length: 48 }, (_, i) => i * 50)));
   return vectors;
+}
+function tagTitanVectors(ctx) {
+  const cases = [
+    ['commodore-ordinary-solo', 0, 1, 0, 0, 0],
+    ['commodore-trophy-wake', 0, 23, 12, 1, 1],
+    ['comma-record-stampede', 2, 44, 60, 2, 2],
+    ['ledger-ordinary-stampede', 5, 1, 60, 0, 3],
+  ];
+  return cases.map(([label, titanId, rngSeed, crowd, priorLandings, period]) => {
+    const state = createInitialState(ctx, { seed: rngSeed, callSign: 'Warden 27' });
+    state.rng = new SplitMix64(rngSeed);
+    const titan = ctx.titans.find((t) => t.id === titanId);
+    state.player.log.titanLandings[titanId] = priorLandings;
+    for (let i = 0; i < priorLandings; i++) state.player.log.titanStamps[titanId][i] = true;
+    const row = wakeRowForCrowd(DATA.gameplay.wakeBonus, crowd);
+    const atollIndex = 0, atollName = ctx.atollNames[atollIndex];
+    const wake = { crowd, badge: row.badge ?? null, bountyMult: row.bountyMult ?? 1, biteDeltaS: row.biteDeltaS ?? 0, promoteBand: row.promoteBand ?? 0, atollIndex, atollName };
+    state.fight = { isTitan: true, titanId, titanName: titan.name, seed: 0, params: null, phases: null, pauseOnPhaseChange: false, ready: true, period, wake, atollIndex, atollName };
+    const rngInitialState = state.rng.s.toString();
+    const log = collect();
+    tagTitan(state, ctx, { type: 'C_TAG' }, log.emit, log.reject, null);
+    const result = log.events.find((e) => e.type === 'S_TAG_RESULT') ?? null;
+    return {
+      label, titanId, seed: rngSeed, period, crowd, priorLandings,
+      wake: { badge: wake.badge, bountyMult: wake.bountyMult, promoteBand: wake.promoteBand },
+      rngInitialState, rngAfterState: state.rng.s.toString(),
+      rejected: log.events.find((e) => e.type === 'S_REJECT') ?? null, result,
+      state: {
+        cashCents: state.player.cashCents, taggedPeriods: state.player.taggedPeriods.slice(),
+        landings: state.player.log.titanLandings[titanId], stamps: state.player.log.titanStamps[titanId].slice(),
+        bestWeightHundredths: state.player.log.titanBestWeightHundredths[titanId],
+      },
+    };
+  });
+}
+function crateCase(ctx, label, opts) {
+  const state = createInitialState(ctx, { seed: opts.seed ?? 42, callSign: 'Warden 27' });
+  state.tick = opts.tick ?? 0;
+  if (opts.docked) { const a = ctx.atolls.find((x) => x.index === 0); state.player.x = a.cx; state.player.y = a.cy; }
+  state.player.launchLevel = opts.launchLevel ?? 0;
+  state.player.cashCents = opts.cashCents ?? 0;
+  if (opts.bought) state.crates.bought = opts.bought.slice();
+  if (opts.sinceEpic) state.crates.sinceEpic = opts.sinceEpic.slice();
+  if (opts.sinceLegendary) state.crates.sinceLegendary = opts.sinceLegendary.slice();
+  if (opts.pendingPick !== undefined) state.crates.pendingPick = opts.pendingPick;
+  const initial = { tick: state.tick, docked: !!opts.docked, launchLevel: state.player.launchLevel, cashCents: state.player.cashCents, bought: state.crates.bought.slice(), sinceEpic: state.crates.sinceEpic.slice(), sinceLegendary: state.crates.sinceLegendary.slice(), pendingPick: state.crates.pendingPick, rngState: state.rng.s.toString() };
+  const log = collect();
+  const open = { type: 'C_OPEN_CRATE', tier: opts.tier };
+  openCrate(state, ctx, open, log.emit, log.reject);
+  const rngAfterOpenState = state.rng.s.toString();
+  const pick = opts.pickIndex !== undefined ? { type: 'C_PICK_CRATE', index: opts.pickIndex } : null;
+  if (pick) pickCrate(state, ctx, pick, log.emit, log.reject);
+  return {
+    label, seed: opts.seed ?? 42, initial, open, pick, rngInitialState: initial.rngState, rngAfterOpenState, rngAfterState: state.rng.s.toString(), events: log.events,
+    state: { cashCents: state.player.cashCents, stats: state.player.stats.slice(), eff: state.player.eff.slice(), crates: { bought: state.crates.bought.slice(), sinceEpic: state.crates.sinceEpic.slice(), sinceLegendary: state.crates.sinceLegendary.slice(), pendingPick: state.crates.pendingPick ? { tier: state.crates.pendingPick.tier, priceCents: state.crates.pendingPick.priceCents } : null } },
+  };
+}
+function economyFamily(ctx) {
+  const dockedBase = { docked: true, launchLevel: 0, cashCents: 5000 };
+  const gating = [
+    crateCase(ctx, 'locked', { ...dockedBase, tick: 900, tier: 0 }),
+    crateCase(ctx, 'not-at-town', { docked: false, launchLevel: 0, cashCents: 5000, tier: 0 }),
+    crateCase(ctx, 'pending-box', { ...dockedBase, tier: 0, pendingPick: { tier: 0, priceCents: 1000, cards: [] } }),
+    crateCase(ctx, 'need-boat', { ...dockedBase, tier: 1 }),
+    crateCase(ctx, 'sold-out', { ...dockedBase, tier: 0, bought: [20, 0, 0] }),
+    crateCase(ctx, 'no-money', { ...dockedBase, cashCents: 999, tier: 0 }),
+  ];
+  const revealPick = [crateCase(ctx, 'normal-reveal-pick', { ...dockedBase, seed: 42, tier: 0, pickIndex: 1 })];
+  const pity = [
+    crateCase(ctx, 'first-box-rare-floor', { ...dockedBase, seed: 1, tier: 0 }),
+    crateCase(ctx, 'non-first-no-rare-floor', { ...dockedBase, seed: 2, tier: 0, bought: [1, 0, 0] }),
+    crateCase(ctx, 'forced-epic-pity', { ...dockedBase, seed: 1, tier: 0, bought: [1, 0, 0], sinceEpic: [9, 0, 0] }),
+    crateCase(ctx, 'forced-legendary-pity', { docked: true, launchLevel: 2, cashCents: 100000, seed: 1, tier: 2, bought: [0, 0, 1], sinceLegendary: [0, 0, 24] }),
+  ];
+  return { gating, revealPick, pity };
 }
 function castTimerCase(ctx, label, { seed = DATA.gameplay.demoSeed, tick = 0, firstCastDone = false, player = null, cast }) {
   const state = createInitialState(ctx, { seed, callSign: 'Warden 27' });
@@ -219,11 +301,6 @@ function rulesFamily(ctx) {
   const fishValueCents = [];
   for (const id of [0, 5]) { const sp = spById(id); for (const marketEff of [0, 0.25, 0.5]) fishValueCents.push({ speciesId: id, weightHundredths: 1234, marketEff, valueCents: R.fishValueCents(sp, 1234, marketEff) }); }
   const bountyCents = [0, 5, 6].map((id) => ({ speciesId: id, weightHundredths: 1234, bountyCents: R.bountyCents(spById(id), 1234) }));
-  const titanBounty = [];
-  for (const titanId of [0, 2]) {
-    const titan = DATA.titans.find((t) => t.id === titanId);
-    for (const band of DATA.gameplay.bands) for (const wakeMult of [1, 1.3]) titanBounty.push({ titanId, baseBountyCents: titan.baseBountyCents, bandMult: band.mult, wakeMult, bountyCents: Math.round((titan.baseBountyCents * band.mult * wakeMult) / 100) * 100 });
-  }
   const wakeRows = [0, 9, 10, 49, 50, 100].map((crowd) => {
     const row = wakeRowForCrowd(DATA.gameplay.wakeBonus, crowd);
     return { crowd, badge: row.badge ?? null, minCrowd: row.minCrowd, maxCrowd: row.maxCrowd, bountyMult: row.bountyMult ?? 1, biteDeltaS: row.biteDeltaS ?? 0, promoteBand: row.promoteBand ?? 0 };
@@ -233,14 +310,21 @@ function rulesFamily(ctx) {
   const boxPriceCents = [];
   for (const box of DATA.crates.crates) for (const bought of [0, 1, 5, 10, 19]) boxPriceCents.push({ tier: box.tier, bought, priceCents: R.boxPriceCents(box, bought) });
   const boxOdds = [];
-  for (const tier of [0, 2]) {
+  const pushOdds = (tier, label, sinceEpic, sinceLegendary) => { const box = DATA.crates.crates.find((c) => c.tier === tier); boxOdds.push({ tier, label, sinceEpic, sinceLegendary, odds: R.boxOdds(box, sinceEpic, sinceLegendary) }); };
+  for (const tier of [0, 1, 2]) {
     const box = DATA.crates.crates.find((c) => c.tier === tier);
-    const cases = [['base', 0, 0], ['epic-soft', box.epicSoft ?? 0, 0], ['epic-hard', box.epicPity, 0]];
-    if (box.pLegendary > 0 && box.legendarySoft != null && box.legendaryPity != null) cases.push(['legendary-soft', 0, box.legendarySoft], ['legendary-hard', 0, box.legendaryPity]);
-    for (const [label, sinceEpic, sinceLegendary] of cases) boxOdds.push({ tier, label, sinceEpic, sinceLegendary, odds: R.boxOdds(box, sinceEpic, sinceLegendary) });
+    pushOdds(tier, 'base', 0, 0);
+    for (const sinceEpic of [4, 5, 6]) pushOdds(tier, 'epic-soft', sinceEpic, 0);
+    if (box.pLegendary > 0 && box.legendarySoft != null && box.legendaryPity != null) {
+      for (const sinceLegendary of [box.legendarySoft - 1, box.legendarySoft, box.legendarySoft + 1]) pushOdds(tier, 'legendary-soft', 0, sinceLegendary);
+      for (const sinceLegendary of [box.legendaryPity - 1, box.legendaryPity, box.legendaryPity + 1]) pushOdds(tier, 'legendary-hard', 0, sinceLegendary);
+    }
   }
   const odds = R.boxOdds(DATA.crates.crates.find((c) => c.tier === 2), 0, 0);
-  const tierFromU = [0, 0.001, 0.01, 0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.999].map((u) => ({ odds, u, tier: R.tierFromU(odds, u) }));
+  const tierFromU = [0, 0.0799999999, 0.08, 0.0800000001, 0.3799999999, 0.38, 0.3800000001, 0.7999999999, 0.8, 0.8000000001, 0.999].map((u) => ({ odds, u, tier: R.tierFromU(odds, u) }));
+  const rollBand = [0, 0.8499999999, 0.85, 0.9699999999, 0.97, 1].map((u) => ({ u, band: R.rollBand(u) }));
+  const boostAmount = [];
+  for (let rarity = 0; rarity < DATA.species.rarities.length; rarity++) for (const u of [0, 0.5, 1]) boostAmount.push({ rarity, u, boost: R.boostAmount(rarity, u) });
   const hs = new HotspotPath(DATA.gameplay.demoSeed, DATA.gameplay);
   const biteTimers = [
     castTimerCase(ctx, 'fish-first-cast', { cast: { x: 760, y: 760 } }),
@@ -248,7 +332,7 @@ function rulesFamily(ctx) {
     castTimerCase(ctx, 'fish-nibbles', { seed: 42, cast: { x: 760, y: 760 } }),
     castTimerCase(ctx, 'titan-first-cast', { player: { x: hs.x + 10, y: hs.y + 10 }, cast: { x: hs.x, y: hs.y } }),
   ];
-  return { statEff, statEffs, fightDifficulty, fightParams, hookWindowMs, speciesWeight, pickSpecies, rollWeight, fishValueCents, bountyCents, titanBounty, wakeRows, rollTitanWeight, boxPriceCents, boxOdds, tierFromU, biteTimers };
+  return { statEff, statEffs, fightDifficulty, fightParams, hookWindowMs, speciesWeight, pickSpecies, rollWeight, fishValueCents, bountyCents, wakeRows, rollTitanWeight, boxPriceCents, boxOdds, tierFromU, rollBand, boostAmount, biteTimers };
 }
 export function generateGoldenVectors() {
   const ctx = buildContext(DATA);
@@ -256,9 +340,10 @@ export function generateGoldenVectors() {
     version: 1,
     splitmix64: splitmix64Family(),
     clock: clockFamily(),
-    hotspot: hotspotFamily(DATA),
+    hotspot: hotspotFamily(DATA, ctx),
     tidebook: { candidates: candidatesFamily(), payoutMultiplierCents: payoutFamily(ctx), returnsTenths: returnsFamily(ctx), scenarios: tidebookScenarios(ctx) },
-    fight: { fish: fishFamily(ctx), titan: titanFamily(ctx) },
+    fight: { fish: fishFamily(ctx), titan: titanFamily(ctx), tagTitan: tagTitanVectors(ctx) },
+    economy: economyFamily(ctx),
     rules: rulesFamily(ctx),
   };
 }

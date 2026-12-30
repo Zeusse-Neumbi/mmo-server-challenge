@@ -680,10 +680,13 @@
         "x": 525.059674874179,
         "y": 3452.6357598651025,
         "atollIndex": 4,
+        "rays": 4096,
+        "total": 86,
         "rows": [
           {
             "atoll": 5,
             "hits": 44,
+            "p": 0.5116279069767442,
             "percent": 51,
             "multiplierCents": 185,
             "multiplier": 1.85
@@ -691,6 +694,7 @@
           {
             "atoll": 0,
             "hits": 21,
+            "p": 0.2441860465116279,
             "percent": 25,
             "multiplierCents": 389,
             "multiplier": 3.89
@@ -698,6 +702,7 @@
           {
             "atoll": 8,
             "hits": 21,
+            "p": 0.2441860465116279,
             "percent": 24,
             "multiplierCents": 389,
             "multiplier": 3.89
@@ -711,10 +716,13 @@
         "x": 3523.5473019016063,
         "y": 3547.882547545436,
         "atollIndex": 5,
+        "rays": 4096,
+        "total": 86,
         "rows": [
           {
             "atoll": 1,
             "hits": 22,
+            "p": 0.2558139534883721,
             "percent": 26,
             "multiplierCents": 371,
             "multiplier": 3.71
@@ -722,6 +730,7 @@
           {
             "atoll": 9,
             "hits": 22,
+            "p": 0.2558139534883721,
             "percent": 26,
             "multiplierCents": 371,
             "multiplier": 3.71
@@ -729,6 +738,7 @@
           {
             "atoll": 4,
             "hits": 21,
+            "p": 0.2441860465116279,
             "percent": 24,
             "multiplierCents": 389,
             "multiplier": 3.89
@@ -736,6 +746,7 @@
           {
             "atoll": 6,
             "hits": 21,
+            "p": 0.2441860465116279,
             "percent": 24,
             "multiplierCents": 389,
             "multiplier": 3.89
@@ -749,10 +760,13 @@
         "x": 6523.476686950718,
         "y": 3527.298944390237,
         "atollIndex": 6,
+        "rays": 4096,
+        "total": 88,
         "rows": [
           {
             "atoll": 2,
             "hits": 22,
+            "p": 0.25,
             "percent": 25,
             "multiplierCents": 380,
             "multiplier": 3.8
@@ -760,6 +774,7 @@
           {
             "atoll": 5,
             "hits": 22,
+            "p": 0.25,
             "percent": 25,
             "multiplierCents": 380,
             "multiplier": 3.8
@@ -767,6 +782,7 @@
           {
             "atoll": 7,
             "hits": 22,
+            "p": 0.25,
             "percent": 25,
             "multiplierCents": 380,
             "multiplier": 3.8
@@ -774,6 +790,7 @@
           {
             "atoll": 10,
             "hits": 22,
+            "p": 0.25,
             "percent": 25,
             "multiplierCents": 380,
             "multiplier": 3.8
@@ -787,10 +804,13 @@
         "x": 549.3684655726393,
         "y": 504.84530260509564,
         "atollIndex": 0,
+        "rays": 4096,
+        "total": 88,
         "rows": [
           {
             "atoll": 1,
             "hits": 44,
+            "p": 0.5,
             "percent": 50,
             "multiplierCents": 190,
             "multiplier": 1.9
@@ -798,6 +818,7 @@
           {
             "atoll": 4,
             "hits": 44,
+            "p": 0.5,
             "percent": 50,
             "multiplierCents": 190,
             "multiplier": 1.9
@@ -811,6 +832,8 @@
         "x": 5000,
         "y": 5000,
         "atollIndex": -1,
+        "rays": 4096,
+        "total": 0,
         "rows": []
       }
     ],
@@ -1090,6 +1113,88 @@
         "slip": null
       },
       {
+        "name": "lose-courtesy-balance-9",
+        "seed": 45,
+        "atoll": 0,
+        "stake": 5,
+        "startingBalanceTenths": 59,
+        "events": [
+          {
+            "type": "S_TIDE_SIGNED",
+            "period": 0,
+            "atoll": 0,
+            "atollName": "Coral Keys",
+            "stake": 5,
+            "stakeTenths": 50,
+            "percent": 25,
+            "multiplierCents": 389,
+            "multiplier": 3.89,
+            "returnsTenths": 194,
+            "balanceTenths": 9
+          },
+          {
+            "type": "S_TIDE_RESULT",
+            "period": 0,
+            "hadSlip": true,
+            "outcome": "lose",
+            "pickAtoll": 0,
+            "pickAtollName": "Coral Keys",
+            "newAtoll": 5,
+            "newAtollName": "Emerald Reef",
+            "stake": 5,
+            "stakeTenths": 50,
+            "returnTenths": 0,
+            "balanceTenths": 19,
+            "courtesy": true,
+            "courtesyTenths": 10,
+            "creditTenths": 10
+          }
+        ],
+        "balanceTenths": 19,
+        "slip": null
+      },
+      {
+        "name": "lose-courtesy-balance-10",
+        "seed": 45,
+        "atoll": 0,
+        "stake": 5,
+        "startingBalanceTenths": 60,
+        "events": [
+          {
+            "type": "S_TIDE_SIGNED",
+            "period": 0,
+            "atoll": 0,
+            "atollName": "Coral Keys",
+            "stake": 5,
+            "stakeTenths": 50,
+            "percent": 25,
+            "multiplierCents": 389,
+            "multiplier": 3.89,
+            "returnsTenths": 194,
+            "balanceTenths": 10
+          },
+          {
+            "type": "S_TIDE_RESULT",
+            "period": 0,
+            "hadSlip": true,
+            "outcome": "lose",
+            "pickAtoll": 0,
+            "pickAtollName": "Coral Keys",
+            "newAtoll": 5,
+            "newAtollName": "Emerald Reef",
+            "stake": 5,
+            "stakeTenths": 50,
+            "returnTenths": 0,
+            "balanceTenths": 10,
+            "courtesy": false,
+            "courtesyTenths": 0,
+            "creditTenths": 0
+          }
+        ],
+        "balanceTenths": 10,
+        "slip": null
+      },
+      {
         "name": "torn-refund",
         "seed": 45,
         "atoll": 5,
@@ -1160,6 +1265,22 @@
             "inside": true
           },
           {
+            "t": 120,
+            "bar": 0.23130136198404583,
+            "fish": 0.38366640094768656,
+            "tgt": 0.3418733151629567,
+            "prog": 0.599999999999998,
+            "inside": true
+          },
+          {
+            "t": 240,
+            "bar": 0.26572665262745776,
+            "fish": 0.46399355099300094,
+            "tgt": 0.5025452193804085,
+            "prog": 0.8999999999999916,
+            "inside": true
+          },
+          {
             "t": 281,
             "bar": 0.40456769474339316,
             "fish": 0.4780774847088231,
@@ -1196,11 +1317,74 @@
             "inside": true
           },
           {
+            "t": 120,
+            "bar": 0,
+            "fish": 0.32737540527515574,
+            "tgt": 0.5258934766985476,
+            "prog": 0.20861999999999936,
+            "inside": false
+          },
+          {
             "t": 207,
             "bar": 0,
             "fish": 0.45024119692968173,
             "tgt": 0.5258934766985476,
             "prog": -0.000006000000000925404,
+            "inside": false
+          }
+        ]
+      },
+      {
+        "label": "steady-escaped-active",
+        "style": "steady",
+        "seed": 12345,
+        "speciesId": 0,
+        "params": {
+          "h": 0.2,
+          "fill": 0.0025,
+          "drain": 0.002398,
+          "sc": 0.735175,
+          "rs": 1.194864,
+          "style": 0,
+          "maxTicks": 7200
+        },
+        "toggles": [
+          0,
+          20,
+          40,
+          60,
+          80,
+          100,
+          120,
+          140,
+          160,
+          180
+        ],
+        "outcome": "escaped",
+        "ticks": 198,
+        "checkpoints": [
+          {
+            "t": 1,
+            "bar": 0.401023,
+            "fish": 0.49682670840039417,
+            "tgt": 0.21224161144346,
+            "prog": 0.3025,
+            "inside": true
+          },
+          {
+            "t": 120,
+            "bar": 0.5204439125902179,
+            "fish": 0.32737540527515574,
+            "tgt": 0.5258934766985476,
+            "prog": 0.18611999999999934,
+            "inside": false
+          },
+          {
+            "t": 198,
+            "bar": 0.5381805535127903,
+            "fish": 0.44230150396380186,
+            "tgt": 0.5258934766985476,
+            "prog": -0.0009240000000008443,
             "inside": false
           }
         ]
@@ -1232,6 +1416,22 @@
             "fish": 0.49140253726625815,
             "tgt": 0.37752902088686824,
             "prog": 0.3025,
+            "inside": true
+          },
+          {
+            "t": 120,
+            "bar": 0,
+            "fish": 0.1195654832552758,
+            "tgt": 0.09998544417299324,
+            "prog": 0.3911879999999994,
+            "inside": true
+          },
+          {
+            "t": 240,
+            "bar": 0,
+            "fish": 0.05004285147458441,
+            "tgt": 0.05,
+            "prog": 0.6911879999999955,
             "inside": true
           },
           {
@@ -1279,6 +1479,14 @@
             "inside": true
           },
           {
+            "t": 120,
+            "bar": 0,
+            "fish": 0.5453147082847907,
+            "tgt": 0.5543232269681262,
+            "prog": 0.22215999999999908,
+            "inside": false
+          },
+          {
             "t": 211,
             "bar": 0,
             "fish": 0.5924609613052952,
@@ -1314,6 +1522,22 @@
             "fish": 0.4860093996324926,
             "tgt": 0.04056181173407459,
             "prog": 0.3025,
+            "inside": true
+          },
+          {
+            "t": 120,
+            "bar": 0,
+            "fish": 0.04109736787200909,
+            "tgt": 0.1019717088849167,
+            "prog": 0.599999999999998,
+            "inside": true
+          },
+          {
+            "t": 240,
+            "bar": 0,
+            "fish": 0.1686002717016099,
+            "tgt": 0.18650225769650153,
+            "prog": 0.8999999999999916,
             "inside": true
           },
           {
@@ -1353,12 +1577,36 @@
             "inside": true
           },
           {
+            "t": 120,
+            "bar": 0,
+            "fish": 0.19907089123434338,
+            "tgt": 0.20651275196740762,
+            "prog": 0.599999999999998,
+            "inside": true
+          },
+          {
+            "t": 240,
+            "bar": 0,
+            "fish": 0.21049480385578578,
+            "tgt": 0.1721344115704067,
+            "prog": 0.29867199999999716,
+            "inside": false
+          },
+          {
             "t": 360,
             "bar": 0,
             "fish": 0.09785123345643996,
             "tgt": 0.0011118566329062524,
             "prog": 0.10945599999999803,
             "inside": true
+          },
+          {
+            "t": 480,
+            "bar": 0,
+            "fish": 0.43275687326028095,
+            "tgt": 0.34261489900437586,
+            "prog": 0.12407999999999884,
+            "inside": false
           },
           {
             "t": 528,
@@ -1408,6 +1656,22 @@
             "inside": true
           },
           {
+            "t": 120,
+            "bar": 0.2617412124770499,
+            "fish": 0.3665867737243643,
+            "tgt": 0.7520559468772262,
+            "prog": 0.5824999999999984,
+            "inside": true
+          },
+          {
+            "t": 240,
+            "bar": 0.2061471886210312,
+            "fish": 0.3182319585354884,
+            "tgt": 0.12417007670737804,
+            "prog": 0.8662219999999922,
+            "inside": true
+          },
+          {
             "t": 294,
             "bar": 0.10645384136479598,
             "fish": 0.21917360523595308,
@@ -1442,6 +1706,14 @@
             "tgt": 0.05408053714782,
             "prog": 0.3025,
             "inside": true
+          },
+          {
+            "t": 120,
+            "bar": 0,
+            "fish": 0.5119828493357639,
+            "tgt": 0.8586311588995159,
+            "prog": 0.19194000000000044,
+            "inside": false
           },
           {
             "t": 186,
@@ -1493,6 +1765,22 @@
             "inside": true
           },
           {
+            "t": 120,
+            "bar": 0.3052145339360115,
+            "fish": 0.3111681362369539,
+            "tgt": 0.2730277099297382,
+            "prog": 0.4167800000000002,
+            "inside": true
+          },
+          {
+            "t": 240,
+            "bar": 0.2631469293549698,
+            "fish": 0.2685961093773044,
+            "tgt": 0.21800458116922528,
+            "prog": 0.7167799999999956,
+            "inside": true
+          },
+          {
             "t": 354,
             "bar": 0.25847400330963943,
             "fish": 0.2950497525515386,
@@ -1527,6 +1815,14 @@
             "tgt": 0.8521512202708982,
             "prog": 0.3025,
             "inside": true
+          },
+          {
+            "t": 120,
+            "bar": 0,
+            "fish": 0.3969170364436579,
+            "tgt": 0.34192209549946706,
+            "prog": 0.1031800000000004,
+            "inside": false
           },
           {
             "t": 152,
@@ -1585,12 +1881,44 @@
             "inside": true
           },
           {
+            "t": 120,
+            "bar": 0.2598501584392902,
+            "fish": 0.317882940171819,
+            "tgt": 0.23765789952594785,
+            "prog": 0.3044840000000003,
+            "inside": true
+          },
+          {
+            "t": 240,
+            "bar": 0.3659523924207272,
+            "fish": 0.4271470975329603,
+            "tgt": 0.4513104830402881,
+            "prog": 0.5753739999999989,
+            "inside": true
+          },
+          {
             "t": 360,
             "bar": 0.7750342466760539,
             "fish": 0.7296867635383386,
             "tgt": 0.24203179897740482,
             "prog": 0.6541379999999928,
             "inside": false
+          },
+          {
+            "t": 480,
+            "bar": 0.11891285791817632,
+            "fish": 0.2622339514045605,
+            "tgt": 0.28600472158286716,
+            "prog": 0.7678339999999866,
+            "inside": true
+          },
+          {
+            "t": 600,
+            "bar": 0.32428719381851484,
+            "fish": 0.4710971150828459,
+            "tgt": 0.4852055442985147,
+            "prog": 0.9921479999999803,
+            "inside": true
           },
           {
             "t": 604,
@@ -2112,6 +2440,1326 @@
             "fish": 0.5314428782390201
           }
         ]
+      }
+    ],
+    "tagTitan": [
+      {
+        "label": "commodore-ordinary-solo",
+        "titanId": 0,
+        "seed": 1,
+        "period": 0,
+        "crowd": 0,
+        "priorLandings": 0,
+        "wake": {
+          "badge": null,
+          "bountyMult": 1,
+          "promoteBand": 0
+        },
+        "rngInitialState": "1",
+        "rngAfterState": "4354685564936845355",
+        "rejected": null,
+        "result": {
+          "type": "S_TAG_RESULT",
+          "period": 0,
+          "titanId": 0,
+          "titanName": "The Commodore",
+          "band": 0,
+          "bandName": "Ordinary",
+          "rolledBand": 0,
+          "promoteBand": 0,
+          "wakeBadge": null,
+          "wakeCrowd": 0,
+          "wakeBountyMult": 1,
+          "baseBountyCents": 3000,
+          "bountyCents": 3000,
+          "stampTier": "Sighted",
+          "stampTierIndex": 0,
+          "stampBonusCents": 2500,
+          "landings": 1,
+          "personalBestLb": 562.14,
+          "weightHundredths": 56214,
+          "weightLb": 562.14,
+          "newStamp": true,
+          "rankIndex": 1,
+          "rankName": "Tide Warden",
+          "points": 1,
+          "fullAlmanac": false,
+          "stampsTotal": 1,
+          "stampsMax": 18,
+          "cashCents": 5500
+        },
+        "state": {
+          "cashCents": 5500,
+          "taggedPeriods": [
+            0
+          ],
+          "landings": 1,
+          "stamps": [
+            true,
+            false,
+            false
+          ],
+          "bestWeightHundredths": 56214
+        }
+      },
+      {
+        "label": "commodore-trophy-wake",
+        "titanId": 0,
+        "seed": 23,
+        "period": 1,
+        "crowd": 12,
+        "priorLandings": 1,
+        "wake": {
+          "badge": "Wake",
+          "bountyMult": 1.15,
+          "promoteBand": 0
+        },
+        "rngInitialState": "23",
+        "rngAfterState": "4354685564936845377",
+        "rejected": null,
+        "result": {
+          "type": "S_TAG_RESULT",
+          "period": 1,
+          "titanId": 0,
+          "titanName": "The Commodore",
+          "band": 1,
+          "bandName": "Trophy",
+          "rolledBand": 1,
+          "promoteBand": 0,
+          "wakeBadge": "Wake",
+          "wakeCrowd": 12,
+          "wakeBountyMult": 1.15,
+          "baseBountyCents": 3000,
+          "bountyCents": 5200,
+          "stampTier": "Documented",
+          "stampTierIndex": 1,
+          "stampBonusCents": 5000,
+          "landings": 2,
+          "personalBestLb": 633.2,
+          "weightHundredths": 63320,
+          "weightLb": 633.2,
+          "newStamp": true,
+          "rankIndex": 2,
+          "rankName": "Wake Watcher",
+          "points": 2,
+          "fullAlmanac": false,
+          "stampsTotal": 2,
+          "stampsMax": 18,
+          "cashCents": 10200
+        },
+        "state": {
+          "cashCents": 10200,
+          "taggedPeriods": [
+            1
+          ],
+          "landings": 2,
+          "stamps": [
+            true,
+            true,
+            false
+          ],
+          "bestWeightHundredths": 63320
+        }
+      },
+      {
+        "label": "comma-record-stampede",
+        "titanId": 2,
+        "seed": 44,
+        "period": 2,
+        "crowd": 60,
+        "priorLandings": 2,
+        "wake": {
+          "badge": "Stampede",
+          "bountyMult": 1.3,
+          "promoteBand": 0
+        },
+        "rngInitialState": "44",
+        "rngAfterState": "4354685564936845398",
+        "rejected": null,
+        "result": {
+          "type": "S_TAG_RESULT",
+          "period": 2,
+          "titanId": 2,
+          "titanName": "The Comma",
+          "band": 2,
+          "bandName": "Record",
+          "rolledBand": 2,
+          "promoteBand": 0,
+          "wakeBadge": "Stampede",
+          "wakeCrowd": 60,
+          "wakeBountyMult": 1.3,
+          "baseBountyCents": 4500,
+          "bountyCents": 17600,
+          "stampTier": "Certified",
+          "stampTierIndex": 2,
+          "stampBonusCents": 10000,
+          "landings": 3,
+          "personalBestLb": 299.76,
+          "weightHundredths": 29976,
+          "weightLb": 299.76,
+          "newStamp": true,
+          "rankIndex": 2,
+          "rankName": "Wake Watcher",
+          "points": 3,
+          "fullAlmanac": false,
+          "stampsTotal": 3,
+          "stampsMax": 18,
+          "cashCents": 27600
+        },
+        "state": {
+          "cashCents": 27600,
+          "taggedPeriods": [
+            2
+          ],
+          "landings": 3,
+          "stamps": [
+            true,
+            true,
+            true
+          ],
+          "bestWeightHundredths": 29976
+        }
+      },
+      {
+        "label": "ledger-ordinary-stampede",
+        "titanId": 5,
+        "seed": 1,
+        "period": 3,
+        "crowd": 60,
+        "priorLandings": 0,
+        "wake": {
+          "badge": "Stampede",
+          "bountyMult": 1.3,
+          "promoteBand": 0
+        },
+        "rngInitialState": "1",
+        "rngAfterState": "4354685564936845355",
+        "rejected": null,
+        "result": {
+          "type": "S_TAG_RESULT",
+          "period": 3,
+          "titanId": 5,
+          "titanName": "The Ledger",
+          "band": 0,
+          "bandName": "Ordinary",
+          "rolledBand": 0,
+          "promoteBand": 0,
+          "wakeBadge": "Stampede",
+          "wakeCrowd": 60,
+          "wakeBountyMult": 1.3,
+          "baseBountyCents": 10000,
+          "bountyCents": 13000,
+          "stampTier": "Sighted",
+          "stampTierIndex": 0,
+          "stampBonusCents": 2500,
+          "landings": 1,
+          "personalBestLb": 474.57,
+          "weightHundredths": 47457,
+          "weightLb": 474.57,
+          "newStamp": true,
+          "rankIndex": 1,
+          "rankName": "Tide Warden",
+          "points": 1,
+          "fullAlmanac": false,
+          "stampsTotal": 1,
+          "stampsMax": 18,
+          "cashCents": 15500
+        },
+        "state": {
+          "cashCents": 15500,
+          "taggedPeriods": [
+            3
+          ],
+          "landings": 1,
+          "stamps": [
+            true,
+            false,
+            false
+          ],
+          "bestWeightHundredths": 47457
+        }
+      }
+    ]
+  },
+  "economy": {
+    "gating": [
+      {
+        "label": "locked",
+        "seed": 42,
+        "initial": {
+          "tick": 900,
+          "docked": true,
+          "launchLevel": 0,
+          "cashCents": 5000,
+          "bought": [
+            0,
+            0,
+            0
+          ],
+          "sinceEpic": [
+            0,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            0
+          ],
+          "pendingPick": null,
+          "rngState": "1734438223"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 0
+        },
+        "pick": null,
+        "rngInitialState": "1734438223",
+        "rngAfterOpenState": "1734438223",
+        "rngAfterState": "1734438223",
+        "events": [
+          {
+            "type": "S_REJECT",
+            "op": "C_OPEN_CRATE",
+            "reason": "LOCKED",
+            "message": "Crates pause while the tide turns."
+          }
+        ],
+        "state": {
+          "cashCents": 5000,
+          "stats": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              0,
+              0,
+              0
+            ],
+            "sinceEpic": [
+              0,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              0,
+              0,
+              0
+            ],
+            "pendingPick": null
+          }
+        }
+      },
+      {
+        "label": "not-at-town",
+        "seed": 42,
+        "initial": {
+          "tick": 0,
+          "docked": false,
+          "launchLevel": 0,
+          "cashCents": 5000,
+          "bought": [
+            0,
+            0,
+            0
+          ],
+          "sinceEpic": [
+            0,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            0
+          ],
+          "pendingPick": null,
+          "rngState": "1734438223"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 0
+        },
+        "pick": null,
+        "rngInitialState": "1734438223",
+        "rngAfterOpenState": "1734438223",
+        "rngAfterState": "1734438223",
+        "events": [
+          {
+            "type": "S_REJECT",
+            "op": "C_OPEN_CRATE",
+            "reason": "NOT_AT_TOWN",
+            "message": "Dock at a station to open a crate."
+          }
+        ],
+        "state": {
+          "cashCents": 5000,
+          "stats": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              0,
+              0,
+              0
+            ],
+            "sinceEpic": [
+              0,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              0,
+              0,
+              0
+            ],
+            "pendingPick": null
+          }
+        }
+      },
+      {
+        "label": "pending-box",
+        "seed": 42,
+        "initial": {
+          "tick": 0,
+          "docked": true,
+          "launchLevel": 0,
+          "cashCents": 5000,
+          "bought": [
+            0,
+            0,
+            0
+          ],
+          "sinceEpic": [
+            0,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            0
+          ],
+          "pendingPick": {
+            "tier": 0,
+            "priceCents": 1000,
+            "cards": []
+          },
+          "rngState": "1734438223"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 0
+        },
+        "pick": null,
+        "rngInitialState": "1734438223",
+        "rngAfterOpenState": "1734438223",
+        "rngAfterState": "1734438223",
+        "events": [
+          {
+            "type": "S_REJECT",
+            "op": "C_OPEN_CRATE",
+            "reason": "PENDING_BOX",
+            "message": "Choose one card from the open crate first."
+          }
+        ],
+        "state": {
+          "cashCents": 5000,
+          "stats": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              0,
+              0,
+              0
+            ],
+            "sinceEpic": [
+              0,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              0,
+              0,
+              0
+            ],
+            "pendingPick": {
+              "tier": 0,
+              "priceCents": 1000
+            }
+          }
+        }
+      },
+      {
+        "label": "need-boat",
+        "seed": 42,
+        "initial": {
+          "tick": 0,
+          "docked": true,
+          "launchLevel": 0,
+          "cashCents": 5000,
+          "bought": [
+            0,
+            0,
+            0
+          ],
+          "sinceEpic": [
+            0,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            0
+          ],
+          "pendingPick": null,
+          "rngState": "1734438223"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 1
+        },
+        "pick": null,
+        "rngInitialState": "1734438223",
+        "rngAfterOpenState": "1734438223",
+        "rngAfterState": "1734438223",
+        "events": [
+          {
+            "type": "S_REJECT",
+            "op": "C_OPEN_CRATE",
+            "reason": "NEED_BOAT",
+            "message": "Needs Bay Survey Launch."
+          }
+        ],
+        "state": {
+          "cashCents": 5000,
+          "stats": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              0,
+              0,
+              0
+            ],
+            "sinceEpic": [
+              0,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              0,
+              0,
+              0
+            ],
+            "pendingPick": null
+          }
+        }
+      },
+      {
+        "label": "sold-out",
+        "seed": 42,
+        "initial": {
+          "tick": 0,
+          "docked": true,
+          "launchLevel": 0,
+          "cashCents": 5000,
+          "bought": [
+            20,
+            0,
+            0
+          ],
+          "sinceEpic": [
+            0,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            0
+          ],
+          "pendingPick": null,
+          "rngState": "1734438223"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 0
+        },
+        "pick": null,
+        "rngInitialState": "1734438223",
+        "rngAfterOpenState": "1734438223",
+        "rngAfterState": "1734438223",
+        "events": [
+          {
+            "type": "S_REJECT",
+            "op": "C_OPEN_CRATE",
+            "reason": "SOLD_OUT",
+            "message": "That crate is sold out for this watch."
+          }
+        ],
+        "state": {
+          "cashCents": 5000,
+          "stats": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              20,
+              0,
+              0
+            ],
+            "sinceEpic": [
+              0,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              0,
+              0,
+              0
+            ],
+            "pendingPick": null
+          }
+        }
+      },
+      {
+        "label": "no-money",
+        "seed": 42,
+        "initial": {
+          "tick": 0,
+          "docked": true,
+          "launchLevel": 0,
+          "cashCents": 999,
+          "bought": [
+            0,
+            0,
+            0
+          ],
+          "sinceEpic": [
+            0,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            0
+          ],
+          "pendingPick": null,
+          "rngState": "1734438223"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 0
+        },
+        "pick": null,
+        "rngInitialState": "1734438223",
+        "rngAfterOpenState": "1734438223",
+        "rngAfterState": "1734438223",
+        "events": [
+          {
+            "type": "S_REJECT",
+            "op": "C_OPEN_CRATE",
+            "reason": "NO_MONEY",
+            "message": "Not enough cash for that crate."
+          }
+        ],
+        "state": {
+          "cashCents": 999,
+          "stats": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              0,
+              0,
+              0
+            ],
+            "sinceEpic": [
+              0,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              0,
+              0,
+              0
+            ],
+            "pendingPick": null
+          }
+        }
+      }
+    ],
+    "revealPick": [
+      {
+        "label": "normal-reveal-pick",
+        "seed": 42,
+        "initial": {
+          "tick": 0,
+          "docked": true,
+          "launchLevel": 0,
+          "cashCents": 5000,
+          "bought": [
+            0,
+            0,
+            0
+          ],
+          "sinceEpic": [
+            0,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            0
+          ],
+          "pendingPick": null,
+          "rngState": "1734438223"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 0
+        },
+        "pick": {
+          "type": "C_PICK_CRATE",
+          "index": 1
+        },
+        "rngInitialState": "1734438223",
+        "rngAfterOpenState": "3326683752709113377",
+        "rngAfterState": "3326683752709113377",
+        "events": [
+          {
+            "type": "S_CRATE_REVEAL",
+            "tier": 0,
+            "priceCents": 1000,
+            "cards": [
+              {
+                "index": 0,
+                "stat": 5,
+                "statKey": "bite",
+                "statName": "Bite Speed",
+                "rarity": 0,
+                "rarityName": "Common",
+                "boost": 0.011
+              },
+              {
+                "index": 1,
+                "stat": 3,
+                "statKey": "market",
+                "statName": "Market Sense",
+                "rarity": 0,
+                "rarityName": "Common",
+                "boost": 0.013
+              },
+              {
+                "index": 2,
+                "stat": 2,
+                "statKey": "rod",
+                "statName": "Rod Control",
+                "rarity": 1,
+                "rarityName": "Rare",
+                "boost": 0.038
+              }
+            ],
+            "cashCents": 4000
+          },
+          {
+            "type": "S_CRATE_KEPT",
+            "tier": 0,
+            "index": 1,
+            "stat": 3,
+            "statKey": "market",
+            "statName": "Market Sense",
+            "rarity": 0,
+            "rarityName": "Common",
+            "boost": 0.013,
+            "eff": [
+              0,
+              0,
+              0,
+              0.012832455195625314,
+              0,
+              0
+            ],
+            "stats": [
+              0,
+              0,
+              0,
+              0.013,
+              0,
+              0
+            ]
+          }
+        ],
+        "state": {
+          "cashCents": 4000,
+          "stats": [
+            0,
+            0,
+            0,
+            0.013,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0.012832455195625314,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              1,
+              0,
+              0
+            ],
+            "sinceEpic": [
+              1,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              1,
+              0,
+              0
+            ],
+            "pendingPick": null
+          }
+        }
+      }
+    ],
+    "pity": [
+      {
+        "label": "first-box-rare-floor",
+        "seed": 1,
+        "initial": {
+          "tick": 0,
+          "docked": true,
+          "launchLevel": 0,
+          "cashCents": 5000,
+          "bought": [
+            0,
+            0,
+            0
+          ],
+          "sinceEpic": [
+            0,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            0
+          ],
+          "pendingPick": null,
+          "rngState": "1734438244"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 0
+        },
+        "pick": null,
+        "rngInitialState": "1734438244",
+        "rngAfterOpenState": "3326683752709113398",
+        "rngAfterState": "3326683752709113398",
+        "events": [
+          {
+            "type": "S_CRATE_REVEAL",
+            "tier": 0,
+            "priceCents": 1000,
+            "cards": [
+              {
+                "index": 0,
+                "stat": 0,
+                "statKey": "reel",
+                "statName": "Reel Speed",
+                "rarity": 0,
+                "rarityName": "Common",
+                "boost": 0.016
+              },
+              {
+                "index": 1,
+                "stat": 3,
+                "statKey": "market",
+                "statName": "Market Sense",
+                "rarity": 0,
+                "rarityName": "Common",
+                "boost": 0.019
+              },
+              {
+                "index": 2,
+                "stat": 5,
+                "statKey": "bite",
+                "statName": "Bite Speed",
+                "rarity": 1,
+                "rarityName": "Rare",
+                "boost": 0.037
+              }
+            ],
+            "cashCents": 4000
+          }
+        ],
+        "state": {
+          "cashCents": 4000,
+          "stats": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              1,
+              0,
+              0
+            ],
+            "sinceEpic": [
+              1,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              1,
+              0,
+              0
+            ],
+            "pendingPick": {
+              "tier": 0,
+              "priceCents": 1000
+            }
+          }
+        }
+      },
+      {
+        "label": "non-first-no-rare-floor",
+        "seed": 2,
+        "initial": {
+          "tick": 0,
+          "docked": true,
+          "launchLevel": 0,
+          "cashCents": 5000,
+          "bought": [
+            1,
+            0,
+            0
+          ],
+          "sinceEpic": [
+            0,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            0
+          ],
+          "pendingPick": null,
+          "rngState": "1734438247"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 0
+        },
+        "pick": null,
+        "rngInitialState": "1734438247",
+        "rngAfterOpenState": "3326683752709113401",
+        "rngAfterState": "3326683752709113401",
+        "events": [
+          {
+            "type": "S_CRATE_REVEAL",
+            "tier": 0,
+            "priceCents": 1185,
+            "cards": [
+              {
+                "index": 0,
+                "stat": 0,
+                "statKey": "reel",
+                "statName": "Reel Speed",
+                "rarity": 0,
+                "rarityName": "Common",
+                "boost": 0.013
+              },
+              {
+                "index": 1,
+                "stat": 1,
+                "statKey": "line",
+                "statName": "Line Strength",
+                "rarity": 0,
+                "rarityName": "Common",
+                "boost": 0.017
+              },
+              {
+                "index": 2,
+                "stat": 3,
+                "statKey": "market",
+                "statName": "Market Sense",
+                "rarity": 0,
+                "rarityName": "Common",
+                "boost": 0.018
+              }
+            ],
+            "cashCents": 3815
+          }
+        ],
+        "state": {
+          "cashCents": 3815,
+          "stats": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              2,
+              0,
+              0
+            ],
+            "sinceEpic": [
+              1,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              1,
+              0,
+              0
+            ],
+            "pendingPick": {
+              "tier": 0,
+              "priceCents": 1185
+            }
+          }
+        }
+      },
+      {
+        "label": "forced-epic-pity",
+        "seed": 1,
+        "initial": {
+          "tick": 0,
+          "docked": true,
+          "launchLevel": 0,
+          "cashCents": 5000,
+          "bought": [
+            1,
+            0,
+            0
+          ],
+          "sinceEpic": [
+            9,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            0
+          ],
+          "pendingPick": null,
+          "rngState": "1734438244"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 0
+        },
+        "pick": null,
+        "rngInitialState": "1734438244",
+        "rngAfterOpenState": "3326683752709113398",
+        "rngAfterState": "3326683752709113398",
+        "events": [
+          {
+            "type": "S_CRATE_REVEAL",
+            "tier": 0,
+            "priceCents": 1185,
+            "cards": [
+              {
+                "index": 0,
+                "stat": 0,
+                "statKey": "reel",
+                "statName": "Reel Speed",
+                "rarity": 0,
+                "rarityName": "Common",
+                "boost": 0.016
+              },
+              {
+                "index": 1,
+                "stat": 3,
+                "statKey": "market",
+                "statName": "Market Sense",
+                "rarity": 1,
+                "rarityName": "Rare",
+                "boost": 0.048
+              },
+              {
+                "index": 2,
+                "stat": 5,
+                "statKey": "bite",
+                "statName": "Bite Speed",
+                "rarity": 2,
+                "rarityName": "Epic",
+                "boost": 0.071
+              }
+            ],
+            "cashCents": 3815
+          }
+        ],
+        "state": {
+          "cashCents": 3815,
+          "stats": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              2,
+              0,
+              0
+            ],
+            "sinceEpic": [
+              0,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              1,
+              0,
+              0
+            ],
+            "pendingPick": {
+              "tier": 0,
+              "priceCents": 1185
+            }
+          }
+        }
+      },
+      {
+        "label": "forced-legendary-pity",
+        "seed": 1,
+        "initial": {
+          "tick": 0,
+          "docked": true,
+          "launchLevel": 2,
+          "cashCents": 100000,
+          "bought": [
+            0,
+            0,
+            1
+          ],
+          "sinceEpic": [
+            0,
+            0,
+            0
+          ],
+          "sinceLegendary": [
+            0,
+            0,
+            24
+          ],
+          "pendingPick": null,
+          "rngState": "1734438244"
+        },
+        "open": {
+          "type": "C_OPEN_CRATE",
+          "tier": 2
+        },
+        "pick": null,
+        "rngInitialState": "1734438244",
+        "rngAfterOpenState": "3326683752709113398",
+        "rngAfterState": "3326683752709113398",
+        "events": [
+          {
+            "type": "S_CRATE_REVEAL",
+            "tier": 2,
+            "priceCents": 35559,
+            "cards": [
+              {
+                "index": 0,
+                "stat": 0,
+                "statKey": "reel",
+                "statName": "Reel Speed",
+                "rarity": 1,
+                "rarityName": "Rare",
+                "boost": 0.042
+              },
+              {
+                "index": 1,
+                "stat": 3,
+                "statKey": "market",
+                "statName": "Market Sense",
+                "rarity": 2,
+                "rarityName": "Epic",
+                "boost": 0.088
+              },
+              {
+                "index": 2,
+                "stat": 5,
+                "statKey": "bite",
+                "statName": "Bite Speed",
+                "rarity": 3,
+                "rarityName": "Legendary",
+                "boost": 0.131
+              }
+            ],
+            "cashCents": 64441
+          }
+        ],
+        "state": {
+          "cashCents": 64441,
+          "stats": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "crates": {
+            "bought": [
+              0,
+              0,
+              2
+            ],
+            "sinceEpic": [
+              0,
+              0,
+              0
+            ],
+            "sinceLegendary": [
+              0,
+              0,
+              0
+            ],
+            "pendingPick": {
+              "tier": 2,
+              "priceCents": 35559
+            }
+          }
+        }
       }
     ]
   },
@@ -2738,92 +4386,6 @@
         "bountyCents": 1234
       }
     ],
-    "titanBounty": [
-      {
-        "titanId": 0,
-        "baseBountyCents": 3000,
-        "bandMult": 1,
-        "wakeMult": 1,
-        "bountyCents": 3000
-      },
-      {
-        "titanId": 0,
-        "baseBountyCents": 3000,
-        "bandMult": 1,
-        "wakeMult": 1.3,
-        "bountyCents": 3900
-      },
-      {
-        "titanId": 0,
-        "baseBountyCents": 3000,
-        "bandMult": 1.5,
-        "wakeMult": 1,
-        "bountyCents": 4500
-      },
-      {
-        "titanId": 0,
-        "baseBountyCents": 3000,
-        "bandMult": 1.5,
-        "wakeMult": 1.3,
-        "bountyCents": 5900
-      },
-      {
-        "titanId": 0,
-        "baseBountyCents": 3000,
-        "bandMult": 3,
-        "wakeMult": 1,
-        "bountyCents": 9000
-      },
-      {
-        "titanId": 0,
-        "baseBountyCents": 3000,
-        "bandMult": 3,
-        "wakeMult": 1.3,
-        "bountyCents": 11700
-      },
-      {
-        "titanId": 2,
-        "baseBountyCents": 4500,
-        "bandMult": 1,
-        "wakeMult": 1,
-        "bountyCents": 4500
-      },
-      {
-        "titanId": 2,
-        "baseBountyCents": 4500,
-        "bandMult": 1,
-        "wakeMult": 1.3,
-        "bountyCents": 5900
-      },
-      {
-        "titanId": 2,
-        "baseBountyCents": 4500,
-        "bandMult": 1.5,
-        "wakeMult": 1,
-        "bountyCents": 6800
-      },
-      {
-        "titanId": 2,
-        "baseBountyCents": 4500,
-        "bandMult": 1.5,
-        "wakeMult": 1.3,
-        "bountyCents": 8800
-      },
-      {
-        "titanId": 2,
-        "baseBountyCents": 4500,
-        "bandMult": 3,
-        "wakeMult": 1,
-        "bountyCents": 13500
-      },
-      {
-        "titanId": 2,
-        "baseBountyCents": 4500,
-        "bandMult": 3,
-        "wakeMult": 1.3,
-        "bountyCents": 17600
-      }
-    ],
     "wakeRows": [
       {
         "crowd": 0,
@@ -3119,6 +4681,18 @@
       {
         "tier": 0,
         "label": "epic-soft",
+        "sinceEpic": 4,
+        "sinceLegendary": 0,
+        "odds": [
+          0.75,
+          0.22,
+          0.03,
+          0
+        ]
+      },
+      {
+        "tier": 0,
+        "label": "epic-soft",
         "sinceEpic": 5,
         "sinceLegendary": 0,
         "odds": [
@@ -3130,20 +4704,152 @@
       },
       {
         "tier": 0,
-        "label": "epic-hard",
-        "sinceEpic": 10,
+        "label": "epic-soft",
+        "sinceEpic": 6,
         "sinceLegendary": 0,
         "odds": [
-          0.378,
+          0.626,
           0.22,
-          0.402,
+          0.15400000000000003,
           0
+        ]
+      },
+      {
+        "tier": 1,
+        "label": "base",
+        "sinceEpic": 0,
+        "sinceLegendary": 0,
+        "odds": [
+          0.44999999999999996,
+          0.38,
+          0.15,
+          0.02
+        ]
+      },
+      {
+        "tier": 1,
+        "label": "epic-soft",
+        "sinceEpic": 4,
+        "sinceLegendary": 0,
+        "odds": [
+          0.44999999999999996,
+          0.38,
+          0.15,
+          0.02
+        ]
+      },
+      {
+        "tier": 1,
+        "label": "epic-soft",
+        "sinceEpic": 5,
+        "sinceLegendary": 0,
+        "odds": [
+          0.41200000000000003,
+          0.38,
+          0.188,
+          0.02
+        ]
+      },
+      {
+        "tier": 1,
+        "label": "epic-soft",
+        "sinceEpic": 6,
+        "sinceLegendary": 0,
+        "odds": [
+          0.374,
+          0.38,
+          0.226,
+          0.02
+        ]
+      },
+      {
+        "tier": 1,
+        "label": "legendary-soft",
+        "sinceEpic": 0,
+        "sinceLegendary": 24,
+        "odds": [
+          0.44999999999999996,
+          0.38,
+          0.15,
+          0.02
+        ]
+      },
+      {
+        "tier": 1,
+        "label": "legendary-soft",
+        "sinceEpic": 0,
+        "sinceLegendary": 25,
+        "odds": [
+          0.42866666666666664,
+          0.38,
+          0.15,
+          0.04133333333333333
+        ]
+      },
+      {
+        "tier": 1,
+        "label": "legendary-soft",
+        "sinceEpic": 0,
+        "sinceLegendary": 26,
+        "odds": [
+          0.4073333333333333,
+          0.38,
+          0.15,
+          0.06266666666666666
+        ]
+      },
+      {
+        "tier": 1,
+        "label": "legendary-hard",
+        "sinceEpic": 0,
+        "sinceLegendary": 39,
+        "odds": [
+          0.1299999999999999,
+          0.38,
+          0.15,
+          0.34
+        ]
+      },
+      {
+        "tier": 1,
+        "label": "legendary-hard",
+        "sinceEpic": 0,
+        "sinceLegendary": 40,
+        "odds": [
+          0.10866666666666669,
+          0.38,
+          0.15,
+          0.36133333333333334
+        ]
+      },
+      {
+        "tier": 1,
+        "label": "legendary-hard",
+        "sinceEpic": 0,
+        "sinceLegendary": 41,
+        "odds": [
+          0.08733333333333326,
+          0.38,
+          0.15,
+          0.3826666666666667
         ]
       },
       {
         "tier": 2,
         "label": "base",
         "sinceEpic": 0,
+        "sinceLegendary": 0,
+        "odds": [
+          0.20000000000000012,
+          0.42,
+          0.3,
+          0.08
+        ]
+      },
+      {
+        "tier": 2,
+        "label": "epic-soft",
+        "sinceEpic": 4,
         "sinceLegendary": 0,
         "odds": [
           0.20000000000000012,
@@ -3166,13 +4872,25 @@
       },
       {
         "tier": 2,
-        "label": "epic-hard",
-        "sinceEpic": 10,
+        "label": "epic-soft",
+        "sinceEpic": 6,
         "sinceLegendary": 0,
         "odds": [
-          0.15200000000000008,
+          0.1840000000000001,
           0.42,
-          0.34800000000000003,
+          0.316,
+          0.08
+        ]
+      },
+      {
+        "tier": 2,
+        "label": "legendary-soft",
+        "sinceEpic": 0,
+        "sinceLegendary": 14,
+        "odds": [
+          0.20000000000000012,
+          0.42,
+          0.3,
           0.08
         ]
       },
@@ -3190,6 +4908,30 @@
       },
       {
         "tier": 2,
+        "label": "legendary-soft",
+        "sinceEpic": 0,
+        "sinceLegendary": 16,
+        "odds": [
+          0.14800000000000008,
+          0.42,
+          0.3,
+          0.132
+        ]
+      },
+      {
+        "tier": 2,
+        "label": "legendary-hard",
+        "sinceEpic": 0,
+        "sinceLegendary": 24,
+        "odds": [
+          0,
+          0.35999999999999993,
+          0.3,
+          0.34
+        ]
+      },
+      {
+        "tier": 2,
         "label": "legendary-hard",
         "sinceEpic": 0,
         "sinceLegendary": 25,
@@ -3198,6 +4940,18 @@
           0.3339999999999999,
           0.3,
           0.36600000000000005
+        ]
+      },
+      {
+        "tier": 2,
+        "label": "legendary-hard",
+        "sinceEpic": 0,
+        "sinceLegendary": 26,
+        "odds": [
+          0,
+          0.308,
+          0.3,
+          0.392
         ]
       }
     ],
@@ -3219,7 +4973,7 @@
           0.3,
           0.08
         ],
-        "u": 0.001,
+        "u": 0.0799999999,
         "tier": 3
       },
       {
@@ -3229,27 +4983,7 @@
           0.3,
           0.08
         ],
-        "u": 0.01,
-        "tier": 3
-      },
-      {
-        "odds": [
-          0.20000000000000012,
-          0.42,
-          0.3,
-          0.08
-        ],
-        "u": 0.02,
-        "tier": 3
-      },
-      {
-        "odds": [
-          0.20000000000000012,
-          0.42,
-          0.3,
-          0.08
-        ],
-        "u": 0.1,
+        "u": 0.08,
         "tier": 2
       },
       {
@@ -3259,7 +4993,7 @@
           0.3,
           0.08
         ],
-        "u": 0.25,
+        "u": 0.0800000001,
         "tier": 2
       },
       {
@@ -3269,7 +5003,17 @@
           0.3,
           0.08
         ],
-        "u": 0.5,
+        "u": 0.3799999999,
+        "tier": 2
+      },
+      {
+        "odds": [
+          0.20000000000000012,
+          0.42,
+          0.3,
+          0.08
+        ],
+        "u": 0.38,
         "tier": 1
       },
       {
@@ -3279,7 +5023,7 @@
           0.3,
           0.08
         ],
-        "u": 0.75,
+        "u": 0.3800000001,
         "tier": 1
       },
       {
@@ -3289,7 +5033,27 @@
           0.3,
           0.08
         ],
-        "u": 0.9,
+        "u": 0.7999999999,
+        "tier": 1
+      },
+      {
+        "odds": [
+          0.20000000000000012,
+          0.42,
+          0.3,
+          0.08
+        ],
+        "u": 0.8,
+        "tier": 0
+      },
+      {
+        "odds": [
+          0.20000000000000012,
+          0.42,
+          0.3,
+          0.08
+        ],
+        "u": 0.8000000001,
         "tier": 0
       },
       {
@@ -3301,6 +5065,94 @@
         ],
         "u": 0.999,
         "tier": 0
+      }
+    ],
+    "rollBand": [
+      {
+        "u": 0,
+        "band": 0
+      },
+      {
+        "u": 0.8499999999,
+        "band": 0
+      },
+      {
+        "u": 0.85,
+        "band": 1
+      },
+      {
+        "u": 0.9699999999,
+        "band": 1
+      },
+      {
+        "u": 0.97,
+        "band": 2
+      },
+      {
+        "u": 1,
+        "band": 2
+      }
+    ],
+    "boostAmount": [
+      {
+        "rarity": 0,
+        "u": 0,
+        "boost": 0.01
+      },
+      {
+        "rarity": 0,
+        "u": 0.5,
+        "boost": 0.015
+      },
+      {
+        "rarity": 0,
+        "u": 1,
+        "boost": 0.02
+      },
+      {
+        "rarity": 1,
+        "u": 0,
+        "boost": 0.03
+      },
+      {
+        "rarity": 1,
+        "u": 0.5,
+        "boost": 0.04
+      },
+      {
+        "rarity": 1,
+        "u": 1,
+        "boost": 0.05
+      },
+      {
+        "rarity": 2,
+        "u": 0,
+        "boost": 0.06
+      },
+      {
+        "rarity": 2,
+        "u": 0.5,
+        "boost": 0.075
+      },
+      {
+        "rarity": 2,
+        "u": 1,
+        "boost": 0.09
+      },
+      {
+        "rarity": 3,
+        "u": 0,
+        "boost": 0.12
+      },
+      {
+        "rarity": 3,
+        "u": 0.5,
+        "boost": 0.135
+      },
+      {
+        "rarity": 3,
+        "u": 1,
+        "boost": 0.15
       }
     ],
     "biteTimers": [
