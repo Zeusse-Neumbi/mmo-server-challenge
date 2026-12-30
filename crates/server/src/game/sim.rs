@@ -60,6 +60,7 @@ impl super::World {
         if self.players[slot].as_ref().unwrap().cast.is_some() {
             self.escape(slot, ESC_MOVED);
         }
+        if self.titans.as_ref().is_some_and(|t| t.has_player(slot)) { self.cancel_titans_action(slot); }
         self.update_vessel(slot);
         if self.archipelago {
             // Anchoring (layer 1) inside a Reef Atoll auto-sells a
@@ -119,6 +120,7 @@ impl super::World {
         if dir != (0.0, 0.0) && p.cast.is_some() {
             self.escape(slot, ESC_MOVED);
         }
+        if dir != (0.0, 0.0) && self.titans.as_ref().is_some_and(|t| t.has_player(slot)) { self.cancel_titans_action(slot); }
     }
 }
 
@@ -234,6 +236,8 @@ impl super::World {
                 self.feed(FEED_FRENZY, usize::MAX, 0, 0, 0, z as u8 + 1);
             }
         }
+
+        self.simulate_titans();
 
         // stock regrowth, once a second
         if tick % TICK_HZ == 0 {
@@ -443,7 +447,7 @@ impl super::World {
         self.players.get(slot).and_then(|p| p.as_ref()).map(|p| p.conn)
     }
 
-    fn handle(&mut self, slot: usize, msg: CMsg) {
+    pub(crate) fn handle(&mut self, slot: usize, msg: CMsg) {
         match msg {
             CMsg::Hello { .. } => self.reject(slot, C_HELLO, R_BAD_STATE),
             CMsg::Move { seq, dx, dy } => self.on_move(slot, seq, dx, dy),
@@ -457,7 +461,7 @@ impl super::World {
             CMsg::OpenBox { tier } => self.on_open_box(slot, tier),
             CMsg::Pick { index } => self.on_pick(slot, index),
             CMsg::Chat { text } => self.on_chat(slot, text),
-            CMsg::Titans(_) => {}
+            CMsg::Titans(raw) => self.on_titans(slot, &raw),
             CMsg::Ext => {}
         }
     }

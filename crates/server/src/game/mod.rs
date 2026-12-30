@@ -27,6 +27,7 @@ mod ser;
 mod sim;
 mod simd;
 mod spawn;
+mod titans;
 mod types;
 
 #[cfg(test)]
@@ -59,12 +60,10 @@ use tide::map::TerrainMap;
 use tide::rng::SplitMix64;
 use tide::terrain;
 
-
 impl World {
     pub fn new(frenzy_seed: u64, map: TerrainMap) -> Self {
         Self::with_rng_mix(frenzy_seed, map, now_nanos())
     }
-
     /// Deterministic constructor for benchmarks: same seed mixing as `new`
     /// but without wall-clock entropy, so identical arguments produce
     /// identical RNG streams (spawn draws, zone-frenzy schedules).
@@ -72,7 +71,9 @@ impl World {
         Self::with_rng_mix(frenzy_seed, map, 0)
     }
 
-    fn with_rng_mix(frenzy_seed: u64, map: TerrainMap, mix: u64) -> Self {
+    fn with_rng_mix(frenzy_seed: u64, map: TerrainMap, mix: u64) -> Self { Self::with_rng_mix_mode(frenzy_seed, map, mix, resolve_gameplay(std::env::var("TIDE_GAMEPLAY").ok().as_deref())) }
+    #[cfg(test)] pub(crate) fn new_seeded_mode(frenzy_seed: u64, map: TerrainMap, gp: GameplayMode) -> Self { Self::with_rng_mix_mode(frenzy_seed, map, 0, gp) }
+    fn with_rng_mix_mode(frenzy_seed: u64, map: TerrainMap, mix: u64, gameplay: GameplayMode) -> Self {
         let big = HotspotPath::new(frenzy_seed, &map);
         let g = game();
         let mut rng = SplitMix64(frenzy_seed ^ 0xA5A5_5A5A_DEAD_BEEF ^ mix);
@@ -127,6 +128,7 @@ impl World {
             last_world: Vec::new(),
             online: 0,
             archipelago,
+            titans: (gameplay == GameplayMode::Titans).then(|| titans::TitansWorld::new(frenzy_seed)),
             active_casts: Vec::new(),
             cast_idx: Vec::new(),
             udp: false,
@@ -139,7 +141,6 @@ impl World {
     }
 
     // ------------------------------------------------------------ players
-
     pub fn add_player(&mut self, conn: u32, shared: Peer, name: &str) {
         let slot = self.free.pop().unwrap_or_else(|| {
             self.alive.push(false);
@@ -272,6 +273,7 @@ impl World {
 
     pub fn remove_player(&mut self, slot: usize) {
         self.cast_remove(slot);
+        if let Some(tw) = self.titans.as_mut() { tw.players.remove(&slot); tw.clear_player_bit(slot); }
         // Phase 2.3 tombstone: snapshot the departed player's ring
         // BEFORE the slot is freed / possibly reused this same tick,
         // so surveys can still decide its exact LEAVE owed.
@@ -308,7 +310,6 @@ impl World {
         self.online -= 1;
     }
 
-
     pub fn end_tick(&mut self) {
         if !self.chats.is_empty() {
             for i in 0..self.chat_idx.len() {
@@ -329,7 +330,6 @@ pub(super) fn stock_cell(x: f32, y: f32) -> usize {
     let cy = ((y as f64 / STOCK_CELL) as usize).min(STOCK_GRID - 1);
     cy * STOCK_GRID + cx
 }
-
 pub(super) fn dev_cheats() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("DEV_CHEATS").map(|v| v == "1").unwrap_or(false))
@@ -353,7 +353,6 @@ fn clean_name(name: &str, id: u32) -> String {
 fn now_nanos() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
 }
-
 // ------------------------------------------------------------ tick loop
 
 #[derive(Default)]

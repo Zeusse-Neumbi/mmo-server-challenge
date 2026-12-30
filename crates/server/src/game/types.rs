@@ -45,6 +45,11 @@ pub(super) fn resolve_archipelago(map: &TerrainMap, rules: Option<&str>) -> bool
         _ => tide::archipelago::is_archipelago_map(map),
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameplayMode { Tidepool, Titans }
+pub(super) fn resolve_gameplay(raw: Option<&str>) -> GameplayMode {
+    match raw { Some("titans") => GameplayMode::Titans, _ => GameplayMode::Tidepool }
+}
 pub(super) fn spawn_uniform() -> bool {
     super::spawn::spawn_mode() != super::spawn::SpawnMode::Beach
 }
@@ -377,6 +382,8 @@ pub struct World {
     pub(crate) online: usize,
     /// Archipelago mode (auto-detected from the map): fair-play rules apply.
     pub archipelago: bool,
+    /// Sparse Tides of Titans state (None unless `TIDE_GAMEPLAY=titans`).
+    pub(crate) titans: Option<super::titans::TitansWorld>,
     /// Slots with an active cast/bite/fight; simulate() iterates only these.
     pub(crate) active_casts: Vec<usize>,
     /// Per-slot index into `active_casts` (NONE when not casting).
