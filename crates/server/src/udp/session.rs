@@ -314,7 +314,7 @@ impl IoThread {
 /// Parse a reliable message's frames into game messages. False on garbage.
 fn deliver(body: &[u8], conn: u32, inbox: &mut Vec<NetEv>, count: &mut u32) -> bool {
     match for_each_frame(body, |op, payload| match parse_client(op, payload) {
-        Some(CMsg::Ext) => {
+        Some(CMsg::Ext) | Some(CMsg::Titans(_)) => {
             *count += 1;
             true
         }

@@ -457,6 +457,7 @@ impl super::World {
             CMsg::OpenBox { tier } => self.on_open_box(slot, tier),
             CMsg::Pick { index } => self.on_pick(slot, index),
             CMsg::Chat { text } => self.on_chat(slot, text),
+            CMsg::Titans(_) => {}
             CMsg::Ext => {}
         }
     }
