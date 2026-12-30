@@ -1,0 +1,84 @@
+{
+  "dispatch": [
+    {
+      "id": "TIDE_TURN",
+      "voice": "Tide Bulletin",
+      "line": "The tide turns to {atoll}. {titan} is surfacing at the Wake."
+    },
+    {
+      "id": "TITAN_SIGHTING",
+      "voice": "Tide Bulletin",
+      "line": "Sighting confirmed: {titan} is up at {atoll}. Follow the gold Wake."
+    },
+    {
+      "id": "WAKE_CAST",
+      "voice": "Tide Bulletin",
+      "line": "The Wake is open at {atoll}. Cast inside the gold ring."
+    },
+    {
+      "id": "LAST_CALL",
+      "voice": "Tide Bulletin",
+      "line": "Last call. The Hush begins in five seconds."
+    },
+    {
+      "id": "HUSH",
+      "voice": "Tide Bulletin",
+      "line": "The Hush. {n} seconds to the turn. Hold your line."
+    },
+    {
+      "id": "STAND_BY",
+      "voice": "Tide Bulletin",
+      "line": "Stand by. The tide turns in three seconds."
+    },
+    {
+      "id": "TAG_SEEN",
+      "voice": "Tide Bulletin",
+      "line": "A Warden has tagged {titan} at {atoll}. The Wake is still up."
+    },
+    {
+      "id": "TITAN_ESCAPE",
+      "voice": "Tide Bulletin",
+      "line": "The line slipped at {atoll}. {titan} is still up."
+    },
+    {
+      "id": "TIDEBOOK_OPEN",
+      "voice": "Keepers' Pool",
+      "line": "Tidebook is open. Slips close in {n} seconds."
+    },
+    {
+      "id": "TIDEBOOK_LAST",
+      "voice": "Keepers' Pool",
+      "line": "Tidebook: books close in 5 seconds. Sign or tear up your slip."
+    },
+    {
+      "id": "TIDEBOOK_CLOSED",
+      "voice": "Keepers' Pool",
+      "line": "Books closed. The tide turns in {n} seconds."
+    },
+    {
+      "id": "TIDEBOOK_SETTLED",
+      "voice": "Keepers' Pool",
+      "line": "The tide has turned. Check your Tidebook slip for the result."
+    },
+    {
+      "id": "MARKET",
+      "voice": "Basilio Reyes",
+      "line": "Quartermaster's Table: scales checked, prices posted. Don't argue with the ledger."
+    },
+    {
+      "id": "WEATHER",
+      "voice": "Keeper Silas Tull",
+      "line": "Gale Harbor Light: wind's backing. I've told it not to. Seas slight to moderate."
+    },
+    {
+      "id": "OVERHEARD",
+      "voice": "Overheard on the Reef",
+      "line": "Overheard at Marlin Cay: Auntie Ines says breakfast first, odds after."
+    },
+    {
+      "id": "INTERVAL_CLUB",
+      "voice": "The Interval Club Hour",
+      "line": "Interval Club Hour: Station Sixty logged again. It is not a message. It is on time."
+    }
+  ]
+}

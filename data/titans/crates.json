@@ -1,0 +1,116 @@
+{
+  "launches": [
+    {
+      "level": 0,
+      "key": "skiff",
+      "name": "Station Skiff",
+      "hold": 6,
+      "priceCents": 0,
+      "zoneMax": 0
+    },
+    {
+      "level": 1,
+      "key": "bay",
+      "name": "Bay Survey Launch",
+      "hold": 15,
+      "priceCents": 10000,
+      "zoneMax": 1
+    },
+    {
+      "level": 2,
+      "key": "offshore",
+      "name": "Offshore Cruiser",
+      "hold": 30,
+      "priceCents": 75000,
+      "zoneMax": 2
+    }
+  ],
+  "stats": [
+    {
+      "key": "reel",
+      "name": "Reel Speed",
+      "cap": 0.6,
+      "description": "catches come in faster"
+    },
+    {
+      "key": "line",
+      "name": "Line Strength",
+      "cap": 0.35,
+      "description": "the fish slips less while you fight"
+    },
+    {
+      "key": "rod",
+      "name": "Rod Control",
+      "cap": 0.35,
+      "description": "taller catch bar (easier to keep the fish in)"
+    },
+    {
+      "key": "market",
+      "name": "Market Sense",
+      "cap": 0.5,
+      "description": "fish sell for more at the Quartermaster"
+    },
+    {
+      "key": "luck",
+      "name": "Lure Luck",
+      "cap": 1.0,
+      "description": "rarer and bigger fish"
+    },
+    {
+      "key": "bite",
+      "name": "Bite Speed",
+      "cap": 0.6,
+      "description": "shorter waits between casts"
+    }
+  ],
+  "crates": [
+    {
+      "tier": 0,
+      "key": "tackle",
+      "name": "Tackle Tin",
+      "launchLevel": 0,
+      "basePriceCents": 1000,
+      "maxBought": 20,
+      "pCommon": 0.75,
+      "pRare": 0.22,
+      "pEpic": 0.03,
+      "pLegendary": 0.0,
+      "epicPity": 10,
+      "epicSoft": 5,
+      "legendaryPity": null,
+      "legendarySoft": null
+    },
+    {
+      "tier": 1,
+      "key": "surveyor",
+      "name": "Surveyor's Crate",
+      "launchLevel": 1,
+      "basePriceCents": 5000,
+      "maxBought": 30,
+      "pCommon": 0.45,
+      "pRare": 0.38,
+      "pEpic": 0.15,
+      "pLegendary": 0.02,
+      "epicPity": 10,
+      "epicSoft": 5,
+      "legendaryPity": 40,
+      "legendarySoft": 25
+    },
+    {
+      "tier": 2,
+      "key": "deepsea",
+      "name": "Deep-Sea Case",
+      "launchLevel": 2,
+      "basePriceCents": 30000,
+      "maxBought": null,
+      "pCommon": 0.2,
+      "pRare": 0.42,
+      "pEpic": 0.3,
+      "pLegendary": 0.08,
+      "epicPity": 10,
+      "epicSoft": 5,
+      "legendaryPity": 25,
+      "legendarySoft": 15
+    }
+  ]
+}
