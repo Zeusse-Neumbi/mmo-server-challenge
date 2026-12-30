@@ -61,7 +61,7 @@ Decoding is **fail-closed** and rejects the whole message with
 - Optional text fields use the empty string `""` = none (`wake_badge`, reject `message`).
 - `TAG.period = 0xFFFFFFFF` (`u32::MAX`) means "period omitted".
 - Fixed arrays are written inline in index order (e.g. `6 × f64 eff`).
-- `TitansReject` codes are `TitansReject::code()` values `0..=16` (§6).
+- `TitansReject` codes are `TitansReject::code()` values `0..=16` (§5).
 - Text fields carry `len ≤ 120` UTF-8 bytes and no control characters; `CHAT.text`
   requires `1..=120` bytes, reject `message` allows `0..=120` bytes.
 - `call_sign` is `0..=16` UTF-8 bytes (empty allowed = leave default/current) and,
@@ -229,7 +229,9 @@ The concatenation of a snapshot's `SYNC_CHUNK.data` bytes is a versioned
 `TITANS_SNAPSHOT` document (not itself wrapped in an `S_TITANS` envelope). It
 mirrors `design/playable/js/sim/view.js` and uses the same primitives, sentinels,
 and finite-`f64` rules as §1. A client that sees an unknown `snapshot_version`
-ignores the snapshot without dropping the connection.
+ignores the snapshot without dropping the connection. The snapshot document
+codec and its tests are implemented in M2a (#235) / M3a (#238); this section
+freezes the schema now.
 
 ```
 u8  snapshot_version = 1
@@ -243,6 +245,7 @@ u8  hotspot_atoll
 f64 hotspot_radius
 u8  titan_id           // period % titan_count
 u16 wake_crowd
+u32 fleet_size         // nearby_count is derived client-side from core STATE
 
 // Player
 str call_sign
@@ -264,6 +267,11 @@ u8  full_almanac       // 0/1
 6 × f64 eff
 u16 hold_count
 hold_count × (u8 species_id, u32 weight_hundredths, u8 band, u64 value_cents)
+u16 stations_len
+stations_len × (u8 visited, u32 visited_tide)  // visited_tide = 0xFFFFFFFF = none
+u32 dredge_ready_tick
+u8  has_pending_use
+if 1: u32 use_reply_tick
 
 // Log / progression
 u16 seen_len, seen_len × u8 (0/1)
@@ -355,6 +363,18 @@ u8  has_last_chat
 if 1: u32 from_id, str voice, str text, u32 tick
 ```
 
+Snapshot vector bounds (the snapshot decoder in M2a/M3a checks every length
+fail-closed, and the whole reassembled document must be ≤ `MAX_SYNC_BYTES = 32768`):
+
+- `stations_len ≤ 16` (16 atolls; `visited_tide = 0xFFFFFFFF` = never visited),
+  `hold_count ≤ 30` (largest launch hold).
+- `seen_len`, `personal_best_len`, and `species_counts_len` each `≤ 255` (u8
+  species ids); `titan_count ≤ 16` and `stamp_slots ≤ 8`; `zones_len ≤ 16`.
+- `phases_len ≤ 8`; `candidates_len ≤ 16`; `landing_book_len ≤ 16`;
+  `crates_len ≤ 8`; `cards_len = 3`.
+- Every `str` is ≤ 120 UTF-8 bytes with no Unicode `Cc` control chars
+  (`call_sign ≤ 16` bytes per §1.2).
+
 ## 5. `S_TITANS` `REJECT` reason codes
 
 `TitansReject` maps the canonical `adapter.local.js` reject names to exact `u8`
@@ -403,9 +423,9 @@ Semantics for the server (M2) and clients:
    for forward compatibility.
 4. Core opcodes `< 0xA0` keep their existing strict `parse_client` drop rule:
    short/trailing/malformed core frames still return `None` and disconnect.
-5. Extension opcodes other than `0xB0` (including legacy Tidepool `0xA1–0xA8`
-   and unknown `0xA0..=0xFF` values such as `0xB7`, `0xFF`) keep their existing
-   `CMsg::Ext` ignore behavior.
+5. Legacy Tidepool `0xA1–0xA8` retain their existing Tidepool `CMsg` variants and
+   handlers; only unmapped extension opcodes (`0xA0`, `0xB7`, `0xFF`, etc.) fall
+   through to `CMsg::Ext` and are ignored.
 
 ## 7. Rust codec API (`crates/common/src/titans/proto.rs`)
 

@@ -97,6 +97,7 @@ fn text(s: String, min: usize) -> Res<String> {
 fn toggles(r: &mut Rd) -> Res<Vec<u16>> {
     let n = r.r16()? as usize;
     if n > MAX_TOGGLES { return bad(); }
+    if r.b.len().saturating_sub(r.p) < n * 2 { return bad(); }
     let mut v = Vec::with_capacity(n);
     for _ in 0..n { v.push(r.r16()?); }
     Ok(v)
@@ -158,6 +159,7 @@ pub fn encode_server(evt: &TitansEvt) -> Vec<u8> {
     b.u8(TITANS_PROTO_VERSION);
     match evt {
         TitansEvt::SyncChunk { sync_id, chunk_idx, chunk_count, data } => {
+            assert!(data.len() <= SYNC_CHUNK_MAX_DATA, "sync chunk exceeds SYNC_CHUNK_MAX_DATA");
             b.u8(0).u32(*sync_id).u16(*chunk_idx).u16(*chunk_count).u16(data.len() as u16);
             b.extend_from_slice(data);
         }
@@ -227,7 +229,7 @@ pub fn decode_server(raw: &[u8]) -> Result<TitansEvt, TitansDecodeErr> {
             for _ in 0..n { data.push(r.r8()?); }
             TitansEvt::SyncChunk { sync_id, chunk_idx, chunk_count, data }
         }
-        1 => TitansEvt::CastOk { kind: r.r8()?, x: r.rf()?, y: r.rf()?, zone: r.r8()?, titan_id: r.r8()?, wake_crowd: r.r16()?, wake_badge: r.rs()?, bite_tick: r.r32()? },
+        1 => TitansEvt::CastOk { kind: r.r8()?, x: r.rf()?, y: r.rf()?, zone: r.r8()?, titan_id: r.r8()?, wake_crowd: r.r16()?, wake_badge: text(r.rs()?, 0)?, bite_tick: r.r32()? },
         2 => TitansEvt::ReelIn { reason: r.r8()?, titan_id: r.r8()? },
         3 => TitansEvt::Nibble,
         4 => TitansEvt::Bite { window_ms: r.r32()?, deadline_tick: r.r32()?, is_titan: r.r8()?, titan_id: r.r8()? },
@@ -244,7 +246,7 @@ pub fn decode_server(raw: &[u8]) -> Result<TitansEvt, TitansDecodeErr> {
         8 => TitansEvt::TagReady { titan_id: r.r8()?, period: r.r32()?, ticks: r.r16()?, phases_reached: r.r8()? },
         9 => TitansEvt::Caught { species_id: r.r8()?, weight_hundredths: r.r32()?, band: r.r8()?, value_cents: r.r64()?, bounty_cents: r.r64()?, dex_reward_cents: r.r64()?, flags: r.r8()?, hold_count: r.r16()?, hold_cap: r.r16()?, cash_cents: r.r64()? },
         10 => TitansEvt::Escaped { kind: r.r8()?, reason: r.r8()?, titan_id: r.r8()?, period: r.r32()?, ticks: r.r16()? },
-        11 => TitansEvt::TagResult { period: r.r32()?, titan_id: r.r8()?, band: r.r8()?, rolled_band: r.r8()?, promote_band: r.r8()?, wake_badge: r.rs()?, wake_crowd: r.r16()?, wake_bounty_mult: r.rf()?, base_bounty_cents: r.r64()?, bounty_cents: r.r64()?, stamp_tier_index: r.r8()?, stamp_bonus_cents: r.r64()?, landings: r.r32()?, personal_best_hundredths: r.r32()?, weight_hundredths: r.r32()?, new_stamp: r.r8()?, rank_index: r.r8()?, points: r.r32()?, full_almanac: r.r8()?, stamps_total: r.r16()?, stamps_max: r.r16()?, cash_cents: r.r64()? },
+        11 => TitansEvt::TagResult { period: r.r32()?, titan_id: r.r8()?, band: r.r8()?, rolled_band: r.r8()?, promote_band: r.r8()?, wake_badge: text(r.rs()?, 0)?, wake_crowd: r.r16()?, wake_bounty_mult: r.rf()?, base_bounty_cents: r.r64()?, bounty_cents: r.r64()?, stamp_tier_index: r.r8()?, stamp_bonus_cents: r.r64()?, landings: r.r32()?, personal_best_hundredths: r.r32()?, weight_hundredths: r.r32()?, new_stamp: r.r8()?, rank_index: r.r8()?, points: r.r32()?, full_almanac: r.r8()?, stamps_total: r.r16()?, stamps_max: r.r16()?, cash_cents: r.r64()? },
         12 => TitansEvt::Sell { count: r.r16()?, total_cents: r.r64()?, cash_cents: r.r64()? },
         13 => TitansEvt::Bought { kind: r.r8()?, level: r.r8()?, price_cents: r.r64()?, cash_cents: r.r64()?, hold_cap: r.r16()?, launch_level: r.r8()? },
         14 => {
@@ -273,7 +275,7 @@ pub fn decode_server(raw: &[u8]) -> Result<TitansEvt, TitansDecodeErr> {
         18 => TitansEvt::TideTorn { period: r.r32()?, refund_tenths: r.r32()?, balance_tenths: r.r64()? },
         19 => TitansEvt::TideLocked { period: r.r32()?, had_slip: r.r8()?, atoll: r.r8()?, stake: r.r16()? },
         20 => TitansEvt::TideResult { period: r.r32()?, had_slip: r.r8()?, outcome: r.r8()?, pick_atoll: r.r8()?, new_atoll: r.r8()?, stake: r.r16()?, stake_tenths: r.r32()?, return_tenths: r.r32()?, balance_tenths: r.r64()?, courtesy: r.r8()?, courtesy_tenths: r.r32()?, credit_tenths: r.r32()? },
-        21 => TitansEvt::Chat { from_id: r.r32()?, voice: r.rs()?, text: text(r.rs()?, 1)?, tick: r.r32()? },
+        21 => TitansEvt::Chat { from_id: r.r32()?, voice: text(r.rs()?, 0)?, text: text(r.rs()?, 1)?, tick: r.r32()? },
         22 => TitansEvt::Reject { cmd_kind: r.r8()?, reason: TitansReject::from_code(r.r8()?)?, message: text(r.rs()?, 0)? },
         _ => return Err(TitansDecodeErr::UnknownKind),
     };
