@@ -1,5 +1,4 @@
 //! Chunked `SYNC` snapshot codec (docs/TITANS_PROTOCOL.md §4).
-use super::{default_call_sign, TitansPlayer};
 use crate::game::{row_buckets::{PER_CELL, WIDE}, types::{Grid, CELL, GRID, TICK_HZ}, World};
 use tide::core::core; use tide::proto::{Put, Rd};
 use tide::titans::clock::{hotspot_atoll, lock_tick, period_of, phase_at, tick_in_period, titan_id_for_period, Phase as ClockPhase};
@@ -19,7 +18,7 @@ fn put_result(b: &mut Vec<u8>, r: &SettleResult) {
     b.u32(r.period as u32).u8(r.had_slip as u8).u8(outcome_code(r.outcome)).u8(pick).str(r.pick_atoll_name.unwrap_or(""))
         .u8(new).str(r.new_atoll_name.unwrap_or("")).u16(r.stake as u16).u32(r.stake_tenths as u32).u32(r.return_tenths as u32)
         .u64(r.balance_tenths).u8(r.courtesy as u8).u32(r.courtesy_tenths as u32).u32(r.credit_tenths as u32); }
-fn docked_at(x: f64, y: f64) -> bool { tide::archipelago::nearest_atoll(x, y).1 <= titans_data().gameplay.world.dock_radius }
+pub(super) fn docked_at(x: f64, y: f64) -> bool { tide::archipelago::nearest_atoll(x, y).1 <= titans_data().gameplay.world.dock_radius }
 fn wake_crowd(grid: &Grid, alive: &[bool], xs: &[f32], ys: &[f32], hx: f64, hy: f64) -> u16 {
     let r = titans_data().gameplay.world.wake_crowd_radius; let (r2, mut n) = (r * r, 0u32);
     if grid.gen == 0 {
@@ -159,21 +158,21 @@ pub(crate) fn decode_snapshot(raw: &[u8]) -> Res<Snapshot> {
 impl World {
     pub(crate) fn on_titans_sync(&mut self, slot: usize, call_sign: &str) {
         if self.titans.as_ref().and_then(|tw| tw.players.get(&slot)).is_some_and(|tp| self.tick < tp.sync_ready_tick) { return self.emit_titans(slot, &TitansEvt::Reject { cmd_kind: 0, reason: TitansReject::Rate, message: String::new() }); }
-        let default = default_call_sign(&self.names[slot]); let now = self.tick; let tick = now as i64; let period = period_of(tick);
+        self.ensure_titans_clock_current(); self.ensure_titans_player(slot);
+        let now = self.tick; let tick = now as i64; let period = period_of(tick);
         let (x, y) = (self.xs[slot] as f64, self.ys[slot] as f64);
         let (atoll, dist) = tide::archipelago::nearest_atoll(x, y); let docked = dist <= titans_data().gameplay.world.dock_radius;
         let sync_id = {
             let Some(tw) = self.titans.as_mut() else { return; };
-            tw.hotspot.seek(period.max(0) as u64); let (hx, hy) = (tw.hotspot.x, tw.hotspot.y); let id = tw.alloc_sync_id();
+            let (hx, hy) = (tw.hotspot.x, tw.hotspot.y); let id = tw.alloc_sync_id();
             let key = period.max(0) as u32;
             if tw.cached_candidates.0 != key { tw.cached_candidates = (key, candidates(hx, hy)); }
             if tw.cached_wake_crowd.0 != now || tw.cached_wake_crowd.1 != self.grid.gen {
                 let crowd = wake_crowd(&self.grid, &self.alive, &self.xs, &self.ys, hx, hy); tw.cached_wake_crowd = (now, self.grid.gen, crowd);
             }
-            if !tw.players.contains_key(&slot) { tw.set_player_bit(slot); tw.players.insert(slot, TitansPlayer::new(default)); }
             let tp = tw.players.get_mut(&slot).unwrap();
             if !call_sign.is_empty() { tp.call_sign = call_sign.to_string(); }
-            tp.tidebook.tick = tick; tp.tidebook.period = period; tp.tidebook.set_hotspot(period, hx, hy); tp.tidebook.hotspots.retain(|&p, _| p + 9 >= period);
+            tp.tidebook.tick = tick; tp.tidebook.period = period; tp.tidebook.set_hotspot(period, hx, hy); tp.tidebook.hotspots.retain(|&p, _| p <= period && p + 9 >= period);
             tp.sync_ready_tick = now.saturating_add(TICK_HZ);
             if docked && !tp.stations_visited[atoll] { tp.stations_visited[atoll] = true; tp.stations_visited_tide[atoll] = period.max(0) as u32; }
             id

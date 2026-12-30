@@ -1,12 +1,16 @@
 //! Sparse Tides of Titans state attached to `World` (docs/TITANS_PROTOCOL.md).
+mod economy;
 #[allow(dead_code)]
 mod sync;
+mod tidebook;
+#[cfg(test)]
+mod econ_tests;
 #[cfg(test)]
 mod tests;
 use super::World;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use tide::proto::*;
-use tide::titans::clock::{period_of, TitansHotspotPath};
+use tide::titans::clock::{Hotspot, TitansHotspotPath};
 use tide::titans::data::titans_data;
 use tide::titans::proto::*;
 use tide::titans::rules;
@@ -57,11 +61,14 @@ impl TitansPlayer {
 }
 pub(crate) struct TitansWorld {
     pub players: HashMap<usize, TitansPlayer>, pub player_bits: Vec<u64>,
-    pub hotspot: TitansHotspotPath, pub next_sync_id: u32, pub cached_candidates: (u32, Vec<Candidate>),
-    pub cached_wake_crowd: (u32, u32, u16),
+    pub hotspot: TitansHotspotPath, pub hotspot_history: BTreeMap<u32, Hotspot>, pub last_period: u32, pub last_locked_period: Option<u32>,
+    pub next_sync_id: u32, pub cached_candidates: (u32, Vec<Candidate>), pub cached_wake_crowd: (u32, u32, u16),
 }
 impl TitansWorld {
-    pub(crate) fn new(seed: u64) -> Self { Self { players: HashMap::new(), player_bits: Vec::new(), hotspot: TitansHotspotPath::new(seed), next_sync_id: 1, cached_candidates: (u32::MAX, Vec::new()), cached_wake_crowd: (u32::MAX, u32::MAX, 0) } }
+    pub(crate) fn new(seed: u64) -> Self {
+        let hotspot = TitansHotspotPath::new(seed); let mut hotspot_history = BTreeMap::new(); hotspot_history.insert(0, Hotspot::at(hotspot.x, hotspot.y));
+        Self { players: HashMap::new(), player_bits: Vec::new(), hotspot, hotspot_history, last_period: 0, last_locked_period: None, next_sync_id: 1, cached_candidates: (u32::MAX, Vec::new()), cached_wake_crowd: (u32::MAX, u32::MAX, 0) }
+    }
     #[inline] pub(crate) fn has_player(&self, slot: usize) -> bool { self.player_bits.get(slot >> 6).is_some_and(|&w| (w >> (slot & 63)) & 1 != 0) }
     pub(crate) fn set_player_bit(&mut self, slot: usize) {
         let i = slot >> 6; if i >= self.player_bits.len() { self.player_bits.resize(i + 1, 0); } self.player_bits[i] |= 1u64 << (slot & 63);
@@ -86,11 +93,16 @@ pub(crate) fn cmd_kind(cmd: &TitansCmd) -> u8 {
 }
 impl World {
     #[cfg(test)] pub(crate) fn enable_titans(&mut self, frenzy_seed: u64) { self.titans = Some(TitansWorld::new(frenzy_seed)); }
-    pub(crate) fn simulate_titans(&mut self) {
-        let tick = self.tick as i64;
+    pub(super) fn ensure_titans_player(&mut self, slot: usize) {
+        let cs = default_call_sign(&self.names[slot]);
         let Some(tw) = self.titans.as_mut() else { return; };
+        if !tw.players.contains_key(&slot) { tw.players.insert(slot, TitansPlayer::new(cs)); }
+        tw.set_player_bit(slot);
+    }
+    pub(crate) fn simulate_titans(&mut self) {
+        let Some(tw) = self.titans.as_ref() else { return; };
         if tw.players.is_empty() { return; }
-        tw.hotspot.seek(period_of(tick).max(0) as u64);
+        self.advance_titans_clock();
     }
     pub(crate) fn emit_titans(&mut self, slot: usize, evt: &TitansEvt) {
         let a = begin(&mut self.views[slot].events, S_TITANS);
@@ -108,6 +120,15 @@ impl World {
         };
         match cmd {
             TitansCmd::Sync { call_sign } => self.on_titans_sync(slot, &call_sign),
+            TitansCmd::Sell => self.on_titans_sell(slot),
+            TitansCmd::BuyLaunch { level } => self.on_titans_buy_launch(slot, level),
+            TitansCmd::OpenCrate { tier } => self.on_titans_open_crate(slot, tier),
+            TitansCmd::PickCrate { index } => self.on_titans_pick_crate(slot, index),
+            TitansCmd::Chat { text } => self.on_titans_chat(slot, &text),
+            TitansCmd::TideGlance => self.on_titans_tide_glance(slot),
+            TitansCmd::TideSign { atoll, stake } => self.on_titans_tide_sign(slot, atoll, stake),
+            TitansCmd::TideTear => self.on_titans_tide_tear(slot),
+            TitansCmd::TideSettle { period } => self.on_titans_tide_settle(slot, period),
             other => self.emit_titans(slot, &TitansEvt::Reject {
                 cmd_kind: cmd_kind(&other), reason: TitansReject::NotReady, message: String::new(),
             }),
