@@ -1,7 +1,7 @@
 //! Pure, IO-free Tides of Titans economy: launches, crates, pity and card picks.
 use crate::rng::SplitMix64;
 use crate::titans::data::{titans_data, Crate};
-use crate::titans::rules::{round3, stat_effs, NUM_STATS};
+use crate::titans::rules::{round3, sanitize, stat_effs, NUM_STATS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RejectReason { BadInput, BadState, Locked, NotAtTown, PendingBox, NeedBoat, SoldOut, NoMoney, Empty, AlreadyOwned }
@@ -41,10 +41,10 @@ pub fn box_price_cents(c: &Crate, bought: u32) -> u64 {
 /// Odds [common, rare, epic, legendary] with soft/hard pity.
 pub fn box_odds(c: &Crate, since_epic: u32, since_legendary: u32) -> [f64; 4] {
     let (mut e, mut l) = (c.p_epic, c.p_legendary);
-    if let Some(soft) = c.epic_soft { if since_epic >= soft { e += (since_epic - soft + 1) as f64 * (0.34 - c.p_epic).max(0.0) / (c.epic_pity as i64 - soft as i64).max(1) as f64; } }
+    if let Some(soft) = c.epic_soft { if since_epic >= soft { e += since_epic.saturating_sub(soft).saturating_add(1) as f64 * (0.34 - c.p_epic).max(0.0) / (c.epic_pity as i64 - soft as i64).max(1) as f64; } }
     if c.p_legendary > 0.0 {
         if let (Some(soft), Some(pity)) = (c.legendary_soft, c.legendary_pity) {
-            if since_legendary >= soft { l += (since_legendary - soft + 1) as f64 * (0.34 - c.p_legendary).max(0.0) / (pity as i64 - soft as i64).max(1) as f64; }
+            if since_legendary >= soft { l += since_legendary.saturating_sub(soft).saturating_add(1) as f64 * (0.34 - c.p_legendary).max(0.0) / (pity as i64 - soft as i64).max(1) as f64; }
         }
     }
     l = l.min(1.0); e = e.min(1.0 - l);
@@ -52,10 +52,10 @@ pub fn box_odds(c: &Crate, since_epic: u32, since_legendary: u32) -> [f64; 4] {
     [(1.0 - l - e - r).max(0.0), r, e, l]
 }
 pub fn tier_from_u(odds: &[f64; 4], u: f64) -> u8 {
-    if u < odds[3] { 3 } else if u < odds[3] + odds[2] { 2 } else if u < odds[3] + odds[2] + odds[1] { 1 } else { 0 }
+    let u = sanitize(u); if u < odds[3] { 3 } else if u < odds[3] + odds[2] { 2 } else if u < odds[3] + odds[2] + odds[1] { 1 } else { 0 }
 }
 pub fn boost_amount(rarity: u8, u: f64) -> f64 {
-    let r = &titans_data().species.rarities[rarity as usize]; round3(r.boost_lo + u * (r.boost_hi - r.boost_lo))
+    let r = &titans_data().species.rarities[rarity as usize]; round3(r.boost_lo + sanitize(u) * (r.boost_hi - r.boost_lo))
 }
 pub fn hold_cap(launch_level: u8) -> u32 {
     let ls = &titans_data().crates.launches; ls.get(launch_level as usize).unwrap_or(&ls[0]).hold
@@ -70,8 +70,8 @@ pub struct SellResult { pub count: usize, pub total_cents: u64, pub cash_cents: 
 pub fn sell_hold(p: &mut PlayerState, docked: bool) -> Result<SellResult, Reject> {
     if !docked { return Err(rej(RejectReason::NotAtTown, "Dock at a station to sell.")); }
     if p.hold.is_empty() { return Err(rej(RejectReason::Empty, "Your hold is empty.")); }
-    let (count, total_cents) = (p.hold.len(), p.hold.iter().sum::<u64>());
-    p.hold.clear(); p.cash_cents += total_cents;
+    let (count, total_cents) = (p.hold.len(), p.hold.iter().fold(0u64, |a, &v| a.saturating_add(v)));
+    p.hold.clear(); p.cash_cents = p.cash_cents.saturating_add(total_cents);
     Ok(SellResult { count, total_cents, cash_cents: p.cash_cents })
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +83,7 @@ pub fn buy_launch(p: &mut PlayerState, docked: bool, level: i64) -> Result<BuyLa
     let level = level as u8;
     if !docked { return Err(rej(RejectReason::NotAtTown, "Dock at a station to buy a launch.")); }
     if level <= p.launch_level { return Err(rej(RejectReason::AlreadyOwned, "You already own that launch.")); }
-    if level != p.launch_level + 1 { return Err(rej(RejectReason::NeedBoat, "Buy the next launch up first.")); }
+    if level != p.launch_level.saturating_add(1) { return Err(rej(RejectReason::NeedBoat, "Buy the next launch up first.")); }
     let l = &ls[level as usize];
     if p.cash_cents < l.price_cents { return Err(rej(RejectReason::NoMoney, "Not enough cash for that launch.")); }
     p.cash_cents -= l.price_cents; p.launch_level = level;
@@ -112,8 +112,8 @@ pub fn open_crate(p: &mut PlayerState, cr: &mut CrateState, rng: &mut SplitMix64
     let odds = box_odds(c, cr.since_epic[i], cr.since_legendary[i]);
     let mut tiers = [tier_from_u(&odds, rng.f64()), tier_from_u(&odds, rng.f64()), tier_from_u(&odds, rng.f64())];
     let rolled_best = tiers.iter().copied().max().unwrap_or(0);
-    if rolled_best < 2 && cr.since_epic[i] + 1 >= c.epic_pity { tiers[0] = 2; }
-    if c.legendary_pity.is_some_and(|pity| rolled_best < 3 && cr.since_legendary[i] + 1 >= pity) { tiers[0] = 3; }
+    if rolled_best < 2 && cr.since_epic[i].saturating_add(1) >= c.epic_pity { tiers[0] = 2; }
+    if c.legendary_pity.is_some_and(|pity| rolled_best < 3 && cr.since_legendary[i].saturating_add(1) >= pity) { tiers[0] = 3; }
     if bought == 0 && rolled_best < 1 && tiers[0] == 0 { tiers[0] = 1; }
     tiers.swap(0, rng.below(3) as usize);
     let best = tiers.iter().copied().max().unwrap_or(0);
@@ -125,9 +125,9 @@ pub fn open_crate(p: &mut PlayerState, cr: &mut CrateState, rng: &mut SplitMix64
         let (sd, rd) = (&d.crates.stats[stat as usize], &d.species.rarities[rarity as usize]);
         cards[k] = Card { index: k as u8, stat, stat_key: &sd.key, stat_name: &sd.name, rarity, rarity_name: &rd.name, boost: boost_amount(rarity, rng.f64()) };
     }
-    p.cash_cents -= price_cents; cr.bought[i] = bought + 1;
-    cr.since_epic[i] = if best >= 2 { 0 } else { cr.since_epic[i] + 1 };
-    cr.since_legendary[i] = if best >= 3 { 0 } else { cr.since_legendary[i] + 1 };
+    p.cash_cents -= price_cents; cr.bought[i] = bought.saturating_add(1);
+    cr.since_epic[i] = if best >= 2 { 0 } else { cr.since_epic[i].saturating_add(1) };
+    cr.since_legendary[i] = if best >= 3 { 0 } else { cr.since_legendary[i].saturating_add(1) };
     cr.pending_pick = Some(PendingPick { tier: c.tier, price_cents, cards });
     Ok(CrateReveal { tier: c.tier, price_cents, cards, cash_cents: p.cash_cents })
 }

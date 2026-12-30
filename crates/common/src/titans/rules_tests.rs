@@ -182,6 +182,11 @@ fn economy_launches_rank_and_timer_edges() {
     assert_eq!((hold_cap(0), hold_cap(2)), (6, 30)); assert!(zone_allowed(1, 1) && !zone_allowed(0, 1) && zone_allowed(2, 2));
     assert_eq!((compute_rank(18, 0).rank_index, compute_rank(18, 0).full_almanac, compute_rank(17, 0).rank_index, compute_rank(17, 0).full_almanac), (7, true, 6, false));
     assert_eq!((stamp_tier_index(1), stamp_bonus_cents(0), stamp_bonus_cents(1), stamp_bonus_cents(2)), (0, 2500, 5000, 10000));
+    assert_eq!((stamp_tier_index(0), stamp_bonus_cents(-1), stamp_name(-1)), (-1, 0, None));
     assert!(close(fish_bite_delay(0.5, 0.0, false, true, true), fish_bite_delay(0.5, 0.0, false, false, true) * 0.6));
+    let dry = fish_bite_delay(1.0, 0.0, false, false, true); assert!(close(dry, 15.0) && close(fish_bite_delay(1.0, 0.0, true, false, true), dry * 0.5));
     assert!(close(fish_bite_delay(1.0, 0.0, true, false, false), 2.5)); assert!(close(titan_bite_delay(0.0, 0.0, 0.5, true), 0.9));
+    let (titan, wake) = (&titans_data().titans[0], wake_row_for_crowd(0)); let mut rng = SplitMix64(1);
+    let out = tag_titan(titan, &wake, 0, [true, false, false], 999_999, 5, 1234, &mut rng);
+    assert_eq!((out.best_weight_hundredths, out.rank.points, out.cash_cents, out.new_stamp, out.stamp_bonus_cents, out.stamp_tier), (999_999, 1 + 5 / 4, 1234 + out.bounty_cents, false, 0, Some("Sighted")));
 }
