@@ -46,6 +46,9 @@ pub const S_BOBBERS: u8 = 0xA6;
 
 /// Opcodes 0xA0..=0xFF (both directions) are reserved for extensions.
 pub const EXT_FIRST: u8 = 0xA0;
+/// Tides of Titans extension range (docs/TITANS_PROTOCOL.md).
+pub const C_TITANS: u8 = 0xB0;
+pub const S_TITANS: u8 = 0xB1;
 
 /// Core STATE record: `u32 id, f32 x, f32 y, u8 flags`.
 pub const STATE_RECORD: usize = 13;
@@ -303,6 +306,8 @@ pub enum CMsg {
     OpenBox { tier: u8 },
     Pick { index: u8 },
     Chat { text: String },
+    /// Raw `C_TITANS` envelope payload (decoded by `titans::proto`).
+    Titans(Vec<u8>),
     /// Reserved extension opcode; ignored by the core game.
     Ext,
 }
@@ -348,6 +353,7 @@ pub fn parse_client(op: u8, p: &[u8]) -> Option<CMsg> {
         C_OPEN_BOX => CMsg::OpenBox { tier: r.u8()? },
         C_PICK => CMsg::Pick { index: r.u8()? },
         C_CHAT => CMsg::Chat { text: r.str()?.to_string() },
+        C_TITANS => return Some(CMsg::Titans(p.to_vec())),
         op if op >= EXT_FIRST => return Some(CMsg::Ext),
         _ => return None,
     };
@@ -418,6 +424,11 @@ pub fn put_client(buf: &mut Vec<u8>, m: &CMsg) {
         CMsg::Chat { text } => {
             let a = begin(buf, C_CHAT);
             buf.str(text);
+            end(buf, a);
+        }
+        CMsg::Titans(raw) => {
+            let a = begin(buf, C_TITANS);
+            buf.extend_from_slice(raw);
             end(buf, a);
         }
         CMsg::Ext => {}
