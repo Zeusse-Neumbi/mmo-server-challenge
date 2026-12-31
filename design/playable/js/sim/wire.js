@@ -3,7 +3,7 @@ export const C_HELLO = 0x01, C_MOVE = 0x02, C_USE = 0x03, C_LAYER = 0x04, C_TITA
 export const S_WELCOME = 0x81, S_STATE = 0x82, S_LEAVE = 0x83, S_INFO = 0x84, S_RESULT = 0x85, S_HOTSPOT = 0x86, S_TICK_END = 0x87, S_REJECT = 0x88;
 export const SYNC_CHUNK_MAX_DATA = 1200, MAX_SYNC_CHUNKS = 32, MAX_SYNC_BYTES = 32768, MAX_TOGGLES = 7200, MAX_CHAT_BYTES = 120;
 export const REJECT_NAMES = Object.freeze(['BAD_STATE', 'OUT_OF_RANGE', 'NOT_WATER', 'ZONE_LOCKED', 'COOLER_FULL', 'NOT_AT_TOWN', 'EMPTY', 'NO_MONEY', 'ALREADY_OWNED', 'NEED_BOAT', 'SOLD_OUT', 'PENDING_BOX', 'LOCKED', 'BAD_INPUT', 'RATE', 'NO_SLIP', 'NOT_READY']);
-export const CMD_NAMES = Object.freeze(['C_SYNC', 'C_CAST', 'C_REEL_IN', 'C_HOOK', 'C_FIGHT_END', 'C_TAG', 'C_SELL', 'C_BUY_LAUNCH', 'C_OPEN_CRATE', 'C_PICK_CRATE', 'C_CHAT', 'C_TIDE_GLANCE', 'C_TIDE_SIGN', 'C_TIDE_TEAR', 'C_TIDE_SETTLE']);
+export const CMD_NAMES = Object.freeze(['C_SYNC', 'C_CAST', 'C_REEL_IN', 'C_HOOK', 'C_FIGHT_END', 'C_TAG', 'C_SELL', 'C_BUY_LAUNCH', 'C_OPEN_CRATE', 'C_PICK_CRATE', 'C_CHAT', 'C_TIDE_GLANCE', 'C_TIDE_SIGN', 'C_TIDE_TEAR', 'C_TIDE_SETTLE', 'C_STANDINGS']);
 const ENC = new TextEncoder(), DEC = new TextDecoder('utf-8', { fatal: true }), CC = /\p{Cc}/u, CALLSIGN = /^[A-Za-z0-9 _.-]*$/;
 const BAD = new Error('malformed'), fail = () => { throw BAD; }, safe = (fn) => { try { return fn(); } catch { return null; } };
 export class Writer {
@@ -26,7 +26,7 @@ export const encodeUse = (seq) => frame(C_USE, new Writer().u32(seq).out()), enc
 const TITANS_CMD = {
   C_SYNC: [0, (w, m) => w.str(m.callSign ?? m.name ?? '')], C_CAST: [1, (w, m) => w.f64(m.x).f64(m.y)], C_REEL_IN: [2, () => {}], C_HOOK: [3, () => {}], C_FIGHT_END: [4, (w, m) => { const t = m.toggles || []; if (t.length > MAX_TOGGLES) fail(); w.u16(t.length); for (const v of t) w.u16(v); }],
   C_TAG: [5, (w, m) => w.u32(m.period == null ? 0xffffffff : m.period)], C_SELL: [6, () => {}], C_BUY_LAUNCH: [7, (w, m) => w.u8(m.level)], C_OPEN_CRATE: [8, (w, m) => w.u8(m.tier)], C_PICK_CRATE: [9, (w, m) => w.u8(m.index)],
-  C_CHAT: [10, (w, m) => w.str(m.text ?? '')], C_TIDE_GLANCE: [11, () => {}], C_TIDE_SIGN: [12, (w, m) => w.u8(m.atoll).u16(m.stake)], C_TIDE_TEAR: [13, () => {}], C_TIDE_SETTLE: [14, (w, m) => w.u32(m.period)],
+  C_CHAT: [10, (w, m) => w.str(m.text ?? '')], C_TIDE_GLANCE: [11, () => {}], C_TIDE_SIGN: [12, (w, m) => w.u8(m.atoll).u16(m.stake)], C_TIDE_TEAR: [13, () => {}], C_TIDE_SETTLE: [14, (w, m) => w.u32(m.period)], C_STANDINGS: [15, () => {}],
 };
 export const encodeTitansCmd = (msg) => { const e = msg && TITANS_CMD[msg.type]; if (!e) return null; const w = new Writer().u8(TITANS_PROTO_VERSION).u8(e[0]); e[1](w, msg); return frame(C_TITANS, w.out()); };
 export function encodeClientFrame(msg) {
@@ -74,7 +74,10 @@ function readTitansEvt(r) {
     case 16: { const period = r.u32(), totalSlips = r.u16(), n = r.u8(); if (n > 16) fail(); const split = []; for (let i = 0; i < n; i++) split.push({ atoll: r.u8(), count: r.u32(), percent: r.u8() }); ev = { type: 'S_TIDE_GLANCE', period, totalSlips, split, asOfTick: r.u32() }; break; }
     case 17: ev = { type: 'S_TIDE_SIGNED', period: r.u32(), atoll: r.u8(), stake: r.u16(), stakeTenths: r.u32(), percent: r.u8(), multiplierCents: r.u32(), multiplier: r.f64(), returnsTenths: r.u32(), balanceTenths: r.u64() }; break; case 18: ev = { type: 'S_TIDE_TORN', period: r.u32(), refundTenths: r.u32(), balanceTenths: r.u64() }; break; case 19: ev = { type: 'S_TIDE_LOCKED', period: r.u32(), hadSlip: r.u8(), atoll: r.u8(), stake: r.u16() }; break;
     case 20: ev = { type: 'S_TIDE_RESULT', period: r.u32(), hadSlip: r.u8(), outcome: r.u8(), pickAtoll: r.u8(), newAtoll: r.u8(), stake: r.u16(), stakeTenths: r.u32(), returnTenths: r.u32(), balanceTenths: r.u64(), courtesy: r.u8(), courtesyTenths: r.u32(), creditTenths: r.u32() }; break;
-    case 21: { const fromId = r.u32(), voice = r.str(), text = r.str(); if (!text.length) fail(); ev = { type: 'S_CHAT', fromId, voice, text, tick: r.u32() }; break; } case 22: { const cmdKind = r.u8(), reason = r.u8(); if (reason >= REJECT_NAMES.length) fail(); ev = { type: 'S_REJECT', cmdKind, reason, message: r.str() }; break; } case 23: { const atoll = r.u8(), period = r.u32(), bonusCents = r.u64(), cashCents = r.u64(); if (atoll >= 16) fail(); ev = { type: 'S_STATION_DISCOVERED', atoll, period, bonusCents, cashCents }; break; } default: fail();
+    case 21: { const fromId = r.u32(), voice = r.str(), text = r.str(); if (!text.length) fail(); ev = { type: 'S_CHAT', fromId, voice, text, tick: r.u32() }; break; } case 22: { const cmdKind = r.u8(), reason = r.u8(); if (reason >= REJECT_NAMES.length) fail(); ev = { type: 'S_REJECT', cmdKind, reason, message: r.str() }; break; } case 23: { const atoll = r.u8(), period = r.u32(), bonusCents = r.u64(), cashCents = r.u64(); if (atoll >= 16) fail(); ev = { type: 'S_STATION_DISCOVERED', atoll, period, bonusCents, cashCents }; break; }
+    case 24: { const fromId = r.u32(), callSign = r.str(16), titanId = r.u8(), band = r.u8(), weightHundredths = r.u32(), atoll = r.u8(), period = r.u32(); if (!CALLSIGN.test(callSign) || titanId >= 6 || band >= 3 || (atoll >= 16 && atoll !== 0xff)) fail(); ev = { type: 'S_TITAN_TAGGED_PEER', fromId, callSign, titanId, band, weightHundredths, atoll, period }; break; }
+    case 25: { const n = r.u8(); if (n > 5) fail(); const entries = []; for (let i = 0; i < n; i++) { const callSign = r.str(16), rankIndex = r.u8(); if (!CALLSIGN.test(callSign) || rankIndex >= 8) fail(); entries.push({ callSign, rankIndex, stamps: r.u16(), points: r.u32(), bestTitanWh: r.u32() }); } ev = { type: 'S_STANDINGS', entries, yourRank: r.u16(), totalWardens: r.u16() }; break; }
+    default: fail();
   } r.done(); return ev;
 }
 export function decodeServerFrame(op, payload) {

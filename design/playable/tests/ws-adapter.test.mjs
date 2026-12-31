@@ -40,7 +40,7 @@ function makeSnapshot() {
   return w.out();
 }
 test('wire codec: frames, client commands, server decoders, sync reassembly and snapshot', () => {
-  assert.equal(REJECT_NAMES.length, 17); assert.equal(CMD_NAMES.length, 15); assert.equal(CMD_NAMES[14], 'C_TIDE_SETTLE');
+  assert.equal(REJECT_NAMES.length, 17); assert.equal(CMD_NAMES.length, 16); assert.equal(CMD_NAMES[14], 'C_TIDE_SETTLE'); assert.equal(CMD_NAMES[15], 'C_STANDINGS');
   assert.equal(hex(encodeHello('Ada')), '05000103416461'); assert.equal(hex(encodeMove(7, 0.5, -0.25)), '0d0002070000000000003f000080be');
   assert.equal(hex(encodeUse(9)), '05000309000000'); assert.equal(hex(encodeLayer(3, 2)), '0600040300000002');
   assert.equal(hex(encodeClientFrame({ type: 'C_HELLO', callSign: 'Ada' })), '05000103416461');
@@ -49,7 +49,7 @@ test('wire codec: frames, client commands, server decoders, sync reassembly and 
     [{ type: 'C_REEL_IN' }, '0102'], [{ type: 'C_HOOK' }, '0103'], [{ type: 'C_FIGHT_END', toggles: [0, 3, 17, 60] }, '010404000000030011003c00'],
     [{ type: 'C_TAG' }, '0105ffffffff'], [{ type: 'C_SELL' }, '0106'], [{ type: 'C_BUY_LAUNCH', level: 2 }, '010702'], [{ type: 'C_OPEN_CRATE', tier: 1 }, '010801'],
     [{ type: 'C_PICK_CRATE', index: 2 }, '010902'], [{ type: 'C_CHAT', text: 'hello' }, '010a0568656c6c6f'], [{ type: 'C_TIDE_GLANCE' }, '010b'],
-    [{ type: 'C_TIDE_SIGN', atoll: 5, stake: 25 }, '010c051900'], [{ type: 'C_TIDE_TEAR' }, '010d'], [{ type: 'C_TIDE_SETTLE', period: 12 }, '010e0c000000'],
+    [{ type: 'C_TIDE_SIGN', atoll: 5, stake: 25 }, '010c051900'], [{ type: 'C_TIDE_TEAR' }, '010d'], [{ type: 'C_TIDE_SETTLE', period: 12 }, '010e0c000000'], [{ type: 'C_STANDINGS' }, '010f'],
   ];
   for (const [m, body] of cmds) { const f = encodeTitansCmd(m); assert.equal(f[2], C_TITANS); assert.equal(f[0] | (f[1] << 8), f.length - 2); assert.equal(hex(f).slice(6), body); }
   assert.equal(hex(encodeTitansCmd({ type: 'C_TAG', period: 4 })).slice(6), '010504000000');
@@ -67,6 +67,15 @@ test('wire codec: frames, client commands, server decoders, sync reassembly and 
   assert.equal(tp(22, (w) => w.u8(1).u8(17).str('')), null); // unknown reject reason 17
   assert.deepEqual(tp(23, (w) => w.u8(3).u32(4).u64(1500).u64(9500)), { op: 'S_TITANS', type: 'S_STATION_DISCOVERED', atoll: 3, period: 4, bonusCents: 1500, cashCents: 9500 });
   assert.equal(tp(23, (w) => w.u8(16).u32(0).u64(0).u64(0)), null); // atoll >= 16 rejected
+  assert.deepEqual(tp(24, (w) => w.u32(7).str('Ada').u8(2).u8(1).u32(12345).u8(0xff).u32(4)), { op: 'S_TITANS', type: 'S_TITAN_TAGGED_PEER', fromId: 7, callSign: 'Ada', titanId: 2, band: 1, weightHundredths: 12345, atoll: 255, period: 4 });
+  assert.equal(tp(24, (w) => w.u32(7).str('bad!').u8(2).u8(1).u32(1).u8(0).u32(4)), null);
+  assert.equal(tp(24, (w) => w.u32(7).str('Ada').u8(6).u8(1).u32(1).u8(0).u32(4)), null);
+  assert.equal(tp(24, (w) => w.u32(7).str('Ada').u8(2).u8(3).u32(1).u8(0).u32(4)), null);
+  assert.equal(tp(24, (w) => w.u32(7).str('Ada').u8(2).u8(1).u32(1).u8(16).u32(4)), null);
+  assert.deepEqual(tp(25, (w) => w.u8(1).str('Ada').u8(3).u16(2).u32(4).u32(12345).u16(1).u16(7)), { op: 'S_TITANS', type: 'S_STANDINGS', entries: [{ callSign: 'Ada', rankIndex: 3, stamps: 2, points: 4, bestTitanWh: 12345 }], yourRank: 1, totalWardens: 7 });
+  assert.equal(tp(25, (w) => { const e = (n) => { w.str('Ada').u8(0).u16(0).u32(0).u32(0); }; w.u8(6); for (let i = 0; i < 6; i++) e(i); w.u16(1).u16(1); }), null);
+  assert.equal(tp(25, (w) => w.u8(1).str('Ada').u8(8).u16(0).u32(0).u32(0).u16(1).u16(1)), null);
+  assert.equal(tp(25, (w) => w.u8(1).str('bad!').u8(0).u16(0).u32(0).u32(0).u16(1).u16(1)), null);
   const ra = new SyncReassembler(), p1 = new Uint8Array([1, 2, 3]), p2 = new Uint8Array(1200).fill(7), p3 = new Uint8Array([9]);
   assert.equal(ra.push(5, 1, 3, p2), null); assert.equal(ra.push(5, 2, 3, p3), null);
   const done = ra.push(5, 0, 3, p1); assert.equal(done.length, 1204); assert.equal(done[0], 1); assert.equal(done[3], 7);

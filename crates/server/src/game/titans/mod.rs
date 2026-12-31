@@ -47,7 +47,7 @@ pub(crate) struct TitansPlayer {
     pub species_counts: Vec<u32>, pub titan_landings: [u32; 6], pub titan_best_wh: [u32; 6], pub titan_stamps: [[bool; 3]; 6],
     pub titan_sighted: [bool; 6], pub sea_zone_rewards_paid: Vec<bool>, pub tagged_period: Option<u32>,
     pub first_cast_done: bool, pub titan_lockout_until: u32, pub cast: Option<TitansCast>, pub fight: Option<TitansFight>,
-    pub tidebook: Tidebook, pub tide_session: TideSession, pub crates: CrateState, pub chat_ready_tick: u32, pub sync_ready_tick: u32, pub last_chat: Option<ChatRecord>,
+    pub tidebook: Tidebook, pub tide_session: TideSession, pub crates: CrateState, pub chat_ready_tick: u32, pub standings_ready_tick: u32, pub sync_ready_tick: u32, pub last_chat: Option<ChatRecord>,
     pub tag_cache: BTreeMap<u32, TitansEvt>,
 }
 impl TitansPlayer {
@@ -65,7 +65,7 @@ impl TitansPlayer {
             tagged_period: None, first_cast_done: false, titan_lockout_until: 0, cast: None, fight: None,
             tidebook: Tidebook::new(), tide_session,
             crates: CrateState { bought: vec![0; c], since_epic: vec![0; c], since_legendary: vec![0; c], pending_pick: None },
-            chat_ready_tick: 0, sync_ready_tick: 0, last_chat: None,
+            chat_ready_tick: 0, standings_ready_tick: 0, sync_ready_tick: 0, last_chat: None,
             tag_cache: BTreeMap::new(),
         }
     }
@@ -100,7 +100,7 @@ pub(crate) fn cmd_kind(cmd: &TitansCmd) -> u8 {
         TitansCmd::Sync { .. } => 0, TitansCmd::Cast { .. } => 1, TitansCmd::ReelIn => 2, TitansCmd::Hook => 3,
         TitansCmd::FightEnd { .. } => 4, TitansCmd::Tag { .. } => 5, TitansCmd::Sell => 6, TitansCmd::BuyLaunch { .. } => 7,
         TitansCmd::OpenCrate { .. } => 8, TitansCmd::PickCrate { .. } => 9, TitansCmd::Chat { .. } => 10,
-        TitansCmd::TideGlance => 11, TitansCmd::TideSign { .. } => 12, TitansCmd::TideTear => 13, TitansCmd::TideSettle { .. } => 14,
+        TitansCmd::TideGlance => 11, TitansCmd::TideSign { .. } => 12, TitansCmd::TideTear => 13, TitansCmd::TideSettle { .. } => 14, TitansCmd::Standings => 15,
     }
 }
 impl World {
@@ -172,6 +172,7 @@ impl World {
             TitansCmd::TideSign { atoll, stake } => self.on_titans_tide_sign(slot, atoll, stake),
             TitansCmd::TideTear => self.on_titans_tide_tear(slot),
             TitansCmd::TideSettle { period } => self.on_titans_tide_settle(slot, period),
+            TitansCmd::Standings => self.on_titans_standings(slot),
         }
     }
     pub(crate) fn cancel_titans_action(&mut self, slot: usize) {

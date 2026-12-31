@@ -18,7 +18,7 @@ fn round_trip_every_command() {
     cmd(TitansCmd::OpenCrate { tier: 1 }); cmd(TitansCmd::PickCrate { index: 2 });
     cmd(TitansCmd::Chat { text: "hello tide".into() }); cmd(TitansCmd::TideGlance);
     cmd(TitansCmd::TideSign { atoll: 5, stake: 25 }); cmd(TitansCmd::TideTear);
-    cmd(TitansCmd::TideSettle { period: 12 });
+    cmd(TitansCmd::TideSettle { period: 12 }); cmd(TitansCmd::Standings);
 }
 
 #[test]
@@ -47,6 +47,8 @@ fn round_trip_every_event() {
     evt(TitansEvt::Reject { cmd_kind: 1, reason: TitansReject::OutOfRange, message: "Out of casting range.".into() });
     evt(TitansEvt::Reject { cmd_kind: 10, reason: TitansReject::Rate, message: String::new() });
     evt(TitansEvt::StationDiscovered { atoll: 5, period: 7, bonus_cents: 1500, cash_cents: 4200 });
+    evt(TitansEvt::TitanTaggedPeer { from_id: 7, call_sign: "Ada".into(), titan_id: 2, band: 1, weight_hundredths: 12_345, atoll: 0xFF, period: 4 });
+    evt(TitansEvt::Standings { entries: vec![StandingEntry { call_sign: "Ada".into(), rank_index: 3, stamps: 2, points: 4, best_titan_wh: 12_345 }], your_rank: 1, total_wardens: 7 });
     let rejects = [TitansReject::BadState, TitansReject::OutOfRange, TitansReject::NotWater, TitansReject::ZoneLocked, TitansReject::CoolerFull, TitansReject::NotAtTown, TitansReject::Empty, TitansReject::NoMoney, TitansReject::AlreadyOwned, TitansReject::NeedBoat, TitansReject::SoldOut, TitansReject::PendingBox, TitansReject::Locked, TitansReject::BadInput, TitansReject::Rate, TitansReject::NoSlip, TitansReject::NotReady];
     for (i, reason) in rejects.into_iter().enumerate() { assert_eq!(reason.code(), i as u8); evt(TitansEvt::Reject { cmd_kind: 0, reason, message: String::new() }); }
 }
@@ -86,8 +88,8 @@ fn sync_chunking_bounds_and_reassembly() {
 fn unknown_version_kind_and_parse_client_never_drops() {
     assert_eq!(decode_client(&[2, 0]), Err(TitansDecodeErr::UnknownVersion));
     assert_eq!(decode_server(&[0, 0]), Err(TitansDecodeErr::UnknownVersion));
-    assert_eq!(decode_client(&[TITANS_PROTO_VERSION, 15]), Err(TitansDecodeErr::UnknownKind));
-    assert_eq!(decode_server(&[TITANS_PROTO_VERSION, 24]), Err(TitansDecodeErr::UnknownKind));
+    assert_eq!(decode_client(&[TITANS_PROTO_VERSION, 16]), Err(TitansDecodeErr::UnknownKind));
+    assert_eq!(decode_server(&[TITANS_PROTO_VERSION, 26]), Err(TitansDecodeErr::UnknownKind));
     for raw in [vec![2, 0], vec![TITANS_PROTO_VERSION, 99], vec![TITANS_PROTO_VERSION, 1, 0], vec![]] { assert!(matches!(parse_client(C_TITANS, &raw), Some(CMsg::Titans(_))), "0xB0 must never drop: {raw:?}"); }
     let mut frame = Vec::new();
     put_client(&mut frame, &CMsg::Titans(vec![TITANS_PROTO_VERSION, 99]));
@@ -134,4 +136,11 @@ fn malformed_payloads_fail_closed() {
     mal(decode_server(&evt[..1]));
     mal(decode_server(&[TITANS_PROTO_VERSION, 22, 0, 17, 0]));
     for atoll in [16u8, 255] { mal(decode_server(&encode_server(&TitansEvt::StationDiscovered { atoll, period: 0, bonus_cents: 1500, cash_cents: 1500 }))); }
+    let peer = |call_sign: &str, titan_id: u8, band: u8, atoll: u8| TitansEvt::TitanTaggedPeer { from_id: 7, call_sign: call_sign.into(), titan_id, band, weight_hundredths: 1, atoll, period: 0 };
+    for (call_sign, titan_id, band, atoll) in [("bad!", 0, 0, 0), ("Ada", 6, 0, 0), ("Ada", 0, 3, 0), ("Ada", 0, 0, 16)] { mal(decode_server(&encode_server(&peer(call_sign, titan_id, band, atoll)))); }
+    let st = |entries: Vec<StandingEntry>| TitansEvt::Standings { entries, your_rank: 1, total_wardens: 1 };
+    let entry = |call_sign: &str, rank_index: u8| StandingEntry { call_sign: call_sign.into(), rank_index, stamps: 1, points: 1, best_titan_wh: 0 };
+    mal(decode_server(&encode_server(&st(vec![entry("Ada", 0); 6]))));
+    mal(decode_server(&encode_server(&st(vec![entry("Ada", 8)]))));
+    mal(decode_server(&encode_server(&st(vec![entry("bad!", 0)]))));
 }

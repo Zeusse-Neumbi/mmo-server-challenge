@@ -21,6 +21,7 @@ export class GameClient {
     this.feed = [];
     this.chat = [];
     this.lastFeedLine = null;
+    this.standings = null;
     this.fight = null;
     this.tagReady = false;
     this.reelDown = false;
@@ -137,6 +138,9 @@ export class GameClient {
       case 'S_TIDE_RESULT':
         this.signedPeriods.delete(ev.period);
         break;
+      case 'S_STANDINGS':
+        this.standings = ev;
+        break;
       case 'S_REJECT':
         if (ev.op === 'C_MOVE' && this._movePrev) { this.lastMoveSent = this._movePrev; this._movePrev = null; }
         break;
@@ -161,6 +165,7 @@ export class GameClient {
   signSlip(atoll, stake) { this.send({ type: 'C_TIDE_SIGN', atoll, stake }); }
   tearSlip() { this.send({ type: 'C_TIDE_TEAR' }); }
   glance() { this.send({ type: 'C_TIDE_GLANCE' }); }
+  requestStandings() { this.send({ type: 'C_STANDINGS' }); }
   sendChat(text) { this.send({ type: 'C_CHAT', text }); }
   settle(period) { this.send({ type: 'C_TIDE_SETTLE', period }); }
 

@@ -178,7 +178,7 @@ impl World {
         let d = titans_data(); let titan = titan_of(f.titan_id);
         let mut wake = rules::wake_row_for_crowd(f.wake_crowd as u32);
         wake.bounty_mult = f.wake_bounty_mult; wake.promote_band = f.wake_promote_band;
-        let ev = {
+        let (ev, call_sign, band, weight_hundredths) = {
             let World { players, titans, rng, .. } = &mut *self;
             let core = players[slot].as_mut().unwrap(); let tp = titans.as_mut().unwrap().players.get_mut(&slot).unwrap();
             let tid = f.titan_id as usize;
@@ -190,10 +190,17 @@ impl World {
             let ev = TitansEvt::TagResult { period: f.period, titan_id: f.titan_id, band: out.band as u8, rolled_band: out.rolled_band as u8, promote_band: out.promote_band, wake_badge: f.wake_badge.clone(), wake_crowd: f.wake_crowd, wake_bounty_mult: f.wake_bounty_mult, base_bounty_cents: out.base_bounty_cents, bounty_cents: out.bounty_cents, stamp_tier_index: if out.stamp_tier_index < 0 { 0xFF } else { out.stamp_tier_index as u8 }, stamp_bonus_cents: out.stamp_bonus_cents, landings: out.landings, personal_best_hundredths: out.best_weight_hundredths, weight_hundredths: out.weight_hundredths, new_stamp: out.new_stamp as u8, rank_index: out.rank.rank_index as u8, points: out.rank.points, full_almanac: out.rank.full_almanac as u8, stamps_total: out.stamps_total as u16, stamps_max: d.gameplay.full_almanac_stamps as u16, cash_cents: out.cash_cents };
             tp.tag_cache.insert(f.period, ev.clone());
             while tp.tag_cache.len() > 8 { let oldest = *tp.tag_cache.keys().next().unwrap(); tp.tag_cache.remove(&oldest); }
-            ev
+            (ev, tp.call_sign.clone(), out.band as u8, out.weight_hundredths)
         };
         self.set_activity(slot, ACT_IDLE);
         self.emit_titans(slot, &ev);
+        let peer_evt = TitansEvt::TitanTaggedPeer { from_id: self.ids[slot], call_sign, titan_id: f.titan_id, band, weight_hundredths, atoll: f.atoll_index, period: f.period };
+        let (sx, sy) = (self.xs[slot] as f64, self.ys[slot] as f64);
+        let all = self.titans.as_ref().unwrap().players.len() <= 128;
+        let targets: Vec<usize> = self.titans.as_ref().unwrap().players.keys().copied().filter(|&s| {
+            s != slot && self.alive.get(s).copied().unwrap_or(false) && (all || { let (dx, dy) = (self.xs[s] as f64 - sx, self.ys[s] as f64 - sy); dx * dx + dy * dy <= 2500.0 * 2500.0 })
+        }).collect();
+        for target in targets { self.emit_titans(target, &peer_evt); }
     }
     pub(super) fn step_titans_player(&mut self, slot: usize, tp: &mut TitansPlayer, tick: u32, wake_closed: bool) {
         if wake_closed {

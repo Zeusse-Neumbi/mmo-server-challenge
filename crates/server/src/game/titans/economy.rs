@@ -1,10 +1,11 @@
 //! Server-side M2c Quartermaster, supply crates and nearby radio chat.
 use super::sync::docked_at;
 use super::{ChatRecord, CrateState as SrvCrates, HoldFish, PendingPick as SrvPending};
-use crate::game::types::World;
+use crate::game::types::{World, TICK_HZ};
 use tide::titans::data::titans_data;
 use tide::titans::economy::{self, RejectReason};
-use tide::titans::proto::{Card as WireCard, TitansEvt, TitansReject};
+use tide::titans::proto::{Card as WireCard, StandingEntry, TitansEvt, TitansReject};
+use tide::titans::rules;
 fn map_reject(r: RejectReason) -> TitansReject {
     match r {
         RejectReason::BadInput => TitansReject::BadInput, RejectReason::BadState => TitansReject::BadState, RejectReason::Locked => TitansReject::Locked,
@@ -96,5 +97,31 @@ impl World {
             s != slot && self.alive.get(s).copied().unwrap_or(false) && { let (dx, dy) = (self.xs[s] as f64 - sx, self.ys[s] as f64 - sy); dx * dx + dy * dy <= 150.0 * 150.0 }
         }).collect();
         for s in near { self.emit_titans(s, &TitansEvt::Chat { from_id: speaker_id, voice: voice.clone(), text: text.clone(), tick }); }
+    }
+    pub(super) fn on_titans_standings(&mut self, slot: usize) {
+        self.ensure_titans_player(slot);
+        let tick = self.tick;
+        if tick < self.titans.as_ref().unwrap().players[&slot].standings_ready_tick {
+            return self.titans_reject(slot, 15, TitansReject::Rate);
+        }
+        let (entries, your_rank, total_wardens) = {
+            let tw = self.titans.as_mut().unwrap();
+            tw.players.get_mut(&slot).unwrap().standings_ready_tick = tick.saturating_add(TICK_HZ);
+            let mut rows = Vec::new();
+            for (&s, tp) in tw.players.iter() {
+                if !self.alive.get(s).copied().unwrap_or(false) { continue; }
+                let stamps = tp.titan_stamps.iter().flat_map(|r| r.iter()).filter(|&&b| b).count() as u32;
+                let seen = tp.seen.iter().filter(|&&b| b).count() as u32;
+                let rank = rules::compute_rank(stamps, seen);
+                let best = tp.titan_best_wh.iter().copied().max().unwrap_or(0);
+                rows.push((stamps, rank.points, best, tp.call_sign.clone(), rank.rank_index as u8, s));
+            }
+            rows.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(b.2.cmp(&a.2)).then(a.3.cmp(&b.3)).then(a.5.cmp(&b.5)));
+            let total_wardens = rows.len().min(u16::MAX as usize) as u16;
+            let your_rank = rows.iter().position(|r| r.5 == slot).map_or(rows.len(), |p| p + 1).min(u16::MAX as usize) as u16;
+            let entries = rows.iter().take(5).map(|r| StandingEntry { call_sign: r.3.clone(), rank_index: r.4, stamps: r.0.min(u16::MAX as u32) as u16, points: r.1, best_titan_wh: r.2 }).collect();
+            (entries, your_rank, total_wardens)
+        };
+        self.emit_titans(slot, &TitansEvt::Standings { entries, your_rank, total_wardens });
     }
 }

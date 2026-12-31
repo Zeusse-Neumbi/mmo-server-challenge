@@ -219,6 +219,11 @@ export function createLocalAdapter(options = {}) {
       case 'C_TIDE_SIGN': tideSign(state, ctx, msg, emit, reject); break;
       case 'C_TIDE_TEAR': tideTear(state, ctx, msg, emit, reject); break;
       case 'C_TIDE_SETTLE': tideSettle(state, ctx, msg, emit, reject); break;
+      case 'C_STANDINGS': {
+        const v = buildView(state, ctx), p = v.player;
+        emit({ type: 'S_STANDINGS', entries: [{ callSign: p.callSign, rankIndex: p.rankIndex, stamps: p.stampsTotal, points: p.points, bestTitanWh: Math.max(0, ...p.log.titanBestWeightHundredths) }], yourRank: 1, totalWardens: 1 });
+        break;
+      }
       default: reject(type, 'BAD_INPUT', 'Unknown command.');
     }
     flush();

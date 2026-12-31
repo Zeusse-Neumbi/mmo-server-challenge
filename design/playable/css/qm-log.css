@@ -138,6 +138,15 @@
 .fn b { font-weight: 600; color: var(--ink-2); }
 .titan-bounty { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); line-height: 1.45; margin-top: 9px !important; padding-top: 7px; border-top: 1px solid var(--paper-edge); }
 .log-lore { font-style: normal; padding-top: 4px; }
+.log-standings { margin-bottom: 12px; border: 1px solid var(--brass-deep); border-radius: 6px; overflow: hidden; }
+.log-standings .zone-band { border: 0; border-bottom: 1px solid var(--brass-deep); border-radius: 0; }
+.standing-list { list-style: none; margin: 0; padding: 0; background: var(--paper-ivory); }
+.standing-row { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 10px; border-bottom: 1px solid var(--paper-edge); font-size: 13px; }
+.standing-row:last-child { border-bottom: 0; }
+.standing-pos { font-family: var(--font-mono); font-weight: 600; width: 20px; }
+.standing-name { flex: 1; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.standing-meta { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
+.log-standings .foot-note { margin: 6px 10px; }
 .zone-block { margin-bottom: 14px; }
 .zone-band { background: var(--paper-manila); border: 1px solid var(--paper-edge); border-radius: 6px; padding: 8px 10px; }
 .zone-band b { font-size: 14px; font-weight: 600; color: var(--ink); }

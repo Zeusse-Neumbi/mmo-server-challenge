@@ -36,12 +36,13 @@ impl TitansReject {
 pub enum TitansCmd {
     Sync { call_sign: String }, Cast { x: f64, y: f64 }, ReelIn, Hook, FightEnd { toggles: Vec<u16> },
     Tag { period: u32 }, Sell, BuyLaunch { level: u8 }, OpenCrate { tier: u8 }, PickCrate { index: u8 },
-    Chat { text: String }, TideGlance, TideSign { atoll: u8, stake: u16 }, TideTear, TideSettle { period: u32 },
+    Chat { text: String }, TideGlance, TideSign { atoll: u8, stake: u16 }, TideTear, TideSettle { period: u32 }, Standings,
 }
 
 #[derive(Debug, Clone, PartialEq)] pub struct Phase { pub style: u8, pub threshold: f64 }
 #[derive(Debug, Clone, PartialEq)] pub struct Card { pub index: u8, pub stat: u8, pub rarity: u8, pub boost: f64 }
 #[derive(Debug, Clone, PartialEq)] pub struct GlanceSplit { pub atoll: u8, pub count: u32, pub percent: u8 }
+#[derive(Debug, Clone, PartialEq, Eq)] pub struct StandingEntry { pub call_sign: String, pub rank_index: u8, pub stamps: u16, pub points: u32, pub best_titan_wh: u32 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TitansEvt {
@@ -69,6 +70,8 @@ pub enum TitansEvt {
     Chat { from_id: u32, voice: String, text: String, tick: u32 },
     Reject { cmd_kind: u8, reason: TitansReject, message: String },
     StationDiscovered { atoll: u8, period: u32, bonus_cents: u64, cash_cents: u64 },
+    TitanTaggedPeer { from_id: u32, call_sign: String, titan_id: u8, band: u8, weight_hundredths: u32, atoll: u8, period: u32 },
+    Standings { entries: Vec<StandingEntry>, your_rank: u16, total_wardens: u16 },
 }
 
 type Res<T> = Result<T, TitansDecodeErr>;
@@ -126,6 +129,7 @@ pub fn encode_client(cmd: &TitansCmd) -> Vec<u8> {
         TitansCmd::TideSign { atoll, stake } => { b.u8(12).u8(*atoll).u16(*stake); }
         TitansCmd::TideTear => { b.u8(13); }
         TitansCmd::TideSettle { period } => { b.u8(14).u32(*period); }
+        TitansCmd::Standings => { b.u8(15); }
     }
     b
 }
@@ -149,6 +153,7 @@ pub fn decode_client(raw: &[u8]) -> Result<TitansCmd, TitansDecodeErr> {
         12 => TitansCmd::TideSign { atoll: r.r8()?, stake: r.r16()? },
         13 => TitansCmd::TideTear,
         14 => TitansCmd::TideSettle { period: r.r32()? },
+        15 => TitansCmd::Standings,
         _ => return Err(TitansDecodeErr::UnknownKind),
     };
     if !r.done() { return bad(); }
@@ -216,6 +221,14 @@ pub fn encode_server(evt: &TitansEvt) -> Vec<u8> {
         TitansEvt::Chat { from_id, voice, text, tick } => { b.u8(21).u32(*from_id).str(voice).str(text).u32(*tick); }
         TitansEvt::Reject { cmd_kind, reason, message } => { b.u8(22).u8(*cmd_kind).u8(reason.code()).str(message); }
         TitansEvt::StationDiscovered { atoll, period, bonus_cents, cash_cents } => { b.u8(23).u8(*atoll).u32(*period).u64(*bonus_cents).u64(*cash_cents); }
+        TitansEvt::TitanTaggedPeer { from_id, call_sign, titan_id, band, weight_hundredths, atoll, period } => {
+            b.u8(24).u32(*from_id).str(call_sign).u8(*titan_id).u8(*band).u32(*weight_hundredths).u8(*atoll).u32(*period);
+        }
+        TitansEvt::Standings { entries, your_rank, total_wardens } => {
+            b.u8(25).u8(entries.len() as u8);
+            for e in entries { b.str(&e.call_sign).u8(e.rank_index).u16(e.stamps).u32(e.points).u32(e.best_titan_wh); }
+            b.u16(*your_rank).u16(*total_wardens);
+        }
     }
     b
 }
@@ -280,6 +293,22 @@ pub fn decode_server(raw: &[u8]) -> Result<TitansEvt, TitansDecodeErr> {
         21 => TitansEvt::Chat { from_id: r.r32()?, voice: text(r.rs()?, 0)?, text: text(r.rs()?, 1)?, tick: r.r32()? },
         22 => TitansEvt::Reject { cmd_kind: r.r8()?, reason: TitansReject::from_code(r.r8()?)?, message: text(r.rs()?, 0)? },
         23 => { let atoll = r.r8()?; if atoll >= 16 { return bad(); } TitansEvt::StationDiscovered { atoll, period: r.r32()?, bonus_cents: r.r64()?, cash_cents: r.r64()? } }
+        24 => {
+            let (from_id, call_sign, titan_id, band, weight_hundredths, atoll, period) = (r.r32()?, callsign(r.rs()?)?, r.r8()?, r.r8()?, r.r32()?, r.r8()?, r.r32()?);
+            if titan_id >= 6 || band >= 3 || (atoll >= 16 && atoll != 0xFF) { return bad(); }
+            TitansEvt::TitanTaggedPeer { from_id, call_sign, titan_id, band, weight_hundredths, atoll, period }
+        }
+        25 => {
+            let n = r.r8()? as usize;
+            if n > 5 { return bad(); }
+            let mut entries = Vec::with_capacity(n);
+            for _ in 0..n {
+                let call_sign = callsign(r.rs()?)?; let rank_index = r.r8()?;
+                if rank_index >= 8 { return bad(); }
+                entries.push(StandingEntry { call_sign, rank_index, stamps: r.r16()?, points: r.r32()?, best_titan_wh: r.r32()? });
+            }
+            TitansEvt::Standings { entries, your_rank: r.r16()?, total_wardens: r.r16()? }
+        }
         _ => return Err(TitansDecodeErr::UnknownKind),
     };
     if !r.done() { return bad(); }
