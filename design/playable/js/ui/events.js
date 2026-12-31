@@ -205,14 +205,24 @@ export function handleSimEvent(app, ev) {
       updateRadioStrip(app);
       if (app.sheet && app.sheet.kind === 'radio') appendRadioLine(app, { ...ev, ch: 'bureau' });
       return;
-    case 'S_CHAT':
+    case 'S_CHAT': {
       if (app.client) app.view = app.client.view;
+      const ownAck = ev.from === 'own' && app.ui && !!app.ui.radioPending;
+      if (ownAck) {
+        if ((app.ui.radioDraft || '').trim() === app.ui.radioPending) app.ui.radioDraft = '';
+        app.ui.radioPending = ''; app.ui.radioErr = ''; app.ui._radioFresh = true;
+        if (app.sheet && app.sheet.kind === 'radio') break;
+      }
       if (app.sheet && app.sheet.kind === 'radio') appendRadioLine(app, { ...ev, ch: 'wardens', kind: 'chat' });
       return;
+    }
     case 'S_REJECT': {
       const msg = rejectMessage(app, ev);
+      const wasPending = !!(app.ui && app.ui.radioPending);
       app.toast(msg, 'error'); app.sfx('error'); app.haptic('error');
       announce(msg, true);
+      if (app.ui && (ev.op === 'C_CHAT' || ev.op === 'WS')) app.ui.radioPending = '';
+      if (ev.op === 'C_CHAT' && wasPending && app.sheet && app.sheet.kind === 'radio') app.ui.radioErr = msg;
       break;
     }
     default: break;

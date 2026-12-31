@@ -31,8 +31,9 @@ export function patchSheetClock(app) {
   if (!rs) return;
   const draft = app.ui.radioDraft || '', bytes = new TextEncoder().encode(draft).length;
   const full = !!(app.client && app.client.chat && app.client.chat.length >= 120), cool = Math.max(0, Math.ceil(((v.chatReadyTick || 0) - v.tick) / 20));
-  const dis = cool > 0 || full || !draft.trim() || bytes > 120;
-  const label = cool > 0 ? `Wait ${cool} s` : full ? 'Full' : 'Send';
+  const pending = !!app.ui.radioPending;
+  const dis = pending || cool > 0 || full || !draft.trim() || bytes > 120;
+  const label = pending ? 'Sending…' : cool > 0 ? `Wait ${cool} s` : full ? 'Full' : 'Send';
   if (rs.__label !== label) { rs.__label = label; rs.textContent = label; }
   if (rs.disabled !== dis) rs.disabled = dis;
   const h = app.overlayRoot.querySelector('[data-radio-cool]');

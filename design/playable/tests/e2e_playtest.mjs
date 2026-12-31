@@ -204,7 +204,7 @@ async function runConfig(page, base, cfg) {
   await page.send('Emulation.setDeviceMetricsOverride', { width: cfg.width, height: cfg.height, deviceScaleFactor: 1, mobile: !!cfg.mobile });
   await page.send('Emulation.setTouchEmulationEnabled', { enabled: !!cfg.mobile, maxTouchPoints: 5 });
   const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: 'try { localStorage.clear(); } catch (e) {}' });
-  await page.send('Page.navigate', { url: `${base}/playable/?debug=1&seed=${SEED}&paused=1` });
+  await page.send('Page.navigate', { url: `${base}/playable/?debug=1&seed=${SEED}&paused=1&local=1` });
   await page.waitFor('window.__oott && window.__oott.app && window.__oott.app.screen === "join" && document.querySelector(".join-cta")', `${cfg.name} join`);
   await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   await page.eval('document.fonts.ready.then(() => true)');
