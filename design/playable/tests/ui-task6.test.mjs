@@ -246,18 +246,47 @@ test('async radio send disables while pending, clears on own S_CHAT and closes w
     assert.match(html, />Send</);
   } finally { globalThis.document = prevD; globalThis.window = prevW; }
 });
-test('async radio rejection clears pending, sets radioErr and preserves draft', () => {
-  const prevD = globalThis.document;
-  globalThis.document = { getElementById: () => null };
+test('closeSheet during in-flight radio send closes without discard and clears pending', () => {
+  const prevD = globalThis.document, prevW = globalThis.window;
+  globalThis.document = { getElementById: () => null, activeElement: null, contains: () => false };
+  globalThis.window = { setTimeout: () => 0, innerWidth: 390, innerHeight: 844, localStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false }) };
   try {
-    const invalidated = [];
-    const app = { data: DATA, ui: { radioDraft: 'hello', radioPending: 'hello', radioErr: '' }, view: { player: { x: 0, y: 0 }, chatReadyTick: 0, tick: 0 }, sfx() {}, haptic() {}, toast() {}, markStep() {}, invalidate: (r) => invalidated.push(r) };
+    const dialogs = [], closed = [];
+    const app = createApp({ root: fakeLayer(), data: DATA }); wireLayers(app);
+    app.screen = 'boot'; app.sheet = { kind: 'radio', filter: 'all' };
+    app.ui.radioDraft = 'hello'; app.ui.radioPending = 'hello'; app.ui.radioErr = '';
+    app.openDialog = (k) => dialogs.push(k);
+    app.invalidate = (r) => closed.push(r);
+    app.closeSheet();
+    assert.equal(app.sheet, null);
+    assert.deepEqual(dialogs, [], 'no radioDiscard dialog for the in-flight pending draft');
+    assert.equal(app.ui.radioPending, '');
+    assert.equal(app.ui.radioDraft, '');
+    assert.ok(closed.includes('close-sheet'));
+  } finally { globalThis.document = prevD; globalThis.window = prevW; }
+});
+test('async radio rejection clears pending, sets radioErr while open and preserves draft', () => {
+  const prevD = globalThis.document, prevW = globalThis.window, alert = { textContent: '' };
+  globalThis.document = { getElementById: (id) => id === 'sr-alert' ? alert : null };
+  globalThis.window = { setTimeout: (fn) => { fn(); return 0; } };
+  try {
+    const invalidated = [], toasts = [];
+    const app = { data: DATA, sheet: { kind: 'radio', filter: 'all' }, ui: { radioDraft: 'hello', radioPending: 'hello', radioErr: '' }, view: { player: { x: 0, y: 0 }, chatReadyTick: 0, tick: 0 }, sfx() {}, haptic() {}, toast: (m) => toasts.push(m), markStep() {}, invalidate: (r) => invalidated.push(r) };
     handleSimEvent(app, { type: 'S_REJECT', op: 'C_CHAT', reason: 'RATE' });
     assert.equal(app.ui.radioPending, '');
     assert.equal(app.ui.radioDraft, 'hello');
     assert.match(app.ui.radioErr, /One moment/);
+    assert.equal(toasts.length, 1);
+    assert.match(alert.textContent, /One moment/);
     assert.deepEqual(invalidated, ['S_REJECT']);
-  } finally { globalThis.document = prevD; }
+    app.sheet = null; app.ui.radioPending = 'hello'; app.ui.radioErr = ''; toasts.length = 0; alert.textContent = '';
+    handleSimEvent(app, { type: 'S_REJECT', op: 'C_CHAT', reason: 'RATE' });
+    assert.equal(app.ui.radioPending, '');
+    assert.equal(app.ui.radioDraft, 'hello');
+    assert.equal(app.ui.radioErr, '', 'late rejection after Radio closed leaves no stale error');
+    assert.equal(toasts.length, 1, 'toast still fires for late rejection');
+    assert.match(alert.textContent, /One moment/, 'announce still fires for late rejection');
+  } finally { globalThis.document = prevD; globalThis.window = prevW; }
 });
 test('synchronous LocalAdapter chat clears draft and pending immediately', () => {
   const { adapter } = makeAdapter({ seed: 1 }); const client = new GameClient({ adapter, data: DATA, callSign: 'Tester' }); join(adapter);

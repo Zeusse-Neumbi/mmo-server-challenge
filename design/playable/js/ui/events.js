@@ -218,10 +218,11 @@ export function handleSimEvent(app, ev) {
     }
     case 'S_REJECT': {
       const msg = rejectMessage(app, ev);
+      const wasPending = !!(app.ui && app.ui.radioPending);
       app.toast(msg, 'error'); app.sfx('error'); app.haptic('error');
       announce(msg, true);
       if (app.ui && (ev.op === 'C_CHAT' || ev.op === 'WS')) app.ui.radioPending = '';
-      if (app.ui && ev.op === 'C_CHAT') app.ui.radioErr = msg;
+      if (ev.op === 'C_CHAT' && wasPending && app.sheet && app.sheet.kind === 'radio') app.ui.radioErr = msg;
       break;
     }
     default: break;
