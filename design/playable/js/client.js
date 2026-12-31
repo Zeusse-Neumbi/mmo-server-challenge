@@ -183,7 +183,9 @@ export class GameClient {
     this.sendMove(x, y);
   }
   setApproachCast(wx, wy) {
+    const size = this.data?.gameplay?.world?.size ?? 10000;
     const castRange = this.data?.gameplay?.world?.castRange ?? 160;
+    wx = Math.min(Math.max(wx, 0), size); wy = Math.min(Math.max(wy, 0), size);
     this.course = { x: wx, y: wy, atollIndex: null, stop: Math.max(24, castRange - 12), autoCast: true, castX: wx, castY: wy, label: 'casting spot' };
     this.pin = null;
     this.pendingAutoCast = null;
@@ -200,7 +202,7 @@ export class GameClient {
     this.pin = null;
     this.pendingAutoCast = null;
   }
-  setPin(x, y) { this.pin = { x, y }; this.pendingAutoCast = null; if (this.course) this.cancelCourse(true); }
+  setPin(x, y) { const size = this.data?.gameplay?.world?.size ?? 10000; this.pin = { x: Math.min(Math.max(x, 0), size), y: Math.min(Math.max(y, 0), size) }; this.pendingAutoCast = null; if (this.course) this.cancelCourse(true); }
   clearPin() { this.pin = null; }
   cancelCourse(silent = false) {
     this.pendingAutoCast = null;

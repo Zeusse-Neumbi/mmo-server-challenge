@@ -22,12 +22,17 @@ export function distanceText(m) {
   return Math.round(m) + ' m';
 }
 
+export function wakeStopRadius(app) {
+  const world = app.data.gameplay.world;
+  const castRange = world.castRange ?? 160;
+  const wakeCastRadius = app.view.hotspot?.wakeCastRadius ?? world.wakeCastRadius ?? app.view.hotspot?.radius ?? 200;
+  return Math.max(80, wakeCastRadius + castRange - 20);
+}
+
 export function travelPillInfo(app) {
   const v = app.view, p = v.player, world = app.data.gameplay.world;
   const speed = world.speed ?? 100;
   const hz = world.tickHz ?? 20;
-  const castRange = world.castRange ?? 160;
-  const wakeCastRadius = v.hotspot?.wakeCastRadius ?? world.wakeCastRadius ?? v.hotspot?.radius ?? 200;
   const wakeCloseTick = v.wakeCloseTick ?? world.wakeCloseTick ?? app.data.gameplay.tidebook.lockTick;
   const etaFor = (dist, stop) => Math.ceil(Math.max(0, dist - stop) / speed);
   const c = app.client && app.client.course;
@@ -41,7 +46,7 @@ export function travelPillInfo(app) {
     const eta = etaFor(near.dist, 70);
     return { show: true, cls: 'is-dock', icon: 'dock', act: 'sail-dock', text: `Nearest Dock · ${near.atoll.name} · ${eta}s`, label: `Sail to ${near.atoll.name} to sell hold, about ${eta} seconds.` };
   }
-  const stopWake = wakeCastRadius + castRange - 20;
+  const stopWake = wakeStopRadius(app);
   const distWake = Math.hypot(v.hotspot.x - p.x, v.hotspot.y - p.y);
   if (!diving && !p.taggedThisPeriod && distWake > stopWake) {
     const eta = etaFor(distWake, stopWake);
@@ -54,10 +59,6 @@ export function travelPillInfo(app) {
       const atollName = top.atollName || app.data.atolls[top.atoll]?.name || near.atoll.name;
       const atollIndex = top.atoll ?? near.index;
       return { show: true, cls: 'is-far', icon: 'compass', act: 'sail-likely', dest: atollIndex, text: `Too far (${eta}s) · Next: ${atollName}`, label: `Wake is about ${eta} seconds away with ${wakeLeft} seconds left. Sail toward ${atollName}.` };
-    }
-    if (near.dist > 70) {
-      const dockEta = etaFor(near.dist, 70);
-      return { show: true, cls: 'is-dock', icon: 'dock', act: 'sail-dock', text: `Nearest Dock · ${near.atoll.name} · ${dockEta}s`, label: `Sail to ${near.atoll.name} to sell hold, about ${dockEta} seconds.` };
     }
   }
   return { show: false };

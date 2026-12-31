@@ -3,10 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DATA, makeAdapter, join } from './sim-helpers.mjs';
 import { GameClient } from '../js/client.js';
-import { travelPillInfo } from '../js/ui/hud-travel.js';
+import { travelPillInfo, wakeStopRadius } from '../js/ui/hud-travel.js';
 import { updateHud } from '../js/ui/hud.js';
 import { handleSimEvent } from '../js/ui/events.js';
 import { createApp } from '../js/ui/app.js';
+import { coreActions } from '../js/ui/app-lifecycle.js';
 
 function fakeClient(viewOverrides = {}) {
   const view = { tick: 0, period: 0, player: { x: 0, y: 0, moving: false }, cast: null, ...viewOverrides };
@@ -119,6 +120,39 @@ test('travelPillInfo covers active course, dock, reachable Wake and too-far like
   assert.equal(info.text, `Too far (16s) · Next: ${atolls[5].name}`);
 });
 
+test('travelPillInfo hides when Wake is too far and Tidebook candidates are empty', () => {
+  const app = {
+    data: DATA, client: { course: null },
+    view: {
+      player: { x: 3000, y: 5000, holdCount: 0, holdCap: 6, taggedThisPeriod: false },
+      hotspot: { x: 5000, y: 5000, atollName: 'Emerald Reef', wakeCastRadius: 280 },
+      tidebook: { candidates: [] }, periodTick: 1000, wakeCloseTick: 1140, phase: 'open',
+    },
+  };
+  assert.deepEqual(travelPillInfo(app), { show: false });
+});
+
+test('sail-wake stop radius and ETA match the travel pill prediction', () => {
+  const app = {
+    data: DATA, toast() {},
+    client: { course: null, setCoursePoint(x, y, opts) { this.course = { x, y, atollIndex: null, ...opts }; } },
+    view: {
+      player: { x: 3000, y: 5000, holdCount: 0, holdCap: 6, taggedThisPeriod: false },
+      hotspot: { x: 5000, y: 5000, atollName: 'Emerald Reef', wakeCastRadius: 280 },
+      tidebook: { candidates: [] }, periodTick: 100, wakeCloseTick: 1140, phase: 'open',
+    },
+  };
+  const before = travelPillInfo(app);
+  assert.equal(before.act, 'sail-wake');
+  assert.equal(before.text, 'Sail to Wake · 16s');
+  assert.equal(wakeStopRadius(app), 420);
+  coreActions()['sail-wake'](app);
+  assert.equal(app.client.course.stop, 420);
+  const after = travelPillInfo(app);
+  assert.equal(after.act, 'cancel-course');
+  assert.equal(after.text, 'Sailing · the Wake · 16s');
+});
+
 test('tapWater beyond castRange or while moving sets approach-cast course instead of pin', () => {
   const calls = { approach: [], pin: [], cast: [], invalid: [] };
   const app = createApp({ root: null, data: DATA });
@@ -141,6 +175,33 @@ test('tapWater beyond castRange or while moving sets approach-cast course instea
   app.view.player.moving = true;
   app.tapWater(50, 0);
   assert.deepEqual(calls.approach, [[300, 0], [50, 0]]);
+  const pinC = fakeClient().c;
+  pinC.setPin(-100, 20000);
+  assert.deepEqual(pinC.pin, { x: 0, y: DATA.gameplay.world.size });
+});
+
+test('out-of-map taps clamp to world bounds, reach stop and auto-cast in-bounds water', () => {
+  for (const wx of [-2000, -100]) {
+    const { adapter } = makeAdapter({ seed: 45 });
+    const client = new GameClient({ adapter, data: DATA, callSign: 'Tester' });
+    client.join();
+    adapter.devSetPosition(300, 500);
+    client.refresh();
+    const rejects = [];
+    client.subscribe((ev) => { if (ev.type === 'S_REJECT') rejects.push(ev); });
+    const app = createApp({ root: null, data: DATA });
+    Object.assign(app, { screen: 'world', sheet: null, dialog: null, client, view: client.view, invalidate() {} });
+    app.tapWater(wx, 500);
+    assert.equal(client.course.x, 0);
+    assert.equal(client.course.castX, 0);
+    assert.ok(client.course.x >= 0 && client.course.x <= DATA.gameplay.world.size);
+    let ticks = 0;
+    while (ticks < 120 && !client.view.cast) { client.advanceTicks(1); ticks++; }
+    assert.ok(ticks < 120, `tap ${wx} stopped and cast`);
+    assert.equal(client.view.cast?.kind, 'fish');
+    assert.ok(client.view.cast.x >= 0 && client.view.cast.x <= DATA.gameplay.world.size);
+    assert.deepEqual(rejects, []);
+  }
 });
 
 test('underway dredge class toggles on movement and S_USE_RESULT adds splash and honest toast', () => {
@@ -166,10 +227,14 @@ test('underway dredge class toggles on movement and S_USE_RESULT adds splash and
   } finally { globalThis.document = prevDoc; }
   const fx = [], toasts = [];
   const app = { data: DATA, view: { player: { x: 12, y: 34 } }, addFx: (...a) => fx.push(a), toast: (t) => toasts.push(t), sfx() {}, invalidate() {} };
-  handleSimEvent(app, { type: 'S_USE_RESULT', outcomeIndex: 0, reward: 300 });
-  assert.deepEqual(fx, [['splash', 12, 34, 0.85]]);
-  assert.match(toasts[0], /Dredge find: Brass Button · Tide Marks \+300$/);
-  app.serverUrl = 'ws://127.0.0.1:8090/ws';
-  handleSimEvent(app, { type: 'S_USE_RESULT', outcomeIndex: 0, reward: 300 });
-  assert.match(toasts[1], /Dredge find: Brass Button · Tide Marks \+300 · \+\$3$/);
+  for (const serverUrl of ['', 'ws://127.0.0.1:8090/ws']) {
+    app.serverUrl = serverUrl;
+    for (const reward of [1, 25, 100]) {
+      handleSimEvent(app, { type: 'S_USE_RESULT', outcomeIndex: 0, reward });
+      assert.equal(toasts.at(-1), `Dredge find: Brass Button · Tide Marks +${reward}`);
+      assert.doesNotMatch(toasts.at(-1), /\+\$/);
+    }
+  }
+  assert.equal(fx.length, 6);
+  assert.deepEqual(fx[0], ['splash', 12, 34, 0.85]);
 });
