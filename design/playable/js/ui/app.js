@@ -280,6 +280,7 @@ function makeMethods() {
     // ── input plumbing ────────────────────────────────────────────────
     closeTransientInput() {
       if (this.input) this.input.clearAll();
+      if (this.client) this.client.pendingAutoCast = null;
     },
     primaryTap() {
       if (this.screen !== 'world' || this.sheet || this.dialog) return;
@@ -336,8 +337,8 @@ function makeMethods() {
       if (v.cast) return;
       const dist = Math.hypot(wx - p.x, wy - p.y);
       if (p.moving || dist > this.data.gameplay.world.castRange) {
-        c.setPin(wx, wy);
-        this.invalidate('pin');
+        c.setApproachCast(wx, wy);
+        this.invalidate('course');
         return;
       }
       c.castAt(wx, wy);

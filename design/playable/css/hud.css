@@ -56,6 +56,15 @@
 .ticket-chip.is-static { cursor: default; }
 .ticket-chip.is-dim { opacity: 0.45; cursor: not-allowed; }
 
+.travel-pill { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; min-height: 36px; max-width: 214px; padding: 4px 10px; border-radius: 6px; background: var(--night-raised); border: 1px solid var(--hud-sea); color: var(--foam); font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; line-height: 1.2; cursor: pointer; pointer-events: auto; white-space: nowrap; overflow: hidden; }
+.travel-pill[hidden] { display: none !important; }
+.travel-pill .ic { width: 15px; height: 15px; flex: none; color: var(--hud-brass); }
+.travel-pill span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.travel-pill.is-active { border-color: var(--hud-brass); }
+.travel-pill.is-dock, .travel-pill.is-far { border-color: var(--hud-stamp); }
+.travel-pill.is-far { color: var(--foam-2); }
+.d-under .travel-pill { margin-top: 0; max-width: 320px; }
+
 .hud-right { display: flex; gap: 6px; flex: none; }
 .hud-icon { width: 48px; height: 48px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border-radius: 10px; background: var(--night-raised); border: 1px solid var(--foam-muted); color: var(--foam); cursor: pointer; font-family: var(--font-mono); font-weight: 600; font-size: 19px; }
 .hud-icon .ic { width: 22px; height: 22px; }
@@ -83,6 +92,8 @@
 .dredge-btn span { font-family: var(--font-mono); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; line-height: 1.1; }
 .dredge-btn.is-down, .dredge-btn:active { background: var(--night-panel); border-color: var(--hud-brass); box-shadow: inset 0 0 0 1px var(--hud-brass); transform: scale(0.96); }
 .dredge-btn.is-disabled { opacity: 0.45; cursor: not-allowed; }
+.dredge-btn.is-underway { background: var(--night-panel); border-color: var(--hud-brass); box-shadow: 0 0 0 2px rgba(201, 166, 86, 0.28), inset 0 0 0 1px var(--hud-brass); }
+.dredge-btn.is-underway .ic { color: var(--hud-brass); }
 
 .primary-btn {
   position: relative; width: 88px; height: 88px; padding: 0; border-radius: 50%;
@@ -369,6 +380,7 @@ html[data-motion="reduce"] .primary-btn.is-down .press-ring { opacity: 1; transf
 /* ── Orientation coach card, turn banner, bobber + bite ring ─────────── */
 .orient-card { position: absolute; top: 236px; left: 50%; transform: translateX(-50%); width: 312px; max-width: calc(100% - 32px); z-index: 7; padding: 2px 12px 8px; background: var(--night-raised); border: 1px solid var(--hud-brass); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4); pointer-events: auto; }
 .hud--phone:has(.turn-banner) .orient-card, .hud--phone:has(.turn-banner) .wake-chip { display: none !important; }
+.hud:has(.turn-banner) .travel-pill, .hud:has(.orient-card) .travel-pill { display: none !important; }
 .hud:has(.phase-ribbon:not([hidden])) .turn-banner { display: none !important; }
 .orient-card--desktop { top: 84px; left: 20px; transform: none; }
 .orient-card .row { min-height: 40px; }

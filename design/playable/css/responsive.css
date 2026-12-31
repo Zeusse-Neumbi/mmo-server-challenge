@@ -19,6 +19,7 @@
 .screen--narrow .dial-time { font-size: 14px; }
 .screen--narrow .dial-phase { padding: 2px 8px; margin-top: 3px; font-size: 12px; }
 .screen--narrow .ticket-chip { margin-top: 18px; font-size: 12px; padding: 0 9px; max-width: 162px; }
+.screen--narrow .travel-pill { margin-top: 4px; min-height: 32px; max-width: 162px; padding: 3px 8px; font-size: 11px; }
 .screen--narrow .caption-line { max-width: calc(100% - var(--g) - 110px); }
 .screen--narrow .hud--phone .hud-right { display: flex; gap: 6px; }
 .screen--narrow .hud--phone .hud-right .hud-icon:nth-child(n+3) { display: none; }
@@ -105,6 +106,7 @@
 .screen--landscape .dial-time { font-size: 13px; }
 .screen--landscape .dial-phase { margin-top: 2px; padding: 2px 8px; font-size: 12px; min-height: 20px; }
 .screen--landscape .ticket-chip { margin-top: 3px; min-height: 48px; font-size: 12px; padding: 0 10px; max-width: 196px; }
+.screen--landscape .travel-pill { margin-top: 3px; min-height: 32px; max-width: 196px; padding: 3px 8px; font-size: 11px; }
 .screen--landscape .hud-right { gap: 6px; }
 .screen--landscape .hud-icon { width: 48px; height: 48px; }
 .screen--landscape .hint-pill, .screen--landscape .radio-strip, .screen--landscape .stick-label { display: none; }

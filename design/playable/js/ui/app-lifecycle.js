@@ -5,6 +5,7 @@ import { createGameClient } from '../client.js';
 import { savePrefs, loadCallSign, saveCallSign, loadOrientation, saveOrientation, sanitizeCallSign } from '../store.js';
 import { announce, remifyFontSizes } from './dom.js';
 import * as hud from './hud.js';
+import { travelPillInfo } from './hud-travel.js';
 import { renderBoot } from './boot.js';
 import * as join from './join.js';
 import { handleSimEvent } from './events.js';
@@ -24,6 +25,24 @@ export function coreActions() {
     'ribbon-expand': (app) => app.expandRibbon(),
     'dismiss-tag': (app) => { app.tagCard = null; app.invalidate(); },
     'open-tag-log': (app) => { app.tagCard = null; app.tagReceipt = null; app.openSheet('log', { tab: 'titans' }); },
+    'sail-wake': (app) => {
+      const hs = app.view.hotspot, world = app.data.gameplay.world;
+      const wakeCastRadius = hs.wakeCastRadius ?? world.wakeCastRadius ?? hs.radius ?? 200;
+      app.client.setCoursePoint(hs.x, hs.y, { stop: Math.max(80, wakeCastRadius - 20), label: 'the Wake' });
+      app.toast('Course set — sailing to the Wake.');
+    },
+    'sail-dock': (app) => {
+      const near = hud.nearestStation(app.view, app.data.atolls);
+      app.client.setCourseAtoll(near.index);
+      app.toast(`Course set — sailing to ${near.atoll.name}.`);
+    },
+    'sail-likely': (app) => {
+      const info = travelPillInfo(app);
+      if (info.dest == null) return;
+      app.client.setCourseAtoll(info.dest);
+      app.toast(`Course set — sailing to ${app.data.atolls[info.dest].name}.`);
+    },
+    'cancel-course': (app) => app.client.cancelCourse(),
     'replay-tips': (app) => app.replayTips(),
     'leave-watch': (app) => app.openDialog('session'),
     'session-fresh': (app) => app.startFreshWatch(),

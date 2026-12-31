@@ -3,6 +3,8 @@ import { icon } from './icons.js';
 import { bureauSeal } from './marks.js';
 import { esc, money, fmtClock, fmtLb, fmtTide, clamp, wakeDiving } from './dom.js';
 import { fightBarHtml, updateFightBar } from './fight-bar.js';
+import { nearestStation, compass8, distanceText, updateTravelUi } from './hud-travel.js';
+export { nearestStation, compass8, distanceText } from './hud-travel.js';
 
 const DIAL_C = 2 * Math.PI * 33;
 const PHASE_LABEL = { surfacing: 'Surfacing', open: 'Open water', lastcall: 'Last call', hush: 'The Hush' };
@@ -26,26 +28,6 @@ const TICK_LINES = (() => {
 export function phaseLabel(phase) { return PHASE_LABEL[phase] || 'Open water'; }
 export function clockLabel(sec) { return sec >= 60 ? '1:00' : fmtClock(sec); }
 export function rankChev(rankIndex) { return '▲'.repeat(Math.max(0, Math.min(4, rankIndex))); }
-
-/** Nearest atoll to a point: { atoll, dist, index }. */
-export function nearestStation(view, atolls) {
-  let best = { atoll: atolls[0], dist: Infinity, index: 0 };
-  for (let i = 0; i < atolls.length; i++) {
-    const a = atolls[i];
-    const d = Math.hypot(view.player.x - a.cx, view.player.y - a.cy);
-    if (d < best.dist) best = { atoll: a, dist: d, index: i };
-  }
-  return best;
-}
-const compass8 = (dx, dy) => {
-  // screen-world y grows south; 0° = north
-  const ang = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
-  return ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(ang / 45) % 8];
-};
-export function distanceText(m) {
-  if (m >= 1000) return (m / 1000).toFixed(1) + 'k';
-  return Math.round(m) + ' m';
-}
 
 export function ticketInfo(app) {
   const v = app.view, tb = v.tidebook, phase = v.phase;
@@ -133,7 +115,7 @@ function phoneHtml(app) {
         <button type="button" class="dial" data-hud="dial" data-act="open" data-sheet="forecast" aria-haspopup="dialog">${dialInner(false)}</button>
         <div class="dial-phase" data-hud="phase">Open water</div>
         <button type="button" class="ticket-chip" data-hud="ticket" data-act="open" data-sheet="tidebook" aria-haspopup="dialog"></button>
-        <button type="button" class="wake-chip" data-hud="wake-chip" data-act="open" data-sheet="chart" hidden></button>
+        <button type="button" class="travel-pill" data-hud="travel" data-act="cancel-course" hidden></button>
         <div class="crowd-badge" data-hud="crowd" hidden></div>
       </div>
       <div class="hud-right">
@@ -202,6 +184,7 @@ function desktopHtml(app) {
     </header>
     <div class="d-under">
       <button type="button" class="ticket-chip" data-hud="ticket" data-act="open" data-sheet="tidebook" aria-haspopup="dialog"></button>
+      <button type="button" class="travel-pill" data-hud="travel" data-act="cancel-course" hidden></button>
       <div class="crowd-badge" data-hud="crowd" hidden></div>
     </div>
     <div class="hud-overlays" data-hud="overlays"></div>
@@ -331,6 +314,7 @@ export function updateHud(app) {
     ticket.setAttribute('aria-disabled', dis ? 'true' : 'false');
     ticket.classList.toggle('is-calling', !!(app.hint && app.hint.step === 4 && v.phase !== 'hush'));
   }
+  updateTravelUi(app);
 
   // wake chip / minimap distance
   const dist = Math.hypot(v.hotspot.x - p.x, v.hotspot.y - p.y);
@@ -386,6 +370,7 @@ export function updateHud(app) {
     const dis = !!fight || cd > 0;
     if (dredge.disabled !== dis) dredge.disabled = dis;
     dredge.classList.toggle('is-disabled', dis);
+    dredge.classList.toggle('is-underway', !!(p.moving && !fight && !v.cast && cd === 0));
     const lbl = dredge.querySelector('span');
     if (lbl) setText(lbl, cd > 0 ? `${Math.ceil(cd / 20)}s` : 'Dredge');
     dredge.setAttribute('aria-label', cd > 0 ? `Dredge ready in ${Math.ceil(cd / 20)} seconds` : 'Dredge. Finds a Dredge find for Tide Marks.');

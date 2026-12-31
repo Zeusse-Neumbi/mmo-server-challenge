@@ -147,7 +147,8 @@ export function handleSimEvent(app, ev) {
     }
     case 'S_USE_RESULT': {
       const name = DREDGE_FINDS[ev.outcomeIndex] || 'Dredge find';
-      app.toast(`Dredge find: ${name} · Tide Marks +${Number(ev.reward).toLocaleString('en-US')}`);
+      if (app.view?.player) app.addFx('splash', app.view.player.x, app.view.player.y, 0.85);
+      app.toast(`Dredge find: ${name} · Tide Marks +${Number(ev.reward).toLocaleString('en-US')}${app.serverUrl ? ` · +${money(ev.reward)}` : ''}`);
       app.sfx('soft');
       break;
     }
