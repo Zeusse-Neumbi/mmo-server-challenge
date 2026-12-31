@@ -19,14 +19,16 @@ case "$GAMEPLAY" in
   tidepool|titans) ;;
   *) echo "GAMEPLAY must be 'tidepool' or 'titans' (got: '$GAMEPLAY')" >&2; exit 2 ;;
 esac
-PLAYABLE_ARGS=()
-if [ "$GAMEPLAY" = "titans" ]; then PLAYABLE_ARGS=(--playable design/playable); fi
 cargo build --release -p tide-server -p tide-bot -p tide-bridge
 mkdir -p results
 trap 'kill 0' EXIT
 DEV_CHEATS=1 HOTSPOT_SEED=$SEED TIDE_GAMEPLAY="$GAMEPLAY" ./target/release/tide-server --port "$PORT" --transport "$T" --terrain data/archipelago_terrain.txt > results/server.log 2>&1 &
 sleep 0.5
-TIDE_SERVER=127.0.0.1:$PORT ./target/release/tide-bridge --listen 127.0.0.1:${WEB_PORT:-8090} --transport "$T" "${PLAYABLE_ARGS[@]}" &
+if [ "$GAMEPLAY" = "titans" ]; then
+  TIDE_SERVER=127.0.0.1:$PORT ./target/release/tide-bridge --listen 127.0.0.1:${WEB_PORT:-8090} --transport "$T" --playable design/playable &
+else
+  TIDE_SERVER=127.0.0.1:$PORT ./target/release/tide-bridge --listen 127.0.0.1:${WEB_PORT:-8090} --transport "$T" &
+fi
 if [ "$BOTS" -gt 0 ]; then
   ./target/release/tide-bot --port "$PORT" --seed "$SEED" --terrain data/archipelago_terrain.txt --threads 2 --transport "$T" --mode hold --warmup instant --count "$BOTS" --secs 86400 > results/bots.log 2>&1 &
 fi

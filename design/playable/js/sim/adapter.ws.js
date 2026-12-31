@@ -14,7 +14,7 @@ export function createWsAdapter(options = {}) {
   const atollName = (i) => (i == null ? null : ctx.atollNames[i] ?? null), titanFor = (period) => ctx.titans[((period % ctx.titans.length) + ctx.titans.length) % ctx.titans.length] || { id: 0, name: 'Titan' };
   const titanById = (id) => ctx.titans.find((t) => t.id === id) || ctx.titans[0] || { id: 0, name: 'Titan' }; const enrichCards = (cards) => cards.map((c) => ({ ...c, statKey: ctx.stats[c.stat]?.key ?? String(c.stat), statName: ctx.stats[c.stat]?.name ?? String(c.stat), rarityName: ctx.rarities[c.rarity]?.name ?? String(c.rarity) }));
   const resultUi = (r) => { const pickAtoll = r.pickAtoll ?? null, newAtoll = r.newAtoll ?? null; return { type: 'S_TIDE_RESULT', period: r.period, hadSlip: !!r.hadSlip, outcome: ['none', 'win', 'lose', 'void'][r.outcome] ?? 'none', pickAtoll, pickAtollName: r.pickAtollName || atollName(pickAtoll), newAtoll, newAtollName: r.newAtollName || atollName(newAtoll), atollName: atollName(newAtoll), stake: r.stake, stakeTenths: r.stakeTenths, returnTenths: r.returnTenths, balanceTenths: r.balanceTenths, courtesy: !!r.courtesy, courtesyTenths: r.courtesyTenths, creditTenths: r.creditTenths }; };
-  let ws = null, closed = false, noticeSent = false, moveSeq = 0, useSeq = 0, layerSeq = 0, selfId = null, welcomed = false, helloQueued = false, joinedEmitted = false, feedStarted = false, acceptedUseTick = 0, fedPeriod = -1, lastTurnPeriod = -1, serverFleetSize = 0, serverWakeCrowd = 0, prevPhase = phaseAtTickInPeriod(state.tick % ctx.periodTicks), sync = new SyncReassembler();
+  let ws = null, closed = false, noticeSent = false, moveSeq = 0, useSeq = 0, layerSeq = 0, selfId = null, welcomed = false, helloQueued = false, joinedEmitted = false, feedStarted = false, acceptedUseTick = 0, fedPeriod = -1, lastTurnPeriod = -1, pendingTurnPeriod = -1, serverFleetSize = 0, serverWakeCrowd = 0, prevPhase = phaseAtTickInPeriod(state.tick % ctx.periodTicks), sync = new SyncReassembler();
   const decoder = createFrameDecoder();
   const sendBytes = (bytes) => { if (!bytes || closed || !ws) return; const rs = ws.readyState; if (rs === 1) { try { ws.send(bytes); } catch {} } else if (rs === 0 && queue.length < 64) queue.push(bytes); };
   const rejectLocal = (op, reason, message) => emit({ type: 'S_REJECT', op, reason, ...(message ? { message } : {}) }); const notice = () => { if (closed || noticeSent) return; noticeSent = true; emit({ type: 'S_REJECT', op: 'WS', reason: 'BAD_STATE', message: 'Connection to tide server lost.' }); };
@@ -47,15 +47,12 @@ export function createWsAdapter(options = {}) {
     if (force || lastTurnPeriod !== period) { lastTurnPeriod = period; const log = state.player.log; if (log) log.titanSighted[((period % ctx.titans.length) + ctx.titans.length) % ctx.titans.length] = true; emit({ type: 'S_TURN', period, atollIndex, atollName: an, titanId: titan.id, titanName: titan.name, hotspotX: hs ? hs.x : 0, hotspotY: hs ? hs.y : 0 }); }
     if (fedPeriod !== period) { fedPeriod = period; feedStarted = true; prevPhase = 'surfacing'; emit({ type: 'S_PHASE', period, phase: 'surfacing', tickInPeriod: 0, label: phaseLabel('surfacing') }); feedEmit('TIDE_TURN', { atoll: an, titan: titan.name }); }
   }
-  function rollPeriod(period, hs, force = false) {
+  function rollPeriod(period, hs, force = false, deferTurn = false) {
     state.period = period;
-    if (!state.hotspots[period]) {
-      const prev = state.hotspots[period - 1] || state.hotspots[state.hotspots.length - 1] || hs || { x: 0, y: 0, atollIndex: 0 };
-      state.hotspots[period] = { ...prev };
-    }
+    if (!state.hotspots[period]) { const prev = state.hotspots[period - 1] || state.hotspots[state.hotspots.length - 1] || hs || { x: 0, y: 0, atollIndex: 0 }; state.hotspots[period] = { ...prev }; }
     const tb = state.tidebook, oldSlip = tb.slip && tb.slip.period === period - 1 ? tb.slip : null;
     if (oldSlip) tb.unsettled.set(oldSlip.period, { ...oldSlip, locked: true });
-    tb.slip = null; doTurn(period, state.hotspots[period], force);
+    tb.slip = null; if (deferTurn) pendingTurnPeriod = period; else doTurn(period, state.hotspots[period], force);
     if (oldSlip && state.joined) feedEmit('TIDEBOOK_SETTLED', {});
   }
   function onPhase(period, phase, tickInPeriod) {
@@ -122,11 +119,12 @@ export function createWsAdapter(options = {}) {
       case 'S_INFO': names.set(ev.id, ev.name); { const b = fleetMap.get(ev.id); if (b) b.name = ev.name; } break;
       case 'S_STATE': for (const r of ev.records) upsertFleet(r.id, r.x, r.y, r.flags); rebuildFleet(); break;
       case 'S_LEAVE': for (const id of ev.ids) { if (fleetMap.delete(id)) names.delete(id); } rebuildFleet(); break;
-      case 'S_HOTSPOT': { const period = periodOf(ev.tick), hs = { x: ev.x, y: ev.y, atollIndex: hotspotAtoll(ev.x, ev.y, ctx.geo) }; state.tick = ev.tick; state.hotspots[period] = hs; if (period > state.period) rollPeriod(period, hs, true); else { state.period = period; doTurn(period, hs, lastTurnPeriod !== period); } break; }
+      case 'S_HOTSPOT': { const period = periodOf(ev.tick), hs = { x: ev.x, y: ev.y, atollIndex: hotspotAtoll(ev.x, ev.y, ctx.geo) }; state.hotspots[period] = hs;
+        if (period > state.period) { state.tick = ev.tick; pendingTurnPeriod = -1; rollPeriod(period, hs, true); } else if (period === state.period) { state.tick = ev.tick; if (pendingTurnPeriod === period || lastTurnPeriod !== period) { pendingTurnPeriod = -1; doTurn(period, hs, true); } } break; }
       case 'S_TICK_END': { state.tick = ev.tick; p.x = ev.x; p.y = ev.y; const period = periodOf(ev.tick), pt = ev.tick % ctx.periodTicks, near = nearestAtoll(ctx, ev.x, ev.y);
         if (near.dist <= ctx.dockRadius && !p.stationsVisited[near.index]) { p.stationsVisited[near.index] = true; p.stationsVisitedTide[near.index] = period; }
-        if (period > state.period) rollPeriod(period, { x: ev.x, y: ev.y, atollIndex: 0 }, false);
-        if (state.joined && pt === ctx.standByTick) feedEmit('STAND_BY', { n: 3 }); onPhase(period, phaseAtTickInPeriod(pt), pt); break; }
+        if (period > state.period) { if (pendingTurnPeriod >= 0 && pendingTurnPeriod < period) { doTurn(pendingTurnPeriod, state.hotspots[pendingTurnPeriod] || state.hotspots[pendingTurnPeriod - 1], false); pendingTurnPeriod = -1; } rollPeriod(period, null, false, !state.hotspots[period]); }
+        if (state.joined && pt === ctx.standByTick) feedEmit('STAND_BY', { n: 3 }); if (pendingTurnPeriod !== period) onPhase(period, phaseAtTickInPeriod(pt), pt); break; }
       case 'S_RESULT': { const o = CORE_USE.outcomes[ev.outcome] || { name: 'unknown', reward: 0 }; state.dredge.pending = null; state.dredge.readyTick = Math.max(state.dredge.readyTick, acceptedUseTick + CORE_USE.cooldownTicks); p.tideMarks = ev.balance; p.cashCents += o.reward; emit({ type: 'S_USE_RESULT', outcomeIndex: ev.outcome, name: o.name, reward: o.reward, tideMarks: ev.balance, balance: ev.balance, tick: state.tick }); break; }
       case 'S_REJECT': if (ev.opcode === 3) state.dredge.pending = null; emit({ type: 'S_REJECT', op: CORE_OPS[ev.opcode] || `OP_${ev.opcode}`, reason: CORE_REJECTS[ev.reason] || 'BAD_INPUT' }); break; case 'S_TITANS': onTitans(ev); break; default: break;
     }

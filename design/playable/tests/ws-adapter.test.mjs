@@ -201,43 +201,41 @@ test('WsAdapter bounds outbound queue at 64 and intentional close emits no rejec
   ws.open(); assert.equal(ws.sent.length, 64); adapter.advance(50); assert.equal(adapter.seed, 0);
   adapter.close(); assert.equal(events.filter((e) => e.op === 'WS').length, 0); adapter.send({ type: 'C_TIDE_GLANCE' }); assert.equal(ws.sent.length, 64);
 });
-test('S_HOTSPOT(1200) before S_TICK_END(1200) rolls the period-0 slip into unsettled once', () => {
+function signedPeriod0() {
   const adapter = createWsAdapter({ url: 'ws://test', data: DATA, callSign: 'Ada', WebSocketImpl: MockWS });
   const ws = MockWS.last, events = [], client = new GameClient({ adapter, data: DATA, callSign: 'Ada' });
   client.subscribe((ev) => events.push(ev)); client.join(); ws.open();
   ws.push(sCore(S_WELCOME, (w) => w.u32(42).u32(10).f32(510).f32(520).str('Ada')));
-  const raw = makeSnapshot();
-  ws.push(sTitans(0, (w) => w.u32(9).u16(0).u16(1).u16(raw.length).raw(raw)));
+  const raw = makeSnapshot(); ws.push(sTitans(0, (w) => w.u32(9).u16(0).u16(1).u16(raw.length).raw(raw)));
   assert.equal(events.filter((e) => e.type === 'S_JOINED').length, 1);
   ws.push(sTitans(20, (w) => w.u32(0).u8(1).u8(1).u8(2).u8(2).u16(5).u32(50).u32(190).u64(310).u8(0).u32(0).u32(190)));
   ws.push(sTitans(17, (w) => w.u32(0).u8(2).u16(5).u32(50).u8(25).u32(380).f64(3.8).u32(190).u64(170)));
+  return { adapter, ws, events };
+}
+test('S_HOTSPOT(1200) before S_TICK_END(1200) rolls the period-0 slip into unsettled once', () => {
+  const { adapter, ws, events } = signedPeriod0();
   let v = adapter.getView(); assert.equal(v.tidebook.slip.period, 0); assert.equal(v.tidebook.pendingSettlement, null);
-  events.length = 0;
-  ws.push(sCore(S_HOTSPOT, (w) => w.u32(1200).f32(500).f32(500).f32(200)));
-  v = adapter.getView();
-  assert.equal(v.period, 1); assert.equal(v.tidebook.slip, null);
+  events.length = 0; ws.push(sCore(S_HOTSPOT, (w) => w.u32(1200).f32(500).f32(500).f32(200)));
+  v = adapter.getView(); assert.equal(v.period, 1); assert.equal(v.tidebook.slip, null);
   assert.equal(v.tidebook.pendingSettlement.period, 0); assert.equal(v.tidebook.pendingSettlement.locked, true);
   assert.equal(events.filter((e) => e.type === 'S_FEED' && e.id === 'TIDEBOOK_SETTLED').length, 1);
-  events.length = 0;
-  ws.push(sCore(S_TICK_END, (w) => w.u32(1200).u32(0).f32(510).f32(520).u8(0).u8(0)));
+  events.length = 0; ws.push(sCore(S_TICK_END, (w) => w.u32(1200).u32(0).f32(510).f32(520).u8(0).u8(0)));
   assert.equal(events.filter((e) => e.type === 'S_FEED' && e.id === 'TIDEBOOK_SETTLED').length, 0);
 });
-test('S_TICK_END(1200) before S_HOTSPOT(1200) emits one S_TURN, TIDE_TURN and TIDEBOOK_SETTLED', () => {
-  const adapter = createWsAdapter({ url: 'ws://test', data: DATA, callSign: 'Ada', WebSocketImpl: MockWS });
-  const ws = MockWS.last, events = [], client = new GameClient({ adapter, data: DATA, callSign: 'Ada' });
-  client.subscribe((ev) => events.push(ev)); client.join(); ws.open();
-  ws.push(sCore(S_WELCOME, (w) => w.u32(42).u32(10).f32(510).f32(520).str('Ada')));
-  const raw = makeSnapshot();
-  ws.push(sTitans(0, (w) => w.u32(9).u16(0).u16(1).u16(raw.length).raw(raw)));
-  ws.push(sTitans(20, (w) => w.u32(0).u8(1).u8(1).u8(2).u8(2).u16(5).u32(50).u32(190).u64(310).u8(0).u32(0).u32(190)));
-  ws.push(sTitans(17, (w) => w.u32(0).u8(2).u16(5).u32(50).u8(25).u32(380).f64(3.8).u32(190).u64(170)));
-  events.length = 0;
-  ws.push(sCore(S_TICK_END, (w) => w.u32(1200).u32(0).f32(510).f32(520).u8(0).u8(0)));
-  ws.push(sCore(S_HOTSPOT, (w) => w.u32(1200).f32(500).f32(500).f32(200)));
-  assert.equal(events.filter((e) => e.type === 'S_TURN' && e.period === 1).length, 1);
-  assert.equal(events.filter((e) => e.type === 'S_FEED' && e.id === 'TIDE_TURN').length, 1);
+test('S_TICK_END(1200) before S_HOTSPOT(1200) settles once, then uses the real period-1 hotspot', () => {
+  const { adapter, ws, events } = signedPeriod0();
+  events.length = 0; ws.push(sCore(S_TICK_END, (w) => w.u32(1200).u32(0).f32(510).f32(520).u8(0).u8(0)));
+  let v = adapter.getView();
+  assert.equal(v.period, 1); assert.equal(v.tidebook.slip, null); assert.equal(v.tidebook.pendingSettlement.period, 0);
   assert.equal(events.filter((e) => e.type === 'S_FEED' && e.id === 'TIDEBOOK_SETTLED').length, 1);
-  assert.equal(adapter.getView().tidebook.pendingSettlement.period, 0);
+  assert.equal(events.filter((e) => e.type === 'S_TURN').length, 0);
+  ws.push(sCore(S_HOTSPOT, (w) => w.u32(1200).f32(500).f32(500).f32(200)));
+  const turn = events.find((e) => e.type === 'S_TURN'), tide = events.find((e) => e.type === 'S_FEED' && e.id === 'TIDE_TURN');
+  assert.equal(events.filter((e) => e.type === 'S_TURN').length, 1); assert.equal(events.filter((e) => e.type === 'S_FEED' && e.id === 'TIDE_TURN').length, 1);
+  assert.deepEqual([turn.period, turn.hotspotX, turn.hotspotY, turn.atollName], [1, 500, 500, 'Coral Keys']);
+  assert.match(tide.text, /Coral Keys/); assert.doesNotMatch(tide.text, /Siren Atoll/);
+  events.length = 0; ws.push(sCore(S_HOTSPOT, (w) => w.u32(0).f32(900).f32(900).f32(200)));
+  assert.equal(adapter.getView().period, 1); assert.equal(events.filter((e) => e.type === 'S_TURN').length, 0);
 });
 test('WsAdapter surfaces a throwing WebSocket constructor as S_REJECT WS', async () => {
   const events = [];
