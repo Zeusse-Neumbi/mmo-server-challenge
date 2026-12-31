@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Local dev: build, then run the server, the browser bridge and some background bots.
-# The browser client is the Openwater Archipelago client, so the server and
-# bots run the Archipelago map (loading matches web/terrain.js).
-#   ./scripts/dev.sh            # 150 bots
-#   BOTS=0 ./scripts/dev.sh     # just you
+# Default gameplay is Tides of Titans (TIDE_GAMEPLAY=titans): the bridge serves the
+# playable slice at /playable/ and the legacy Archipelago client at /. Roll back to the
+# legacy Tidepool extension game with a single env flag: GAMEPLAY=tidepool ./scripts/dev.sh
+#   ./scripts/dev.sh                 # titans + 150 bots
+#   BOTS=0 ./scripts/dev.sh          # just you
 #   TRANSPORT=tcp ./scripts/dev.sh   # the same game over TCP (default: udp, like official runs)
-#   GAMEPLAY=titans ./scripts/dev.sh # Tides of Titans server + /playable/ + legacy web client
+#   GAMEPLAY=tidepool ./scripts/dev.sh # single-flag rollback: legacy web client only
 # Type /cash in chat for $10,000 (DEV_CHEATS=1, local only).
 # Ports: macOS uses 7000 for AirPlay, so local runs use 7100-7115.
 set -euo pipefail
@@ -14,7 +15,7 @@ PORT=${PORT:-7100}
 SEED=${HOTSPOT_SEED:-$RANDOM}
 T=${TRANSPORT:-udp}
 BOTS=${BOTS:-150}
-GAMEPLAY=${GAMEPLAY:-tidepool}
+GAMEPLAY=${GAMEPLAY:-titans}
 case "$GAMEPLAY" in
   tidepool|titans) ;;
   *) echo "GAMEPLAY must be 'tidepool' or 'titans' (got: '$GAMEPLAY')" >&2; exit 2 ;;

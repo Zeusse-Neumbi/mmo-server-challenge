@@ -7,12 +7,13 @@ player-facing overview & benchmarks: [`README.md`](README.md).
 
 ![Live playable Openwater Archipelago client (join screen)](docs/images/archipelago-live.png)
 
-> The capture above is the **live server-connected 16-site Archipelago client** (`web/`).
-> *Tides of Titans* is now a **standalone playable browser slice** in
-> [`design/playable/`](design/playable/README.md) (16-site 4×4 “Sixteen Reefs”, 60 s tides,
-> 4,096-ray Tidebook, 1/2/3 stamps, 190 unit tests + Chrome E2E) behind the
-> `GameClient` ↔ `LocalAdapter` seam. It is **not yet wired to the Rust server**; see
-> [Tides of Titans gameplay layer](#tides-of-titans-gameplay-layer-standalone-slice--wiring) and
+> The capture above is the **legacy 16-site Archipelago client** (`web/`), still served at `/`.
+> *Tides of Titans* is wired to the authoritative Rust server (M0–M5 complete) and served at
+> `/playable/` by `tide-bridge --playable design/playable` via `WsAdapter`, `C_TITANS`/`S_TITANS`
+> (`0xB0`/`0xB1`), and the Rust rules module in `crates/common/src/titans/` +
+> `crates/server/src/game/titans/`. `scripts/dev.sh` defaults to `GAMEPLAY=titans`; the
+> `tide-server` binary default stays `tidepool` when `TIDE_GAMEPLAY` is unset. See
+> [Tides of Titans gameplay layer](#tides-of-titans-gameplay-layer) and
 > [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md).
 
 ## System overview
@@ -91,6 +92,8 @@ entries (comment only) and the gate exits 0. Line counts below are the actual
 | Area | Modules (`wc -l` at `93dedd9`) |
 |---|---|
 | `crates/common/src/` | `archipelago.rs` 343 · `core.rs` 299 · `data.rs` 162 · `lib.rs` 16 · `proto.rs` 428 · `rng.rs` 61 · `rules.rs` 228 · `sim.rs` 238 · `terrain.rs` 319 |
+| `crates/common/src/titans/` | Pure IO-free Tides of Titans rules: `clock.rs` · `data.rs` · `economy.rs` · `fight.rs` · `mod.rs` · `proto.rs` (`0xB0`/`0xB1` codec) · `rules.rs` · `tidebook.rs` (+ golden/unit tests) |
+| `crates/server/src/game/titans/` | Sparse server-side Titans state and handlers: `mod.rs` (tick/step, `simulate_titans`, command dispatch) · `economy.rs` · `fishing.rs` · `tidebook.rs` · `sync.rs` (+ action/conformance/fair-play tests) |
 | `crates/common/src/map/` | `field.rs` 95 · `mod.rs` 168 · `parse.rs` 120 · `tests.rs` 90 · `validate.rs` 153 |
 | `crates/common/src/proto/` | `gate41_tests.rs` 85 |
 | `crates/common/src/udp/` | `client.rs` 317 · `client_tests.rs` 143 · `codec.rs` 123 · `mod.rs` 49 |
@@ -100,10 +103,11 @@ entries (comment only) and the gate exits 0. Line counts below are the actual
 | `crates/server/src/udp/tx/` | `sender.rs` 462 · `tests.rs` 85 |
 | `crates/server/src/udp/tx/sender/` | `wake.rs` 118 |
 | `crates/server/src/udp/txqueue/` | `batch.rs` 52 |
-| `crates/bridge/src/` | `main.rs` 221 (WS↔UDP proxy for core + `0xA0–0xFF`, serves `web/`) |
+| `crates/bridge/src/` | `main.rs` 221 (WS↔UDP proxy for core + `0xA0–0xFF`, serves `web/`; `--playable design/playable` serves `/playable/` + `/tokens.css` with `/playable` → `/playable/` 308 redirect) |
 | `web/` | `app.js`, `fish.js`, `sim.js`, `terrain.js`, `style.css`, `index.html` (+ `client/`, `fish/` subdirs) — zero-CDN modular client |
 | `research/` | `bench/*.sh|py` (each ≤500), `experiments/NNNN/README.md`, `plans/` |
-| `design/` | *Tides of Titans* design package: `playable/` canonical standalone browser slice (data, fonts, tests, E2E), `prototype/` archived v0.1b 9-reef prototype, design docs and `WIRING_PLAN.md` |
+| `design/` | *Tides of Titans* design package: `playable/` canonical browser game (data, fonts, tests, E2E), with `design/playable/js/sim/wire.js` (`0xB0`/`0xB1` binary wire codec + sync reassembly) and `design/playable/js/sim/adapter.ws.js` (`WsAdapter` over `/ws`, `?local=1` forces `LocalAdapter`); `prototype/` archived v0.1b 9-reef prototype, design docs and `WIRING_PLAN.md` |
+| `docs/TITANS_PROTOCOL.md` · `data/titans/` | Frozen `0xB0`/`0xB1` (`C_TITANS`/`S_TITANS`) envelope/command/event spec · canonical server-included Titans JSON (`gameplay`, `species`, `atolls`, `titans`, `crates`, `feed`, golden vectors) byte-synced to `design/playable/data/` |
 | `scripts/` | `dev.sh`, `sync_submission.sh`, `check_file_limits.sh`, `check_pr_size.sh`, `check_pr_size_selftest.sh`, `check_bot_loopback.sh` |
 
 `crates/bot/` (`tide-bot`) is the load generator/referee; it is deliberately not
@@ -131,41 +135,47 @@ Sync tooling (`scripts/sync_submission.sh`):
 | `--verify` | Exit 1 on any drift, then run `scripts/check_file_limits.sh` |
 | `--check-isolation [BASE]` | Exit 0 only if every change vs `BASE...HEAD` (default `origin/main`) is under `submissions/openwater-zeusse-neumbi/` |
 
-## Tides of Titans gameplay layer (standalone slice + wiring)
+## Tides of Titans gameplay layer
 
 The *Tides of Titans* gameplay lives in [`design/playable/`](design/playable/README.md):
-a zero-dependency browser slice with pure deterministic rules (`js/engine/*`) and a
-`LocalAdapter` simulation behind the `GameClient` seam (`js/sim/*`, `js/ui/*`). It covers
-the 16-site 4×4 Sixteen Reefs, 60 s tides, six Titans at the Wake, the 4,096-ray exact-integer
-Tidebook, Quartermaster/Supply Crates, Captain's Log/Radio, phone/desktop presentation, 190 unit
-tests and a real-Chrome CDP E2E gate. The `design/prototype/` tree is the archived v0.1b 9-reef
-visual prototype and does not represent current gameplay/data.
+a zero-dependency browser game with pure deterministic rules (`js/engine/*`), a `LocalAdapter`
+offline simulation and a `WsAdapter` live client behind the `GameClient` seam (`js/sim/*`,
+`js/ui/*`). It covers the 16-site 4×4 Sixteen Reefs, 60 s tides, six Titans at the Wake, the
+4,096-ray exact-integer Tidebook, Quartermaster/Supply Crates, Captain's Log/Radio and
+phone/desktop presentation, with unit tests and real-Chrome offline + live-server CDP E2E gates.
+The `design/prototype/` tree is the archived v0.1b 9-reef visual prototype and does not represent
+current gameplay/data.
 
-The gameplay layer is designed to stay **outside the engine hot path** behind a thin host seam.
-The assumed host primitives are only: current tick, hotspot (x, y, radius), player position/layer,
-count of players near a point, core `USE` balance, actor-only reliable frames, nearby-viewer
-frames, and the free extension flag bits. All game rules, timers, wire extensions, story and UI
-live in the gameplay layer; shared world visuals derive client-side from seed/tick/hotspot.
+Live mode wires the browser to the authoritative Rust server over `C_TITANS`/`S_TITANS`
+(`0xB0`/`0xB1`, spec in [`docs/TITANS_PROTOCOL.md`](docs/TITANS_PROTOCOL.md)):
+`design/playable/js/sim/wire.js` encodes/decodes the binary envelope and reassembles chunked
+`SYNC`; `design/playable/js/sim/adapter.ws.js` (`WsAdapter`) drives `/ws` through `tide-bridge`
+and falls back to `LocalAdapter` only under explicit `?local=1`/tests. Server rules are the pure
+IO-free `crates/common/src/titans/` module (canonical `data/titans/` JSON), with sparse per-player
+state and action-only replies from `crates/server/src/game/titans/`.
 
-Consequences by construction:
+The gameplay layer stays **outside the engine hot path** behind a thin host seam (current tick,
+hotspot, player position/layer, nearby-player count, core `USE` balance, actor-only reliable
+frames, nearby-viewer frames, free extension flag bits). Consequences:
 
-- **Zero bot wire cost**: bots never send extension messages, and official bot runs add no
-  extension bytes (~0 B/player/s budget unchanged).
-- **Zero hot-path CPU cost**: no per-tick gameplay calls, per-viewer extension fan-out, or join
+- **Zero bot wire cost**: bots never send extension messages; M4 evidence
+  ([`research/experiments/0059-titans-wiring-neutrality`](research/experiments/0059-titans-wiring-neutrality/README.md))
+  shows 0 `S_TITANS` frames/bytes and 0 extra extension bytes vs Tidepool on bots-only runs, with
+  neutral ABBA tick timing (p50 +0.83%, p99 −1.34%, 0.000% wire drift).
+- **Zero hot-path CPU cost**: no per-tick gameplay work, per-viewer extension fan-out, or join
   snapshots unless a human client explicitly asks (action-reply).
-- **Frozen-core safety**: movement, tick, AOI, hotspot-jump and conformance rules are untouched,
-  so the V5.3 engine keeps its measured behaviour whether or not the gameplay layer is present.
-- **Wiring contract**: the standalone slice currently speaks to `LocalAdapter`; connecting it to
-  the Rust server uses a new `C_TITANS`/`S_TITANS` reliable extension envelope, a ported pure Rust
-  rules module, sparse server session state, and a `WsAdapter` in the browser. Full protocol map,
-  milestones, exit gates and rollback are in [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md).
-  The archived prototype's 9-reef images in `README.md` are historical only; the canonical slice
-  is 16-reef.
+- **Frozen-core safety**: movement, tick, AOI, hotspot-jump and conformance rules are untouched.
+- **Cutover & rollback**: `scripts/dev.sh` defaults to `GAMEPLAY=titans` (serves `/playable/` and
+  legacy `/`); `GAMEPLAY=tidepool ./scripts/dev.sh` restores the legacy Tidepool extension game;
+  the `tide-server` binary default stays `tidepool` when `TIDE_GAMEPLAY` is unset. Full protocol
+  map, milestones, live rollback drill and decisions are in
+  [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md). The archived prototype's 9-reef images in
+  `README.md` are historical only; the canonical slice is 16-reef.
 
 ## References
 
 - [`README.md`](README.md) — playable game, quick start, benchmark proof, Tides of Titans slice
-- [`design/playable/README.md`](design/playable/README.md) — canonical standalone Tides of Titans slice
+- [`design/playable/README.md`](design/playable/README.md) — canonical Tides of Titans playable client (live + offline)
 - [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md) — server/gameplay wiring plan
 - [`docs/CORE.md`](docs/CORE.md), [`docs/PROTOCOL.md`](docs/PROTOCOL.md), [`PRD.md`](PRD.md)
 - [`docs/UPSTREAM_CHALLENGE.md`](docs/UPSTREAM_CHALLENGE.md) — upstream README verbatim

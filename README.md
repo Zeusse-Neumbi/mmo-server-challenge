@@ -6,8 +6,8 @@
 
 ![Live playable Openwater Archipelago client](docs/images/archipelago-live.png)
 
-> **Live playable 16-site Archipelago client (`web/`) — join screen captured from the running local server + bridge at 1280×800.**
-> The *Tides of Titans* standalone playable slice is merged under [`design/playable/`](design/playable/README.md) (Epic #205): a self-contained 16-site browser game with deterministic local simulation, 190 unit tests and a Chrome E2E gate. It is **not yet wired to the Rust server**; see [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md). The live server-connected client remains `web/`. The preview images below are archived v0.1b 9-reef prototype captures.
+> **Legacy live playable 16-site Archipelago client (`web/`) — join screen captured from the running local server + bridge at 1280×800.**
+> *Tides of Titans* is wired to the authoritative Rust server via `C_TITANS`/`S_TITANS` (`0xB0`/`0xB1`), `WsAdapter` and `tide-bridge --playable design/playable`. `./scripts/dev.sh` now launches the Titans server and serves the playable client at `/playable/` alongside legacy `/`; `GAMEPLAY=tidepool ./scripts/dev.sh` rolls back to the legacy Tidepool extension game, and `?local=1` runs the offline `LocalAdapter`. See [`design/playable/README.md`](design/playable/README.md) and [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md). `submissions/` remains isolated (no changes). The preview images below are archived v0.1b 9-reef prototype captures.
 
 Openwater is a 100% bot-identical, action-reply MMO: humans and load-generator bots take exactly the same code path, extensions are answered only to the initiating player, and the server moves and shows thousands of nearby players to each other at 20 Hz without missing a visibility check. The goal is not just a bigger number — it is a fast, playable, fair-play game that survives the official 5-minute hold.
 
@@ -32,37 +32,42 @@ Built for **one AWS `c6in.2xlarge`** — 8 vCPU Ice Lake, 16 GB RAM, 12.5 Gbps E
 
 ## Quick Start — Jump In (30 Seconds)
 
-### Play in your browser (Archipelago client)
+### Play in your browser (Tides of Titans, wired to the Rust server)
 
 ```bash
-./scripts/dev.sh        # then open http://127.0.0.1:8090
+./scripts/dev.sh                         # default: TIDE_GAMEPLAY=titans
+# open http://127.0.0.1:8090/playable/  (legacy web/ client also at http://127.0.0.1:8090/)
+GAMEPLAY=tidepool ./scripts/dev.sh       # single-flag rollback to legacy Tidepool game
 ```
 
-Local dev ports: server UDP 7100–7115, bridge `http://127.0.0.1:8090` (`scripts/dev.sh`). Official runs use UDP 7000–7015 with `HOTSPOT_SEED=42`.
+Local dev ports: server UDP 7100–7115, bridge `http://127.0.0.1:8090` (`scripts/dev.sh`). Official runs use UDP 7000–7015 with `HOTSPOT_SEED=42`. The `tide-server` binary default stays `tidepool` when `TIDE_GAMEPLAY` is unset.
 
 | Key | Action |
 |---|---|
 | `WASD` | Sail |
 | `Click` / `Space` | Cast / reel |
-| `T` | Haul crab trap |
-| `E` | Anchor & auto-sell at a Reef Atoll |
+| `T` | Haul crab trap / Dredge |
+| `E` | Anchor & auto-sell at a Reef Atoll / Dock |
 | `Enter` | Chat (talk to anglers nearby) |
 | `/cash` | Local-dev cheat for $10,000 (`DEV_CHEATS=1`, local only) |
 
-### Play the Tides of Titans standalone slice (`design/playable/`)
+### Play the Tides of Titans slice offline (`?local=1`)
 
 ```bash
 cd design && python3 -m http.server 8123
-# open http://127.0.0.1:8123/playable/  (phone portrait or desktop)
+# open http://127.0.0.1:8123/playable/?local=1  (phone portrait or desktop)
 
-node --test design/playable/tests/*.test.mjs   # 190 unit tests
-node design/playable/tests/e2e_playtest.mjs    # real-Chrome E2E, 5 configs
+node --test design/playable/tests/*.test.mjs   # unit suite
+node design/playable/tests/e2e_playtest.mjs    # offline real-Chrome E2E, 5 configs
+node design/playable/tests/e2e_live_server.mjs # live-server real-Chrome E2E, 5 configs
 ```
 
-The slice is a zero-dependency local 16-site game (The Sixteen Reefs, 60 s tides, six Titans at
-the Wake, 4,096-ray Tidebook, Quartermaster/Supply Crates, Captain's Log/Radio); see
+The slice is a zero-dependency 16-site game (The Sixteen Reefs, 60 s tides, six Titans at the
+Wake, 4,096-ray Tidebook, Quartermaster/Supply Crates, Captain's Log/Radio); live mode connects
+via `WsAdapter` over `C_TITANS`/`S_TITANS` (`0xB0`/`0xB1`) to the authoritative Rust server,
+while `?local=1` forces the offline `LocalAdapter`. See
 [`design/playable/README.md`](design/playable/README.md) and
-[`design/WIRING_PLAN.md`](design/WIRING_PLAN.md) for server wiring.
+[`design/WIRING_PLAN.md`](design/WIRING_PLAN.md).
 
 ### Build & verify
 
@@ -159,19 +164,19 @@ flowchart LR
     TX --> WEB
 ```
 
-## Tides of Titans — Standalone Playable Slice & Server Wiring
+## Tides of Titans — Wired Playable Game & Server Layer
 
-> **Standalone playable slice merged to `main`.** [`design/playable/`](design/playable/README.md) is the canonical *Tides of Titans* game: a zero-dependency browser slice on the **16-site 4×4 “Sixteen Reefs” Archipelago** with live 60 s tides, the fight bar/Jumper telegraph/Lampwick dim, exact-integer Tidebook settlement (4,096-ray geometry scan), 1/2/3 stamps, self-hosted fonts and 190 unit tests + a 5-config real-Chrome E2E gate. It runs behind `GameClient` ↔ `LocalAdapter` today; **wiring it to the Rust server and `tide-bridge` is the next phase** — plan in [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md).
+> **Wired to the authoritative Rust server (M0–M5 complete).** [`design/playable/`](design/playable/README.md) is the canonical *Tides of Titans* game: a zero-dependency browser slice on the **16-site 4×4 “Sixteen Reefs” Archipelago** with live 60 s tides, the fight bar/Jumper telegraph/Lampwick dim, exact-integer Tidebook settlement (4,096-ray geometry scan), 1/2/3 stamps and self-hosted fonts. It runs live behind `GameClient` ↔ `WsAdapter` over `0xB0`/`0xB1` (`C_TITANS`/`S_TITANS`), served by `tide-bridge --playable design/playable` at `/playable/`; `./scripts/dev.sh` defaults to `GAMEPLAY=titans`, `GAMEPLAY=tidepool ./scripts/dev.sh` rolls back to the legacy Tidepool game, and `?local=1` forces the offline `LocalAdapter`. Details: [`design/WIRING_PLAN.md`](design/WIRING_PLAN.md) and [`docs/TITANS_PROTOCOL.md`](docs/TITANS_PROTOCOL.md).
 >
-> The live server-connected client remains `web/` shown at the top of this page. The preview captures below are **archived v0.1b design-prototype images (9-reef canon)**, kept for visual reference; playable deltas are listed in [`design/prototype/README.md`](design/prototype/README.md).
+> Legacy `web/` remains served at `/` for rollback comparison (the capture at the top is `web/`). The preview captures below are **archived v0.1b design-prototype images (9-reef canon)**, kept for visual reference; playable deltas are listed in [`design/prototype/README.md`](design/prototype/README.md).
 >
-> The gameplay layer is deliberately **decoupled from the engine hot path** through a thin host seam (tick, hotspot, player position/layer, nearby-player counts, core `USE` balance, actor-only reliable frames). Bots never send extension messages, so official bot runs pay **zero wire bytes and zero per-tick CPU** for gameplay systems.
+> The gameplay layer is deliberately **decoupled from the engine hot path** through a thin host seam (tick, hotspot, player position/layer, nearby-player counts, core `USE` balance, actor-only reliable frames). Bots never send extension messages; the M4 fair-play/ABBA record ([`research/experiments/0059-titans-wiring-neutrality`](research/experiments/0059-titans-wiring-neutrality/README.md)) shows **0 `S_TITANS` bytes / 0 extra extension bytes** on bots-only runs and neutral tick timing (p50 +0.83%, p99 −1.34%). `submissions/` remains isolated from this work.
 
 ### The Bureau of Titanology (1956) & *The Bell Under the Reefs*
 
 A warm, wry 1956 field-bureau fiction: a drowned bell tolls once every sixty seconds; where its note breaks the surface is the **Wake**; the Bureau of Titanology officially denies the Bell, and nothing mechanical depends on believing it. You are a newly deputed **Tide Warden**. The minute is the monster: every 60 s the world changes.
 
-**World — The Sixteen Reefs.** A 4×4 Archipelago of 16 named station atolls (Coral Keys through Abyssal Gate) on the 10,000×10,000 ocean; the standalone playable slice renders all 16 with their own crests and Bureau dossiers.
+**World — The Sixteen Reefs.** A 4×4 Archipelago of 16 named station atolls (Coral Keys through Abyssal Gate) on the 10,000×10,000 ocean; the wired playable client renders all 16 with their own crests and Bureau dossiers.
 
 **Titans — every 60 s at the Wake.** A colossal creature surfaces at the shared hotspot (the Wake). Sail there, cast, hook it, and hold through **2–3 readable phases**. You **tag** it — never kill it — stamp it into your **Captain's Log**, and earn a Bureau bounty. Six rotating residents run on a fixed cycle:
 
@@ -215,7 +220,7 @@ A warm, wry 1956 field-bureau fiction: a drowned bell tolls once every sixty sec
 |---|---|
 | `crates/` | Workspace: `common` (core rules/protocol/UDP), `server` (engine), `bot` (`tide-bot` load generator/referee), `bridge` (`tide-bridge` WebSocket↔UDP) |
 | `web/` | Browser client — the live server-connected 16-site Archipelago client (zero-CDN modular JS/CSS) |
-| `design/` | *Tides of Titans* design package: `playable/` canonical standalone browser slice + tests/E2E + data/fonts, `prototype/` archived v0.1b 9-reef visual prototype, `screenshots/`, design docs, `WIRING_PLAN.md` |
+| `design/` | *Tides of Titans* design package: `playable/` canonical browser game (live `WsAdapter` + offline `LocalAdapter`) + tests/E2E + data/fonts, `prototype/` archived v0.1b 9-reef visual prototype, `screenshots/`, design docs, `WIRING_PLAN.md` |
 | `docs/images/` | Screenshots: live server client capture + archived *Tides of Titans* v0.1b prototype previews |
 | `docs/` | `CORE.md` / `PROTOCOL.md` (frozen v1 contract), `UPSTREAM_CHALLENGE.md` (original upstream README, verbatim) |
 | `scripts/` | `dev.sh`, `sync_submission.sh`, `check_bot_loopback.sh`, and the gates below |
