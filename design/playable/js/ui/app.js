@@ -30,7 +30,7 @@ export function createApp({ root, data, seedOverride = null, debug = false }) {
     root, data, debug, seedOverride, layout: 'phone', device: 'phone',
     prefs: loadPrefs(), callSign: '', orientation: { mask: 0, skipped: false },
     screen: 'boot', sheet: null, dialog: null, client: null, view: null, adapter: null,
-    ui: { callEdit: false, callDraft: '', callErr: '', focusCall: false, radioDraft: '', radioErr: '', tbDraft: null, tbReview: false, tbResult: null, crateSel: null, chartSel: null, chartZoom: 1, logFilter: 'all' },
+    ui: { callEdit: false, callDraft: '', callErr: '', focusCall: false, radioDraft: '', radioPending: '', radioErr: '', tbDraft: null, tbReview: false, tbResult: null, crateSel: null, chartSel: null, chartZoom: 1, logFilter: 'all' },
     fx: [], toasts: [], toastCurrent: null, pendingCards: [], feed: [],
   };
   Object.assign(app, lifecycleMethods(), makeMethods());
@@ -148,10 +148,10 @@ function makeMethods() {
     },
     closeSheet(force = false) {
       if (!this.sheet) return;
-      if (!force && this.sheet.kind === 'radio' && (this.ui.radioDraft || '').trim()) { if (!this.dialog) this.openDialog('radioDiscard'); return; }
+      if (!force && this.sheet.kind === 'radio' && (this.ui.radioDraft || '').trim() && (this.ui.radioDraft || '').trim() !== this.ui.radioPending) { if (!this.dialog) this.openDialog('radioDiscard'); return; }
       const closedKind = this.sheet.kind;
       this.sheet = null; this._sheetFresh = false;
-      if (closedKind === 'radio') { this.ui.radioDraft = ''; this.ui.radioErr = ''; }
+      if (closedKind === 'radio') { this.ui.radioDraft = ''; this.ui.radioPending = ''; this.ui.radioErr = ''; }
       if (closedKind === 'tidebook' && hintStepIndex(this) === 4) this.markStep(4);
       this.renderSheet();
       this.updateHudOverlays();
@@ -401,7 +401,7 @@ function makeMethods() {
         const err = this.root.querySelector('[data-err="radio"]'); if (err) err.remove();
         t.setAttribute('aria-invalid', over ? 'true' : 'false');
         const send = this.root.querySelector('[data-act="radio-send"]');
-        if (send) send.disabled = over || !t.value.trim() || Math.ceil(((this.view.chatReadyTick || 0) - this.view.tick) / 20) > 0 || (this.client && this.client.chat && this.client.chat.length >= 120);
+        if (send) send.disabled = over || !t.value.trim() || Math.ceil(((this.view.chatReadyTick || 0) - this.view.tick) / 20) > 0 || (this.client && this.client.chat && this.client.chat.length >= 120) || !!this.ui.radioPending;
       } else if (t.dataset.field === 'callsign') {
         this.ui.callDraft = t.value;
         if (this.ui.callErr) {

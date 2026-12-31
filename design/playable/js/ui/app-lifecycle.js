@@ -76,7 +76,7 @@ async init() {
         else handleSimEvent(this, ev);
       });
       this.orientation = loadOrientation();
-      this.ui = { ...this.ui, radioDraft: '', radioErr: '', tbDraft: null, tbReview: false, tbEdit: false, tbResult: null, crateSel: null, callEdit: false, callDraft: '', callErr: '', logFilter: 'all', chartSel: null, chartZoom: 1, _radioSeen: 0, _radioFresh: false };
+      this.ui = { ...this.ui, radioDraft: '', radioPending: '', radioErr: '', tbDraft: null, tbReview: false, tbEdit: false, tbResult: null, crateSel: null, callEdit: false, callDraft: '', callErr: '', logFilter: 'all', chartSel: null, chartZoom: 1, _radioSeen: 0, _radioFresh: false };
       this.fx = []; this.toasts = []; this.toastCurrent = null; this.pendingCards = []; this.feed = [];
       if (this.toastLayer) { this.toastLayer.innerHTML = ''; this.toastLayer.__html = ''; }
       this.sheet = null; this.dialog = null; this.ribbon = null; this.tagCard = null; this.tagReceipt = null;

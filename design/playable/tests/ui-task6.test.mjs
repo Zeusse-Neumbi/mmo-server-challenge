@@ -211,3 +211,87 @@ test('mid-world WS drop clears modals, layers reconnect on top and reconnectWatc
     assert.equal(app.hudRoot.inert, false); assert.equal(app.overlayRoot.inert, false); assert.equal(app.joinLayer.inert, false);
   } finally { globalThis.document = prevD; globalThis.window = prevW; globalThis.WebSocket = prevWS; }
 });
+test('async radio send disables while pending, clears on own S_CHAT and closes without discard', () => {
+  const prevD = globalThis.document, prevW = globalThis.window;
+  globalThis.document = { getElementById: () => null, activeElement: null, contains: () => false };
+  globalThis.window = { setTimeout: () => 0, innerWidth: 390, innerHeight: 844, localStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false }) };
+  try {
+    const sent = [], invalidated = [], dialogs = [];
+    const app = createApp({ root: fakeLayer(), data: DATA }); wireLayers(app);
+    app.screen = 'world'; app.layout = 'phone';
+    app.ui.radioDraft = 'hello'; app.ui.radioPending = '';
+    app.view = { tick: 1000, chatReadyTick: 0, fleetSize: 1001, period: 0, phase: 'open', secondsToTurn: 60, player: { callSign: 'Tester' } };
+    app.client = { chat: [], feed: [], view: app.view, sendChat: (t) => sent.push(t) };
+    app.sheet = { kind: 'radio', filter: 'all' };
+    app.invalidate = (r) => invalidated.push(r);
+    app.openDialog = (k) => dialogs.push(k);
+    radio.actions['radio-send'](app);
+    assert.deepEqual(sent, ['hello']);
+    assert.equal(app.ui.radioPending, 'hello');
+    assert.equal(app.ui.radioErr, '');
+    assert.equal(app.ui.radioDraft, 'hello', 'draft stays until ack');
+    let html = radio.render(app, app.sheet);
+    assert.match(html, /data-act="radio-send"[^>]*disabled/);
+    assert.match(html, />Sending…</);
+    handleSimEvent(app, { type: 'S_CHAT', from: 'own', voice: 'Tester', text: 'hello', tick: 1000 });
+    assert.equal(app.ui.radioPending, '');
+    assert.equal(app.ui.radioDraft, '');
+    assert.equal(app.ui.radioErr, '');
+    assert.equal(app.ui._radioFresh, true);
+    assert.deepEqual(invalidated, ['S_CHAT']);
+    app.closeSheet();
+    assert.equal(app.sheet, null);
+    assert.deepEqual(dialogs, []);
+    html = radio.render(app, { filter: 'all' });
+    assert.match(html, />Send</);
+  } finally { globalThis.document = prevD; globalThis.window = prevW; }
+});
+test('async radio rejection clears pending, sets radioErr and preserves draft', () => {
+  const prevD = globalThis.document;
+  globalThis.document = { getElementById: () => null };
+  try {
+    const invalidated = [];
+    const app = { data: DATA, ui: { radioDraft: 'hello', radioPending: 'hello', radioErr: '' }, view: { player: { x: 0, y: 0 }, chatReadyTick: 0, tick: 0 }, sfx() {}, haptic() {}, toast() {}, markStep() {}, invalidate: (r) => invalidated.push(r) };
+    handleSimEvent(app, { type: 'S_REJECT', op: 'C_CHAT', reason: 'RATE' });
+    assert.equal(app.ui.radioPending, '');
+    assert.equal(app.ui.radioDraft, 'hello');
+    assert.match(app.ui.radioErr, /One moment/);
+    assert.deepEqual(invalidated, ['S_REJECT']);
+  } finally { globalThis.document = prevD; }
+});
+test('synchronous LocalAdapter chat clears draft and pending immediately', () => {
+  const { adapter } = makeAdapter({ seed: 1 }); const client = new GameClient({ adapter, data: DATA, callSign: 'Tester' }); join(adapter);
+  const invalidated = [];
+  const app = { data: DATA, ui: { radioDraft: 'hello', radioPending: '', radioErr: '' }, view: client.view, client, sheet: { kind: 'radio', filter: 'all' }, layout: 'phone', invalidate: (r) => invalidated.push(r) };
+  client.subscribe((ev) => handleSimEvent(app, ev));
+  radio.actions['radio-send'](app);
+  assert.equal(app.ui.radioDraft, '');
+  assert.equal(app.ui.radioPending, '');
+  assert.equal(app.ui.radioErr, '');
+  assert.equal(app.ui._radioFresh, true);
+  assert.equal(client.chat.length, 1);
+  assert.equal(client.chat[0].text, 'hello');
+  assert.deepEqual(invalidated, ['S_CHAT']);
+});
+test('incoming other-Warden S_CHAT appends live without clearing an unsent draft or invalidating', () => {
+  const inserted = [];
+  const app = { ui: { radioDraft: 'my draft', radioPending: 'my draft' }, view: {}, client: { view: { marker: 1 }, feed: [], chat: [{ text: 'hi', tick: 1 }] }, sheet: { kind: 'radio', filter: 'all' }, overlayRoot: { querySelector: (s) => s === '.radio-feed' ? { insertAdjacentHTML: (_p, html) => inserted.push(html) } : null }, invalidate() { throw new Error('must not invalidate'); } };
+  handleSimEvent(app, { type: 'S_CHAT', from: 7, voice: 'Other', text: 'hi', tick: 1 });
+  assert.equal(app.ui.radioDraft, 'my draft');
+  assert.equal(app.ui.radioPending, 'my draft');
+  assert.equal(inserted.length, 1);
+  assert.match(inserted[0], /Other/);
+  assert.match(inserted[0], /hi/);
+  assert.equal(app.ui._radioFresh, false);
+});
+test('sheet-live keeps radio send disabled and Sending… while pending', () => {
+  const rs = { __label: '', textContent: '', disabled: false }, cool = { __text: '' };
+  const app = { root: { querySelectorAll: () => [] }, overlayRoot: { querySelector: (s) => s === '[data-act="radio-send"]' ? rs : s === '[data-radio-cool]' ? cool : null }, ui: { radioDraft: 'hi', radioPending: 'hi' }, client: { chat: [] }, data: { gameplay: { tidebook: { lockTick: 1000 }, world: { tickHz: 20 } } }, view: { period: 0, phase: 'open', tick: 100, periodTick: 100, secondsToTurn: 42 } };
+  patchSheetClock(app);
+  assert.equal(rs.disabled, true);
+  assert.equal(rs.textContent, 'Sending…');
+  app.ui.radioPending = '';
+  patchSheetClock(app);
+  assert.equal(rs.disabled, false);
+  assert.equal(rs.textContent, 'Send');
+});

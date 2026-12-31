@@ -45,7 +45,8 @@ export function render(app, sheet) {
   const over = bytes > 120;
   const full = app.client.chat.length >= MAX_MESSAGES;
   const cool = Math.max(0, Math.ceil(((v.chatReadyTick || 0) - v.tick) / 20));
-  const sendDisabled = over || !draft.trim() || cool > 0 || full;
+  const pending = !!app.ui.radioPending;
+  const sendDisabled = pending || over || !draft.trim() || cool > 0 || full;
   const rows = lines.map(lineHtml).join('');
   const empty = !lines.length;
   const feed = empty
@@ -59,7 +60,7 @@ export function render(app, sheet) {
       <label class="field-label" for="radio-input">Message</label>
       <div class="composer-row">
         <input id="radio-input" data-field="radio" data-fkey="radio-input" class="field composer-input" type="text" name="message" placeholder="Message nearby Wardens" autocomplete="off" enterkeyhint="send" value="${esc(draft)}" aria-describedby="radio-count radio-err" ${over ? 'aria-invalid="true"' : ''}>
-        <button type="button" class="btn btn--primary composer-send" data-act="radio-send" data-fkey="radio-send" ${sendDisabled ? 'disabled' : ''}>${cool > 0 ? `Wait ${cool} s` : full ? 'Full' : 'Send'}</button>
+        <button type="button" class="btn btn--primary composer-send" data-act="radio-send" data-fkey="radio-send" ${sendDisabled ? 'disabled' : ''}>${pending ? 'Sending…' : cool > 0 ? `Wait ${cool} s` : full ? 'Full' : 'Send'}</button>
       </div>
       <div class="composer-help"><span id="radio-count" data-counter="radio" class="mono ${over ? 'is-over' : ''}">${bytes}/120 bytes</span><span data-radio-cool>${cool > 0 ? `Send again in ${cool} s.` : full ? 'Radio log full · 120 messages max' : 'Enter sends · 120 bytes max'}</span></div>
       ${over || app.ui.radioErr ? `<p class="field-err" id="radio-err" data-err="radio" role="alert">${icon('alert', 'ic ic--sm')}<span>${esc(app.ui.radioErr || 'Too long. Messages can be 120 bytes.')}</span></p>` : ''}
@@ -79,17 +80,16 @@ export function afterRender(app, host) {
 export const actions = {
   'radio-filter': (app, el) => { if (app.sheet) { app.sheet.filter = el.dataset.filter; app.ui._radioFresh = true; } },
   'radio-send': (app) => {
+    if (app.ui.radioPending) return;
     const cool = Math.max(0, Math.ceil(((app.view.chatReadyTick || 0) - app.view.tick) / 20));
     if (cool > 0) { app.ui.radioErr = `Send again in ${cool} s.`; return; }
     if (app.client.chat.length >= MAX_MESSAGES) { app.ui.radioErr = 'Radio log full. 120 messages max this watch.'; return; }
     const text = (app.ui.radioDraft || '').trim();
     if (!text) { app.ui.radioErr = 'Type a message first.'; return; }
     if (utf8Bytes(text) > 120) { app.ui.radioErr = 'Too long. Messages can be 120 bytes.'; return; }
-    const before = app.client.chat.length;
+    app.ui.radioErr = ''; app.ui.radioPending = text;
     app.client.sendChat(text);
-    if (app.client.chat.length > before) { app.ui.radioDraft = ''; app.ui.radioErr = ''; app.ui._radioFresh = true; }
-    else app.ui.radioErr = 'Message not sent. Try again in a moment.';
   },
   'radio-keep': (app) => { app.closeDialog(true); },
-  'radio-discard': (app) => { app.ui.radioDraft = ''; app.ui.radioErr = ''; app.closeDialog(true); app.closeSheet(true); },
+  'radio-discard': (app) => { app.ui.radioDraft = ''; app.ui.radioPending = ''; app.ui.radioErr = ''; app.closeDialog(true); app.closeSheet(true); },
 };
