@@ -1,7 +1,7 @@
 // World HUD — mounted once per layout, patched in place from live state.
 import { icon } from './icons.js';
 import { bureauSeal } from './marks.js';
-import { esc, money, fmtClock, fmtLb, fmtTide, clamp } from './dom.js';
+import { esc, money, fmtClock, fmtLb, fmtTide, clamp, wakeDiving } from './dom.js';
 import { fightBarHtml, updateFightBar } from './fight-bar.js';
 
 const DIAL_C = 2 * Math.PI * 33;
@@ -283,7 +283,7 @@ function holdHTML(app) {
 export function updateHud(app) {
   if (!app.hudEls) return;
   const v = app.view, p = v.player;
-  const hush = v.phase === 'hush';
+  const hush = v.phase === 'hush', diving = wakeDiving(v, app.data), lastCasts = hush && !diving;
   const fight = app.client.getFightView ? app.client.getFightView() : null;
 
   // chips
@@ -341,7 +341,7 @@ export function updateHud(app) {
   if (wakeChip) {
     const show = !fight && dist > 1500 && app.layout !== 'desktop';
     toggle(wakeChip, show);
-    if (show) { wakeChip.className = 'wake-chip ' + (hush ? 'is-hush' : ''); setHTML(wakeChip, `<b>${hush ? 'TITAN DIVING' : 'THE WAKE · ' + esc(v.hotspot.atollName).toUpperCase()}</b><span>${hush ? `Tide turns in ${clockLabel(sec)}` : `${esc(v.titan.name)} · ${v.wakeCrowd} Wardens · ${distanceText(dist)} ${comp}`}</span>`); wakeChip.setAttribute('aria-label', `Wake at ${v.hotspot.atollName}, ${Math.round(dist)} metres ${comp}. Open Chart.`); }
+    if (show) { const title = diving ? 'TITAN DIVING' : lastCasts ? 'THE WAKE · LAST CASTS' : 'THE WAKE · ' + esc(v.hotspot.atollName).toUpperCase(); wakeChip.className = 'wake-chip ' + (diving ? 'is-hush' : ''); setHTML(wakeChip, `<b>${title}</b><span>${diving ? `Tide turns in ${clockLabel(sec)}` : `${esc(v.titan.name)} · ${v.wakeCrowd} Wardens · ${distanceText(dist)} ${comp}`}</span>`); wakeChip.setAttribute('aria-label', `Wake at ${v.hotspot.atollName}, ${Math.round(dist)} metres ${comp}. Open Chart.`); }
   }
 
   // crowd badge: sampled once at cast (or on hook) and fixed for the encounter
@@ -350,7 +350,7 @@ export function updateHud(app) {
   const encounter = fight ? (v.fight && v.fight.wake ? v.fight.wake : { crowd: v.wakeCrowd, badge: null }) : (v.cast && v.cast.kind === 'titan' ? { crowd: v.cast.wakeCrowd, badge: v.cast.wakeBadge } : null);
   const crowdCount = encounter ? encounter.crowd : v.wakeCrowd;
   const crowdActive = !!(fight || (v.cast && v.cast.kind === 'titan'));
-  const crowdShow = crowdCount >= 10 && (crowdActive || (nearWake && v.phase !== 'hush'));
+  const crowdShow = crowdCount >= 10 && (crowdActive || (nearWake && !diving));
   if (crowd) {
     toggle(crowd, crowdShow);
     if (crowdShow) {

@@ -245,6 +245,14 @@ test('casting rejects: OUT_OF_RANGE, BAD_STATE (moving/line out), NOT_WATER, BAD
   assert.equal(cast(800, 760), null);
 });
 
+test('wakeCastRadius boundary: dHot 270 is a Titan cast, 290 is ordinary fishing', () => {
+  for (const [d, kind] of [[270, 'titan'], [290, 'fish']]) {
+    const { adapter, events } = makeAdapter({ seed: 42 }); join(adapter);
+    const hs = adapter.getView().hotspot; adapter.devSetPosition(hs.x + d - 100, hs.y); clearEvents(events);
+    adapter.send({ type: 'C_CAST', x: hs.x + d, y: hs.y });
+    const ok = lastOf(events, 'S_CAST_OK'); assert.ok(ok && ok.kind === kind && adapter.getView().cast.zone === 0, `dHot ${d} -> ${kind}`);
+  }
+});
 test('fish cast → nibbles → bite → hook → replayed fight → S_CAUGHT → dock & sell', () => {
   const { adapter, events } = makeAdapter({ seed: 42 });
   join(adapter);

@@ -1,6 +1,7 @@
 // Fleet, player launch, cast line/bobber, fight splashes, course/pin markers,
 // splash FX and the off-screen Wake pointer.
 import { TAU, C, hash, clamp, makeCanvas, glowSprite, drawGlow } from './palette.js';
+import { wakeDiving } from '../dom.js';
 import { PAL, drawTitan } from './titan-shapes.js';
 
 const HULLS = [
@@ -437,11 +438,11 @@ export function createFleetLayer(env) {
     const m = Math.max(0, Math.min(Math.min(W, H) * 0.37, W / 2 - pad, H / 2 - pad));
     const x = clamp(cx + Math.cos(ang) * m, pad, W - pad), y = clamp(cy + Math.sin(ang) * m, pad, H - pad);
     const dist = Math.hypot(hs.x - view.player.x, hs.y - view.player.y);
-    const hush = view.phase === 'hush', col = hush ? '#C9C5B8' : C.gold;
+    const diving = wakeDiving(view), col = diving ? '#C9C5B8' : C.gold;
     ctx.save(); ctx.translate(x, y);
     ctx.fillStyle = 'rgba(10,16,15,0.86)'; ctx.strokeStyle = col; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.arc(0, 0, 20, 0, TAU); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = hush ? 'rgba(201,197,184,0.3)' : 'rgba(231,184,92,0.35)'; ctx.lineWidth = 1;
+    ctx.strokeStyle = diving ? 'rgba(201,197,184,0.3)' : 'rgba(231,184,92,0.35)'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(0, 0, 16.5, 0, TAU); ctx.stroke();
     ctx.save(); ctx.rotate(ang);
     ctx.fillStyle = col;

@@ -6,6 +6,13 @@ export { esc, utf8Bytes, clamp, fmtTime, fmtChits, fmtTide } from './util.js';
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
+/** True once the Titan Wake has dived (wakeCloseTick, 1140), not at Tidebook close (1000). */
+export function wakeDiving(v, data) {
+  if (!v) return false;
+  const close = v.wakeCloseTick ?? data?.gameplay?.world?.wakeCloseTick ?? data?.gameplay?.tidebook?.lockTick ?? 1000;
+  return v.periodTick != null ? v.periodTick >= close : v.phase === 'hush';
+}
+
 /** Whole-dollar display for wallet, prices and receipts. */
 export function money(cents) {
   const n = Math.round((Number(cents) || 0) / 100);

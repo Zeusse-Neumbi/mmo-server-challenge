@@ -265,7 +265,7 @@ export function createLocalAdapter(options = {}) {
     } else if (periodTick === ctx.standByTick) {
       feedEmit('STAND_BY', { n: 3 });
     }
-    if (periodTick === ctx.wakeCloseTick) cancelTitanAtHush(state, emit);
+    if (periodTick >= ctx.wakeCloseTick) cancelTitanAtHush(state, emit);
 
     // 2. Player movement (fixed core speed, f32 like core::step_terrain).
     if (p.dirX !== 0 || p.dirY !== 0) {

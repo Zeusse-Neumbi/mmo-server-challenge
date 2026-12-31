@@ -1,6 +1,7 @@
 // Mini chart canvases inside the HUD (phone chip + desktop card): cached
 // survey background, atolls, Wake ring, course line, pin, viewport box, player.
 import { TAU, C } from './palette.js';
+import { wakeDiving } from '../dom.js';
 
 const bgCache = new Map();
 
@@ -67,7 +68,7 @@ export function createMiniLayer(env) {
     if (!view || now - last < 140) return;
     last = now;
     const red = env.still ? env.still() : env.reduced(), t = red ? 0 : now / 1000;
-    const p = view.player, hs = view.hotspot, hush = view.phase === 'hush';
+    const p = view.player, hs = view.hotspot, diving = wakeDiving(view, app.data);
     const course = app.client && app.client.course, pin = app.client && app.client.pin;
     const els = document.querySelectorAll('#hud [data-minimap]');
     for (let e = 0; e < els.length; e++) {
@@ -117,14 +118,14 @@ export function createMiniLayer(env) {
 
       // Wake ring
       const wx = mx(hs.x), wy = my(hs.y), wr = Math.max(8, mn * 0.058);
-      const wcol = hush ? '#9A968A' : C.gold;
+      const wcol = diving ? '#9A968A' : C.gold;
       const wg = g.createRadialGradient(wx, wy, wr * 0.2, wx, wy, wr * 2.1);
-      wg.addColorStop(0, hush ? 'rgba(201,197,184,0.14)' : 'rgba(231,184,92,0.26)'); wg.addColorStop(1, 'rgba(231,184,92,0)');
+      wg.addColorStop(0, diving ? 'rgba(201,197,184,0.14)' : 'rgba(231,184,92,0.26)'); wg.addColorStop(1, 'rgba(231,184,92,0)');
       if (!env.reduced()) { g.fillStyle = wg; g.beginPath(); g.arc(wx, wy, wr * 2.1, 0, TAU); g.fill(); }
-      g.strokeStyle = wcol; g.lineWidth = Math.max(1.8, mn * 0.0105); g.setLineDash(hush ? [3, 3] : [mn * 0.028, mn * 0.02]);
+      g.strokeStyle = wcol; g.lineWidth = Math.max(1.8, mn * 0.0105); g.setLineDash(diving ? [3, 3] : [mn * 0.028, mn * 0.02]);
       g.lineDashOffset = red ? 0 : -t * 6; g.lineCap = 'round';
       g.beginPath(); g.arc(wx, wy, wr, 0, TAU); g.stroke(); g.setLineDash([]);
-      g.fillStyle = hush ? 'rgba(201,197,184,0.55)' : 'rgba(231,184,92,0.75)';
+      g.fillStyle = diving ? 'rgba(201,197,184,0.55)' : 'rgba(231,184,92,0.75)';
       g.beginPath(); g.arc(wx, wy, wr * 0.26, 0, TAU); g.fill();
 
       // viewport box

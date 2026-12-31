@@ -1,6 +1,6 @@
 // Onboarding hint selection — one event-driven step at a time, never blocking.
 import { phaseLabel } from './hud.js';
-import { announce, fmtClock } from './dom.js';
+import { announce, fmtClock, wakeDiving } from './dom.js';
 
 export function hotspotDistance(view) {
   return Math.hypot(view.hotspot.x - view.player.x, view.hotspot.y - view.player.y);
@@ -26,7 +26,7 @@ export function computeHint(app) {
   if (!v) return null;
   const step = hintStepIndex(app);
   if (step < 0) return null;
-  const hush = v.phase === 'hush';
+  const hush = v.phase === 'hush', diving = wakeDiving(v, app.data);
   const clock = fmtClock(v.secondsToTurn);
   const dist = hotspotDistance(v);
   const atoll = v.hotspot.atollName;
@@ -43,12 +43,12 @@ export function computeHint(app) {
     return { step, title: 'Catch', text: app.layout === 'desktop' ? 'Cast again, then hold Space or the mouse to keep the bar on the fish.' : 'Cast again, then hold the reel button to keep the fish in your line.' };
   }
   if (step === 2) {
-    if (nearWake) return { step, title: 'Read the tide', text: hush ? `The Hush — the tide turns in ${clock}.` : `You’re at the Wake. The tide turns in ${clock}.` };
-    if (hush) return { step, title: 'Read the tide', text: `The Hush — the tide turns in ${clock}. The next Wake opens after the Turn.` };
+    if (nearWake) return { step, title: 'Read the tide', text: diving ? `The Hush — the tide turns in ${clock}.` : `You’re at the Wake. The tide turns in ${clock}.` };
+    if (diving) return { step, title: 'Read the tide', text: `The Hush — the tide turns in ${clock}. The next Wake opens after the Turn.` };
     return { step, title: 'Read the tide', text: `The tide turns in ${clock}. A Titan is up at ${atoll}, ${Math.round(dist)} m ${comp}. Open Chart and Set course, or follow the gold wake.` };
   }
   if (step === 3) {
-    if (hush) return { step, title: 'Titan', text: `The Hush — the tide turns in ${clock}. The Titan dives until the Turn.` };
+    if (diving) return { step, title: 'Titan', text: `The Hush — the tide turns in ${clock}. The Titan dives until the Turn.` };
     if (nearWake) return { step, title: 'Titan', text: 'Cast inside the Wake. Hook the Titan, hold to reel, then tap Tag at the end.' };
     return { step, title: 'Titan', text: `Sail to ${atoll}, ${Math.round(dist)} m ${comp}. Cast inside the gold ring to hook the Titan.` };
   }

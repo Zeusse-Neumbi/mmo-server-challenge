@@ -118,15 +118,31 @@ fn core_move_cancels_cast_and_fight() {
 }
 #[test]
 fn wake_close_calm_cancels_titan_cast_without_lockout_spook_or_missed() {
-    let (mut w, slot) = titan_world(); w.tick = 1050;
+    let (mut w, slot) = titan_world(); w.tick = 999;
+    assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
+    let evs = tick_at(&mut w, slot, 1000);
+    assert!(evs.iter().any(|e| matches!(e, TitansEvt::TideLocked { .. })), "Tidebook locks at 1000: {evs:?}");
+    assert!(!evs.iter().any(|e| matches!(e, TitansEvt::ReelIn { .. })), "Titan cast survives tick 1000: {evs:?}");
+    assert!(w.titans.as_ref().unwrap().players[&slot].cast.is_some());
+    send(&mut w, slot, &TitansCmd::ReelIn);
+    w.tick = 1050;
     assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })), "Titan cast succeeds between lockTick 1000 and wakeCloseTick 1140");
-    assert_eq!(send(&mut w, slot, &TitansCmd::ReelIn).len(), 1);
+    send(&mut w, slot, &TitansCmd::ReelIn);
     w.tick = 1135; assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
     let evs = tick_at(&mut w, slot, 1139);
-    assert!(evs.iter().any(|e| matches!(e, TitansEvt::TideLocked { .. })), "Tidebook still locks at 1000: {evs:?}");
     assert!(!evs.iter().any(|e| matches!(e, TitansEvt::ReelIn { .. })), "Titan line stays out until wake close: {evs:?}");
     assert!(w.titans.as_ref().unwrap().players[&slot].cast.is_some());
     let evs = tick_at(&mut w, slot, 1140);
+    assert_eq!(evs, vec![TitansEvt::ReelIn { reason: 1, titan_id: 0 }]);
+    let tp = &w.titans.as_ref().unwrap().players[&slot]; assert!(tp.cast.is_none() && tp.titan_lockout_until == 0 && tp.fight.is_none());
+}
+#[test]
+fn wake_close_skipped_tick_still_cancels_on_1141() {
+    let (mut w, slot) = titan_world(); w.tick = 1135;
+    assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
+    let evs = tick_at(&mut w, slot, 1139);
+    assert!(evs.iter().any(|e| matches!(e, TitansEvt::TideLocked { .. })) && !evs.iter().any(|e| matches!(e, TitansEvt::ReelIn { .. })));
+    let evs = tick_at(&mut w, slot, 1141);
     assert_eq!(evs, vec![TitansEvt::ReelIn { reason: 1, titan_id: 0 }]);
     let tp = &w.titans.as_ref().unwrap().players[&slot]; assert!(tp.cast.is_none() && tp.titan_lockout_until == 0 && tp.fight.is_none());
 }

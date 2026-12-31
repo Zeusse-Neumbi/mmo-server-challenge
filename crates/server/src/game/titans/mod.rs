@@ -121,7 +121,7 @@ impl World {
         self.advance_titans_clock();
         let tick = self.tick;
         let Some(mut tw) = self.titans.take() else { return; };
-        let wake_closed = tick_in_period(tick as i64) == wake_close_tick();
+        let wake_closed = tick_in_period(tick as i64) >= wake_close_tick();
         for (&slot, tp) in tw.players.iter_mut() {
             if !self.alive.get(slot).copied().unwrap_or(false) || (tp.cast.is_none() && tp.fight.is_none()) { continue; }
             self.step_titans_player(slot, tp, tick, wake_closed);

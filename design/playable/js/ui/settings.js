@@ -19,7 +19,7 @@ const HOWTO = [
   ['Sail', 'Use the left stick, WASD or arrows. Tap water beyond 160 m (or right-click) to set a pin, then Set course. Opening a sheet cancels it.'],
   ['Cast, Hook & Reel', 'Stop and cast within 160 m. Tap Hook on “Bite!”, then hold to keep the fish in your line and release to drop. Moving or Reel in cancels a waiting cast.'],
   ['Dredge', 'Press Dredge (T) for a find and Tide Marks. It has a one-second cooldown.'],
-  ['Wake & Titans', 'Cast inside the gold Wake before 0:50. Hold through the phases, then tap Tag. One tag per tide. The Bureau tags titans; it never kills them.'],
+  ['Wake & Titans', 'Cast inside the gold Wake before 0:57. Hold through the phases, then tap Tag. One tag per tide. The Bureau tags titans; it never kills them.'],
   ['Tidebook & chits', 'One slip per tide. Chits are play money with no cash value. Books close at 0:50 and slips settle at the Turn. A courtesy chit arrives at the Turn if your balance is under one chit.'],
   ['Quartermaster, launches & crates', 'Dock within 140 m to sell and buy. Launches add hold space and open new waters. Every Supply Crate holds three field upgrades; choose one to keep.'],
   ['Radio & sessions', 'Chat messages can be 120 bytes, once every 2 s. Sessions live in memory: refreshing starts a fresh watch with only your call sign, settings and tips kept.'],
