@@ -222,6 +222,32 @@ test('S_HOTSPOT(1200) before S_TICK_END(1200) rolls the period-0 slip into unset
   ws.push(sCore(S_TICK_END, (w) => w.u32(1200).u32(0).f32(510).f32(520).u8(0).u8(0)));
   assert.equal(events.filter((e) => e.type === 'S_FEED' && e.id === 'TIDEBOOK_SETTLED').length, 0);
 });
+test('S_TICK_END(1200) before S_HOTSPOT(1200) emits one S_TURN, TIDE_TURN and TIDEBOOK_SETTLED', () => {
+  const adapter = createWsAdapter({ url: 'ws://test', data: DATA, callSign: 'Ada', WebSocketImpl: MockWS });
+  const ws = MockWS.last, events = [], client = new GameClient({ adapter, data: DATA, callSign: 'Ada' });
+  client.subscribe((ev) => events.push(ev)); client.join(); ws.open();
+  ws.push(sCore(S_WELCOME, (w) => w.u32(42).u32(10).f32(510).f32(520).str('Ada')));
+  const raw = makeSnapshot();
+  ws.push(sTitans(0, (w) => w.u32(9).u16(0).u16(1).u16(raw.length).raw(raw)));
+  ws.push(sTitans(20, (w) => w.u32(0).u8(1).u8(1).u8(2).u8(2).u16(5).u32(50).u32(190).u64(310).u8(0).u32(0).u32(190)));
+  ws.push(sTitans(17, (w) => w.u32(0).u8(2).u16(5).u32(50).u8(25).u32(380).f64(3.8).u32(190).u64(170)));
+  events.length = 0;
+  ws.push(sCore(S_TICK_END, (w) => w.u32(1200).u32(0).f32(510).f32(520).u8(0).u8(0)));
+  ws.push(sCore(S_HOTSPOT, (w) => w.u32(1200).f32(500).f32(500).f32(200)));
+  assert.equal(events.filter((e) => e.type === 'S_TURN' && e.period === 1).length, 1);
+  assert.equal(events.filter((e) => e.type === 'S_FEED' && e.id === 'TIDE_TURN').length, 1);
+  assert.equal(events.filter((e) => e.type === 'S_FEED' && e.id === 'TIDEBOOK_SETTLED').length, 1);
+  assert.equal(adapter.getView().tidebook.pendingSettlement.period, 0);
+});
+test('WsAdapter surfaces a throwing WebSocket constructor as S_REJECT WS', async () => {
+  const events = [];
+  const adapter = createWsAdapter({ url: 'ws://test', data: DATA, callSign: 'Ada', WebSocketImpl: class { constructor() { throw new Error('bad url'); } } });
+  adapter.subscribe((e) => events.push(e));
+  await Promise.resolve();
+  assert.equal(events.length, 1);
+  assert.deepEqual([events[0].type, events[0].op, events[0].reason], ['S_REJECT', 'WS', 'BAD_STATE']);
+  assert.doesNotThrow(() => adapter.close());
+});
 test('resolveServerUrl selects /ws under /playable, honors explicit local/server overrides and rejects unsafe schemes', () => {
   const loc = (pathname, search = '', protocol = 'http:', host = '127.0.0.1:8090') => ({ pathname, search, protocol, host });
   assert.equal(resolveServerUrl(null), null);
@@ -233,7 +259,15 @@ test('resolveServerUrl selects /ws under /playable, honors explicit local/server
   assert.equal(resolveServerUrl(loc('/playable/', '?server=ws://127.0.0.1:8090/ws')), 'ws://127.0.0.1:8090/ws');
   assert.equal(resolveServerUrl(loc('/playable/', '?server=javascript:alert(1)')), null);
   assert.equal(resolveServerUrl(loc('/playable/', '?server=//evil.example/ws')), null);
+  assert.equal(resolveServerUrl(loc('/playable/', '?server=ws://')), null);
+  assert.equal(resolveServerUrl(loc('/playable/', '?server=ws://host:99999/ws')), null);
+  assert.equal(resolveServerUrl(loc('/playable/', '?server=http://evil')), null);
+  assert.equal(resolveServerUrl(loc('/playable/', '?server=https://evil')), null);
+  assert.equal(resolveServerUrl(loc('/playable/', '?server=ws://example/ws', 'https:', 'tide.example')), null);
   assert.equal(resolveServerUrl(loc('/index.html')), null);
+  assert.equal(resolveServerUrl(loc('/playable-other')), null);
+  assert.equal(resolveServerUrl(loc('/playable2')), null);
+  assert.equal(resolveServerUrl(loc('/playable/', '', 'http:', '')), null);
   assert.equal(resolveServerUrl(loc('/', '?server=/ws', 'http:', '127.0.0.1:8090')), 'ws://127.0.0.1:8090/ws');
   assert.equal(resolveServerUrl(loc('/', '?server=', 'http:', '127.0.0.1:8090')), null);
 });

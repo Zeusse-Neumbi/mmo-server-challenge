@@ -86,6 +86,12 @@ async init() {
     },
     showReconnect() {
       if (!this.bootLayer) return;
+      this._watchToken = (this._watchToken || 0) + 1;
+      this.screen = 'reconnect';
+      this.sheet = null;
+      this.dialog = null;
+      if (this.dialogRoot) { this.dialogRoot.innerHTML = ''; this.dialogRoot.__html = ''; }
+      if (this.overlayRoot) { this.overlayRoot.innerHTML = ''; this.overlayRoot.__html = ''; }
       const html = `<div class="scene scene--load" data-device="${this.device || 'phone'}">
         <div class="load-shade"></div>
         <div class="load-error-card almanac" role="alertdialog" aria-modal="true" aria-labelledby="reconnect-title">
@@ -100,6 +106,12 @@ async init() {
         </div>
       </div>`;
       this.bootLayer.innerHTML = html; this.bootLayer.__html = html;
+      if (this.applyInert) this.applyInert();
+      if (this.hudRoot) this.hudRoot.inert = true;
+      if (this.overlayRoot) this.overlayRoot.inert = true;
+      if (this.dialogRoot) this.dialogRoot.inert = true;
+      if (this.joinLayer) this.joinLayer.inert = true;
+      this.bootLayer.inert = false;
       const btn = this.bootLayer.querySelector && this.bootLayer.querySelector('[data-act="reconnect-ws"]');
       if (btn && btn.focus) btn.focus();
     },
@@ -158,7 +170,8 @@ async init() {
       window.setTimeout(() => { if (this._watchToken === token && this.screen === 'boot') this.enterWorld(); }, 320);
     },
     reconnectWatch() {
-      if (this.bootLayer) { this.bootLayer.innerHTML = ''; this.bootLayer.__html = ''; }
+      if (this.bootLayer) { this.bootLayer.innerHTML = ''; this.bootLayer.__html = ''; this.bootLayer.inert = false; }
+      if (this.dialogRoot) this.dialogRoot.inert = false;
       this.screen = 'join';
       this.startWatch(this.pickSeed());
       this.startJoin();

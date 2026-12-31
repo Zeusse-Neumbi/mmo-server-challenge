@@ -14,8 +14,9 @@
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Request, State};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
@@ -23,17 +24,60 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use axum::http::{header, HeaderValue};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
 
-fn arg_opt(name: &str) -> Option<String> {
-    let args: Vec<String> = std::env::args().collect();
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+struct Cli {
+    listen: String,
+    web: String,
+    data: String,
+    transport: String,
+    playable: Option<String>,
 }
 
-fn arg(name: &str, def: &str) -> String {
-    arg_opt(name).unwrap_or_else(|| def.to_string())
+fn take_value(flag: &str, args: &mut impl Iterator<Item = String>) -> Result<String, String> {
+    match args.next() {
+        Some(v) if !v.is_empty() && !v.starts_with('-') => Ok(v),
+        Some(v) => Err(format!("{flag} expects a value, got {v:?}")),
+        None => Err(format!("{flag} requires a value")),
+    }
+}
+
+fn parse_cli(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
+    let mut args = args.into_iter();
+    let mut cli = Cli {
+        listen: "0.0.0.0:8080".into(),
+        web: "web".into(),
+        data: "data".into(),
+        transport: "udp".into(),
+        playable: None,
+    };
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--listen" => cli.listen = take_value(&flag, &mut args)?,
+            "--web" => cli.web = take_value(&flag, &mut args)?,
+            "--data" => cli.data = take_value(&flag, &mut args)?,
+            "--transport" => {
+                let v = take_value(&flag, &mut args)?;
+                if v != "udp" && v != "tcp" {
+                    return Err(format!("--transport must be udp or tcp, got {v:?}"));
+                }
+                cli.transport = v;
+            }
+            "--playable" => cli.playable = Some(take_value(&flag, &mut args)?),
+            other => return Err(format!("unknown argument: {other}")),
+        }
+    }
+    if let Some(dir) = &cli.playable {
+        let path = Path::new(dir);
+        if !path.is_dir() {
+            return Err(format!("--playable is not a directory: {dir}"));
+        }
+        if !path.join("..").join("tokens.css").is_file() {
+            return Err(format!("--playable needs sibling tokens.css: {dir}"));
+        }
+    }
+    Ok(cli)
 }
 
 #[derive(Clone)]
@@ -62,21 +106,31 @@ fn build_router(server: Arc<String>, web: String, data: String, playable: Option
 
 async fn redirect_playable(req: Request, next: Next) -> Response {
     if req.uri().path() == "/playable" {
-        return Redirect::permanent("/playable/").into_response();
+        let target = match req.uri().query() {
+            Some(q) if !q.is_empty() => format!("/playable/?{q}"),
+            _ => "/playable/".to_string(),
+        };
+        let location = HeaderValue::from_str(&target).unwrap_or_else(|_| HeaderValue::from_static("/playable/"));
+        let mut res = StatusCode::PERMANENT_REDIRECT.into_response();
+        res.headers_mut().insert(header::LOCATION, location);
+        return res;
     }
     next.run(req).await
 }
 
 #[tokio::main]
 async fn main() {
+    let cli = match parse_cli(std::env::args().skip(1)) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("bridge: {e}");
+            std::process::exit(2);
+        }
+    };
     let server = Arc::new(std::env::var("TIDE_SERVER").unwrap_or_else(|_| "127.0.0.1:7100".into()));
-    let listen = arg("--listen", "0.0.0.0:8080");
-    let web = arg("--web", "web");
-    let data = arg("--data", "data");
-    let transport = arg("--transport", "udp");
-    let playable = arg_opt("--playable");
-    let has_playable = playable.is_some();
-    let app = build_router(server.clone(), web, data, playable, transport);
+    let listen = cli.listen;
+    let has_playable = cli.playable.is_some();
+    let app = build_router(server.clone(), cli.web, cli.data, cli.playable, cli.transport);
     let l = tokio::net::TcpListener::bind(&listen).await.expect("bind");
     eprintln!("bridge: http://{listen}  ->  game server {server}");
     if has_playable {
@@ -269,15 +323,26 @@ mod tests {
         (addr, handle)
     }
 
-    async fn get(addr: std::net::SocketAddr, path: &str) -> (u16, String) {
+    struct HttpResponse { status: u16, head: String, body: String }
+    impl HttpResponse {
+        fn header(&self, name: &str) -> Option<String> {
+            self.head.lines().find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.trim().eq_ignore_ascii_case(name).then(|| value.trim().to_string())
+            })
+        }
+    }
+
+    async fn get(addr: std::net::SocketAddr, path: &str) -> HttpResponse {
         let mut stream = TcpStream::connect(addr).await.expect("connect");
         let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
         stream.write_all(req.as_bytes()).await.expect("write");
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).await.expect("read");
         let text = String::from_utf8_lossy(&buf).into_owned();
-        let status = text.lines().next().and_then(|l| l.split_whitespace().nth(1)).and_then(|s| s.parse().ok()).unwrap_or(0);
-        (status, text)
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head.lines().next().and_then(|l| l.split_whitespace().nth(1)).and_then(|s| s.parse().ok()).unwrap_or(0);
+        HttpResponse { status, head: head.to_string(), body: body.to_string() }
     }
 
     #[tokio::test]
@@ -299,15 +364,31 @@ mod tests {
             "/data/core.json",
             "/",
         ] {
-            let (status, _) = get(addr, path).await;
-            assert_eq!(status, 200, "GET {path}");
+            let r = get(addr, path).await;
+            assert_eq!(r.status, 200, "GET {path}");
+            assert_eq!(r.header("cache-control").as_deref(), Some("no-cache"), "Cache-Control on {path}");
         }
-        let (status, resp) = get(addr, "/playable").await;
-        assert!((300..400).contains(&status), "GET /playable status {status}");
-        assert!(
-            resp.to_ascii_lowercase().contains("location: /playable/"),
-            "GET /playable missing Location header: {resp}"
-        );
+        let index = get(addr, "/playable/").await;
+        assert!(index.body.contains("Openwater: Tides of Titans") && index.body.contains("./js/main.js"), "playable index body");
+        let css = get(addr, "/tokens.css").await;
+        assert!(!css.body.trim().is_empty());
+        assert_eq!(css.body, std::fs::read_to_string(repo_path("design/tokens.css")).unwrap(), "tokens.css matches design/tokens.css");
+        let data = get(addr, "/playable/data/gameplay.json").await;
+        assert_eq!(data.body, tide::titans::data::GAMEPLAY_JSON, "served gameplay JSON matches canonical parsed data");
+        let _ = tide::titans::data::titans_data();
+        for (path, location) in [
+            ("/playable", "/playable/"),
+            ("/playable?local=1", "/playable/?local=1"),
+            ("/playable?server=ws://127.0.0.1:9999/ws", "/playable/?server=ws://127.0.0.1:9999/ws"),
+        ] {
+            let r = get(addr, path).await;
+            assert_eq!(r.status, 308, "GET {path} status");
+            assert_eq!(r.header("location").as_deref(), Some(location), "GET {path} Location");
+            assert_eq!(r.header("cache-control").as_deref(), Some("no-cache"), "redirect Cache-Control on {path}");
+        }
+        for path in ["/playable/../tokens.css", "/playable/%2e%2e/tokens.css"] {
+            assert_ne!(get(addr, path).await.status, 200, "traversal blocked: {path}");
+        }
         handle.abort();
     }
 
@@ -322,9 +403,29 @@ mod tests {
         );
         let (addr, handle) = start_server(router).await;
         for path in ["/", "/data/core.json"] {
-            let (status, _) = get(addr, path).await;
-            assert_eq!(status, 200, "GET {path}");
+            assert_eq!(get(addr, path).await.status, 200, "GET {path}");
+        }
+        for path in ["/playable/", "/tokens.css"] {
+            assert_eq!(get(addr, path).await.status, 404, "GET {path} without --playable");
         }
         handle.abort();
+    }
+
+    #[test]
+    fn cli_parse_validates_flags_and_playable_dir() {
+        let parse = |args: &[&str]| parse_cli(args.iter().map(|s| s.to_string()));
+        assert!(parse(&["--playable"]).is_err());
+        assert!(parse(&["--playable", "--listen", "127.0.0.1:9000"]).is_err());
+        assert!(parse(&["--playable", ""]).is_err());
+        assert!(parse(&["--transport", "http"]).is_err());
+        assert!(parse(&["--transport"]).is_err());
+        assert!(parse(&["--playable", "does/not/exist"]).is_err());
+        assert!(parse(&["--playable", "data"]).is_err());
+        let dir = repo_path("design/playable");
+        let cli = parse(&["--listen", "127.0.0.1:9000", "--transport", "tcp", "--playable", &dir]).unwrap();
+        assert_eq!((cli.listen.as_str(), cli.transport.as_str()), ("127.0.0.1:9000", "tcp"));
+        assert_eq!(cli.playable.as_deref(), Some(dir.as_str()));
+        let defaults = parse(&[]).unwrap();
+        assert_eq!((defaults.listen.as_str(), defaults.transport.as_str(), defaults.playable), ("0.0.0.0:8080", "udp", None));
     }
 }

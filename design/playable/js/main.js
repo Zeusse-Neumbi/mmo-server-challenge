@@ -4,20 +4,22 @@ import { createApp } from './ui/app.js';
 const DATA = ['gameplay', 'species', 'atolls', 'titans', 'crates', 'feed'];
 
 export function resolveServerUrl(loc) {
-  if (!loc) return null;
+  if (!loc || !loc.host) return null;
   const params = new URLSearchParams(loc.search || '');
   if (params.get('local') === '1') return null;
   const raw = params.get('server');
+  const wsBase = `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}`;
   if (raw) {
-    if (raw.startsWith('ws://') || raw.startsWith('wss://')) return raw;
-    if (raw.startsWith('/') && !raw.startsWith('//')) {
-      return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}${raw}`;
-    }
-    return null;
+    let url;
+    try {
+      url = raw.startsWith('/') && !raw.startsWith('//') ? new URL(raw, wsBase) : new URL(raw);
+    } catch { return null; }
+    if ((url.protocol !== 'ws:' && url.protocol !== 'wss:') || !url.host) return null;
+    if (loc.protocol === 'https:' && url.protocol === 'ws:') return null;
+    return url.href;
   }
-  if ((loc.pathname || '').startsWith('/playable')) {
-    return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}/ws`;
-  }
+  const path = loc.pathname || '';
+  if (path === '/playable' || path.startsWith('/playable/')) return `${wsBase}/ws`;
   return null;
 }
 

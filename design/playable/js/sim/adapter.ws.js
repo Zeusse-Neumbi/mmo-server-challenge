@@ -19,10 +19,12 @@ export function createWsAdapter(options = {}) {
   const sendBytes = (bytes) => { if (!bytes || closed || !ws) return; const rs = ws.readyState; if (rs === 1) { try { ws.send(bytes); } catch {} } else if (rs === 0 && queue.length < 64) queue.push(bytes); };
   const rejectLocal = (op, reason, message) => emit({ type: 'S_REJECT', op, reason, ...(message ? { message } : {}) }); const notice = () => { if (closed || noticeSent) return; noticeSent = true; emit({ type: 'S_REJECT', op: 'WS', reason: 'BAD_STATE', message: 'Connection to tide server lost.' }); };
   if (typeof WebSocketImpl === 'function' && url) {
-    ws = new WebSocketImpl(url); ws.binaryType = 'arraybuffer'; ws.onopen = () => { for (const f of queue.splice(0)) { try { ws.send(f); } catch {} } };
-    ws.onmessage = (ev) => { const d = ev && ev.data; let bytes; if (d instanceof ArrayBuffer) bytes = new Uint8Array(d); else if (ArrayBuffer.isView(d)) bytes = new Uint8Array(d.buffer, d.byteOffset, d.byteLength); else return;
-      let frames; try { frames = decoder.push(bytes); } catch { decoder.reset(); return; } for (const f of frames) { try { handle(decodeServerFrame(f.op, f.payload)); } catch (e) { console.error(e); } } };
-    ws.onclose = notice; ws.onerror = notice;
+    try {
+      ws = new WebSocketImpl(url); ws.binaryType = 'arraybuffer'; ws.onopen = () => { for (const f of queue.splice(0)) { try { ws.send(f); } catch {} } };
+      ws.onmessage = (ev) => { const d = ev && ev.data; let bytes; if (d instanceof ArrayBuffer) bytes = new Uint8Array(d); else if (ArrayBuffer.isView(d)) bytes = new Uint8Array(d.buffer, d.byteOffset, d.byteLength); else return;
+        let frames; try { frames = decoder.push(bytes); } catch { decoder.reset(); return; } for (const f of frames) { try { handle(decodeServerFrame(f.op, f.payload)); } catch (e) { console.error(e); } } };
+      ws.onclose = notice; ws.onerror = notice;
+    } catch { ws = null; queueMicrotask(notice); }
   }
   function applySnapshot(s) {
     state.tick = s.tick; state.period = s.period; state.joined = true; state.callSign = s.callSign || state.callSign; serverFleetSize = s.fleetSize; serverWakeCrowd = s.wakeCrowd;
@@ -64,7 +66,7 @@ export function createWsAdapter(options = {}) {
     const p = state.player, tb = state.tidebook;
     switch (ev.type) {
       case 'S_SYNC_CHUNK': { let bytes; try { bytes = sync.push(ev.syncId, ev.chunkIdx, ev.chunkCount, ev.data); } catch { sync = new SyncReassembler(); return; } if (!bytes) return; const snap = decodeSnapshot(bytes); if (!snap) return; applySnapshot(snap);
-        if (welcomed && !joinedEmitted) { joinedEmitted = true; lastTurnPeriod = snap.period; fedPeriod = snap.period; prevPhase = phaseAtTickInPeriod(snap.periodTick); emit({ type: 'S_JOINED', callSign: snap.callSign || callSign, tick: snap.tick, period: snap.period, periodTick: snap.periodTick });
+        if (welcomed && !joinedEmitted) { joinedEmitted = true; fedPeriod = snap.period; prevPhase = phaseAtTickInPeriod(snap.periodTick); emit({ type: 'S_JOINED', callSign: snap.callSign || callSign, tick: snap.tick, period: snap.period, periodTick: snap.periodTick });
           if (!feedStarted) { feedStarted = true; const hsnap = state.hotspots[snap.period]; feedEmit('TIDE_TURN', { atoll: atollName(hsnap ? hsnap.atollIndex : snap.hotspotAtoll), titan: titanById(snap.titanId).name }); } } break; }
       case 'S_CAST_OK': { const isTitan = ev.kind === 1, kind = isTitan ? 'titan' : 'fish', hs = state.hotspots[state.period]; state.fight = null; if (ev.wakeCrowd > 0) serverWakeCrowd = ev.wakeCrowd;
         state.cast = { x: ev.x, y: ev.y, kind, zone: ev.zone, phase: 'waiting', speciesId: null, titanId: isTitan ? ev.titanId : null, castTick: state.tick, biteTick: ev.biteTick, windowMs: 0, hookUntilTick: null, wake: { crowd: ev.wakeCrowd, badge: ev.wakeBadge || null }, atollIndex: hs ? hs.atollIndex : null, atollName: hs ? atollName(hs.atollIndex) : null };
@@ -120,7 +122,7 @@ export function createWsAdapter(options = {}) {
       case 'S_INFO': names.set(ev.id, ev.name); { const b = fleetMap.get(ev.id); if (b) b.name = ev.name; } break;
       case 'S_STATE': for (const r of ev.records) upsertFleet(r.id, r.x, r.y, r.flags); rebuildFleet(); break;
       case 'S_LEAVE': for (const id of ev.ids) { if (fleetMap.delete(id)) names.delete(id); } rebuildFleet(); break;
-      case 'S_HOTSPOT': { const period = periodOf(ev.tick), hs = { x: ev.x, y: ev.y, atollIndex: hotspotAtoll(ev.x, ev.y, ctx.geo) }; state.tick = ev.tick; state.hotspots[period] = hs; if (period > state.period) rollPeriod(period, hs, true); else { state.period = period; doTurn(period, hs, true); } break; }
+      case 'S_HOTSPOT': { const period = periodOf(ev.tick), hs = { x: ev.x, y: ev.y, atollIndex: hotspotAtoll(ev.x, ev.y, ctx.geo) }; state.tick = ev.tick; state.hotspots[period] = hs; if (period > state.period) rollPeriod(period, hs, true); else { state.period = period; doTurn(period, hs, lastTurnPeriod !== period); } break; }
       case 'S_TICK_END': { state.tick = ev.tick; p.x = ev.x; p.y = ev.y; const period = periodOf(ev.tick), pt = ev.tick % ctx.periodTicks, near = nearestAtoll(ctx, ev.x, ev.y);
         if (near.dist <= ctx.dockRadius && !p.stationsVisited[near.index]) { p.stationsVisited[near.index] = true; p.stationsVisitedTide[near.index] = period; }
         if (period > state.period) rollPeriod(period, { x: ev.x, y: ev.y, atollIndex: 0 }, false);

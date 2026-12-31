@@ -157,3 +157,57 @@ test('fresh sheet render drops stale <details open> while non-fresh rerenders pr
     assert.equal(app.overlayRoot.details[0].open, true, 'non-fresh rerender preserves details open state');
   } finally { globalThis.document = prevDoc; }
 });
+function fakeLayer() {
+  return {
+    innerHTML: '', __html: '', inert: false, focused: false, dataset: {},
+    classList: { toggle() {} }, addEventListener() {}, setAttribute() {}, contains() { return false; },
+    querySelectorAll() { return []; }, querySelector(sel) {
+      return sel.includes('reconnect-ws') && this.innerHTML.includes('data-act="reconnect-ws"') ? { focus: () => { this.focused = true; } } : null;
+    },
+  };
+}
+function fakeWindow() {
+  return { innerWidth: 390, innerHeight: 844, setTimeout: () => 0, matchMedia: () => ({ matches: false }), localStorage: { getItem: () => null, setItem() {} } };
+}
+function wireLayers(app) {
+  const layers = { boot: fakeLayer(), join: fakeLayer(), overlay: fakeLayer(), dialog: fakeLayer(), hud: fakeLayer(), toast: fakeLayer() };
+  Object.assign(app, { bootLayer: layers.boot, joinLayer: layers.join, overlayRoot: layers.overlay, dialogRoot: layers.dialog, hudRoot: layers.hud, toastLayer: layers.toast });
+  return layers;
+}
+test('reconnect card survives a startFreshWatch timer after an immediate WS rejection', async () => {
+  const prevW = globalThis.window, prevWS = globalThis.WebSocket, timers = [];
+  globalThis.window = { ...fakeWindow(), setTimeout: (fn) => { timers.push(fn); return timers.length; } };
+  globalThis.WebSocket = class { constructor() { throw new Error('invalid ws'); } };
+  try {
+    const app = createApp({ root: fakeLayer(), data: DATA }); wireLayers(app);
+    app.serverUrl = 'ws://bad';
+    app.startFreshWatch();
+    await Promise.resolve();
+    assert.equal(app.screen, 'reconnect');
+    assert.match(app.bootLayer.innerHTML, /data-act="reconnect-ws"/);
+    assert.equal(app.bootLayer.focused, true);
+    for (const fn of timers) fn();
+    assert.equal(app.screen, 'reconnect');
+    assert.match(app.bootLayer.innerHTML, /data-act="reconnect-ws"/);
+  } finally { globalThis.window = prevW; globalThis.WebSocket = prevWS; }
+});
+test('mid-world WS drop clears modals, layers reconnect on top and reconnectWatch recovers to world', () => {
+  const prevW = globalThis.window, prevWS = globalThis.WebSocket, prevD = globalThis.document;
+  globalThis.window = fakeWindow();
+  globalThis.WebSocket = class { constructor(url) { this.url = url; this.readyState = 0; } close() {} send() {} };
+  globalThis.document = { getElementById: () => ({ textContent: '' }) };
+  try {
+    const root = fakeLayer(), app = createApp({ root, data: DATA }); wireLayers(app);
+    app.serverUrl = 'ws://127.0.0.1:8090/ws'; app.screen = 'world'; app.sheet = { kind: 'log' }; app.dialog = { kind: 'session' };
+    app.dialogRoot.innerHTML = '<div>stale dialog</div>'; app.overlayRoot.innerHTML = '<div>stale sheet</div>';
+    app.showReconnect();
+    assert.equal(app.screen, 'reconnect'); assert.equal(app.dialog, null); assert.equal(app.sheet, null);
+    assert.equal(app.dialogRoot.innerHTML, ''); assert.equal(app.overlayRoot.innerHTML, '');
+    assert.match(app.bootLayer.innerHTML, /data-act="reconnect-ws"/);
+    assert.equal(app.bootLayer.inert, false); assert.equal(app.hudRoot.inert, true); assert.equal(app.overlayRoot.inert, true);
+    assert.equal(app.dialogRoot.inert, true); assert.equal(app.joinLayer.inert, true);
+    app.reconnectWatch();
+    assert.equal(app.screen, 'world'); assert.equal(app.bootLayer.innerHTML, ''); assert.equal(app.dialogRoot.inert, false);
+    assert.equal(app.hudRoot.inert, false); assert.equal(app.overlayRoot.inert, false); assert.equal(app.joinLayer.inert, false);
+  } finally { globalThis.document = prevD; globalThis.window = prevW; globalThis.WebSocket = prevWS; }
+});
