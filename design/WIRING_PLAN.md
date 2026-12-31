@@ -1,9 +1,11 @@
 # Wiring Plan — Tides of Titans Gameplay ↔ Rust Server
 
-**Status:** proposed (not implemented). Epic G1 delivered the **standalone** playable slice in
-[`design/playable/`](playable/README.md) behind `GameClient` ↔ `LocalAdapter`; the Rust server still
-runs the earlier Tidepool extension game. This plan wires the canonical 16-site Tides of Titans
-gameplay to the authoritative server without regressing the V5.3 engine or fair-play contract.
+**Status:** complete — Milestones **M0–M5** delivered and cut over. The canonical 16-site Tides of
+Titans gameplay is wired to the authoritative Rust server and served at `/playable/` via
+`tide-bridge --playable design/playable` by default in `scripts/dev.sh` (`GAMEPLAY=titans`).
+The `tide-server` binary default stays `tidepool` when `TIDE_GAMEPLAY` is unset, and
+`GAMEPLAY=tidepool ./scripts/dev.sh` is the single-flag rollback. `submissions/` and upstream
+PR #13 are untouched pending a separate release decision.
 
 **Goal:** a human in the browser plays the same Tides of Titans rules as a client of the real
 Rust server, with the server authoritative for movement-adjacent game state, hooks, fights, tags,
@@ -12,14 +14,14 @@ hot-path CPU.
 
 ---
 
-## 1. Current state
+## 1. Current state (M5 final)
 
 | Layer | Today |
 |---|---|
-| Rust server (`crates/server`) | Frozen v1 core + V5.3 16-site Archipelago + built-in **Tidepool** extension game (`0xA1–0xA8` client→server, `0xA1–0xA6` server→client). `CMsg::Ext` ignores other extension opcodes. |
-| Bridge (`crates/bridge`) | Generic WebSocket↔UDP frame stream plus static server; no game logic. |
-| Browser `web/` | Live server client speaking old Tidepool extensions. |
-| `design/playable/` | Standalone Tides of Titans browser game: pure `js/engine/*` rules, `LocalAdapter` 20 Hz sim, `GameClient` facade, 16-atoll data, 190 unit tests and Chrome CDP E2E. Not connected to the server. |
+| Rust server (`crates/server`) | Frozen v1 core + V5.3 16-site Archipelago + **Tides of Titans** module (`crates/common/src/titans/`, `crates/server/src/game/titans/`, `0xB0`/`0xB1`). Opt-in via `TIDE_GAMEPLAY=titans`; the `tide-server` binary default stays `tidepool` when unset (zero-risk for upstream/CI/conformance). Legacy Tidepool `0xA1–0xA8` remains for rollback and `web/`. |
+| Bridge (`crates/bridge`) | Generic WebSocket↔UDP frame stream plus static server; `--playable design/playable` serves `/playable/` and `/tokens.css` (with `/playable` → `/playable/` 308 redirect and `/playable/?…` query passthrough). |
+| Browser `web/` | Live legacy server client speaking Tidepool extensions; still served at `/` (remembered rollback target). |
+| `design/playable/` | Canonical Tides of Titans browser game: pure `js/engine/*` rules, `GameClient`, `LocalAdapter` (offline `?local=1`) and `WsAdapter` (`js/sim/{wire,adapter.ws}.js`) live over `/ws`, 16-atoll `data/titans/` data, unit tests + Chrome offline/live E2E. Default live mode through `./scripts/dev.sh`. |
 | `design/prototype/` | Archived v0.1b 9-reef visual prototype; not a gameplay source of truth. |
 
 **Constraints that must not be broken**
@@ -169,23 +171,50 @@ for geometry, fight replay, ray hits, multipliers, timers and payouts.
 - Adapter selection stays explicit: `LocalAdapter` default for static `?local=1` / tests;
   `WsAdapter` for served `/playable/` when a bridge URL is configured (`?server=` or same-origin
   `/ws`). Update `scripts/dev.sh` or add a playable dev mode that serves `design/` + bridge.
-- Keep all existing 190 unit tests and E2E; add WsAdapter contract tests against a scripted mock
+- Keep all existing unit tests and E2E; add WsAdapter contract tests against a scripted mock
   server and live-server E2E coverage.
 
 ---
 
 ## 6. Phased delivery and exit gates
 
-| Milestone | Deliverable | Exit gate | Rollback |
-|---|---|---|---|
-| **M0 — Contract & data** | `data/titans/*.json` canonical copies + parity check; freeze `0xB0`/`0xB1` envelope + `docs/TITANS_PROTOCOL.md`; golden parity vectors from JS | Data drifts fail check; protocol encode/decode tests for every command/event; old `web/`/Tidepool tests unchanged | Docs/data only, revert |
-| **M1 — Pure Rust rules** | `crates/common/src/titans/*`: geometry, fight, Tidebook, economy, timers, RNG | Unit/fuzz tests match JS golden vectors bit-for-bit (integer payouts exact); no IO in rules | Feature module unused; revert |
-| **M2 — Server module** | `crates/server/src/game/titans*`: sparse state, command handlers, tick step, replies via RelArena; `TIDE_GAMEPLAY` flag | Rust unit/integration tests for all actions, timeouts, rejects, disconnect cleanup; `cargo test --release`; core conformance unchanged | Flag default `tidepool`; disable and revert |
-| **M3 — WsAdapter** | `adapter.ws.js`, bridge serving playable slice, network fleet view, `C_TITANS` encode/decode, sync/resync | Existing 190 unit tests + new adapter tests; browser E2E passes live server loop across 5 configs | Client flag forces `LocalAdapter` |
-| **M4 — Fair-play & performance proof** | Loopback bots + human-like Tides clients; zero-extension-byte check; CPU-bench-first neutrality run; conformance `tide-bot --mode check` | Bot runs show 0 added extension bytes; tick p50/p99 within neutrality gate (≤2% regression, no alloc/RAM blow-up); check mode 25/25 CONFORMANT; records under `research/` | Flag off returns V5.3 baseline |
-| **M5 — Cutover** | Default `TIDE_GAMEPLAY=titans` for playable deployment; docs/run scripts; optional retirement of legacy Tidepool extensions | Official/local benchmarks green; rollback `TIDE_GAMEPLAY=tidepool` documented and tested | Single env flag to legacy |
+| Milestone | Deliverable | Exit gate | Rollback | Status |
+|---|---|---|---|---|
+| **M0 — Contract & data** | `data/titans/*.json` canonical copies + parity check; freeze `0xB0`/`0xB1` envelope + `docs/TITANS_PROTOCOL.md`; golden parity vectors from JS | Data drifts fail check; protocol encode/decode tests for every command/event; old `web/`/Tidepool tests unchanged | Docs/data only, revert | ✅ Complete |
+| **M1 — Pure Rust rules** | `crates/common/src/titans/*`: geometry, fight, Tidebook, economy, timers, RNG | Unit/fuzz tests match JS golden vectors bit-for-bit (integer payouts exact); no IO in rules | Feature module unused; revert | ✅ Complete |
+| **M2 — Server module** | `crates/server/src/game/titans*`: sparse state, command handlers, tick step, replies via RelArena; `TIDE_GAMEPLAY` flag | Rust unit/integration tests for all actions, timeouts, rejects, disconnect cleanup; `cargo test --release`; core conformance unchanged | Flag default `tidepool`; disable and revert | ✅ Complete |
+| **M3 — WsAdapter** | `adapter.ws.js`, bridge serving playable slice, network fleet view, `C_TITANS` encode/decode, sync/resync | Existing unit tests + new adapter tests (210 total); browser E2E passes live server loop across 5 configs | Client flag forces `LocalAdapter` (`?local=1`) | ✅ Complete |
+| **M4 — Fair-play & performance proof** | Loopback bots + human-like Tides clients; zero-extension-byte check; CPU-bench-first neutrality run; conformance `tide-bot --mode check` | Bot runs show 0 added extension bytes; tick p50/p99 within neutrality gate (≤2% regression, no alloc/RAM blow-up); check mode 24/24 (25/25 on Tidepool terrain) CONFORMANT; records under `research/` | Flag off returns V5.3 baseline | ✅ Complete — [0059 record](../research/experiments/0059-titans-wiring-neutrality/README.md) |
+| **M5 — Cutover** | Default `GAMEPLAY=titans` in `scripts/dev.sh` (serves `/playable/` + legacy `/`); docs update; verified rollback drill; legacy Tidepool extensions kept | Local gates + live rollback drill below; `tide-server` binary default remains `tidepool` when `TIDE_GAMEPLAY` unset | Single flag `GAMEPLAY=tidepool ./scripts/dev.sh` / `TIDE_GAMEPLAY=tidepool` | ✅ Complete |
 
-No phase touches `submissions/` or upstream PR #13 until a separate sync/release decision.
+**M4 evidence ([0059](../research/experiments/0059-titans-wiring-neutrality/README.md), verdict
+`kept`):** paired ABBA `bench_fanout` (20k × 700 steady pack) p50 **+0.83%**, p99 **−1.34%**
+(both within the ≤2% neutrality gate; CV 0.21%/0.90%), traffic drift **0.000%**; fair-play tests
+show **0 `S_TITANS` frames/bytes** and **0 extra extension bytes** vs Tidepool on bots-only with
+0 `TitansPlayer` allocations; mixed human+bot soak RSS +0.03 MiB, 0 panics; `tide-bot --mode check`
+**CONFORMANT**: 24/24 applicable rows on Archipelago, 25/25 on `data/tidepool_terrain.txt`.
+
+**M5 live rollback drill (2026-12-31, ephemeral ports, 0 orphans left):**
+
+1. **Default `titans`** (`PORT=7210 WEB_PORT=18110 BOTS=0 ./scripts/dev.sh`, `GAMEPLAY` unset):
+   `GET /playable/` → **200** (contains `Openwater: Tides of Titans`), `GET /tokens.css` → **200**,
+   `GET /` → **200** (legacy `web/` still served), `GET /playable?local=1` → **308** with
+   `Location: /playable/?local=1`.
+2. **Single-flag rollback** (`GAMEPLAY=tidepool HOTSPOT_SEED=42 PORT=7220 WEB_PORT=18120 BOTS=0 ./scripts/dev.sh`):
+   `GET /` → **200**, `GET /data/core.json` → **200**, `GET /playable/` → **404**,
+   `GET /tokens.css` → **404**; against the same rolled-back server
+   `tide-bot --host 127.0.0.1 --port 7220 --ports 16 --seed 42 --terrain data/archipelago_terrain.txt --threads 2 --transport udp --mode check --count 200 --secs 60`
+   → **CONFORMANT, 24/24 applicable rows PASS** (200/200 connected, tick jitter p95 1 / p99 2 ms,
+   input p95 45 ms, visibility 100.000% over 19,464 checks, 0 `USE`/movement/hotspot errors).
+3. **Client offline rollback:** `node --test design/playable/tests/ws-adapter.test.mjs` → 7/7 pass,
+   including `resolveServerUrl` (`?local=1` forces `LocalAdapter`, `/playable/` selects same-origin
+   `/ws`); all processes killed with 0 orphans.
+
+**Final decision:** `scripts/dev.sh` defaults to `GAMEPLAY=titans` (bridge serves
+`/playable/` + legacy `/`); the `tide-server` binary default stays `tidepool` when `TIDE_GAMEPLAY`
+is unset (upstream/CI/conformance zero-risk); legacy Tidepool `0xA1–0xA8` handlers and `web/` stay
+available for rollback; `submissions/` and upstream PR #13 remain untouched pending a separate
+release decision. No phase touched `submissions/` or upstream PR #13.
 
 ---
 
@@ -208,18 +237,19 @@ No phase touches `submissions/` or upstream PR #13 until a separate sync/release
 
 ---
 
-## 8. Open decisions to lock before M1
+## 8. Decisions locked at M5
 
-1. **Canonical data location:** `data/titans/*.json` (server-included, byte-synced to
-   `design/playable/data/`) vs generating Rust from `design/playable/data/`; recommend
-   `data/titans/`.
-2. **Legacy Tidepool retirement:** keep `TIDE_GAMEPLAY=tidepool` rollback indefinitely or deprecate
-   after one official green cycle; do not delete old `0xA1–0xA8` handlers while `web/` uses them.
-3. **UI migration:** keep `design/playable/` served at `/playable/` first; later decide whether it
-   becomes the production `web/` client (requires preserving submission-branch sync and upstream
+1. **Canonical data location:** `data/titans/*.json` is canonical and server-included; the six
+   playable JSON copies under `design/playable/data/` are kept byte-identical with a parity test.
+2. **Legacy Tidepool retirement:** keep `TIDE_GAMEPLAY=tidepool` rollback and the old `0xA1–0xA8`
+   handlers while `web/` uses them; `tide-server` binary default remains `tidepool` when
+   `TIDE_GAMEPLAY` is unset, while `scripts/dev.sh` defaults to `GAMEPLAY=titans`.
+3. **UI migration:** `design/playable/` is served at `/playable/` alongside legacy `/`; migrating
+   production `web/` is deferred (requires preserving submission-branch sync and upstream
    fair-play checks).
-4. **Snapshot payload:** full state on `SYNC` (largest reliable frames, chunked) vs ordered
-   `STATE_FULL` + incremental deltas; start with chunked full snapshot for simplicity, optimize only
-   if reconnect/sync cost matters.
-5. **Multiplayer Tidebook scope:** ship real-human aggregate pool glance in M4 if trivial; never
-   fabricate bot slips (challenge fairness rule).
+4. **Snapshot payload:** chunked full-state `SYNC` on explicit human request (implemented);
+   incremental deltas only if reconnect/sync cost later warrants it.
+5. **Multiplayer Tidebook scope:** real-human aggregate pool glance only; never fabricate bot
+   slips.
+6. **Release boundary:** `submissions/` and upstream PR #13 remain untouched pending a separate
+   release decision; `git diff origin/main -- submissions/` is empty.

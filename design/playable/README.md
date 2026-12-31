@@ -1,20 +1,38 @@
-# Openwater: Tides of Titans — playable slice
+# Openwater: Tides of Titans — playable client
 
-A standalone, real-time, playable draft of **Tides of Titans** that runs entirely in the browser.
-It uses the locked design package in `design/` but shares **no code and no runtime** with the Rust
-engine, server, bridge or `web/` client. The only file outside `design/playable/` it touches is
-the shared `design/tokens.css` font-import wiring.
+A real-time, playable browser implementation of **Tides of Titans**, wired to the authoritative
+Rust server over `C_TITANS`/`S_TITANS` (`0xB0`/`0xB1`) via `WsAdapter` (`js/sim/adapter.ws.js`)
+and `tide-bridge --playable design/playable`. `LocalAdapter` (`?local=1`) remains for offline
+development and tests. The slice uses the locked design package in `design/`; server-side rules
+live in `crates/common/src/titans/` + `crates/server/src/game/titans/`, data canonical in
+`data/titans/`, spec in [`docs/TITANS_PROTOCOL.md`](../../docs/TITANS_PROTOCOL.md), and the wiring
+plan/rollback record in [`../WIRING_PLAN.md`](../WIRING_PLAN.md).
 
 ## Play it
+
+**Default live mode (wired to the Rust server + bridge):**
+
+```bash
+./scripts/dev.sh
+# open http://127.0.0.1:8090/playable/       (legacy web/ also at http://127.0.0.1:8090/)
+# rollback to legacy Tidepool: GAMEPLAY=tidepool ./scripts/dev.sh
+```
+
+`./scripts/dev.sh` defaults to `GAMEPLAY=titans` (server + `tide-bridge --playable design/playable`
++ optional bots); `/playable/` connects to same-origin `/ws`, or `?server=ws://host:port/ws`
+selects an explicit bridge.
+
+**Offline fallback (`?local=1`):**
 
 ```bash
 cd design
 python3 -m http.server 8123
-# open http://127.0.0.1:8123/playable/
+# open http://127.0.0.1:8123/playable/?local=1
 ```
 
 Phone portrait is the primary layout. Desktop gets a keyboard + mouse HUD; touch gets a floating
-thumbstick and one contextual verb button. No build step, no dependencies, no network calls.
+thumbstick and one contextual verb button. No build step, no npm dependencies; offline `?local=1`
+mode makes no network calls.
 
 **Controls**
 
@@ -70,11 +88,15 @@ UI (DOM/CSS)  +  Canvas renderer
    GameClient (input, prediction, autopilot, fight bar)
         │
    Transport adapter interface
-        │
-   LocalAdapter (authoritative local simulation, pure rules, 20 Hz + 60 Hz fight replay)
+        ├── WsAdapter (default live /playable/ → tide-bridge /ws → Rust server, 0xB0/0xB1)
+        └── LocalAdapter (offline ?local=1 / tests, 20 Hz local simulation)
         │
    js/engine/*   pure shared rules (FightSim, TitanFight, rules ports, HotspotPath, odds)
 ```
+
+`js/sim/wire.js` encodes/decodes the `0xB0`/`0xB1` frames and reassembles chunked `SYNC`;
+`js/sim/adapter.ws.js` implements the live adapter over the bridge WebSocket and selects
+`LocalAdapter` when `?local=1` (or no server URL resolves in `resolveServerUrl`).
 
 - `js/engine/` is deterministic, pure and browser-safe: `FightSim` is a bit-identical port of
   `web/sim.js` / `crates/common/src/sim.rs`; rules are ported from `crates/common/src/rules.rs`;
@@ -83,24 +105,24 @@ UI (DOM/CSS)  +  Canvas renderer
   at the top of that file (`C_HELLO`, `C_MOVE`, `C_CAST`, `C_HOOK`, `C_FIGHT_END`, `C_TAG`,
   `C_TIDE_SIGN`, `C_TIDE_SETTLE`, … / `S_*` actor-only replies). It has no timers and no wall clock:
   time only moves through `advance(ms)`.
-- The UI never imports `js/sim/*`; it only calls `GameClient` and reads `client.view`. The future
-  engine adapter implements the same `send` / `subscribe` / `getView` interface over the WebSocket
-  bridge, so the client-side prediction + replay contract is already exercised locally.
+- The UI never imports `js/sim/*`; it only calls `GameClient` and reads `client.view`.
+  `WsAdapter` implements the same `send` / `subscribe` / `getView` interface over the WebSocket
+  bridge, while `LocalAdapter` keeps the offline dev/test path.
 - Fights use the real engine seam: the client predicts at 60 Hz, records press toggles, and sends
   `C_FIGHT_END`; the adapter replays the same deterministic sim before `S_CAUGHT` / `S_TAG_READY`.
 - Data comes from `data/*.json` (species, atolls, Titans, crates, feed, tunables), derived from
   `data/game_data.json`, `data/core.json`, `design/STORY_BIBLE.md`, `design/GAME_DESIGN.md` and the
   23 fish SVG modules copied from `web/fish/` into `art/fish/` (unchanged except a provenance header).
 
-## Local-demo truth (deliberate, not hidden)
+## Offline `?local=1` truth (deliberate, not hidden)
 
 - One watch, in memory: refreshing starts a fresh watch with only the call sign, preferences and
   orientation bits kept in `localStorage` (`oott.v1.*`). No accounts, no saved cash/hold/chits.
-- No network, no real multiplayer. The 1,000 Wardens are deterministic local bots for crowd feel and
-  the Wake bonus; they never place Tidebook slips. The Tidebook pool glance therefore shows only
-  slips signed in this watch (never fabricated bets).
-- No reconnect simulation; S13 appears for **Leave watch**, with *Start a fresh watch* or *Keep this
-  watch*. The reconnect flow belongs to the engine adapter.
+- Offline `?local=1` has no network and no real multiplayer. The 1,000 Wardens are deterministic
+  local bots for crowd feel and the Wake bonus; they never place Tidebook slips. The Tidebook
+  pool glance therefore shows only slips signed in this watch (never fabricated bets).
+- Offline mode has no reconnect simulation; S13 appears for **Leave watch**, with *Start a fresh
+  watch* or *Keep this watch*. Live mode reconnects through `WsAdapter` (`reconnect-ws` E2E).
 - Sound is synthesised live with WebAudio and starts only after a gesture. Captions mirror cues;
   haptics use `navigator.vibrate` where available.
 - No generated concept art; all visuals are procedural canvas/CSS/SVG in the Bureau of Titanology
@@ -108,6 +130,9 @@ UI (DOM/CSS)  +  Canvas renderer
 
 ## Dev flags & debug
 
+- `?local=1` — force the offline `LocalAdapter` (no WebSocket).
+- `?server=<ws-url>` — connect `WsAdapter` to an explicit bridge URL (default: same-origin `/ws`
+  under `/playable/`).
 - `?seed=<number|string>` — override the watch seed (default is `gameplay.demoSeed`).
 - `?debug=1` — exposes `window.__oott = { app, client, adapter, view, advance(ticks), renderer() }`.
   `advance(n)` steps the local sim n × 50 ms ticks without waiting.
@@ -121,7 +146,8 @@ a different Wake path).
 ## Tests
 
 ```bash
-# Unit suite — 190 tests: engine ports, hotspot, fight parity, adapter contract, view,
+# Unit suite — 210 tests: engine ports, hotspot, fight parity, adapter contract (including
+# WsAdapter/wire codec/resolveServerUrl), view,
 # UI render/events, first-session E2E, responsive/a11y/touch regressions, UI hygiene.
 node --test design/playable/tests/*.test.mjs
 
@@ -196,5 +222,5 @@ Across all five configs the script asserts **0** `console.error`/`pageerror`/unc
 
 Static checks: every tracked `.js`/`.mjs`/`.css`/`.html` file is ≤ 500 lines
 (`bash scripts/check_file_limits.sh`); Fork CI runs this unit suite as the
-`Design playable tests` job; no external URLs at runtime. Server wiring for
-this slice is planned in [`../WIRING_PLAN.md`](../WIRING_PLAN.md).
+`Design playable tests` job; no external URLs at runtime. Server wiring, cutover
+and rollback are complete and recorded in [`../WIRING_PLAN.md`](../WIRING_PLAN.md).
