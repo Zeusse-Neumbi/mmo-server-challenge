@@ -185,6 +185,20 @@ fn clear_all(w: &mut World) { for v in &mut w.views { v.events.clear(); } w.bcas
     let (mut w, s) = world_t(); w.tick = (30 * PERIOD_TICKS) as u32; send(&mut w, s, TitansCmd::TideGlance);
     for p in 0..30u32 { send(&mut w, s, TitansCmd::TideSettle { period: p }); } assert!(w.titans.as_ref().unwrap().players[&s].tidebook.results.len() <= 17);
 }
+#[test] fn station_discovery_awards_once_while_moving_never_on_sync_and_zero_to_bots() {
+    let (mut w, s) = world_t(); let bot = add(&mut w, 2001, "bot"); w.xs[s] = 900.0; w.ys[s] = 500.0;
+    assert!(send(&mut w, s, TitansCmd::Sync { call_sign: "Ada".into() }).iter().all(|e| !matches!(e, TitansEvt::StationDiscovered { .. })));
+    assert!(!w.titans.as_ref().unwrap().players[&s].stations_visited[0] && w.players[s].as_ref().unwrap().cents == 0);
+    clear_all(&mut w); w.xs[s] = 500.0; w.ys[s] = 520.0; w.dirs[s] = (1.0, 0.0); w.tick = 7; w.simulate_titans();
+    assert_eq!(evs(&w, s), vec![TitansEvt::StationDiscovered { atoll: 0, period: 0, bonus_cents: 1500, cash_cents: 1500 }]);
+    { let tp = &w.titans.as_ref().unwrap().players[&s]; assert!(tp.stations_visited[0] && tp.stations_visited_tide[0] == 0); }
+    clear_all(&mut w); w.tick = 8; w.simulate_titans();
+    assert!(evs(&w, s).is_empty() && w.players[s].as_ref().unwrap().cents == 1500, "no double pay");
+    assert!(titan_frames(&w.views[bot].events).is_empty() && titan_frames(&w.bcast).is_empty(), "0 bytes to bots");
+    let (mut w2, s2) = world_t(); assert!(send(&mut w2, s2, TitansCmd::Sync { call_sign: "Ada".into() }).iter().all(|e| !matches!(e, TitansEvt::StationDiscovered { .. })));
+    w2.tick = 9; w2.views[s2].events.clear(); w2.simulate_titans();
+    assert!(!w2.titans.as_ref().unwrap().players[&s2].stations_visited[0] && w2.players[s2].as_ref().unwrap().cents == 0, "stationary docked Sync leaves station unvisited");
+}
 #[test] fn first_join_post_lock_has_no_spurious_tide_locked() {
     let mut w = World::new_seeded_mode(1, archipelago_map(), GameplayMode::Titans); w.tick = 2200; let s = add(&mut w, 1000, "Tester");
     let ev = send(&mut w, s, TitansCmd::Chat { text: "hi".into() }); assert_eq!(ev.len(), 1, "chat join emits no lock");

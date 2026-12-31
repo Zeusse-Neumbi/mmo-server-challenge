@@ -333,7 +333,7 @@ test('session economy pacing: whole-dollar bounties and 1/2/3 stamps fit a 10–
   const perTag = meanBase * expectedBandMult * 1.15; // typical Wake crowd; no Stampede cliff
   const oneCycle = perTag * DATA.titans.length + stamps[0].bonusCents * DATA.titans.length;
   assert.ok(oneCycle > 10000, 'one full 6-tide cycle comfortably covers the $100 Bay Survey Launch');
-  assert.ok(oneCycle < 75000, 'one cycle does not immediately hand over the $750 Offshore Cruiser');
+  assert.ok(oneCycle > 35000 && oneCycle < 35000 * 2, 'one cycle covers the $350 Offshore Cruiser without skipping ahead');
   const tenMin = perTag * 10 + stamps[0].bonusCents * 6 + stamps[1].bonusCents * 4;
-  assert.ok(tenMin > oneCycle && tenMin < 75000 * 2, '10–15 minute Titan income stays meaningful without running away');
+  assert.ok(tenMin > oneCycle && tenMin < 35000 * 3, '10–15 minute Titan income stays meaningful without running away');
 });

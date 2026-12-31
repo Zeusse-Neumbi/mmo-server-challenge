@@ -1,5 +1,5 @@
 // WebSocket adapter implementing the LocalAdapter contract over core v1 + C_TITANS/S_TITANS.
-import { buildContext } from './config.js'; import { createInitialState, nearestAtoll } from './state.js'; import { buildView, buildRenderState } from './view.js'; import { createFeed } from './feed.js';
+import { buildContext } from './config.js'; import { createInitialState } from './state.js'; import { buildView, buildRenderState } from './view.js'; import { createFeed } from './feed.js';
 import { phaseAtTickInPeriod, phaseLabel, periodOf } from './clock.js'; import { hotspotAtoll } from '../engine/hotspot.js'; import { CORE_USE } from './economy.js'; import { encodeHello, encodeMove, encodeUse, encodeLayer, encodeTitansCmd, createFrameDecoder, decodeServerFrame, SyncReassembler, decodeSnapshot, REJECT_NAMES, CMD_NAMES } from './wire.js';
 const CALLSIGN_RE = /^[A-Za-z0-9 _.-]+$/;
 const TITANS_CMDS = new Set(['C_CAST', 'C_REEL_IN', 'C_HOOK', 'C_FIGHT_END', 'C_TAG', 'C_SELL', 'C_BUY_LAUNCH', 'C_OPEN_CRATE', 'C_PICK_CRATE', 'C_CHAT', 'C_TIDE_GLANCE', 'C_TIDE_SIGN', 'C_TIDE_TEAR', 'C_TIDE_SETTLE']);
@@ -82,6 +82,7 @@ export function createWsAdapter(options = {}) {
         if (p.log) { p.log.seen[ev.speciesId] = true; if (flags.personalBest) p.log.personalBest[ev.speciesId] = ev.weightHundredths; if (p.log.speciesCounts[ev.speciesId] != null) p.log.speciesCounts[ev.speciesId] += 1; if (ev.dexRewardCents > 0 && sp) p.log.seaZoneRewardsPaid[sp.zone] = true; }
         if (!flags.release) p.hold.push({ speciesId: ev.speciesId, weightHundredths: ev.weightHundredths, band: ev.band, valueCents: ev.valueCents });
         emit({ type: 'S_CAUGHT', speciesId: ev.speciesId, speciesName: sp ? sp.name : `Species ${ev.speciesId}`, weightHundredths: ev.weightHundredths, weightLb: ev.weightHundredths / 100, band: ev.band, bandName: ctx.bands[ev.band]?.name ?? String(ev.band), valueCents: ev.valueCents, bountyCents: ev.bountyCents, dexRewardCents: ev.dexRewardCents, flags, isTitan: false, holdCount: ev.holdCount, holdCap: ev.holdCap, cashCents: ev.cashCents }); break; }
+      case 'S_STATION_DISCOVERED': p.stationsVisited[ev.atoll] = true; p.stationsVisitedTide[ev.atoll] = ev.period; p.cashCents = ev.cashCents; emit({ type: 'S_STATION_DISCOVERED', atoll: ev.atoll, period: ev.period, bonusCents: ev.bonusCents, cashCents: ev.cashCents }); break;
       case 'S_ESCAPED': { const prevFight = state.fight; state.fight = null; state.cast = null; const titan = ev.kind === 1; emit({ type: 'S_ESCAPED', kind: titan ? 'titan' : 'fish', reason: 'escaped', ticks: ev.ticks, ...(titan ? { titanId: ev.titanId, titanName: titanById(ev.titanId).name, period: ev.period } : {}) });
         if (titan) feedEmit('TITAN_ESCAPE', { atoll: prevFight?.atollName ?? atollName(state.hotspots[state.period]?.atollIndex), titan: titanById(ev.titanId).name }); break; }
       case 'S_TAG_RESULT': { const prevFight = state.fight; state.fight = null; state.cast = null; state.lastTaggedPeriod = state.lastTaggedPeriod == null ? ev.period : Math.max(state.lastTaggedPeriod, ev.period); p.cashCents = ev.cashCents; if (!p.taggedPeriods.includes(ev.period)) p.taggedPeriods.push(ev.period); if (ev.wakeCrowd > 0) serverWakeCrowd = ev.wakeCrowd;
@@ -110,8 +111,8 @@ export function createWsAdapter(options = {}) {
     }
   }
   function rebuildFleet() { fleet.list.length = 0; for (const b of fleetMap.values()) fleet.list.push(b); }
-  function upsertFleet(id, x, y, flags) { if (id === selfId) return; let b = fleetMap.get(id); if (!b) { fleetMap.set(id, { id, x, y, dx: 0, dy: 0, launch: (flags & 3) < 3 ? flags & 3 : 0, rank: id % 8, pennant: id % 6, kind: 'roamer', name: names.get(id) || `Warden ${id}` }); return; }
-    const ddx = x - b.x, ddy = y - b.y, len = Math.hypot(ddx, ddy); if (len > 1e-6) { b.dx = ddx / len; b.dy = ddy / len; } else { b.dx = 0; b.dy = 0; } b.launch = (flags & 3) < 3 ? flags & 3 : b.launch; b.x = x; b.y = y; }
+  function upsertFleet(id, x, y, flags) { if (id === selfId) return; let b = fleetMap.get(id); const act = (flags >> 2) & 7; if (!b) { fleetMap.set(id, { id, x, y, dx: 0, dy: 0, launch: (flags & 3) < 3 ? flags & 3 : 0, act, rank: id % 8, pennant: id % 6, kind: 'roamer', name: names.get(id) || `Warden ${id}` }); return; }
+    const ddx = x - b.x, ddy = y - b.y, len = Math.hypot(ddx, ddy); if (len > 1e-6) { b.dx = ddx / len; b.dy = ddy / len; } else { b.dx = 0; b.dy = 0; } b.launch = (flags & 3) < 3 ? flags & 3 : b.launch; b.act = act; b.x = x; b.y = y; }
   function handle(ev) {
     if (!ev) return; const p = state.player;
     switch (ev.op) {
@@ -121,8 +122,7 @@ export function createWsAdapter(options = {}) {
       case 'S_LEAVE': for (const id of ev.ids) { if (fleetMap.delete(id)) names.delete(id); } rebuildFleet(); break;
       case 'S_HOTSPOT': { const period = periodOf(ev.tick), hs = { x: ev.x, y: ev.y, atollIndex: hotspotAtoll(ev.x, ev.y, ctx.geo) }; state.hotspots[period] = hs;
         if (period > state.period) { state.tick = ev.tick; pendingTurnPeriod = -1; rollPeriod(period, hs, true); } else if (period === state.period) { state.tick = ev.tick; if (pendingTurnPeriod === period || lastTurnPeriod !== period) { pendingTurnPeriod = -1; doTurn(period, hs, true); } } break; }
-      case 'S_TICK_END': { state.tick = ev.tick; p.x = ev.x; p.y = ev.y; const period = periodOf(ev.tick), pt = ev.tick % ctx.periodTicks, near = nearestAtoll(ctx, ev.x, ev.y);
-        if (near.dist <= ctx.dockRadius && !p.stationsVisited[near.index]) { p.stationsVisited[near.index] = true; p.stationsVisitedTide[near.index] = period; }
+      case 'S_TICK_END': { state.tick = ev.tick; p.x = ev.x; p.y = ev.y; const period = periodOf(ev.tick), pt = ev.tick % ctx.periodTicks;
         if (period > state.period) { if (pendingTurnPeriod >= 0 && pendingTurnPeriod < period) { doTurn(pendingTurnPeriod, state.hotspots[pendingTurnPeriod] || state.hotspots[pendingTurnPeriod - 1], false); pendingTurnPeriod = -1; } rollPeriod(period, null, false, !state.hotspots[period]); }
         if (state.joined && pt === ctx.standByTick) feedEmit('STAND_BY', { n: 3 }); if (pendingTurnPeriod !== period) onPhase(period, phaseAtTickInPeriod(pt), pt); break; }
       case 'S_RESULT': { const o = CORE_USE.outcomes[ev.outcome] || { name: 'unknown', reward: 0 }; state.dredge.pending = null; state.dredge.readyTick = Math.max(state.dredge.readyTick, acceptedUseTick + CORE_USE.cooldownTicks); p.tideMarks = ev.balance; p.cashCents += o.reward; emit({ type: 'S_USE_RESULT', outcomeIndex: ev.outcome, name: o.name, reward: o.reward, tideMarks: ev.balance, balance: ev.balance, tick: state.tick }); break; }

@@ -21,7 +21,7 @@
       "key": "offshore",
       "name": "Offshore Cruiser",
       "hold": 30,
-      "priceCents": 75000,
+      "priceCents": 35000,
       "zoneMax": 2
     }
   ],
@@ -101,7 +101,7 @@
       "key": "deepsea",
       "name": "Deep-Sea Case",
       "launchLevel": 2,
-      "basePriceCents": 30000,
+      "basePriceCents": 15000,
       "maxBought": null,
       "pCommon": 0.2,
       "pRare": 0.42,

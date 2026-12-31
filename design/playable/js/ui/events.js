@@ -184,6 +184,9 @@ export function handleSimEvent(app, ev) {
       app.glance = null;
       app.sfx('soft'); app.toast('Slip torn up. Stake returned.');
       break;
+    case 'S_STATION_DISCOVERED':
+      app.toast(`Discovered ${atollName(app, ev.atoll)} · +${money(ev.bonusCents)}`, 'good'); app.sfx('soft');
+      break;
     case 'S_TIDE_LOCKED':
       announce(`The Hush. Books closed.${ev.hadSlip ? ' Slip locked.' : ''} Tide turns in 10 seconds.`);
       break;

@@ -395,7 +395,7 @@ test('Chart, Join, Log Stations and Landing Book support all 16 stations', () =>
   assert.match(joinHtml, /The Sixteen Reefs/);
   assert.doesNotMatch(joinHtml, /Nine Reefs/);
   html = logbook.render(app, { kind: 'log', tab: 'stations' });
-  assert.match(html, /Stations · Sixteen atolls\. Sixteen files\. 1 of 16 visited\./);
+  assert.match(html, /Stations · Sixteen atolls\. Sixteen files\. 0 of 16 visited\./);
   assert.equal((html.match(/class="station-card/g) || []).length, 16);
   assert.match(html, /Abyssal Gate/);
   html = logbook.render(app, { kind: 'log', tab: 'tidebook' });

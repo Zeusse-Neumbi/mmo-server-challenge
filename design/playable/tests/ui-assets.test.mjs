@@ -13,6 +13,7 @@ import { renderBoot } from '../js/ui/boot.js';
 import * as logbook from '../js/ui/logbook.js';
 import { createSeaLayer } from '../js/ui/render/sea.js';
 import { createFleetLayer } from '../js/ui/render/fleet.js';
+import { drawPeerFx } from '../js/ui/render/peer-fx.js';
 import { createWakeLayer } from '../js/ui/render/titans.js';
 import { createMiniLayer } from '../js/ui/render/minimap.js';
 const PLAYABLE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -151,7 +152,7 @@ test('client.frame() uses lightweight render state instead of rebuilding view tw
   assert.ok(builds <= 1, `buildView calls in one frame: ${builds}`);
   assert.ok(client.view.player.x > x0, 'lightweight state still advances player x');
 });
-test('docking at a new station updates stationsVisited via frame() without buildView', () => {
+test('station discovery emits S_STATION_DISCOVERED and refreshes the view once', () => {
   const { adapter } = makeAdapter({ seed: 1 });
   join(adapter);
   const client = new GameClient({ adapter, data: DATA, callSign: 'Tester' });
@@ -166,9 +167,11 @@ test('docking at a new station updates stationsVisited via frame() without build
   assert.equal(adapter.devState().player.stationsVisited[1], true, 'adapter docked in tick path');
   assert.equal(client.view.player.stationsVisited[1], true, 'view stationsVisited updated');
   assert.equal(client.view.player.docked, true);
-  assert.equal(builds, 0, 'no full buildView during docking frames');
+  assert.equal(builds, 1, 'only the S_STATION_DISCOVERED event refreshes the full view');
   const html = logbook.render({ data: DATA, layout: 'phone', view: client.view, client, ui: {} }, { kind: 'log', tab: 'stations' });
-  assert.match(html, /Stations · Sixteen atolls\. Sixteen files\. 2 of 16 visited\./);
+  assert.match(html, /Stations · Sixteen atolls\. Sixteen files\. 1 of 16 visited\./);
+  assert.match(html, /first visit \+\$15/);
+  assert.match(html, /Visit within 140 m to open the dossier \(\+\$15\)\./);
 });
 test('bot chasers clear dx/dy at Turn and reaction delay fits the 60 s tide', () => {
   assert.equal(BOT_TUNING.reactMaxS, 60);
@@ -183,4 +186,22 @@ test('bot chasers clear dx/dy at Turn and reaction delay fits the 60 s tide', ()
   const waiting = v.bots.filter((b) => b.kind === 'chaser' && b._waitUntil > v.tick);
   assert.ok(waiting.length > 0);
   for (const b of waiting) { assert.equal(b.dx, 0); assert.equal(b.dy, 0); }
+});
+
+test('peer-fx draws subtle action hints for decoded act 1..4 and nothing at 0', () => {
+  const calls = { arc: 0, stroke: 0, fill: 0 };
+  const ctx = fakeCtx();
+  for (const m of ['arc', 'stroke', 'fill']) ctx[m] = () => { calls[m] += 1; };
+  drawPeerFx(ctx, { id: 1, act: 0 }, 100, 100, 0, 30, 1.5);
+  assert.equal(calls.arc + calls.stroke + calls.fill, 0);
+  for (const act of [1, 2, 3, 4]) {
+    const before = calls.arc + calls.stroke + calls.fill;
+    drawPeerFx(ctx, { id: act, act }, 100, 100, 0.4, 30, 1.5);
+    assert.ok(calls.arc + calls.stroke + calls.fill > before, `act ${act} draws`);
+    const stopped = { arc: 0, stroke: 0, fill: 0 }, sctx = fakeCtx();
+    for (const m of ['arc', 'stroke', 'fill']) sctx[m] = () => { stopped[m] += 1; };
+    drawPeerFx(sctx, { id: act, act }, 100, 100, 0.4, 30, 0);
+    assert.ok(stopped.arc + stopped.stroke + stopped.fill > 0, `act ${act} static under reduced motion`);
+    assert.ok(!ctx.log.some((c) => c[0] === 'rotate' && c[1] !== 0.4));
+  }
 });

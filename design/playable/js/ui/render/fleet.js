@@ -3,6 +3,7 @@
 import { TAU, C, hash, clamp, makeCanvas, glowSprite, drawGlow } from './palette.js';
 import { wakeDiving } from '../dom.js';
 import { PAL, drawTitan } from './titan-shapes.js';
+import { drawPeerFx } from './peer-fx.js';
 
 const HULLS = [
   { hull: '#E4D2AA', deck: '#C9B389', trim: '#23445F' }, // skiff
@@ -245,6 +246,7 @@ export function createFleetLayer(env) {
         type, rank, pennant, moving, lod, wake: moving, hull: hullSprite(type, pennant),
         trail: stop ? 0 : (t * 30 + b.id * 7) % (L * 0.3),
       });
+      drawPeerFx(ctx, b, x, y, ang, L, stop ? 0 : t);
     }
     // player launch
     const p = view.player;

@@ -1,6 +1,6 @@
 //! Server fishing actions for Tides of Titans: cast, reel, hook, fight end, tag and tick timers.
 use super::{HoldFish, TitansCast, TitansFight, TitansPlayer, World};
-use tide::proto::{begin, end, S_TITANS};
+use tide::proto::{begin, end, ACT_BITING, ACT_FIGHTING, ACT_IDLE, ACT_TITAN_FIGHT, ACT_WAITING, S_TITANS};
 use tide::sim::Outcome;
 use tide::titans::clock::{hotspot_atoll, period_of, tick_in_period, titan_id_for_period, wake_close_tick};
 use tide::titans::data::{titans_data, Titan};
@@ -22,6 +22,7 @@ impl World {
     fn hush_titan_cancel(&mut self, slot: usize, c: &TitansCast) -> bool {
         if c.kind != 1 || tick_in_period(self.tick as i64) < wake_close_tick() { return false; }
         if let Some(tp) = self.titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { tp.cast = None; }
+        self.set_activity(slot, ACT_IDLE);
         self.emit_titans(slot, &TitansEvt::ReelIn { reason: 1, titan_id: c.titan_id });
         true
     }
@@ -56,7 +57,8 @@ impl World {
             let ev = TitansEvt::CastOk { kind: 0, x, y, zone, titan_id: 0xFF, wake_crowd: 0, wake_badge: String::new(), bite_tick: c.bite_tick };
             (c, ev)
         };
-        let tp = self.titans.as_mut().unwrap().players.get_mut(&slot).unwrap(); tp.first_cast_done = true; tp.cast = Some(cast);
+        { let tp = self.titans.as_mut().unwrap().players.get_mut(&slot).unwrap(); tp.first_cast_done = true; tp.cast = Some(cast); }
+        self.set_activity(slot, ACT_WAITING);
         self.emit_titans(slot, &ev);
     }
     pub(super) fn on_titans_reel_in(&mut self, slot: usize) {
@@ -65,6 +67,7 @@ impl World {
         };
         if self.hush_titan_cancel(slot, &c) { return; }
         self.titans.as_mut().unwrap().players.get_mut(&slot).unwrap().cast = None;
+        self.set_activity(slot, ACT_IDLE);
         self.emit_titans(slot, &TitansEvt::ReelIn { reason: 0, titan_id: if c.kind == 1 { c.titan_id } else { 0xFF } });
     }
     pub(super) fn on_titans_hook(&mut self, slot: usize) {
@@ -76,11 +79,13 @@ impl World {
         if c.phase == 0 {
             let titan = c.kind == 1; let lock = if titan { tick.saturating_add(lockout_ticks()) } else { 0 };
             if let Some(tp) = self.titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { tp.cast = None; if titan { tp.titan_lockout_until = lock; } }
+            self.set_activity(slot, ACT_IDLE);
             return self.emit_titans(slot, &TitansEvt::Spooked { is_titan: c.kind, reason: 0, titan_id: if titan { c.titan_id } else { 0xFF }, lockout_until_tick: lock });
         }
         if tick > c.deadline_tick {
-            let (titans, views) = (&mut self.titans, &mut self.views);
-            if let Some(tp) = titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { expire_bite(tp, &mut views[slot].events, tick, &c); }
+            { let (titans, views) = (&mut self.titans, &mut self.views);
+              if let Some(tp) = titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { expire_bite(tp, &mut views[slot].events, tick, &c); } }
+            self.set_activity(slot, ACT_IDLE);
             return;
         }
         let seed = (self.rng.next_u64() >> 32) as u32;
@@ -102,6 +107,7 @@ impl World {
             (f, ev)
         };
         if let Some(tp) = self.titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { tp.cast = None; tp.fight = Some(f); }
+        self.set_activity(slot, if c.kind == 1 { ACT_TITAN_FIGHT } else { ACT_FIGHTING });
         self.emit_titans(slot, &ev);
     }
     pub(super) fn on_titans_fight_end(&mut self, slot: usize, toggles: &[u16]) {
@@ -110,7 +116,7 @@ impl World {
         };
         if f.ready { return self.titans_reject(slot, 4, TitansReject::BadState); }
         if fight::validate_toggles(toggles, f.params.max_ticks).is_err() { return self.titans_reject(slot, 4, TitansReject::BadInput); }
-        if self.tick > f.deadline_tick { if let Some(tp) = self.titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { tp.fight = None; } return self.emit_titans(slot, &timeout_evt(&f)); }
+        if self.tick > f.deadline_tick { if let Some(tp) = self.titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { tp.fight = None; } self.set_activity(slot, ACT_IDLE); return self.emit_titans(slot, &timeout_evt(&f)); }
         if f.is_titan == 1 {
             let opts = fight::TitanFightOpts::new(f.phases.iter().map(|p| fight::TitanPhase { style: p.style, threshold: p.threshold }).collect(), f.pause_on_phase_change, f.params.max_ticks);
             let rep = fight::replay_titan(f.seed, f.params, opts, toggles);
@@ -119,11 +125,13 @@ impl World {
                 return self.emit_titans(slot, &TitansEvt::TagReady { titan_id: f.titan_id, period: f.period, ticks: rep.ticks as u16, phases_reached: rep.phases_reached.min(255) as u8 });
             }
             if let Some(tp) = self.titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { tp.fight = None; }
+            self.set_activity(slot, ACT_IDLE);
             return self.emit_titans(slot, &TitansEvt::Escaped { kind: 1, reason: 0, titan_id: f.titan_id, period: f.period, ticks: rep.ticks as u16 });
         }
         let rep = fight::replay_fight(f.seed, f.params, toggles);
         if rep.outcome != Outcome::Landed {
             if let Some(tp) = self.titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { tp.fight = None; }
+            self.set_activity(slot, ACT_IDLE);
             return self.emit_titans(slot, &TitansEvt::Escaped { kind: 0, reason: 0, titan_id: 0xFF, period: f.period, ticks: rep.ticks as u16 });
         }
         let d = titans_data(); let sp = &d.species.species[f.species_id as usize]; let w = f.weight_hundredths;
@@ -144,6 +152,7 @@ impl World {
             let hold_count = tp.hold.len().min(u16::MAX as usize) as u16; tp.fight = None;
             (value, bounty, dex, hold_count, economy::hold_cap(boat_lv[slot]) as u16, core.cents)
         };
+        self.set_activity(slot, ACT_IDLE);
         self.emit_titans(slot, &TitansEvt::Caught { species_id: f.species_id, weight_hundredths: w, band: f.band, value_cents: value, bounty_cents: bounty, dex_reward_cents: dex, flags, hold_count, hold_cap, cash_cents: cash });
     }
     pub(super) fn on_titans_tag(&mut self, slot: usize, period: u32) {
@@ -159,7 +168,9 @@ impl World {
             (f, cached)
         };
         if let Some(ev) = cached {
-            if let Some(tp) = self.titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { if tp.fight.as_ref().is_some_and(|x| x.is_titan == 1 && x.ready) { tp.fight = None; } }
+            let mut cleared = false;
+            if let Some(tp) = self.titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { if tp.fight.as_ref().is_some_and(|x| x.is_titan == 1 && x.ready) { tp.fight = None; cleared = true; } }
+            if cleared { self.set_activity(slot, ACT_IDLE); }
             return self.emit_titans(slot, &ev);
         }
         let Some(f) = fight.filter(|x| x.is_titan == 1 && x.ready) else { return self.titans_reject(slot, 5, TitansReject::NotReady); };
@@ -181,11 +192,12 @@ impl World {
             while tp.tag_cache.len() > 8 { let oldest = *tp.tag_cache.keys().next().unwrap(); tp.tag_cache.remove(&oldest); }
             ev
         };
+        self.set_activity(slot, ACT_IDLE);
         self.emit_titans(slot, &ev);
     }
     pub(super) fn step_titans_player(&mut self, slot: usize, tp: &mut TitansPlayer, tick: u32, wake_closed: bool) {
         if wake_closed {
-            if let Some(c) = tp.cast.as_ref().filter(|c| c.kind == 1) { let tid = c.titan_id; tp.cast = None; push_evt(&mut self.views[slot].events, &TitansEvt::ReelIn { reason: 1, titan_id: tid }); }
+            if let Some(c) = tp.cast.as_ref().filter(|c| c.kind == 1) { let tid = c.titan_id; tp.cast = None; push_evt(&mut self.views[slot].events, &TitansEvt::ReelIn { reason: 1, titan_id: tid }); self.set_activity(slot, ACT_IDLE); }
         }
         if let Some(c) = tp.cast.as_mut() {
             if c.phase == 0 {
@@ -195,12 +207,13 @@ impl World {
                 if tick >= c.bite_tick {
                     c.phase = 1; c.deadline_tick = tick.saturating_add(c.window_ms.div_ceil(50).max(1));
                     push_evt(&mut self.views[slot].events, &TitansEvt::Bite { window_ms: c.window_ms, deadline_tick: c.deadline_tick, is_titan: c.kind, titan_id: if c.kind == 1 { c.titan_id } else { 0xFF } });
+                    self.set_activity(slot, ACT_BITING);
                 }
             } else if tick > c.deadline_tick {
-                let c = c.clone(); expire_bite(tp, &mut self.views[slot].events, tick, &c);
+                let c = c.clone(); expire_bite(tp, &mut self.views[slot].events, tick, &c); self.set_activity(slot, ACT_IDLE);
             }
             return;
         }
-        if let Some(f) = tp.fight.as_ref() { if !f.ready && tick > f.deadline_tick { let ev = timeout_evt(f); tp.fight = None; push_evt(&mut self.views[slot].events, &ev); } }
+        if let Some(f) = tp.fight.as_ref() { if !f.ready && tick > f.deadline_tick { let ev = timeout_evt(f); tp.fight = None; push_evt(&mut self.views[slot].events, &ev); self.set_activity(slot, ACT_IDLE); } }
     }
 }

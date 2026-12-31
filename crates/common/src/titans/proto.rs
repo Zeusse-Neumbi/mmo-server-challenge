@@ -68,6 +68,7 @@ pub enum TitansEvt {
     TideResult { period: u32, had_slip: u8, outcome: u8, pick_atoll: u8, new_atoll: u8, stake: u16, stake_tenths: u32, return_tenths: u32, balance_tenths: u64, courtesy: u8, courtesy_tenths: u32, credit_tenths: u32 },
     Chat { from_id: u32, voice: String, text: String, tick: u32 },
     Reject { cmd_kind: u8, reason: TitansReject, message: String },
+    StationDiscovered { atoll: u8, period: u32, bonus_cents: u64, cash_cents: u64 },
 }
 
 type Res<T> = Result<T, TitansDecodeErr>;
@@ -214,6 +215,7 @@ pub fn encode_server(evt: &TitansEvt) -> Vec<u8> {
         }
         TitansEvt::Chat { from_id, voice, text, tick } => { b.u8(21).u32(*from_id).str(voice).str(text).u32(*tick); }
         TitansEvt::Reject { cmd_kind, reason, message } => { b.u8(22).u8(*cmd_kind).u8(reason.code()).str(message); }
+        TitansEvt::StationDiscovered { atoll, period, bonus_cents, cash_cents } => { b.u8(23).u8(*atoll).u32(*period).u64(*bonus_cents).u64(*cash_cents); }
     }
     b
 }
@@ -277,6 +279,7 @@ pub fn decode_server(raw: &[u8]) -> Result<TitansEvt, TitansDecodeErr> {
         20 => TitansEvt::TideResult { period: r.r32()?, had_slip: r.r8()?, outcome: r.r8()?, pick_atoll: r.r8()?, new_atoll: r.r8()?, stake: r.r16()?, stake_tenths: r.r32()?, return_tenths: r.r32()?, balance_tenths: r.r64()?, courtesy: r.r8()?, courtesy_tenths: r.r32()?, credit_tenths: r.r32()? },
         21 => TitansEvt::Chat { from_id: r.r32()?, voice: text(r.rs()?, 0)?, text: text(r.rs()?, 1)?, tick: r.r32()? },
         22 => TitansEvt::Reject { cmd_kind: r.r8()?, reason: TitansReject::from_code(r.r8()?)?, message: text(r.rs()?, 0)? },
+        23 => { let atoll = r.r8()?; if atoll >= 16 { return bad(); } TitansEvt::StationDiscovered { atoll, period: r.r32()?, bonus_cents: r.r64()?, cash_cents: r.r64()? } }
         _ => return Err(TitansDecodeErr::UnknownKind),
     };
     if !r.done() { return bad(); }

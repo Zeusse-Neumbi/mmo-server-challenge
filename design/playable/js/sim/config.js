@@ -104,6 +104,7 @@ export function buildContext(data) {
     stepPerTick: (world.speed ?? 100) / tickHz,
     castRange: world.castRange ?? 160,
     dockRadius: world.dockRadius ?? 140,
+    atollDiscoveryCents: world.atollDiscoveryCents ?? 0,
     hotspotRadius: world.hotspotRadius ?? 200,
     wakeCastRadius: world.wakeCastRadius ?? world.hotspotRadius ?? 200,
     wakeCloseTick: world.wakeCloseTick ?? lockTick,

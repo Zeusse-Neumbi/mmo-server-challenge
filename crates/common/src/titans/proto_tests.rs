@@ -46,6 +46,7 @@ fn round_trip_every_event() {
     evt(TitansEvt::Chat { from_id: 0, voice: "Ada".into(), text: "hello tide".into(), tick: 42 });
     evt(TitansEvt::Reject { cmd_kind: 1, reason: TitansReject::OutOfRange, message: "Out of casting range.".into() });
     evt(TitansEvt::Reject { cmd_kind: 10, reason: TitansReject::Rate, message: String::new() });
+    evt(TitansEvt::StationDiscovered { atoll: 5, period: 7, bonus_cents: 1500, cash_cents: 4200 });
     let rejects = [TitansReject::BadState, TitansReject::OutOfRange, TitansReject::NotWater, TitansReject::ZoneLocked, TitansReject::CoolerFull, TitansReject::NotAtTown, TitansReject::Empty, TitansReject::NoMoney, TitansReject::AlreadyOwned, TitansReject::NeedBoat, TitansReject::SoldOut, TitansReject::PendingBox, TitansReject::Locked, TitansReject::BadInput, TitansReject::Rate, TitansReject::NoSlip, TitansReject::NotReady];
     for (i, reason) in rejects.into_iter().enumerate() { assert_eq!(reason.code(), i as u8); evt(TitansEvt::Reject { cmd_kind: 0, reason, message: String::new() }); }
 }
@@ -86,7 +87,7 @@ fn unknown_version_kind_and_parse_client_never_drops() {
     assert_eq!(decode_client(&[2, 0]), Err(TitansDecodeErr::UnknownVersion));
     assert_eq!(decode_server(&[0, 0]), Err(TitansDecodeErr::UnknownVersion));
     assert_eq!(decode_client(&[TITANS_PROTO_VERSION, 15]), Err(TitansDecodeErr::UnknownKind));
-    assert_eq!(decode_server(&[TITANS_PROTO_VERSION, 23]), Err(TitansDecodeErr::UnknownKind));
+    assert_eq!(decode_server(&[TITANS_PROTO_VERSION, 24]), Err(TitansDecodeErr::UnknownKind));
     for raw in [vec![2, 0], vec![TITANS_PROTO_VERSION, 99], vec![TITANS_PROTO_VERSION, 1, 0], vec![]] { assert!(matches!(parse_client(C_TITANS, &raw), Some(CMsg::Titans(_))), "0xB0 must never drop: {raw:?}"); }
     let mut frame = Vec::new();
     put_client(&mut frame, &CMsg::Titans(vec![TITANS_PROTO_VERSION, 99]));
@@ -132,4 +133,5 @@ fn malformed_payloads_fail_closed() {
     mal(decode_server(&trailing));
     mal(decode_server(&evt[..1]));
     mal(decode_server(&[TITANS_PROTO_VERSION, 22, 0, 17, 0]));
+    for atoll in [16u8, 255] { mal(decode_server(&encode_server(&TitansEvt::StationDiscovered { atoll, period: 0, bonus_cents: 1500, cash_cents: 1500 }))); }
 }

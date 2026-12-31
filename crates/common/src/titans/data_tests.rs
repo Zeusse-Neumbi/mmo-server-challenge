@@ -7,6 +7,9 @@ fn canonical_values_load_from_all_six_files() {
     assert_eq!(d.gameplay.version, 1);
     assert_eq!(d.gameplay.demo_seed, 45);
     assert_eq!(d.gameplay.world.period_ticks, 1200);
+    assert_eq!(d.gameplay.world.atoll_discovery_cents, 1500);
+    assert_eq!((d.crates.launches[2].price_cents, d.crates.crates[2].base_price_cents), (35000, 15000));
+    assert_eq!((d.titans[2].bite_window_ms, d.titans[4].bite_window_ms), (900, 850));
     assert_eq!(d.gameplay.world.phase_ticks.open_end, 900);
     assert_eq!((d.gameplay.world.cast_range, d.gameplay.world.wake_cast_radius, d.gameplay.world.wake_close_tick), (160.0, 280.0, 1140));
     assert_eq!(d.gameplay.tidebook.candidates_rays, 4096);

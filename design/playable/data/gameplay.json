@@ -14,6 +14,7 @@
     "wakeCastRadius": 280,
     "wakeCloseTick": 1140,
     "dockRadius": 140,
+    "atollDiscoveryCents": 1500,
     "wakeCrowdRadius": 250,
     "phaseTicks": {
       "surfacingEnd": 40,

@@ -240,6 +240,51 @@ fn disconnect_mid_fight_cleans_up() {
     assert!(w.views[slot].events.is_empty() && w.titans.as_ref().unwrap().players.is_empty()); assert_eq!(titans_bytes(&w.bcast), 0);
 }
 #[test]
+fn activity_bits_track_fish_cast_bite_fight_idle_cancel_and_timeouts() {
+    use tide::proto::{state_act, ACT_BITING, ACT_FIGHTING, ACT_IDLE, ACT_WAITING};
+    let (mut w, s) = fish_world(); let evs = cast_fish(&mut w, s, false, 40);
+    assert_eq!(state_act(w.states[s]), ACT_WAITING);
+    let bite = match evs.last().unwrap() { TitansEvt::CastOk { bite_tick, .. } => *bite_tick, e => panic!("{e:?}") };
+    assert!(matches!(tick_at(&mut w, s, bite).last(), Some(TitansEvt::Bite { .. })));
+    assert_eq!(state_act(w.states[s]), ACT_BITING);
+    send(&mut w, s, &TitansCmd::Hook); assert_eq!(state_act(w.states[s]), ACT_FIGHTING);
+    { let f = w.titans.as_mut().unwrap().players.get_mut(&s).unwrap().fight.as_mut().unwrap(); f.params.h = 1.0; f.params.fill = 1.0; f.params.drain = 0.0; }
+    assert!(matches!(send(&mut w, s, &TitansCmd::FightEnd { toggles: vec![0] }).last(), Some(TitansEvt::Caught { .. })));
+    assert_eq!(state_act(w.states[s]), ACT_IDLE);
+    let (mut w2, s2) = fish_world(); let evs = cast_fish(&mut w2, s2, false, 40);
+    let bite2 = match evs.last().unwrap() { TitansEvt::CastOk { bite_tick, .. } => *bite_tick, e => panic!("{e:?}") };
+    let evs = tick_at(&mut w2, s2, bite2);
+    let deadline2 = match evs.last().unwrap() { TitansEvt::Bite { deadline_tick, .. } => *deadline_tick, e => panic!("{e:?}") };
+    assert_eq!(state_act(w2.states[s2]), ACT_BITING);
+    tick_at(&mut w2, s2, deadline2 + 1); assert_eq!(state_act(w2.states[s2]), ACT_IDLE, "expired bite");
+    cast_fish(&mut w2, s2, false, 40); send(&mut w2, s2, &TitansCmd::Hook); assert_eq!(state_act(w2.states[s2]), ACT_IDLE, "early spook");
+    cast_fish(&mut w2, s2, false, 40); send(&mut w2, s2, &TitansCmd::ReelIn); assert_eq!(state_act(w2.states[s2]), ACT_IDLE, "reel in");
+    hook_fish(&mut w2, s2, false, 40); let dl = w2.titans.as_ref().unwrap().players[&s2].fight.as_ref().unwrap().deadline_tick;
+    assert!(matches!(tick_at(&mut w2, s2, dl + 1).last(), Some(TitansEvt::Escaped { .. }))); assert_eq!(state_act(w2.states[s2]), ACT_IDLE, "fight timeout");
+}
+#[test]
+fn activity_bits_track_titan_fight_tag_and_wake_close_cancel() {
+    use tide::proto::{state_act, ACT_BITING, ACT_IDLE, ACT_TITAN_FIGHT, ACT_WAITING};
+    let (mut w, s) = titan_world(); w.tick = 40; let evs = send(&mut w, s, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    assert_eq!(state_act(w.states[s]), ACT_WAITING);
+    let bite = match evs.last().unwrap() { TitansEvt::CastOk { bite_tick, .. } => *bite_tick, e => panic!("{e:?}") };
+    tick_at(&mut w, s, bite); assert_eq!(state_act(w.states[s]), ACT_BITING);
+    let evs = send(&mut w, s, &TitansCmd::Hook); assert_eq!(state_act(w.states[s]), ACT_TITAN_FIGHT);
+    let (seed, params, phases, pause) = match evs.last().unwrap() {
+        TitansEvt::FightStart { seed, h, fill, drain, sc, rs, style, max_ticks, phases, pause_on_phase_change, .. } => (*seed, FightParams { h: *h, fill: *fill, drain: *drain, sc: *sc, rs: *rs, style: *style, max_ticks: *max_ticks }, phases.iter().map(|p| TitanPhase { style: p.style, threshold: p.threshold }).collect::<Vec<_>>(), *pause_on_phase_change != 0),
+        e => panic!("{e:?}"),
+    };
+    let evs = send(&mut w, s, &TitansCmd::FightEnd { toggles: win_titan(seed, params, phases, pause) });
+    assert!(matches!(evs.last(), Some(TitansEvt::TagReady { .. })) && state_act(w.states[s]) == ACT_TITAN_FIGHT);
+    assert!(matches!(send(&mut w, s, &TitansCmd::Tag { period: u32::MAX }).last(), Some(TitansEvt::TagResult { .. })));
+    assert_eq!(state_act(w.states[s]), ACT_IDLE);
+    let (mut w2, s2) = titan_world(); w2.tick = 1135; send(&mut w2, s2, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    tick_at(&mut w2, s2, 1140); assert_eq!(state_act(w2.states[s2]), ACT_IDLE, "wake close cancel");
+    w2.tick = 1135; send(&mut w2, s2, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    w2.dirs[s2] = (1.0, 0.0); w2.views[s2].events.clear(); w2.handle(s2, CMsg::Move { seq: 1, dx: 1.0, dy: 0.0 });
+    assert_eq!(state_act(w2.states[s2]), ACT_IDLE, "move cancels action");
+}
+#[test]
 fn bots_only_titans_mode_allocates_no_state_or_bytes() {
     let mut w = World::new_seeded_mode(1, TerrainMap::open(), GameplayMode::Titans); for i in 0..100u32 { w.add_player(2000 + i, peer(), "bot"); }
     for v in &mut w.views { v.events.clear(); } w.bcast.clear();

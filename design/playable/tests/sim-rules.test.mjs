@@ -159,7 +159,7 @@ test('fishValueCents and bountyCents', () => {
 test('boxPriceCents: base * (1 + 0.12n)^1.5 rounded to cents', () => {
   assert.deepEqual([0, 1, 2, 5, 9, 19].map((n) => R.boxPriceCents(CRATES[0], n)), [1000, 1185, 1381, 2024, 3000, 5940]);
   assert.deepEqual([0, 1, 10, 29].map((n) => R.boxPriceCents(CRATES[1], n)), [5000, 5926, 16316, 47412]);
-  assert.deepEqual([0, 1, 50].map((n) => R.boxPriceCents(CRATES[2], n)), [30000, 35559, 555608]);
+  assert.deepEqual([0, 1, 50].map((n) => R.boxPriceCents(CRATES[2], n)), [15000, 17779, 277804]);
   for (const box of CRATES) {
     let prev = 0;
     for (let n = 0; n < 40; n++) {
