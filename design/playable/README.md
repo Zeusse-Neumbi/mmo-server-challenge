@@ -138,6 +138,62 @@ and chart pan, and asserts 0 console errors, 0 failed network/font requests (Fra
 and IBM Plex Mono loaded), and 0 overlapping visible HUD boxes. Screenshots are written to
 `/tmp/opencode/titans-e2e/<config>/` (override with `E2E_OUT`).
 
+### Live-server real-browser E2E
+
+```bash
+# Prerequisites (one-time build of the real server, bridge and load generator):
+cargo build --release -p tide-server -p tide-bot -p tide-bridge
+
+# Run the live E2E gate (Node 24+, google-chrome or CHROME_BIN; no npm deps):
+node design/playable/tests/e2e_live_server.mjs
+```
+
+`e2e_live_server.mjs` boots real `target/release/tide-server` with `TIDE_GAMEPLAY=titans`,
+`HOTSPOT_SEED=16`, `DEV_CHEATS=0` and `--terrain data/archipelago_terrain.txt` on four ephemeral UDP
+ports (`P..P+3`), real `tide-bridge` serving `design/playable` at `/playable/` (and `/ws`) on an
+ephemeral TCP port, and real `tide-bot` with `--count 16 --bot-seed 1167329 --secs 900` (all 16 deterministic
+swarmer roles, so live fleet vessels crowd the Wake and their `S_STATE` movement is observable). It
+drives headless Chrome over CDP against `/playable/?debug=1` (NO `?local=1`, no
+mocked adapter, no `window.__oott.advance()`), asserting the live `WsAdapter` URL
+`ws://127.0.0.1:<W>/ws`, `S_SYNC_CHUNK` snapshot reassembly / `S_JOINED` hydration and server ticks
+advancing. All child processes (`tide-bot`, `tide-bridge`, `tide-server`, Chrome) and the temporary
+Chrome profile under `/tmp/opencode/titans-live-e2e-chrome-*` are cleaned up in `finally` and on
+`SIGINT`/`SIGTERM` with a `SIGKILL` fallback, including spawn failures (e.g. a bad `CHROME_BIN`).
+Screenshots are written to `/tmp/opencode/titans-live-e2e/<config>/`; override the browser with
+`CHROME_BIN` and the output directory with `E2E_OUT`.
+
+> The server spawns players at randomized open-water Halton positions (`SPAWN_CLEARANCE` 600 u from
+> every atoll). Because period 0 must be completed before the 50 s Hush window, the desktop harness
+> restarts fresh server+bot processes until the join spawn is 440–1400 u from the period-0 hotspot
+> atoll (Emerald Reef, atoll 5), and retries if the first fish roll is a release-only species (no
+> hold fish). This is real-server behaviour, not a mock.
+
+- **`desktop-1440x900`** — full live loop: join + live ticks, live `tide-bot` fleet snapshot
+  (`fleetSize >= 17`) plus a real nearby bot-movement check in AOI (matching bot IDs sampled ~0.8–1.2 s
+  apart move > 0.5 u), server-authoritative keyboard movement, Set course to the reef edge + fish
+  cast/bite/hook/fight/catch into hold (`zone === 0` Reef Shallows), Set course to the Wake +
+  multi-phase Titan fight + Tag (`S_TAG_RESULT` bounty and stamp with exact cash delta), Tidebook
+  sign → Hush lock (tick 1000) → Tide turn (tick 1200) settlement (`S_TIDE_RESULT`, balance/session
+  stats), dock + sell + Supply Crate pick, async Radio chat (`S_CHAT` echo, draft cleared, sheet
+  closes cleanly), `tide-bridge` restart reconnect drill (`reconnect-ws`), and fresh watch
+  (`session-fresh`).
+- **`phone-390x844`** — live join/ticks/URL, `fleetSize >= 2` snapshot, touch-stick
+  server-authoritative player movement, Radio chat echo (does not require a nearby bot in AOI).
+- **`narrow-320x568`** — live join/ticks/URL, `fleetSize >= 2` snapshot, touch-stick movement, Radio
+  chat echo (320 px HUD; no nearby-bot AOI requirement).
+- **`landscape-844x390`** — live join/ticks/URL, `fleetSize >= 2` snapshot, touch-stick movement,
+  Radio chat echo (short HUD; no nearby-bot AOI requirement).
+- **`left-handed-390x844`** — live join/ticks/URL, `fleetSize >= 2` snapshot, left-handed setting
+  toggle (`data-hand="left"`), touch-stick movement, Radio chat echo (no nearby-bot AOI requirement).
+
+Across all five configs the script asserts **0** `console.error`/`pageerror`/uncaught exceptions
+(ignoring only the bounded browser WS connect/close error for the exact
+`ws://127.0.0.1:<W>/ws` URL during the desktop reconnect drill), **0** failed network/font requests
+(no HTTP status `>= 400`, no `loadingFailed`; Fraunces, Public Sans and IBM Plex Mono loaded via
+`document.fonts`), **0** overlapping HUD boxes (same geometry check as `e2e_playtest.mjs`), and
+**0** external URLs (every request host is `127.0.0.1` or `localhost`, or a
+`data:`/`blob:`/`about:` URL).
+
 Static checks: every tracked `.js`/`.mjs`/`.css`/`.html` file is ≤ 500 lines
 (`bash scripts/check_file_limits.sh`); Fork CI runs this unit suite as the
 `Design playable tests` job; no external URLs at runtime. Server wiring for
