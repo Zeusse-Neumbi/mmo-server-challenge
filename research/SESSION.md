@@ -27,6 +27,28 @@ fresh boxes, seed random, check→ramp→holds stepping down 1,000. Details: ups
   counting-sort grid, recvmmsg RX, uniform spawns, openwest terrain, native build,
   sysctl setup.sh. Local conformance 25/25 PASS.
 
+## G2-13 M4 (0059, issue #241) — Titans fair-play audit, zero-extension-byte proof & neutrality gate: KEPT
+Branch `feat/g2-13-m4-neutrality-gate` (base `1528b9c`), no production runtime
+change: added `crates/server/src/game/titans/fairplay_tests.rs` (345 lines;
+`mod fairplay_tests;`) proving bots-only emits 0 `S_TITANS` (`0xB1`) bytes /
+0 `TitansPlayer` allocs / all `player_bits == 0` across lock (1000) and turn
+(1200) on `data/archipelago_terrain.txt` and open map, plus mixed 24-period
+human+bot load (sync/cast/hook/fight/tag/chat/sign/settle/sell/crate,
+mid-cast & mid-fight disconnects) with zero `S_TITANS` to bots and bounded
+`hotspot_history <= 12` / `results <= 18`.
+ABBA `bench_fanout` 20k×700 steady pack seed 42 identical binary SHA
+`88e3577b…`, powersave, order A B B A A B: p50 14.854655→14.977811 ms
+(**+0.83%**), p99 18.654755→18.404714 (**−1.34%**), CV 0.21/0.90%, bytes &
+neighbors exactly equal (0.000%), RSS −0.04%; `cpu_verdict` p50 JSON is NO-WIN
+only on its win-hunt sign rule (1/3), p99-primary PASS, neutrality criteria all
+pass. Count-allocs: 6 allocs/tick both modes (bytes ±3 B/tick noise). Soak:
+release server + 64 tide-bots + 8 WS human clients (wire.js via bridge) 85 s,
+RSS 8.39/8.41/8.43 MiB start/mid/end (+0.04 MiB), 0 panics, 12 fights / 20
+mid-cast + 20 mid-fight disconnects. Conformance `TIDE_GAMEPLAY=titans`:
+CONFORMANT 24/24 on both `data/archipelago_terrain.txt` and `--terrain none`,
+jitter p95 1 ms / p99 2 ms. Evidence/csv rows:
+`research/experiments/0059-titans-wiring-neutrality/README.md`.
+
 ## Bench v2 B11 (0057, issue #90) — fast UX wrapper/profiles/caps/verdict/docs: KEPT (replacement PR on main)
 
 Branch `feat/benchv2-b11-ux-v2-rebased` off `origin/main` (`4f4cf8c`) after B7,
