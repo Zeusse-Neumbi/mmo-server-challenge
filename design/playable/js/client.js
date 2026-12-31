@@ -27,6 +27,7 @@ export class GameClient {
     this.reelMode = 'hold';
     this.course = null;
     this.pin = null;
+    this.pendingAutoCast = null;
     this.lastMoveSent = { dx: 0, dy: 0 };
     this.signedPeriods = new Set();
     this.dueTurnPeriods = [];
@@ -84,6 +85,7 @@ export class GameClient {
         this.dueTurnPeriods.push(ev.period);
         break;
       case 'S_FIGHT_START': {
+        this.pendingAutoCast = null;
         const params = { ...ev.params, max_ticks: ev.params.max_ticks ?? ev.params.maxTicks ?? 7200 };
         let pred;
         if (ev.isTitan) {
@@ -108,6 +110,9 @@ export class GameClient {
       case 'S_TAG_READY':
         this.tagReady = true;
         if (this.fight) this.fight.tagReady = true;
+        break;
+      case 'S_CAST_OK':
+        this.pendingAutoCast = null;
         break;
       case 'S_CAUGHT':
       case 'S_ESCAPED':
@@ -144,7 +149,7 @@ export class GameClient {
   // ── commands ─────────────────────────────────────────────────────────
   join() { this.send({ type: 'C_HELLO', callSign: this.callSign }); }
   sync() { this.send({ type: 'C_SYNC', callSign: this.callSign }); }
-  castAt(x, y) { this.pin = null; this.send({ type: 'C_CAST', x, y }); }
+  castAt(x, y) { this.pin = null; this.pendingAutoCast = null; this.send({ type: 'C_CAST', x, y }); }
   reelIn() { this.send({ type: 'C_REEL_IN' }); }
   hook() { this.send({ type: 'C_HOOK' }); }
   tag() { this.send({ type: 'C_TAG' }); }
@@ -171,24 +176,36 @@ export class GameClient {
     const len = Math.hypot(x, y);
     if (len > 1e-6) { x /= len; y /= len; } else { x = 0; y = 0; }
     if (len > 1e-6) {
+      this.pendingAutoCast = null;
       if (this.course) this.cancelCourse(true);
       if (this.pin) this.pin = null;
     }
     this.sendMove(x, y);
   }
-  setCoursePoint(x, y) {
-    this.course = { x, y, atollIndex: null, stop: 24, label: 'pinned water' };
+  setApproachCast(wx, wy) {
+    const size = this.data?.gameplay?.world?.size ?? 10000;
+    const castRange = this.data?.gameplay?.world?.castRange ?? 160;
+    wx = Math.min(Math.max(wx, 0), size); wy = Math.min(Math.max(wy, 0), size);
+    this.course = { x: wx, y: wy, atollIndex: null, stop: Math.max(24, castRange - 12), autoCast: true, castX: wx, castY: wy, label: 'casting spot' };
     this.pin = null;
+    this.pendingAutoCast = null;
+  }
+  setCoursePoint(x, y, opts = {}) {
+    this.course = { x, y, atollIndex: null, stop: opts.stop ?? 24, label: opts.label ?? 'pinned water' };
+    this.pin = null;
+    this.pendingAutoCast = null;
   }
   setCourseAtoll(index) {
     const a = this.data.atolls[index];
     if (!a) return;
     this.course = { x: a.cx, y: a.cy, atollIndex: index, stop: 70, label: a.name };
     this.pin = null;
+    this.pendingAutoCast = null;
   }
-  setPin(x, y) { this.pin = { x, y }; if (this.course) this.cancelCourse(true); }
+  setPin(x, y) { const size = this.data?.gameplay?.world?.size ?? 10000; this.pin = { x: Math.min(Math.max(x, 0), size), y: Math.min(Math.max(y, 0), size) }; this.pendingAutoCast = null; if (this.course) this.cancelCourse(true); }
   clearPin() { this.pin = null; }
   cancelCourse(silent = false) {
+    this.pendingAutoCast = null;
     if (!this.course) return;
     const c = this.course;
     this.course = null;
@@ -196,17 +213,29 @@ export class GameClient {
     if (!silent) this.emit('L_COURSE_CANCELLED', { course: c });
   }
   updateCourse() {
-    const c = this.course;
-    if (!c) return;
     const v = this.view;
     if (!v) return;
+    if (!this.course && this.pendingAutoCast) {
+      const pending = this.pendingAutoCast;
+      const tick = v.tick ?? 0;
+      if (this.fight || v.cast || tick > pending.expiresTick) this.pendingAutoCast = null;
+      else if (tick >= pending.fireTick && !v.player?.moving) { this.pendingAutoCast = null; this.castAt(pending.x, pending.y); }
+      return;
+    }
+    const c = this.course;
+    if (!c) return;
     const dx = c.x - v.player.x, dy = c.y - v.player.y;
     const dist = Math.hypot(dx, dy);
     if (dist <= c.stop) {
       const done = this.course;
       this.course = null;
       this.sendMove(0, 0);
-      this.emit('L_COURSE_DONE', { course: done });
+      if (done.autoCast) {
+        const tick = this.view?.tick ?? 0;
+        this.pendingAutoCast = { x: done.castX, y: done.castY, fireTick: tick + 2, expiresTick: tick + 20 };
+      } else {
+        this.emit('L_COURSE_DONE', { course: done });
+      }
       return;
     }
     this.sendMove(dx / dist, dy / dist);

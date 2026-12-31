@@ -2,7 +2,7 @@
 // toasts and the per-frame pulse. Game truth stays in sim adapter.
 import { loadPrefs, saveOrientation } from '../store.js';
 import { createSound } from '../audio/sound.js';
-import { $, captureFocus, restoreFocus, trapTab, announce, esc } from './dom.js';
+import { $, captureFocus, restoreFocus, trapTab, announce, esc, clamp } from './dom.js';
 import * as hud from './hud.js';
 import { renderHudOverlays, captionText } from './hud-overlays.js';
 import * as join from './join.js';
@@ -280,6 +280,7 @@ function makeMethods() {
     // ── input plumbing ────────────────────────────────────────────────
     closeTransientInput() {
       if (this.input) this.input.clearAll();
+      if (this.client) this.client.pendingAutoCast = null;
     },
     primaryTap() {
       if (this.screen !== 'world' || this.sheet || this.dialog) return;
@@ -331,13 +332,14 @@ function makeMethods() {
       if (this.screen !== 'world' || this.sheet || this.dialog) return;
       const c = this.client, v = this.view, p = v.player;
       if (this.client.fight) return;
+      const size = this.data.gameplay.world.size ?? 10000; wx = clamp(wx, 0, size); wy = clamp(wy, 0, size);
       this.aimX = wx - p.x; this.aimY = wy - p.y;
       if (v.cast && v.cast.biting) { c.hook(); return; }
       if (v.cast) return;
       const dist = Math.hypot(wx - p.x, wy - p.y);
       if (p.moving || dist > this.data.gameplay.world.castRange) {
-        c.setPin(wx, wy);
-        this.invalidate('pin');
+        c.setApproachCast(wx, wy);
+        this.invalidate('course');
         return;
       }
       c.castAt(wx, wy);
@@ -373,7 +375,7 @@ function makeMethods() {
       });
       this.root.addEventListener('contextmenu', (e) => { if (e.target && e.target.id === 'world') e.preventDefault(); });
     },
-    clearAllInput() { if (this.input) this.input.clearAll(); if (this.client) { this.client.setReelDown(false); if (this.client.fight) { /* releases on next step */ } } },
+    clearAllInput() { if (this.input) this.input.clearAll(); if (this.client) { this.client.setReelDown(false); this.client.pendingAutoCast = null; if (this.client.fight) { /* releases on next step */ } } },
     onClick(e) {
       const el = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
       if (!el || !this.root.contains(el)) return;
