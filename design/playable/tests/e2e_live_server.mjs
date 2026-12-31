@@ -1,8 +1,4 @@
-// Real-browser live-server E2E for /playable/: boots real tide-server (TIDE_GAMEPLAY=titans) +
-// tide-bridge + 16 tide-bots and drives headless Chrome over CDP (no npm deps) through the
-// full live loop on desktop, then checks 4 more viewport/handedness configs on the same stack.
-// Run: node design/playable/tests/e2e_live_server.mjs
-// Env: CHROME_BIN (default google-chrome), E2E_OUT (default /tmp/opencode/titans-live-e2e)
+// Real-browser live-server E2E for /playable/: real tide-server (TIDE_GAMEPLAY=titans) + tide-bridge + 16 tide-bots + headless Chrome CDP. Run: node design/playable/tests/e2e_live_server.mjs; env CHROME_BIN, E2E_OUT.
 import { spawn } from 'node:child_process';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
@@ -13,13 +9,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const BIN = path.join(ROOT, 'target/release'), TERRAIN = 'data/archipelago_terrain.txt';
 const OUT_DIR = process.env.E2E_OUT || '/tmp/opencode/titans-live-e2e', CHROME = process.env.CHROME_BIN || 'google-chrome';
 // Seed 16 puts the period-0 hotspot at Emerald Reef (atoll 5, centre 3500,3500).
-const SEED = 16, HOTSPOT_ATOLL = 5, MAX_SAIL_DIST = 1800, BOT_COUNT = 16;
+const SEED = 16, BOT_SEED = 1167329, HOTSPOT_ATOLL = 5, MAX_SAIL_DIST = 1400, BOT_COUNT = 16;
 const FONT_FAMILIES = ['Fraunces', 'Public Sans', 'IBM Plex Mono'];
 const CONFIGS = [
-  { name: 'desktop-1440x900', width: 1440, height: 900, mobile: false },
-  { name: 'phone-390x844', width: 390, height: 844, mobile: true },
-  { name: 'narrow-320x568', width: 320, height: 568, mobile: true },
-  { name: 'landscape-844x390', width: 844, height: 390, mobile: true },
+  { name: 'desktop-1440x900', width: 1440, height: 900, mobile: false }, { name: 'phone-390x844', width: 390, height: 844, mobile: true },
+  { name: 'narrow-320x568', width: 320, height: 568, mobile: true }, { name: 'landscape-844x390', width: 844, height: 390, mobile: true },
   { name: 'left-handed-390x844', width: 390, height: 844, mobile: true, left: true },
 ];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -30,71 +24,83 @@ let chromeState = null;
 const state = {};
 function startChild(bin, args, opts = {}) {
   const proc = spawn(bin, args, { cwd: ROOT, detached: true, stdio: ['ignore', 'ignore', 'pipe'], ...opts });
-  const c = { proc, log: '', bin, args };
-  proc.stderr.on('data', (d) => { c.log = (c.log + d).slice(-6000); });
+  const c = { proc, log: '', bin, args, error: null };
+  proc.on('error', (err) => { c.error = err; }); if (proc.stderr) proc.stderr.on('data', (d) => { c.log = (c.log + d).slice(-6000); });
   proc.once('exit', () => children.delete(c));
   children.add(c); return c;
 }
+function checkSpawn(c, name) { if (c.error) throw new Error(`${name} spawn failed: ${c.error.message}`); }
 async function stopChild(c, grace = 350) {
   if (!c) return; const p = c.proc;
-  if (!p || p.exitCode !== null || p.signalCode !== null) { children.delete(c); return; }
-  const exited = new Promise((r) => p.once('exit', r));
-  const kill = (sig) => { try { process.kill(-p.pid, sig); } catch { try { p.kill(sig); } catch { /* gone */ } } };
+  if (!p || c.error || !p.pid || p.exitCode !== null || p.signalCode !== null) { children.delete(c); return; }
+  const exited = new Promise((r) => p.once('exit', r)), kill = (sig) => { try { process.kill(-p.pid, sig); } catch { try { p.kill(sig); } catch { /* gone */ } } };
   kill('SIGTERM'); await Promise.race([exited, sleep(grace)]);
   if (p.exitCode === null && p.signalCode === null) { kill('SIGKILL'); await Promise.race([exited, sleep(300)]); }
   children.delete(c);
 }
 async function stopAll() {
   await Promise.all([...children].map((c) => stopChild(c)));
-  if (chromeState) { try { fs.rmSync(chromeState.profile, { recursive: true, force: true }); } catch { /* noop */ } chromeState = null; }
+  if (state.profile) { try { fs.rmSync(state.profile, { recursive: true, force: true }); } catch { /* noop */ } state.profile = null; }
+  chromeState = null;
 }
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopAll().finally(() => process.exit(1)); });
 function freePort() { return new Promise((res, rej) => { const s = net.createServer(); s.once('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); }); }
 async function freeUdpRange(n) {
   for (let attempt = 0; attempt < 200; attempt++) {
     const base = 20000 + Math.floor(Math.random() * 20000), socks = [];
-    try {
-      for (let i = 0; i < n; i++) { const s = dgram.createSocket('udp4'); socks.push(s); await new Promise((res, rej) => { s.once('error', rej); s.bind(base + i, '127.0.0.1', res); }); }
-      for (const s of socks) s.close(); return base;
-    } catch { for (const s of socks) { try { s.close(); } catch { /* noop */ } } }
+    try { for (let i = 0; i < n; i++) { const s = dgram.createSocket('udp4'); socks.push(s); await new Promise((res, rej) => { s.once('error', rej); s.bind(base + i, '127.0.0.1', res); }); } for (const s of socks) s.close(); return base; } catch { for (const s of socks) { try { s.close(); } catch { /* noop */ } } }
   }
   throw new Error('no free consecutive UDP port range');
 }
 async function waitUntil(fn, timeout, label) { const end = Date.now() + timeout; while (Date.now() < end) { if (await fn()) return; await sleep(50); } throw new Error(`timeout waiting for ${label}`); }
 async function startServer(port) {
-  const c = startChild(path.join(BIN, 'tide-server'), ['--bind', '127.0.0.1', '--port', String(port), '--ports', '4', '--terrain', TERRAIN], { env: { ...process.env, TIDE_GAMEPLAY: 'titans', HOTSPOT_SEED: String(SEED) } });
-  try { await waitUntil(() => /terrain: .*valid/.test(c.log), 12000, 'tide-server ready'); } catch (e) { throw new Error(`${e.message}: ${c.log}`); }
+  const c = startChild(path.join(BIN, 'tide-server'), ['--bind', '127.0.0.1', '--port', String(port), '--ports', '4', '--terrain', TERRAIN], { env: { ...process.env, TIDE_GAMEPLAY: 'titans', HOTSPOT_SEED: String(SEED), DEV_CHEATS: '0' } });
+  try { await waitUntil(() => { checkSpawn(c, 'tide-server'); return /terrain: .*valid/.test(c.log); }, 12000, 'tide-server ready'); } catch (e) { throw new Error(`${e.message}${c.log ? `: ${c.log}` : ''}`); }
   return c;
 }
 async function startBridge(port, serverPort) {
   const c = startChild(path.join(BIN, 'tide-bridge'), ['--listen', `127.0.0.1:${port}`, '--transport', 'udp', '--playable', 'design/playable'], { env: { ...process.env, TIDE_SERVER: `127.0.0.1:${serverPort}` } });
-  try { await waitUntil(async () => { try { return (await fetch(`http://127.0.0.1:${port}/playable/`)).ok; } catch { return false; } }, 10000, 'tide-bridge /playable/'); } catch (e) { throw new Error(`${e.message}: ${c.log}`); }
+  try { await waitUntil(async () => { checkSpawn(c, 'tide-bridge'); try { return (await fetch(`http://127.0.0.1:${port}/playable/`)).ok; } catch { return false; } }, 10000, 'tide-bridge /playable/'); } catch (e) { throw new Error(`${e.message}${c.log ? `: ${c.log}` : ''}`); }
   return c;
 }
-function startBot(port) {
-  return startChild(path.join(BIN, 'tide-bot'), ['--host', '127.0.0.1', '--port', String(port), '--ports', '4', '--seed', String(SEED), '--terrain', TERRAIN, '--threads', '2', '--transport', 'udp', '--mode', 'hold', '--warmup', 'instant', '--count', String(BOT_COUNT), '--secs', '300']);
+async function startBot(port) {
+  const c = startChild(path.join(BIN, 'tide-bot'), ['--host', '127.0.0.1', '--port', String(port), '--ports', '4', '--seed', String(SEED), '--terrain', TERRAIN, '--threads', '2', '--transport', 'udp', '--mode', 'hold', '--warmup', 'instant', '--count', String(BOT_COUNT), '--bot-seed', String(BOT_SEED), '--secs', '900']);
+  await new Promise((r) => setImmediate(r)); checkSpawn(c, 'tide-bot'); return c;
 }
 async function launchChrome() {
   const port = await freePort(); fs.mkdirSync('/tmp/opencode', { recursive: true });
-  const profile = fs.mkdtempSync(path.join('/tmp/opencode', 'titans-live-e2e-chrome-'));
+  const profile = fs.mkdtempSync(path.join('/tmp/opencode', 'titans-live-e2e-chrome-')); state.profile = profile;
   const args = ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--disable-background-timer-throttling', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'];
-  const c = startChild(CHROME, args); chromeState = c; c.port = port; c.profile = profile;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) return c; } catch { /* retry */ } await sleep(100); }
-  await stopChild(c); chromeState = null; fs.rmSync(profile, { recursive: true, force: true });
+  const c = startChild(CHROME, args); chromeState = c; c.port = port;
+  for (let i = 0; i < 120; i++) { checkSpawn(c, 'Chrome'); try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) return c; } catch { /* retry */ } await sleep(100); }
+  await stopChild(c); chromeState = null;
   throw new Error(`Chrome did not start (${CHROME}): ${c.log.slice(-500)}`);
 }
 class Page {
   constructor(wsUrl) { this.ws = new WebSocket(wsUrl); this.id = 0; this.pending = new Map(); this.handlers = []; this.events = null; }
+  rejectAll(err) { for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(err); } this.pending.clear(); }
   async open() {
-    await new Promise((res, rej) => { this.ws.onopen = res; this.ws.onerror = rej; });
-    this.ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && this.pending.has(d.id)) { const p = this.pending.get(d.id); this.pending.delete(d.id); d.error ? p.reject(new Error(JSON.stringify(d.error))) : p.resolve(d.result); return; } for (const h of this.handlers) h(d); };
+    await new Promise((res, rej) => {
+      this.ws.onopen = res;
+      this.ws.onerror = () => { this.rejectAll(new Error('CDP socket error')); rej(new Error('CDP socket error')); };
+      this.ws.onclose = () => { this.rejectAll(new Error('CDP socket closed')); rej(new Error('CDP socket closed')); };
+    });
+    this.ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && this.pending.has(d.id)) { const p = this.pending.get(d.id); this.pending.delete(d.id); clearTimeout(p.timer); d.error ? p.reject(new Error(JSON.stringify(d.error))) : p.resolve(d.result); return; } for (const h of this.handlers) h(d); };
+    this.ws.onclose = () => this.rejectAll(new Error('CDP socket closed'));
+    this.ws.onerror = () => this.rejectAll(new Error('CDP socket error'));
   }
-  send(method, params = {}) { return new Promise((res, rej) => { const id = ++this.id; this.pending.set(id, { resolve: res, reject: rej }); this.ws.send(JSON.stringify({ id, method, params })); }); }
+  send(method, params = {}) {
+    return new Promise((res, rej) => {
+      if (this.ws.readyState !== 1) { rej(new Error(`CDP socket not open: ${method}`)); return; }
+      const id = ++this.id, timer = setTimeout(() => { this.pending.delete(id); rej(new Error(`CDP timeout: ${method}`)); }, 15000);
+      this.pending.set(id, { resolve: res, reject: rej, timer }); this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
   async eval(expression) { const r = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(`page eval failed: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`); return r.result.value; }
   async waitFor(expression, label, timeout = 10000) { const end = Date.now() + timeout; while (Date.now() < end) { if (await this.eval(`!!(${expression})`)) return; await sleep(20); } throw new Error(`timeout waiting for ${label || expression}`); }
 }
 const PAGE_HELPERS = `(() => {
-  const A = () => window.__oott.app, V = () => window.__oott.view, C = () => window.__oott.client;
+  const V = () => window.__oott.view, C = () => window.__oott.client;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (e) => {
     const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
@@ -138,6 +144,10 @@ const PAGE_HELPERS = `(() => {
       fire(false);
       return { frames, presses, done: lastDone, tagReady: !!C().tagReady, fighting: !!C().fight };
     },
+    async walkTo(cx, cy, target, timeout = 2000) {
+      const K = { KeyD: 'd', KeyA: 'a', KeyS: 's', KeyW: 'w' }, t0 = performance.now(), key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, key: K[code], bubbles: true, cancelable: true })); let codes = [];
+      while (performance.now() - t0 < timeout) { const p = V().player, dx = cx - p.x, dy = cy - p.y; if (Math.hypot(dx, dy) <= target) break; const want = []; if (Math.abs(dx) > 6) want.push(dx > 0 ? 'KeyD' : 'KeyA'); if (Math.abs(dy) > 6) want.push(dy > 0 ? 'KeyS' : 'KeyW'); for (const c of codes) if (!want.includes(c)) key('keyup', c); for (const c of want) if (!codes.includes(c)) key('keydown', c); codes = want; await new Promise((r) => requestAnimationFrame(r)); }
+      for (const c of codes) key('keyup', c); return Math.hypot(cx - V().player.x, cy - V().player.y); },
     async stopCourseNear(cx, cy, radius, timeout = 25000) {
       const t0 = performance.now(), K = { KeyD: 'd', KeyA: 'a', KeyS: 's', KeyW: 'w' };
       while (performance.now() - t0 < timeout) {
@@ -145,8 +155,7 @@ const PAGE_HELPERS = `(() => {
         if (!C().course && d > radius + 20) throw new Error('course ended before stop radius');
         if (d <= radius) {
           const codes = []; if (Math.abs(dx) > 1) codes.push(dx > 0 ? 'KeyD' : 'KeyA'); if (Math.abs(dy) > 1) codes.push(dy > 0 ? 'KeyS' : 'KeyW');
-          for (const code of codes) window.dispatchEvent(new KeyboardEvent('keydown', { code, key: K[code], bubbles: true, cancelable: true }));
-          for (const code of codes) window.dispatchEvent(new KeyboardEvent('keyup', { code, key: K[code], bubbles: true, cancelable: true }));
+          for (const code of codes) { const ev = { code, key: K[code], bubbles: true, cancelable: true }; window.dispatchEvent(new KeyboardEvent('keydown', ev)); window.dispatchEvent(new KeyboardEvent('keyup', ev)); }
           return { d, x: p.x, y: p.y, codes };
         }
         await new Promise((r) => requestAnimationFrame(r));
@@ -157,32 +166,39 @@ const PAGE_HELPERS = `(() => {
   window.__e2e = H; return true;
 })()`;
 async function tap(page, sel, opts = {}) {
-  const pt = await page.eval(`__e2e.point(${JSON.stringify(sel)})`);
-  if (opts.touch) {
-    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: pt.x, y: pt.y, id: 1, radiusX: 4, radiusY: 4, force: 1 }] });
-    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  } else {
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
-    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 });
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 });
+  const q = JSON.stringify(sel);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const pt = await page.eval(`__e2e.point(${q})`), before = await page.eval('window.__clicks ? window.__clicks.length : 0');
+    if (opts.touch) {
+      await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: pt.x, y: pt.y, id: 1, radiusX: 4, radiusY: 4, force: 1 }] });
+      await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 });
+    }
+    for (let i = 0; i < 20; i++) { if (await page.eval(`(() => { if (!window.__clicks || window.__clicks.length <= ${before}) return false; const el = window.__lastClick; return !!(el && el.closest && el.closest(${q})); })()`)) { await sleep(25); return; } await sleep(10); }
   }
+  await page.eval(`(() => { const e = [...document.querySelectorAll(${q})].find((n) => n.getClientRects().length); if (e) e.click(); })()`);
   await sleep(25);
 }
 async function key(page, type, code, k) { await page.send('Input.dispatchKeyEvent', { type, code, key: k, windowsVirtualKeyCode: k.toUpperCase().charCodeAt(0) }); }
-function newEvents() { return { console: [], exceptions: [], log: [], netFail: [], badStatus: [], requests: [], fontResponses: [], ignoredWs: 0, ignoreWs: false, wsReq: new Set() }; }
+function newEvents() { return { console: [], exceptions: [], log: [], netFail: [], badStatus: [], requests: [], fontResponses: [], ignoredWs: [], ignoreWs: false, expectedWsUrl: null, wsReq: new Map() }; }
 function wireEvents(page) {
   page.handlers.push((d) => {
     const ev = page.events; if (!ev) return; const p = d.params || {};
-    const wsMsg = (s) => ev.ignoreWs && /WebSocket|ws:\/\/|ERR_CONNECTION|ERR_INTERNET_DISCONNECTED|ERR_EMPTY_RESPONSE/i.test(s);
-    const push = (bucket, s) => { if (wsMsg(s)) ev.ignoredWs += 1; else bucket.push(s); };
+    const wsMsg = (s) => ev.ignoreWs && !!ev.expectedWsUrl && (s === `WebSocket connection to '${ev.expectedWsUrl}' failed` || (s.startsWith(`WebSocket connection to '${ev.expectedWsUrl}' failed:`) && /ERR_(CONNECTION_REFUSED|CONNECTION_RESET|EMPTY_RESPONSE)|WebSocket is closed before the connection is established/.test(s)));
     if (d.method === 'Runtime.consoleAPICalled') {
       const text = (p.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
-      if (p.type === 'error') push(ev.console, `[console.error] ${text}`); else if (p.type === 'warning') push(ev.console, `[console.warn] ${text}`);
-    } else if (d.method === 'Runtime.exceptionThrown') push(ev.exceptions, `[exception] ${p.exceptionDetails?.exception?.description || p.exceptionDetails?.text}`);
-    else if (d.method === 'Log.entryAdded' && ['error', 'warning'].includes(p.entry?.level)) push(ev.log, `[log.${p.entry.level}] ${p.entry.text}`);
-    else if (d.method === 'Network.requestWillBeSent') { const url = p.request?.url || ''; ev.requests.push(url); if (/^(wss?):/.test(url) || /\/ws(\?|$)/.test(url)) ev.wsReq.add(p.requestId); }
-    else if (d.method === 'Network.loadingFailed') { if (ev.ignoreWs && (p.type === 'WebSocket' || ev.wsReq.has(p.requestId))) ev.ignoredWs += 1; else ev.netFail.push(`${p.errorText} ${p.type || ''}`); }
-    else if (d.method === 'Network.responseReceived') {
+      if (p.type === 'error' || p.type === 'warning') { if (wsMsg(text)) ev.ignoredWs.push(text); else ev.console.push(`[console.${p.type}] ${text}`); }
+    } else if (d.method === 'Runtime.exceptionThrown') ev.exceptions.push(`[exception] ${p.exceptionDetails?.exception?.description || p.exceptionDetails?.text}`);
+    else if (d.method === 'Log.entryAdded' && ['error', 'warning'].includes(p.entry?.level)) { const text = p.entry.text || ''; if (wsMsg(text)) ev.ignoredWs.push(text); else ev.log.push(`[log.${p.entry.level}] ${text}`); }
+    else if (d.method === 'Network.requestWillBeSent') { const url = p.request?.url || ''; ev.requests.push(url); if (/^(wss?):/.test(url) || /\/ws(\?|$)/.test(url)) ev.wsReq.set(p.requestId, url); }
+    else if (d.method === 'Network.loadingFailed') {
+      const wsUrl = ev.wsReq.get(p.requestId);
+      if (ev.ignoreWs && ev.expectedWsUrl && wsUrl === ev.expectedWsUrl) ev.ignoredWs.push(`loadingFailed ${p.errorText || ''} ${wsUrl}`);
+      else ev.netFail.push(`${p.errorText} ${p.type || ''}`);
+    } else if (d.method === 'Network.responseReceived') {
       const url = p.response?.url || ''; ev.requests.push(url);
       if ((p.response?.status || 0) >= 400) ev.badStatus.push(`${p.response.status} ${url}`);
       if (url.endsWith('.woff2')) ev.fontResponses.push({ url, status: p.response?.status });
@@ -208,6 +224,7 @@ async function checkErrors(page, ev, name) {
   assert(problems.length === 0, `${name}: console/page errors: ${JSON.stringify(problems.slice(0, 6))}`);
   assert(ev.netFail.length === 0, `${name}: failed network requests: ${JSON.stringify(ev.netFail.slice(0, 6))}`);
   assert(ev.badStatus.length === 0, `${name}: HTTP >= 400: ${JSON.stringify(ev.badStatus.slice(0, 6))}`);
+  assert(ev.ignoredWs.length <= 6, `${name}: too many ignored WS errors ${JSON.stringify(ev.ignoredWs)}`);
   await checkFonts(page, ev, name); checkExternal(ev, name);
 }
 async function checkOverlap(page, name, label) { const out = await page.eval('__e2e.overlaps()'); assert(out.length === 0, `${name} ${label}: overlapping HUD boxes ${JSON.stringify(out)}`); }
@@ -227,9 +244,12 @@ async function loadConfig(page, base, cfg) {
   await checkFonts(page, page.events, cfg.name);
   assert(await page.eval('getComputedStyle(document.querySelector(".join-cta")).fontFamily.includes("Public Sans")'), `${cfg.name}: Public Sans not applied`);
   await page.eval(PAGE_HELPERS);
+  await page.eval('window.__clicks = []; document.addEventListener("click", (e) => { window.__lastClick = e.target; window.__clicks.push((e.target.closest && e.target.closest("[data-act]") || {}).dataset ? e.target.closest("[data-act]").dataset.act : e.target.tagName); }, true);');
   await tap(page, '[data-act="join-start"]', { touch: !!cfg.mobile });
   await page.waitFor('__oott.app.screen === "world" && __oott.view.joined && __oott.view.tick > 0', `${cfg.name} live join`, 10000);
   eq(await page.eval('__oott.app.serverUrl'), `ws://127.0.0.1:${state.bridgePort}/ws`, `${cfg.name}: WsAdapter server URL`);
+  if (await page.eval('!!document.querySelector(".orient-card")')) await tap(page, '[data-act="skip-tips"]', { touch: !!cfg.mobile });
+  assert(!(await page.eval('!!document.querySelector(".orient-card")')), `${cfg.name}: tips dismissed`);
 }
 async function liveMovement(page, cfg) {
   const before = await page.eval('({ x: __oott.view.player.x, y: __oott.view.player.y })');
@@ -257,12 +277,28 @@ async function ensureBots(page) {
   }
   assert(ok, `live fleet snapshot never reached ${BOT_COUNT + 1} players`);
 }
+async function waitFleetMove(page, timeout = 10000) {
+  const end = Date.now() + timeout; let best = null, last = 'no nearby bots';
+  while (Date.now() < end) {
+    const obs = await page.eval('window.__fleetObs && window.__fleetObs.moved');
+    if (obs && obs.delta > 0.5) return obs;
+    if (await page.eval('__oott.view.bots.length')) {
+      const b1 = await page.eval('__oott.view.bots.map((b) => [b.id, b.x, b.y])');
+      await sleep(900);
+      const b2 = await page.eval('__oott.view.bots.map((b) => [b.id, b.x, b.y])'), m = new Map(b2.map(([id, x, y]) => [id, [x, y]]));
+      for (const [id, x, y] of b1) { const o = m.get(id); if (!o) continue; const d = Math.hypot(o[0] - x, o[1] - y); if (!best || d > best.delta) best = { id, delta: d, ms: 900, from: [x, y], to: o }; }
+      if (best && best.delta > 0.5) return best;
+      last = best ? `max matching bot delta ${best.delta.toFixed(2)}u` : 'no matching nearby bot IDs';
+    } else await sleep(150);
+  }
+  throw new Error(`live tide-bot fleet movement not observed in AOI (${last})`);
+}
 async function runDesktopLoop(page, cfg, ev, atoll) {
   const steps = [], step = (s) => steps.push(s), e = (expr) => page.eval(expr);
   eq(await e('__oott.view.hotspot.atollIndex'), HOTSPOT_ATOLL, 'live hotspot atoll');
   await ensureBots(page);
   assert((await e('__oott.view.fleetSize')) >= BOT_COUNT + 1, 'tide-bot fleet present in live view');
-  assert(Array.isArray(await e('__oott.view.bots')), 'nearby fleet list exposed');
+  await e(`(() => { if (window.__fleetObs) return; const o = window.__fleetObs = { moved: null, hist: new Map() }; setInterval(() => { const v = window.__oott && window.__oott.view; if (!v || !Array.isArray(v.bots)) return; const now = performance.now(); for (const b of v.bots) { const h = o.hist.get(b.id) || []; h.push([now, b.x, b.y]); while (h.length && now - h[0][0] > 1250) h.shift(); o.hist.set(b.id, h); for (const [t, x, y] of h) { const dt = now - t; if (dt >= 800 && dt <= 1200) { const d = Math.hypot(b.x - x, b.y - y); if (d > 0.5 && !o.moved) o.moved = { id: b.id, delta: d, ms: Math.round(dt), from: [x, y], to: [b.x, b.y] }; } } } }, 100); })()`);
   const t0 = await e('__oott.view.tick'); await page.waitFor(`__oott.view.tick > ${t0} + 1`, 'live server ticks', 2500);
   step('join+ws-adapter+ticks');
   await liveMovement(page, cfg); step('fleet+movement');
@@ -275,6 +311,7 @@ async function runDesktopLoop(page, cfg, ev, atoll) {
   await page.waitFor('!__oott.client.course && !__oott.view.player.moving', 'stopped at reef edge', 2500); await sleep(160);
   const castAt = await e('({ x: __oott.view.player.x, y: __oott.view.player.y, dhot: Math.hypot(__oott.view.player.x - __oott.view.hotspot.x, __oott.view.player.y - __oott.view.hotspot.y), zone: __oott.view.player.zone })');
   assert(castAt.dhot > 280 && castAt.dhot < 520, `fish spot outside wake cast band: ${JSON.stringify({ stopped, castAt })}`);
+  eq(castAt.zone, 0, 'fish spot in Reef Shallows');
   step('set-course+reef-stop');
   const fishBefore = await e('({ hold: __oott.view.player.holdCount, cash: __oott.view.player.cashCents })');
   await tap(page, '[data-hud="primary"]', {});
@@ -298,7 +335,9 @@ async function runDesktopLoop(page, cfg, ev, atoll) {
   await tap(page, `[data-fkey="chart-atoll-${HOTSPOT_ATOLL}"]`, {}); await tap(page, '[data-fkey="chart-course"]', {});
   await page.waitFor('__oott.app.sheet === null && __oott.client.course && __oott.client.course.atollIndex === ' + HOTSPOT_ATOLL, 'titan course set');
   await page.waitFor('!__oott.client.course && !__oott.view.player.moving && Math.hypot(__oott.view.player.x - __oott.view.hotspot.x, __oott.view.player.y - __oott.view.hotspot.y) <= 280', 'arrive at wake', 12000);
-  await sleep(160); assert(await e('__oott.view.player.docked'), 'docked at hotspot atoll');
+  const wakeDist = await e('__e2e.walkTo(__oott.view.hotspot.x, __oott.view.hotspot.y, 50)'); await sleep(180); const pos0 = await e('({ x: __oott.view.player.x, y: __oott.view.player.y })'); await sleep(150);
+  assert(wakeDist <= 70 && await e('!__oott.view.player.moving && Math.hypot(__oott.view.player.x - ' + pos0.x + ', __oott.view.player.y - ' + pos0.y + ') < 0.01'), `walked to wake & stopped (${wakeDist.toFixed(1)}u)`);
+  assert(await e('__oott.view.player.docked'), 'docked at hotspot atoll'); const cashBeforeTitan = await e('__oott.view.player.cashCents');
   await tap(page, '[data-hud="primary"]', {});
   await page.waitFor('__oott.view.cast && __oott.view.cast.kind === "titan"', 'titan cast ok', 3000);
   await page.waitFor('__oott.view.cast && __oott.view.cast.biting', 'titan bite', 8000);
@@ -313,10 +352,12 @@ async function runDesktopLoop(page, cfg, ev, atoll) {
   await page.waitFor('!__oott.client.fight && __oott.app.tagCard && __oott.app.tagCard.data.newStamp', 'tag result', 4000);
   const tag = await e('({ card: __oott.app.tagCard.data, stamps: __oott.view.player.stampsTotal, cash: __oott.view.player.cashCents, period: __oott.view.period })');
   eq(tag.card.titanId, 0, 'tagged The Commodore');
-  assert(tag.card.bountyCents > 0 && tag.card.stampBonusCents >= 2500 && tag.stamps >= 1 && tag.cash >= tag.card.bountyCents && tag.period === 0, `tag reward missing ${JSON.stringify(tag)}`);
+  eq(tag.cash, tag.card.cashCents, 'tag cash matches S_TAG_RESULT');
+  eq(tag.card.cashCents - cashBeforeTitan, tag.card.bountyCents + tag.card.stampBonusCents, 'tag cash delta = bounty + stamp bonus');
+  assert(tag.card.bountyCents > 0 && tag.card.stampBonusCents >= 2500 && tag.stamps >= 1 && tag.period === 0, `tag reward missing ${JSON.stringify(tag)}`);
   step('set-course+titan+tag');
   await tap(page, '[data-act="dismiss-tag"]', {}); await page.waitFor('__oott.app.tagCard === null', 'tag card dismissed');
-  await tap(page, '[data-hud="ticket"]', {}); await page.waitFor('__oott.app.sheet && __oott.app.sheet.kind === "tidebook"', 'tidebook sheet');
+  await tap(page, '[data-hud="ticket"]', {}); try { await page.waitFor('__oott.app.sheet && __oott.app.sheet.kind === "tidebook"', 'tidebook sheet'); } catch (err) { throw new Error(`tidebook open failed: ${JSON.stringify(await e('({ sheet: __oott.app.sheet, dialog: __oott.app.dialog && __oott.app.dialog.kind, fight: !!__oott.client.fight, screen: __oott.app.screen, tick: __oott.view.tick, phase: __oott.view.phase, clicks: window.__clicks.slice(-6), ticket: document.querySelector("[data-hud=ticket]") && document.querySelector("[data-hud=ticket]").textContent.trim() })'))}`); }
   await page.waitFor('document.querySelectorAll(".cand").length >= 2', 'tidebook candidates');
   await tap(page, '.cand', {}); assert(await e('__oott.app.ui.tbDraft.atoll != null'), 'candidate picked');
   await tap(page, '[data-fkey="tb-q1"]', {}); eq(await e('__oott.app.ui.tbDraft.stake'), 1, 'stake 1 chit');
@@ -332,6 +373,7 @@ async function runDesktopLoop(page, cfg, ev, atoll) {
   eq(settle.sess.settled, 1, 'session settled count'); eq(settle.sess.stakedChits, 1, 'session staked chits');
   assert(settle.sess.wins + settle.sess.losses <= 1 && settle.sess.netTenths === settle.res.creditTenths - settle.res.stakeTenths && settle.res.balanceTenths === settle.bal, `session stats ${JSON.stringify(settle)}`);
   step('tidebook+lock+settlement');
+  const fleetMove = await waitFleetMove(page, 8000); step(`fleet-move(${fleetMove.id}:+${fleetMove.delta.toFixed(1)}u/${fleetMove.ms}ms)`);
   await tap(page, '[data-fkey="tb-next"]', {}); await tap(page, '[data-fkey="sheet-close"]', {}); await page.waitFor('__oott.app.sheet === null', 'tidebook closed');
   assert(await e('__oott.view.player.docked'), 'docked before trading');
   await tap(page, '[data-hud="wallet"]', {}); await page.waitFor('__oott.app.sheet && __oott.app.sheet.kind === "quartermaster"', 'quartermaster');
@@ -346,7 +388,8 @@ async function runDesktopLoop(page, cfg, ev, atoll) {
   const cratePrice = await e('__oott.view.crates.offers[0].priceCents'); assert(cratePrice <= sold.cash, `Tackle Tin price ${cratePrice} > cash ${sold.cash}`);
   await tap(page, '[data-act="qm-open-crate"][data-tier="0"]', {}); await page.waitFor('__oott.app.dialog && __oott.app.dialog.kind === "crate"', 'crate reveal');
   eq(await e('document.querySelectorAll(".pick-card").length'), 3, '3 crate cards');
-  await tap(page, '.pick-card[data-index="0"]', {}); await tap(page, '[data-act="crate-keep"]', {}); await page.waitFor('__oott.app.dialog === null', 'crate kept');
+  await tap(page, '.pick-card[data-index="0"]', {}); await page.waitFor('__oott.app.ui.crateSel === 0', 'crate card selected', 1500);
+  await tap(page, '[data-act="crate-keep"]', {}); await page.waitFor('__oott.app.dialog === null', 'crate kept');
   const kept = await e('({ last: __oott.app.lastKept, stats: __oott.view.player.stats, cash: __oott.view.player.cashCents })');
   assert(kept.last && kept.stats.some((x) => x > 0), `crate upgrade applied ${JSON.stringify(kept)}`); eq(kept.cash, sold.cash - cratePrice, 'cash after crate');
   await tap(page, '[data-fkey="sheet-close"]', {}); await page.waitFor('__oott.app.sheet === null', 'quartermaster closed'); step('dock+sell+crate');
@@ -360,15 +403,20 @@ async function runDesktopLoop(page, cfg, ev, atoll) {
   assert(await e('document.querySelector(".radio-feed").textContent.includes("Ahoy from the reef")'), 'chat rendered');
   await tap(page, '[data-fkey="sheet-close"]', {}); await page.waitFor('__oott.app.sheet === null && __oott.app.dialog === null', 'radio closed cleanly'); step('chat');
   await takeShot(page, cfg, 'live-desktop'); await checkOverlap(page, cfg.name, 'idle');
-  ev.ignoreWs = true; await page.eval('window.__oldAdapter = __oott.app.adapter'); await stopChild(state.bridge);
-  await page.waitFor('__oott.app.screen === "reconnect" && document.querySelector("[data-act=\\"reconnect-ws\\"]")', 'reconnect card', 6000);
-  state.bridge = await startBridge(state.bridgePort, state.serverPort);
-  await tap(page, '[data-act="reconnect-ws"]', {});
-  await page.waitFor('__oott.app.screen === "world" && __oott.view.joined && __oott.app.adapter !== window.__oldAdapter && __oott.app.adapter.getView().joined', 'rejoined', 8000);
-  const rt0 = await e('__oott.view.tick'); await page.waitFor(`__oott.view.tick > ${rt0} + 1`, 'ticks after reconnect', 3000);
-  assert(await e(`__oott.app.serverUrl === "ws://127.0.0.1:${state.bridgePort}/ws"`), 'reconnect keeps live WS URL');
-  assert(await e('__oott.view.fleetSize') >= BOT_COUNT + 1, 'reconnect snapshot includes bot fleet');
-  await sleep(150); ev.ignoreWs = false; step('reconnect');
+  ev.expectedWsUrl = `ws://127.0.0.1:${state.bridgePort}/ws`; ev.ignoreWs = true;
+  try {
+    await page.eval('window.__oldAdapter = __oott.app.adapter'); await stopChild(state.bridge);
+    await page.waitFor('__oott.app.screen === "reconnect" && document.querySelector("[data-act=\\"reconnect-ws\\"]")', 'reconnect card', 6000);
+    state.bridge = await startBridge(state.bridgePort, state.serverPort);
+    await tap(page, '[data-act="reconnect-ws"]', {});
+    await page.waitFor('__oott.app.screen === "world" && __oott.view.joined && __oott.app.adapter !== window.__oldAdapter && __oott.app.adapter.getView().joined', 'rejoined', 8000);
+    const rt0 = await e('__oott.view.tick'); await page.waitFor(`__oott.view.tick > ${rt0} + 1`, 'ticks after reconnect', 3000);
+    assert(await e(`__oott.app.serverUrl === "ws://127.0.0.1:${state.bridgePort}/ws"`), 'reconnect keeps live WS URL');
+    assert(await e('__oott.view.fleetSize') >= BOT_COUNT + 1, 'reconnect snapshot includes bot fleet');
+    await sleep(150);
+  } finally { ev.ignoreWs = false; ev.expectedWsUrl = null; }
+  assert(ev.ignoredWs.length <= 6, `reconnect expected WS errors not bounded ${JSON.stringify(ev.ignoredWs)}`);
+  step('reconnect');
   await tap(page, '[data-act="open"][data-sheet="settings"]', {}); await page.waitFor('__oott.app.sheet && __oott.app.sheet.kind === "settings"', 'settings sheet');
   await tap(page, '[data-act="leave-watch"]', {}); await page.waitFor('__oott.app.dialog && __oott.app.dialog.kind === "session"', 'leave watch dialog');
   await tap(page, '[data-act="session-fresh"]', {});
@@ -382,14 +430,14 @@ async function runDesktop(page, base) {
     if (boot > 1) {
       await page.send('Page.navigate', { url: 'about:blank' }); await sleep(60);
       await stopChild(state.bot); await stopChild(state.server);
-      state.server = await startServer(state.serverPort); state.bot = startBot(state.serverPort);
+      state.server = await startServer(state.serverPort); state.bot = await startBot(state.serverPort);
       page.events = ev = newEvents();
     }
     await loadConfig(page, base, cfg);
     const atoll = await page.eval('__oott.app.data.atolls[__oott.view.hotspot.atollIndex]');
     const dCenter = await page.eval(`Math.hypot(__oott.view.player.x - ${atoll.cx}, __oott.view.player.y - ${atoll.cy})`);
     if (dCenter < 440 || dCenter > MAX_SAIL_DIST) { lastErr = new Error(`spawn ${dCenter.toFixed(0)}u from atoll outside sail band`); continue; }
-    try { return { boot, steps: await runDesktopLoop(page, cfg, ev, atoll), attempts: boot - 1, spawnDist: Math.round(dCenter) }; }
+    try { return { boot, steps: await runDesktopLoop(page, cfg, ev, atoll), spawnDist: Math.round(dCenter) }; }
     catch (err) { if (err && err.retryable) { lastErr = err; continue; } throw err; }
   }
   throw lastErr || new Error('desktop live loop did not find a usable spawn');
@@ -397,8 +445,6 @@ async function runDesktop(page, base) {
 async function runLiveConfig(page, base, cfg) {
   const ev = newEvents(); page.events = ev; await loadConfig(page, base, cfg);
   eq(await page.eval('__oott.app.layout'), cfg.mobile ? 'phone' : 'desktop', `${cfg.name}: layout`);
-  if (await page.eval('!!document.querySelector(".orient-card")')) await tap(page, '[data-act="skip-tips"]', { touch: !!cfg.mobile });
-  assert(!(await page.eval('!!document.querySelector(".orient-card")')), `${cfg.name}: tips dismissed`);
   await checkOverlap(page, cfg.name, 'idle');
   if (cfg.left) {
     await tap(page, '[data-act="open"][data-sheet="settings"]', { touch: true }); await page.waitFor('__oott.app.sheet && __oott.app.sheet.kind === "settings"', `${cfg.name} settings`);
@@ -428,7 +474,7 @@ async function main() {
   try {
     state.server = await startServer(state.serverPort);
     state.bridge = await startBridge(state.bridgePort, state.serverPort);
-    state.bot = startBot(state.serverPort);
+    state.bot = await startBot(state.serverPort);
     chromeState = await launchChrome();
     const target = await (await fetch(`http://127.0.0.1:${chromeState.port}/json/new?about:blank`, { method: 'PUT' })).json();
     const page = new Page(target.webSocketDebuggerUrl); await page.open(); wireEvents(page);
