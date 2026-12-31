@@ -58,6 +58,7 @@ pub struct World {
     pub wake_cast_radius: f64,
     pub wake_close_tick: u32,
     pub dock_radius: f64,
+    pub atoll_discovery_cents: u64,
     pub wake_crowd_radius: f64,
     pub phase_ticks: PhaseTicks,
 }

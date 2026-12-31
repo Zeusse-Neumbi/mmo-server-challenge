@@ -56,12 +56,12 @@ test('launches: docked, strictly next tier, price in cents, hold cap, zone unloc
 
   // buy tier 2
   docked(adapter);
-  adapter.devGrantCash(75000);
+  adapter.devGrantCash(35000);
   clearEvents(events);
   adapter.send({ type: 'C_BUY_LAUNCH', level: 2 });
   ev = lastOf(events, 'S_BOUGHT');
   assert.equal(ev.name, 'Offshore Cruiser');
-  assert.equal(ev.priceCents, 75000);
+  assert.equal(ev.priceCents, 35000);
   assert.equal(ev.holdCap, 30);
   assert.equal(ev.launchLevel, 2);
   assert.equal(ev.cashCents, 0);

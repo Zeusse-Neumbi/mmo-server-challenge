@@ -122,9 +122,20 @@ impl World {
         let tick = self.tick;
         let Some(mut tw) = self.titans.take() else { return; };
         let wake_closed = tick_in_period(tick as i64) >= wake_close_tick();
+        let dock_radius = titans_data().gameplay.world.dock_radius;
+        let discovery_cents = titans_data().gameplay.world.atoll_discovery_cents;
+        let period = period_of(tick as i64).max(0) as u32;
         for (&slot, tp) in tw.players.iter_mut() {
-            if !self.alive.get(slot).copied().unwrap_or(false) || (tp.cast.is_none() && tp.fight.is_none()) { continue; }
-            self.step_titans_player(slot, tp, tick, wake_closed);
+            if !self.alive.get(slot).copied().unwrap_or(false) { continue; }
+            if self.dirs[slot] != (0.0, 0.0) {
+                let (atoll, dist) = tide::archipelago::nearest_atoll(self.xs[slot] as f64, self.ys[slot] as f64);
+                if dist <= dock_radius && !tp.stations_visited[atoll] {
+                    tp.stations_visited[atoll] = true; tp.stations_visited_tide[atoll] = period;
+                    let cash = self.players[slot].as_mut().map(|core| { core.cents = core.cents.saturating_add(discovery_cents); core.cents }).unwrap_or(discovery_cents);
+                    self.emit_titans(slot, &TitansEvt::StationDiscovered { atoll: atoll as u8, period, bonus_cents: discovery_cents, cash_cents: cash });
+                }
+            }
+            if tp.cast.is_some() || tp.fight.is_some() { self.step_titans_player(slot, tp, tick, wake_closed); }
         }
         self.titans = Some(tw);
     }
@@ -167,6 +178,7 @@ impl World {
         let (mut cast, mut fight) = (None, None);
         let Some(tw) = self.titans.as_mut() else { return; };
         if let Some(tp) = tw.players.get_mut(&slot) { cast = tp.cast.take(); fight = tp.fight.take(); }
+        if cast.is_some() || fight.is_some() { self.set_activity(slot, ACT_IDLE); }
         if let Some(c) = cast {
             self.emit_titans(slot, &TitansEvt::ReelIn { reason: 0, titan_id: if c.kind == 1 { c.titan_id } else { 0xFF } });
         }

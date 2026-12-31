@@ -124,7 +124,7 @@ test('view schema at join: clock, hotspot, titan, player, tidebook, crates, bots
   assert.deepEqual(cr.offers.map((o) => [o.tier, o.name, o.priceCents, o.unlocked, o.affordable, o.canStart, o.maxBought]), [
     [0, 'Tackle Tin', 1000, true, false, false, 20],
     [1, "Surveyor's Crate", 5000, false, false, false, 30],
-    [2, 'Deep-Sea Case', 30000, false, false, false, null],
+    [2, 'Deep-Sea Case', 15000, false, false, false, null],
   ]);
   assert.equal(v.canDredge, true);
   assert.equal(v.dredgeReadyTick, 0);

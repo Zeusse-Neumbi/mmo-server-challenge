@@ -82,6 +82,7 @@ export function createWsAdapter(options = {}) {
         if (p.log) { p.log.seen[ev.speciesId] = true; if (flags.personalBest) p.log.personalBest[ev.speciesId] = ev.weightHundredths; if (p.log.speciesCounts[ev.speciesId] != null) p.log.speciesCounts[ev.speciesId] += 1; if (ev.dexRewardCents > 0 && sp) p.log.seaZoneRewardsPaid[sp.zone] = true; }
         if (!flags.release) p.hold.push({ speciesId: ev.speciesId, weightHundredths: ev.weightHundredths, band: ev.band, valueCents: ev.valueCents });
         emit({ type: 'S_CAUGHT', speciesId: ev.speciesId, speciesName: sp ? sp.name : `Species ${ev.speciesId}`, weightHundredths: ev.weightHundredths, weightLb: ev.weightHundredths / 100, band: ev.band, bandName: ctx.bands[ev.band]?.name ?? String(ev.band), valueCents: ev.valueCents, bountyCents: ev.bountyCents, dexRewardCents: ev.dexRewardCents, flags, isTitan: false, holdCount: ev.holdCount, holdCap: ev.holdCap, cashCents: ev.cashCents }); break; }
+      case 'S_STATION_DISCOVERED': p.stationsVisited[ev.atoll] = true; p.stationsVisitedTide[ev.atoll] = ev.period; p.cashCents = ev.cashCents; emit({ type: 'S_STATION_DISCOVERED', atoll: ev.atoll, period: ev.period, bonusCents: ev.bonusCents, cashCents: ev.cashCents }); break;
       case 'S_ESCAPED': { const prevFight = state.fight; state.fight = null; state.cast = null; const titan = ev.kind === 1; emit({ type: 'S_ESCAPED', kind: titan ? 'titan' : 'fish', reason: 'escaped', ticks: ev.ticks, ...(titan ? { titanId: ev.titanId, titanName: titanById(ev.titanId).name, period: ev.period } : {}) });
         if (titan) feedEmit('TITAN_ESCAPE', { atoll: prevFight?.atollName ?? atollName(state.hotspots[state.period]?.atollIndex), titan: titanById(ev.titanId).name }); break; }
       case 'S_TAG_RESULT': { const prevFight = state.fight; state.fight = null; state.cast = null; state.lastTaggedPeriod = state.lastTaggedPeriod == null ? ev.period : Math.max(state.lastTaggedPeriod, ev.period); p.cashCents = ev.cashCents; if (!p.taggedPeriods.includes(ev.period)) p.taggedPeriods.push(ev.period); if (ev.wakeCrowd > 0) serverWakeCrowd = ev.wakeCrowd;
@@ -110,8 +111,8 @@ export function createWsAdapter(options = {}) {
     }
   }
   function rebuildFleet() { fleet.list.length = 0; for (const b of fleetMap.values()) fleet.list.push(b); }
-  function upsertFleet(id, x, y, flags) { if (id === selfId) return; let b = fleetMap.get(id); if (!b) { fleetMap.set(id, { id, x, y, dx: 0, dy: 0, launch: (flags & 3) < 3 ? flags & 3 : 0, rank: id % 8, pennant: id % 6, kind: 'roamer', name: names.get(id) || `Warden ${id}` }); return; }
-    const ddx = x - b.x, ddy = y - b.y, len = Math.hypot(ddx, ddy); if (len > 1e-6) { b.dx = ddx / len; b.dy = ddy / len; } else { b.dx = 0; b.dy = 0; } b.launch = (flags & 3) < 3 ? flags & 3 : b.launch; b.x = x; b.y = y; }
+  function upsertFleet(id, x, y, flags) { if (id === selfId) return; let b = fleetMap.get(id); const act = (flags >> 2) & 7; if (!b) { fleetMap.set(id, { id, x, y, dx: 0, dy: 0, launch: (flags & 3) < 3 ? flags & 3 : 0, act, rank: id % 8, pennant: id % 6, kind: 'roamer', name: names.get(id) || `Warden ${id}` }); return; }
+    const ddx = x - b.x, ddy = y - b.y, len = Math.hypot(ddx, ddy); if (len > 1e-6) { b.dx = ddx / len; b.dy = ddy / len; } else { b.dx = 0; b.dy = 0; } b.launch = (flags & 3) < 3 ? flags & 3 : b.launch; b.act = act; b.x = x; b.y = y; }
   function handle(ev) {
     if (!ev) return; const p = state.player;
     switch (ev.op) {

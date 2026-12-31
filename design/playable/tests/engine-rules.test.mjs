@@ -140,7 +140,7 @@ test('boxPriceCents uses basePriceCents * x * sqrt(x)', () => {
   const cases = [
     [0, 0, 1000], [0, 1, 1185], [0, 5, 2024],
     [1, 0, 5000], [1, 1, 5926], [1, 5, 10119],
-    [2, 0, 30000], [2, 1, 35559], [2, 5, 60716],
+    [2, 0, 15000], [2, 1, 17779], [2, 5, 30358],
   ];
   for (const [tier, bought, want] of cases) {
     assert.equal(rules.boxPriceCents(box(tier), bought), want, `tier ${tier} bought ${bought}`);

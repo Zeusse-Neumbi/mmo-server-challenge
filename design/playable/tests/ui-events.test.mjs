@@ -119,3 +119,12 @@ test('the Hush + lock announce once, and a Turn resets the unsigned Tidebook dra
     assert.ok(h.calls.steps.includes(2), 'first Turn completes the read-the-tide hint step');
   } finally { h.restore(); }
 });
+
+test('station discovery toasts the atoll and cash bonus', () => {
+  const h = harness();
+  try {
+    handleSimEvent(h.app, { type: 'S_STATION_DISCOVERED', atoll: 2, period: 0, bonusCents: 1500, cashCents: 1500 });
+    assert.equal(h.calls.toasts.at(-1), 'Discovered Siren Atoll · +$15');
+    assert.equal(h.calls.sfx.at(-1), 'soft');
+  } finally { h.restore(); }
+});

@@ -272,7 +272,11 @@ export function createLocalAdapter(options = {}) {
       p.x = clamp(f32(p.x + f32(p.dirX * ctx.stepPerTick)), 0, ctx.size);
       p.y = clamp(f32(p.y + f32(p.dirY * ctx.stepPerTick)), 0, ctx.size);
       const near = nearestAtoll(ctx, p.x, p.y);
-      if (near.dist <= ctx.dockRadius && !p.stationsVisited[near.index]) { p.stationsVisited[near.index] = true; p.stationsVisitedTide[near.index] = state.period; }
+      if (near.dist <= ctx.dockRadius && !p.stationsVisited[near.index]) {
+        p.stationsVisited[near.index] = true; p.stationsVisitedTide[near.index] = state.period;
+        p.cashCents += ctx.atollDiscoveryCents;
+        emit({ type: 'S_STATION_DISCOVERED', atoll: near.index, period: state.period, bonusCents: ctx.atollDiscoveryCents, cashCents: p.cashCents });
+      }
     }
 
     // 3. Line timers (nibbles, bites, missed windows).

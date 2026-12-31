@@ -65,6 +65,8 @@ test('wire codec: frames, client commands, server decoders, sync reassembly and 
   assert.deepEqual(tp(7, (w) => w.u32(9).f64(0.3).f64(0.1).f64(0.2).f64(0.4).f64(1.4).u8(1).u16(7200).u8(1).u8(2).u8(0xff).u8(1).u8(0).f64(0).u8(1)), { op: 'S_TITANS', type: 'S_FIGHT_START', seed: 9, h: 0.3, fill: 0.1, drain: 0.2, sc: 0.4, rs: 1.4, style: 1, maxTicks: 7200, isTitan: 1, titanId: 2, speciesId: 255, phases: [{ style: 0, threshold: 0 }], pauseOnPhaseChange: 1 });
   assert.deepEqual(tp(22, (w) => w.u8(1).u8(1).str('bad')), { op: 'S_TITANS', type: 'S_REJECT', cmdKind: 1, reason: 1, message: 'bad' });
   assert.equal(tp(22, (w) => w.u8(1).u8(17).str('')), null); // unknown reject reason 17
+  assert.deepEqual(tp(23, (w) => w.u8(3).u32(4).u64(1500).u64(9500)), { op: 'S_TITANS', type: 'S_STATION_DISCOVERED', atoll: 3, period: 4, bonusCents: 1500, cashCents: 9500 });
+  assert.equal(tp(23, (w) => w.u8(16).u32(0).u64(0).u64(0)), null); // atoll >= 16 rejected
   const ra = new SyncReassembler(), p1 = new Uint8Array([1, 2, 3]), p2 = new Uint8Array(1200).fill(7), p3 = new Uint8Array([9]);
   assert.equal(ra.push(5, 1, 3, p2), null); assert.equal(ra.push(5, 2, 3, p3), null);
   const done = ra.push(5, 0, 3, p1); assert.equal(done.length, 1204); assert.equal(done[0], 1); assert.equal(done[3], 7);
@@ -115,9 +117,9 @@ test('WsAdapter + GameClient: M1-M8 join, sync, fleet, actions, cooldowns and tr
   ws.push(sCore(S_INFO, (w) => w.u32(7).str('Mira')));
   ws.push(sCore(S_STATE, (w) => w.u32(11).u16(3).u32(42).f32(510).f32(520).u8(0).u32(7).f32(530).f32(520).u8(1).u32(8).f32(540).f32(520).u8(2)));
   v = adapter.getView(); assert.equal(v.bots.length, 2); assert.equal(v.fleetSize, 3); assert.ok(v.nearbyCount >= 1 && !v.bots.some((b) => b.id === 42)); assert.equal(v.bots.find((b) => b.id === 7).name, 'Mira');
-  assert.deepEqual(Object.keys(v.bots[0]).sort(), ['dx', 'dy', 'id', 'kind', 'launch', 'name', 'pennant', 'rank', 'x', 'y']);
-  ws.push(sCore(S_STATE, (w) => w.u32(12).u16(1).u32(7).f32(560).f32(520).u8(2))); let b7 = adapter.getView().bots.find((b) => b.id === 7);
-  assert.equal(b7.dx, 1); assert.equal(b7.launch, 2);
+  assert.deepEqual(Object.keys(v.bots[0]).sort(), ['act', 'dx', 'dy', 'id', 'kind', 'launch', 'name', 'pennant', 'rank', 'x', 'y']);
+  ws.push(sCore(S_STATE, (w) => w.u32(12).u16(2).u32(7).f32(560).f32(520).u8(2).u32(8).f32(540).f32(520).u8(4))); let b7 = adapter.getView().bots.find((b) => b.id === 7);
+  assert.equal(b7.dx, 1); assert.equal(b7.launch, 2); assert.equal(adapter.getView().bots.find((b) => b.id === 8).act, 1);
   ws.push(sCore(S_STATE, (w) => w.u32(13).u16(1).u32(7).f32(560).f32(520).u8(2))); b7 = adapter.getView().bots.find((b) => b.id === 7);
   assert.equal(b7.dx, 0); assert.equal(b7.dy, 0);
   ws.push(sCore(S_LEAVE, (w) => w.u32(14).u16(1).u32(7))); assert.equal(adapter.getView().bots.length, 1);
@@ -268,4 +270,13 @@ test('resolveServerUrl selects /ws under /playable, honors explicit local/server
   assert.equal(resolveServerUrl(loc('/playable/', '', 'http:', '')), null);
   assert.equal(resolveServerUrl(loc('/', '?server=/ws', 'http:', '127.0.0.1:8090')), 'ws://127.0.0.1:8090/ws');
   assert.equal(resolveServerUrl(loc('/', '?server=', 'http:', '127.0.0.1:8090')), null);
+});
+
+test('WsAdapter kind 23 updates station discovery state, cash and emits event', () => {
+  const adapter = createWsAdapter({ url: 'ws://test', data: DATA, callSign: 'Ada', WebSocketImpl: MockWS });
+  const ws = MockWS.last, events = []; adapter.subscribe((ev) => events.push(ev));
+  ws.push(sTitans(23, (w) => w.u8(3).u32(4).u64(1500).u64(9500)));
+  const v = adapter.getView();
+  assert.equal(v.player.stationsVisited[3], true); assert.equal(v.player.stationsVisitedTide[3], 4); assert.equal(v.player.cashCents, 9500);
+  assert.deepEqual(events.at(-1), { type: 'S_STATION_DISCOVERED', atoll: 3, period: 4, bonusCents: 1500, cashCents: 9500 });
 });

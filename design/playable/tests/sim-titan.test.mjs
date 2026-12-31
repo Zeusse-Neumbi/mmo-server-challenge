@@ -243,7 +243,7 @@ test('The Comma: pauseOnPhaseChange reaches S_FIGHT_START and the tag pays its d
   assert.equal(v.titan.name, 'The Comma');
   const r = fightCurrentTitan(adapter, events);
   assert.equal(r.castOk.titanId, 2);
-  assert.equal(r.bite.windowMs, 750);
+  assert.equal(r.bite.windowMs, 900);
   assert.equal(r.fightStart.pauseOnPhaseChange, true);
   assert.deepEqual(r.fightStart.phases, [{ style: 1, threshold: 0 }, { style: 1, threshold: 0.55 }]);
   assert.equal(r.fightStart.params.style, 1);

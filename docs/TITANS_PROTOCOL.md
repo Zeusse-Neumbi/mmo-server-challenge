@@ -98,12 +98,12 @@ Notes:
   only the `≤ 7200` bound and exact `u16` integer encoding. Range/monotonicity
   against `max_ticks` remains a server rule (`REJECT BAD_INPUT`).
 
-## 3. Server replies (`S_TITANS`, kind `0..=22`)
+## 3. Server replies (`S_TITANS`, kind `0..=23`)
 
-All 23 messages below are actor-only (sent through `views[slot].events` →
-`RelArena`; never fan-out scanned). The frozen schema contains **23 distinct
-`S_TITANS` kinds** `0..=22`, plus the **reassembled `SYNC` snapshot document**
-carried inside `SYNC_CHUNK` bytes (§4) — the 24th server→client structure counted
+All 24 messages below are actor-only (sent through `views[slot].events` →
+`RelArena`; never fan-out scanned). The frozen schema contains **24 distinct
+`S_TITANS` kinds** `0..=23`, plus the **reassembled `SYNC` snapshot document**
+carried inside `SYNC_CHUNK` bytes (§4) — the 25th server→client structure counted
 by the Epic/Issue wording.
 
 | kind | Reply | Payload (exact order) |
@@ -131,6 +131,7 @@ by the Epic/Issue wording.
 | 20 | `TIDE_RESULT` | `u32 period, u8 had_slip, u8 outcome, u8 pick_atoll, u8 new_atoll, u16 stake, u32 stake_tenths, u32 return_tenths, u64 balance_tenths, u8 courtesy, u32 courtesy_tenths, u32 credit_tenths` |
 | 21 | `CHAT` | `u32 from_id, str voice, str text, u32 tick` |
 | 22 | `REJECT` | `u8 cmd_kind, u8 reason, str message` |
+| 23 | `STATION_DISCOVERED` | `u8 atoll, u32 period, u64 bonus_cents, u64 cash_cents` |
 
 Field semantics and bounds:
 
@@ -182,6 +183,10 @@ Field semantics and bounds:
   non-`C_TITANS`/core action); `reason` is a `TitansReject` code; `message` is
   optional human text (0..=120 bytes, no control chars). Core actions keep the
   core `S_REJECT` (`0x88`) path.
+- `STATION_DISCOVERED`: sent only to the discovering player when they first move
+  within `dockRadius` of an unvisited atoll; `atoll < 16` (decode rejects
+  `atoll >= 16`), `period` is the tide of first visit, `bonus_cents` is the
+  discovery award, and `cash_cents` is the player's resulting cash.
 
 ## 4. Chunked `SYNC` framing and snapshot document
 

@@ -120,6 +120,7 @@ pub const ACT_IDLE: u8 = 0;
 pub const ACT_WAITING: u8 = 1;
 pub const ACT_BITING: u8 = 2;
 pub const ACT_FIGHTING: u8 = 3;
+pub const ACT_TITAN_FIGHT: u8 = 4;
 
 #[inline]
 pub fn pack_state(vessel: u8, act: u8) -> u8 {

@@ -3687,7 +3687,7 @@
           {
             "type": "S_CRATE_REVEAL",
             "tier": 2,
-            "priceCents": 35559,
+            "priceCents": 17779,
             "cards": [
               {
                 "index": 0,
@@ -3717,11 +3717,11 @@
                 "boost": 0.131
               }
             ],
-            "cashCents": 64441
+            "cashCents": 82221
           }
         ],
         "state": {
-          "cashCents": 64441,
+          "cashCents": 82221,
           "stats": [
             0,
             0,
@@ -3756,7 +3756,7 @@
             ],
             "pendingPick": {
               "tier": 2,
-              "priceCents": 35559
+              "priceCents": 17779
             }
           }
         }
@@ -4642,27 +4642,27 @@
       {
         "tier": 2,
         "bought": 0,
-        "priceCents": 30000
+        "priceCents": 15000
       },
       {
         "tier": 2,
         "bought": 1,
-        "priceCents": 35559
+        "priceCents": 17779
       },
       {
         "tier": 2,
         "bought": 5,
-        "priceCents": 60716
+        "priceCents": 30358
       },
       {
         "tier": 2,
         "bought": 10,
-        "priceCents": 97894
+        "priceCents": 48947
       },
       {
         "tier": 2,
         "bought": 19,
-        "priceCents": 178210
+        "priceCents": 89105
       }
     ],
     "boxOdds": [
