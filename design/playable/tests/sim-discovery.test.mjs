@@ -29,3 +29,16 @@ test('sailing into an unvisited atoll awards 1500 cents once and marks visited',
   assert.equal(v.stationsVisited[2], false, 'stationary does not discover');
   assert.equal(v.cashCents, 1500);
 });
+
+test('home station Coral Keys pays the first-visit bonus on first sail-in', () => {
+  const { adapter, events } = makeAdapter({ seed: 42 });
+  join(adapter);
+  assert.equal(adapter.getView().player.stationsVisited[0], false);
+  const a0 = DATA.atolls.find((a) => a.index === 0);
+  adapter.devSetPosition(a0.cx + 160, a0.cy);
+  adapter.send({ type: 'C_MOVE', dx: -1, dy: 0 });
+  advanceTicks(adapter, 8);
+  assert.deepEqual(lastOf(events, 'S_STATION_DISCOVERED'), { type: 'S_STATION_DISCOVERED', atoll: 0, period: 0, bonusCents: 1500, cashCents: 1500 });
+  assert.equal(adapter.getView().player.stationsVisited[0], true);
+  assert.equal(adapter.getView().player.cashCents, 1500);
+});

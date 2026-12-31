@@ -78,7 +78,7 @@ test('view schema at join: clock, hotspot, titan, player, tidebook, crates, bots
   assert.equal(p.stampsMax, 18);
   assert.equal(p.fullAlmanac, false);
   assert.deepEqual(p.nextRank, { threshold: 1, name: 'Tide Warden' });
-  assert.deepEqual(p.stationsVisited, Array.from({ length: 16 }, (_, i) => i === 0));
+  assert.deepEqual(p.stationsVisited, Array.from({ length: 16 }, () => false));
   assert.equal(p.docked, false);
   assert.equal(p.taggedThisPeriod, false);
   const log = p.log;
@@ -389,12 +389,13 @@ test('fish cast → nibbles → bite → hook → replayed fight → S_CAUGHT �
   const dockedView = adapter.getView();
   assert.equal(dockedView.player.docked, true);
   assert.equal(dockedView.player.stationsVisited[0], true);
+  assert.deepEqual(lastOf(events, 'S_STATION_DISCOVERED'), { type: 'S_STATION_DISCOVERED', atoll: 0, period: 0, bonusCents: 1500, cashCents: 1500 });
   clearEvents(events);
   adapter.send({ type: 'C_SELL' });
   const sold = lastOf(events, 'S_SELL');
-  assert.deepEqual(sold, { type: 'S_SELL', count: 1, totalCents: caught.valueCents, cashCents: caught.valueCents });
+  assert.deepEqual(sold, { type: 'S_SELL', count: 1, totalCents: caught.valueCents, cashCents: caught.valueCents + 1500 });
   assert.equal(adapter.getView().player.holdCount, 0);
-  assert.equal(adapter.getView().player.cashCents, caught.valueCents);
+  assert.equal(adapter.getView().player.cashCents, caught.valueCents + 1500);
   clearEvents(events);
   adapter.send({ type: 'C_SELL' });
   assert.equal(lastOf(events, 'S_REJECT').reason, 'EMPTY');

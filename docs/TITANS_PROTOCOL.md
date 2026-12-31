@@ -436,7 +436,7 @@ Semantics for the server (M2) and clients:
 
 - Constants: `TITANS_PROTO_VERSION`, `SYNC_CHUNK_MAX_DATA`, `MAX_SYNC_CHUNKS`,
   `MAX_SYNC_BYTES`, `MAX_TOGGLES`, `MAX_CHAT_BYTES`.
-- Types: `TitansCmd` (15 client variants), `TitansEvt` (23 server variants),
+- Types: `TitansCmd` (15 client variants), `TitansEvt` (24 server variants),
   `Phase`, `Card`, `GlanceSplit`, `TitansReject`, `TitansDecodeErr`,
   `SyncReassembler`.
 - Functions: `encode_client`, `decode_client`, `encode_server`, `decode_server`,

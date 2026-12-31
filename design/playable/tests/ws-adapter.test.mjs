@@ -131,7 +131,7 @@ test('WsAdapter + GameClient: M1-M8 join, sync, fleet, actions, cooldowns and tr
   assert.ok(events.some((e) => e.type === 'S_TURN' && e.period === 1) && events.some((e) => e.type === 'S_FEED' && e.id === 'TIDE_TURN' && e.tick === 1200) && events.some((e) => e.type === 'S_FEED' && e.id === 'TIDEBOOK_SETTLED'));
   const turnIdx = events.findIndex((e) => e.type === 'S_TURN' && e.period === 1), phIdx = events.findIndex((e, i) => i > turnIdx && e.type === 'S_PHASE' && e.phase === 'surfacing'), feedIdx = events.findIndex((e, i) => i > turnIdx && e.type === 'S_FEED' && e.id === 'TIDE_TURN' && e.tick === 1200);
   assert.ok(turnIdx >= 0 && phIdx > turnIdx && feedIdx > phIdx);
-  v = adapter.getView(); assert.equal(v.tidebook.slip, null); assert.ok(v.tidebook.pendingSettlement); assert.equal(v.player.stationsVisited[0], true); assert.equal(v.player.stationsVisitedTide[0], 1); assert.equal(v.player.log.titanSighted[1], true);
+  v = adapter.getView(); assert.equal(v.tidebook.slip, null); assert.ok(v.tidebook.pendingSettlement); assert.equal(v.player.stationsVisited[0], false); assert.equal(v.player.stationsVisitedTide[0], -1); assert.equal(v.player.log.titanSighted[1], true);
   ws.push(sTitans(10, (w) => w.u8(0).u8(0).u8(0xff).u32(0).u16(0))); assert.equal(adapter.getView().cast, null); assert.equal(adapter.getView().fight, null);
   adapter.send({ type: 'C_MOVE', dx: 1, dy: 0 }); adapter.send({ type: 'C_MOVE', dx: 0, dy: 1 });
   const m1 = sentFrame(ws, -2), m2 = sentFrame(ws, -1); assert.equal(m1.op, C_MOVE); assert.equal(m2.op, C_MOVE);
@@ -275,6 +275,8 @@ test('resolveServerUrl selects /ws under /playable, honors explicit local/server
 test('WsAdapter kind 23 updates station discovery state, cash and emits event', () => {
   const adapter = createWsAdapter({ url: 'ws://test', data: DATA, callSign: 'Ada', WebSocketImpl: MockWS });
   const ws = MockWS.last, events = []; adapter.subscribe((ev) => events.push(ev));
+  ws.push(sCore(S_TICK_END, (w) => w.u32(5).u32(0).f32(500).f32(500).u8(0).u8(0)));
+  assert.equal(adapter.getView().player.stationsVisited[0], false, 'stationary S_TICK_END keeps station unvisited');
   ws.push(sTitans(23, (w) => w.u8(3).u32(4).u64(1500).u64(9500)));
   const v = adapter.getView();
   assert.equal(v.player.stationsVisited[3], true); assert.equal(v.player.stationsVisitedTide[3], 4); assert.equal(v.player.cashCents, 9500);

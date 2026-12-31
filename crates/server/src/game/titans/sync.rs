@@ -169,8 +169,6 @@ impl World {
         if self.titans.as_ref().and_then(|tw| tw.players.get(&slot)).is_some_and(|tp| self.tick < tp.sync_ready_tick) { return self.emit_titans(slot, &TitansEvt::Reject { cmd_kind: 0, reason: TitansReject::Rate, message: String::new() }); }
         self.ensure_titans_clock_current(); self.ensure_titans_player(slot);
         let now = self.tick; let tick = now as i64; let period = period_of(tick);
-        let (x, y) = (self.xs[slot] as f64, self.ys[slot] as f64);
-        let (atoll, dist) = tide::archipelago::nearest_atoll(x, y); let docked = dist <= titans_data().gameplay.world.dock_radius;
         let (hx, hy) = { let Some(tw) = self.titans.as_ref() else { return; }; (tw.hotspot.x, tw.hotspot.y) };
         self.cached_wake_crowd(hx, hy);
         let sync_id = {
@@ -182,7 +180,6 @@ impl World {
             if !call_sign.is_empty() { tp.call_sign = call_sign.to_string(); }
             tp.tidebook.tick = tick; tp.tidebook.period = period; tp.tidebook.set_hotspot(period, hx, hy); tp.tidebook.hotspots.retain(|&p, _| p <= period && p + 9 >= period);
             tp.sync_ready_tick = now.saturating_add(TICK_HZ);
-            if docked && !tp.stations_visited[atoll] { tp.stations_visited[atoll] = true; tp.stations_visited_tide[atoll] = period.max(0) as u32; }
             id
         };
         let payload = encode_snapshot(self, slot);

@@ -197,7 +197,7 @@ fn clear_all(w: &mut World) { for v in &mut w.views { v.events.clear(); } w.bcas
     assert!(titan_frames(&w.views[bot].events).is_empty() && titan_frames(&w.bcast).is_empty(), "0 bytes to bots");
     let (mut w2, s2) = world_t(); assert!(send(&mut w2, s2, TitansCmd::Sync { call_sign: "Ada".into() }).iter().all(|e| !matches!(e, TitansEvt::StationDiscovered { .. })));
     w2.tick = 9; w2.views[s2].events.clear(); w2.simulate_titans();
-    assert!(w2.titans.as_ref().unwrap().players[&s2].stations_visited[0] && w2.players[s2].as_ref().unwrap().cents == 0, "stationary Sync awards no cash");
+    assert!(!w2.titans.as_ref().unwrap().players[&s2].stations_visited[0] && w2.players[s2].as_ref().unwrap().cents == 0, "stationary docked Sync leaves station unvisited");
 }
 #[test] fn first_join_post_lock_has_no_spurious_tide_locked() {
     let mut w = World::new_seeded_mode(1, archipelago_map(), GameplayMode::Titans); w.tick = 2200; let s = add(&mut w, 1000, "Tester");

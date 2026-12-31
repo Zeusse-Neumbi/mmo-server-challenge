@@ -1,5 +1,5 @@
 // WebSocket adapter implementing the LocalAdapter contract over core v1 + C_TITANS/S_TITANS.
-import { buildContext } from './config.js'; import { createInitialState, nearestAtoll } from './state.js'; import { buildView, buildRenderState } from './view.js'; import { createFeed } from './feed.js';
+import { buildContext } from './config.js'; import { createInitialState } from './state.js'; import { buildView, buildRenderState } from './view.js'; import { createFeed } from './feed.js';
 import { phaseAtTickInPeriod, phaseLabel, periodOf } from './clock.js'; import { hotspotAtoll } from '../engine/hotspot.js'; import { CORE_USE } from './economy.js'; import { encodeHello, encodeMove, encodeUse, encodeLayer, encodeTitansCmd, createFrameDecoder, decodeServerFrame, SyncReassembler, decodeSnapshot, REJECT_NAMES, CMD_NAMES } from './wire.js';
 const CALLSIGN_RE = /^[A-Za-z0-9 _.-]+$/;
 const TITANS_CMDS = new Set(['C_CAST', 'C_REEL_IN', 'C_HOOK', 'C_FIGHT_END', 'C_TAG', 'C_SELL', 'C_BUY_LAUNCH', 'C_OPEN_CRATE', 'C_PICK_CRATE', 'C_CHAT', 'C_TIDE_GLANCE', 'C_TIDE_SIGN', 'C_TIDE_TEAR', 'C_TIDE_SETTLE']);
@@ -122,8 +122,7 @@ export function createWsAdapter(options = {}) {
       case 'S_LEAVE': for (const id of ev.ids) { if (fleetMap.delete(id)) names.delete(id); } rebuildFleet(); break;
       case 'S_HOTSPOT': { const period = periodOf(ev.tick), hs = { x: ev.x, y: ev.y, atollIndex: hotspotAtoll(ev.x, ev.y, ctx.geo) }; state.hotspots[period] = hs;
         if (period > state.period) { state.tick = ev.tick; pendingTurnPeriod = -1; rollPeriod(period, hs, true); } else if (period === state.period) { state.tick = ev.tick; if (pendingTurnPeriod === period || lastTurnPeriod !== period) { pendingTurnPeriod = -1; doTurn(period, hs, true); } } break; }
-      case 'S_TICK_END': { state.tick = ev.tick; p.x = ev.x; p.y = ev.y; const period = periodOf(ev.tick), pt = ev.tick % ctx.periodTicks, near = nearestAtoll(ctx, ev.x, ev.y);
-        if (near.dist <= ctx.dockRadius && !p.stationsVisited[near.index]) { p.stationsVisited[near.index] = true; p.stationsVisitedTide[near.index] = period; }
+      case 'S_TICK_END': { state.tick = ev.tick; p.x = ev.x; p.y = ev.y; const period = periodOf(ev.tick), pt = ev.tick % ctx.periodTicks;
         if (period > state.period) { if (pendingTurnPeriod >= 0 && pendingTurnPeriod < period) { doTurn(pendingTurnPeriod, state.hotspots[pendingTurnPeriod] || state.hotspots[pendingTurnPeriod - 1], false); pendingTurnPeriod = -1; } rollPeriod(period, null, false, !state.hotspots[period]); }
         if (state.joined && pt === ctx.standByTick) feedEmit('STAND_BY', { n: 3 }); if (pendingTurnPeriod !== period) onPhase(period, phaseAtTickInPeriod(pt), pt); break; }
       case 'S_RESULT': { const o = CORE_USE.outcomes[ev.outcome] || { name: 'unknown', reward: 0 }; state.dredge.pending = null; state.dredge.readyTick = Math.max(state.dredge.readyTick, acceptedUseTick + CORE_USE.cooldownTicks); p.tideMarks = ev.balance; p.cashCents += o.reward; emit({ type: 'S_USE_RESULT', outcomeIndex: ev.outcome, name: o.name, reward: o.reward, tideMarks: ev.balance, balance: ev.balance, tick: state.tick }); break; }

@@ -119,7 +119,7 @@ Everything below is specific to **Tidepool** (our reference fishing MMO) and is 
 | `0xA5` | `WORLD` | `u32 tick, u8 n, n × [u8 zone, f32 x, f32 y, f32 radius, u32 endTick], 1024 × u8 density` |
 | `0xA6` | `BOBBERS` | `u32 tick, u16 n, n × (u32 id, i8 dx, i8 dy)` (bobber offsets for visible casting/fighting players) |
 
-**Tidepool `flags` byte (in `STATE` and `TICK_END`):** bits `0–1` vessel (`0` on foot, `1` bay boat or the free skiff, `2` offshore boat; a player on layer 1 shows their best boat), bits `2–4` activity (`0` idle, `1` waiting, `2` biting, `3` fighting).
+**Tidepool `flags` byte (in `STATE` and `TICK_END`):** bits `0–1` vessel (`0` on foot, `1` bay boat or the free skiff, `2` offshore boat; a player on layer 1 shows their best boat), bits `2–4` activity (`0` idle, `1` waiting, `2` biting, `3` fighting, `4` titan fighting; values `5–7` reserved).
 
 **Boats in Tidepool** are core layer 1: walk onto a fish house dock and send `LAYER 1` to launch (everyone has a free skiff), `LAYER 0` on a dock to go ashore, which also sells your catch (`WALLET` kind `1`). Water is a wall on foot and the beach is a wall in a boat.
 

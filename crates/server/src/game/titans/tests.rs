@@ -130,9 +130,15 @@ fn chord_wake_crowd_stations_and_hotspot_pruning() {
     w.encode_and_grid(); if aoi_mode() == AoiMode::Chord { assert!(w.grid.dirty.is_empty(), "chord grid leaves dirty empty"); }
     let snap = decode_snapshot(&reassemble(&sync_frames(&mut w, slot, "Ada"))).unwrap(); assert_eq!(snap.wake_crowd, 12, "chord wake crowd exact");
     let atoll = tide::archipelago::nearest_atoll(500.0, 500.0).0; let tp = w.titans.as_ref().unwrap().players.get(&slot).unwrap();
-    assert!(tp.stations_visited[atoll] && tp.stations_visited_tide[atoll] == 0, "docked station visited on sync");
+    assert!(!tp.stations_visited[atoll], "stationary docked Sync leaves station unvisited");
+    w.dirs[slot] = (1.0, 0.0); w.tick = 1; w.views[slot].events.clear(); w.simulate_titans();
+    let disc = titans_frames(&w.views[slot].events); assert_eq!(disc.len(), 1);
+    assert_eq!(decode_server(&disc[0]).unwrap(), TitansEvt::StationDiscovered { atoll: atoll as u8, period: 0, bonus_cents: 1500, cash_cents: 1500 });
+    assert_eq!(w.players[slot].as_ref().unwrap().cents, 1500); w.dirs[slot] = (0.0, 0.0);
     w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap().tidebook.hotspots.insert(0, tide::titans::clock::Hotspot::at(500.0, 500.0));
     w.tick = 15 * 1200; let snap2 = decode_snapshot(&reassemble(&sync_frames(&mut w, slot, "Ada"))).unwrap();
-    let tb = &w.titans.as_ref().unwrap().players[&slot].tidebook;
+    let tp = w.titans.as_ref().unwrap().players.get(&slot).unwrap();
+    assert!(tp.stations_visited[atoll] && tp.stations_visited_tide[atoll] == 0, "Sync snapshot preserves discovered station");
+    let tb = &tp.tidebook;
     assert_eq!(snap2.period, 15); assert!(!tb.hotspots.contains_key(&0) && tb.hotspots.contains_key(&15), "hotspots pruned to recent periods");
 }

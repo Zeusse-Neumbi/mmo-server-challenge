@@ -152,7 +152,7 @@ test('client.frame() uses lightweight render state instead of rebuilding view tw
   assert.ok(builds <= 1, `buildView calls in one frame: ${builds}`);
   assert.ok(client.view.player.x > x0, 'lightweight state still advances player x');
 });
-test('docking at a new station updates stationsVisited via frame() without buildView', () => {
+test('station discovery emits S_STATION_DISCOVERED and refreshes the view once', () => {
   const { adapter } = makeAdapter({ seed: 1 });
   join(adapter);
   const client = new GameClient({ adapter, data: DATA, callSign: 'Tester' });
@@ -169,7 +169,9 @@ test('docking at a new station updates stationsVisited via frame() without build
   assert.equal(client.view.player.docked, true);
   assert.equal(builds, 1, 'only the S_STATION_DISCOVERED event refreshes the full view');
   const html = logbook.render({ data: DATA, layout: 'phone', view: client.view, client, ui: {} }, { kind: 'log', tab: 'stations' });
-  assert.match(html, /Stations · Sixteen atolls\. Sixteen files\. 2 of 16 visited\./);
+  assert.match(html, /Stations · Sixteen atolls\. Sixteen files\. 1 of 16 visited\./);
+  assert.match(html, /first visit \+\$15/);
+  assert.match(html, /Visit within 140 m to open the dossier \(\+\$15\)\./);
 });
 test('bot chasers clear dx/dy at Turn and reaction delay fits the 60 s tide', () => {
   assert.equal(BOT_TUNING.reactMaxS, 60);
