@@ -7,6 +7,8 @@ mod tidebook;
 #[cfg(test)]
 mod econ_tests;
 #[cfg(test)]
+mod fairplay_tests;
+#[cfg(test)]
 mod fishing_tests;
 #[cfg(test)]
 mod tests;
