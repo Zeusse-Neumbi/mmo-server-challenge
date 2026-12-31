@@ -123,14 +123,18 @@ test('boat and minimap headings persist after stopping (dx/dy === 0)', () => {
   }, [{ width: 200, height: 200, getContext: () => mini }]);
 });
 test('Wake banner reads player.taggedThisPeriod and formats the hush clock as 1:00', () => {
-  const ctx = fakeCtx(), hushCtx = fakeCtx();
+  const ctx = fakeCtx(), hushCtx = fakeCtx(), lastCtx = fakeCtx();
   withDocument(() => {
     const wake = createWakeLayer({ W: 320, H: 180, ppu: 0.43, cam: { x: 0, y: 0 }, reduced: () => true, tier: () => 'high' });
-    const view = { hotspot: { x: 100, y: 100, radius: 80, atollName: 'Tidebreaker' }, titan: { id: 0, name: 'The Commodore' }, phase: 'open', secondsToTurn: 60, wakeCrowd: 23, player: { taggedThisPeriod: true }, fight: null };
+    const view = { hotspot: { x: 100, y: 100, radius: 80, wakeCastRadius: 112, atollName: 'Tidebreaker' }, titan: { id: 0, name: 'The Commodore' }, phase: 'open', wakeCloseTick: 1140, secondsToTurn: 60, wakeCrowd: 23, player: { taggedThisPeriod: true }, fight: null };
     wake.draw(ctx, view, 0);
     assert.ok(ctx.log.some((c) => c[0] === 'fillText' && c[1].includes('· TAGGED')));
-    wake.draw(hushCtx, { ...view, phase: 'hush', player: { taggedThisPeriod: false } }, 0);
+    wake.draw(lastCtx, { ...view, periodTick: 1000, phase: 'hush', wakeCloseTick: 1140, player: { taggedThisPeriod: false } }, 0);
+    assert.ok(lastCtx.log.some((c) => c[0] === 'fillText' && c[1].includes('THE WAKE · LAST CASTS')));
+    assert.ok(!lastCtx.log.some((c) => c[0] === 'fillText' && c[1].includes('TITAN DIVING')));
+    wake.draw(hushCtx, { ...view, periodTick: 1140, phase: 'hush', wakeCloseTick: 1140, player: { taggedThisPeriod: false } }, 0);
     assert.ok(hushCtx.log.some((c) => c[0] === 'fillText' && c[1].includes('Tide turns in 1:00')));
+    assert.ok(hushCtx.log.some((c) => c[0] === 'fillText' && c[1].includes('THE HUSH · TITAN DIVING')));
     assert.ok(!hushCtx.log.some((c) => c[0] === 'fillText' && c[1].includes('0:60')));
   });
 });

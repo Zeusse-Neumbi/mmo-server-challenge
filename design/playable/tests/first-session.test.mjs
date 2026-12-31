@@ -51,13 +51,13 @@ function runFirstSession() {
   assert.equal(client.view.callSign, 'Tester');
   assert.ok(lastOf(events, 'S_JOINED'), 'S_JOINED received');
 
-  // 1. Open water, cast within 80 m of spawn, hook and greedily land a fish.
+  // 1. Open water, cast within 160 m of spawn, hook and greedily land a fish.
   advanceUntilView(client, (v) => v.phase === 'open', 200, 'Open water begins');
   assert.equal(client.view.phase, 'open');
   const spawn = { x: client.view.player.x, y: client.view.player.y };
   const castRange = DATA.gameplay.world.castRange;
   const target = { x: spawn.x + 20, y: spawn.y };
-  assert.ok(Math.hypot(target.x - spawn.x, target.y - spawn.y) <= castRange, 'cast target within 80 m of spawn');
+  assert.ok(Math.hypot(target.x - spawn.x, target.y - spawn.y) <= castRange, 'cast target within 160 m of spawn');
   const holdBefore = client.view.player.holdCount;
 
   clearEvents(events);

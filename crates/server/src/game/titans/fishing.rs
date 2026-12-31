@@ -2,7 +2,7 @@
 use super::{HoldFish, TitansCast, TitansFight, TitansPlayer, World};
 use tide::proto::{begin, end, S_TITANS};
 use tide::sim::Outcome;
-use tide::titans::clock::{hotspot_atoll, lock_tick, period_of, tick_in_period, titan_id_for_period};
+use tide::titans::clock::{hotspot_atoll, period_of, tick_in_period, titan_id_for_period, wake_close_tick};
 use tide::titans::data::{titans_data, Titan};
 use tide::titans::proto::{Phase, TitansEvt, TitansReject};
 use tide::titans::{economy, fight, rules};
@@ -20,7 +20,7 @@ fn expire_bite(tp: &mut TitansPlayer, ev: &mut Vec<u8>, tick: u32, c: &TitansCas
 }
 impl World {
     fn hush_titan_cancel(&mut self, slot: usize, c: &TitansCast) -> bool {
-        if c.kind != 1 || tick_in_period(self.tick as i64) < lock_tick() { return false; }
+        if c.kind != 1 || tick_in_period(self.tick as i64) < wake_close_tick() { return false; }
         if let Some(tp) = self.titans.as_mut().and_then(|tw| tw.players.get_mut(&slot)) { tp.cast = None; }
         self.emit_titans(slot, &TitansEvt::ReelIn { reason: 1, titan_id: c.titan_id });
         true
@@ -38,11 +38,10 @@ impl World {
         if ((x - px).powi(2) + (y - py).powi(2)).sqrt() > w.cast_range { return self.titans_reject(slot, 1, TitansReject::OutOfRange); }
         let in_bounds = x >= 0.0 && y >= 0.0 && x <= w.size && y <= w.size;
         if !in_bounds || !archipelago::is_open_water(x, y) { return self.titans_reject(slot, 1, TitansReject::NotWater); }
-        let zone = archipelago::zone_at(x, y);
-        if !economy::zone_allowed(self.boat_lv[slot], zone) { return self.titans_reject(slot, 1, TitansReject::ZoneLocked); }
+        let zone = economy::effective_zone(self.boat_lv[slot], archipelago::zone_at(x, y));
         self.ensure_titans_clock_current(); let (hx, hy) = { let tw = self.titans.as_ref().unwrap(); (tw.hotspot.x, tw.hotspot.y) };
         let d_hot = ((x - hx).powi(2) + (y - hy).powi(2)).sqrt();
-        let eligible = !d.titans.is_empty() && d_hot <= w.hotspot_radius && tick_in_period(tick as i64) < lock_tick() && !tagged && tick >= lockout;
+        let eligible = !d.titans.is_empty() && d_hot <= w.wake_cast_radius && tick_in_period(tick as i64) < wake_close_tick() && !tagged && tick >= lockout;
         if hold_len >= economy::hold_cap(self.boat_lv[slot]) as usize && !eligible { return self.titans_reject(slot, 1, TitansReject::CoolerFull); }
         let (cast, ev) = if eligible {
             let crowd = self.cached_wake_crowd(hx, hy); let row = rules::wake_row_for_crowd(crowd as u32);
@@ -52,7 +51,7 @@ impl World {
             let ev = TitansEvt::CastOk { kind: 1, x, y, zone, titan_id: tid, wake_crowd: crowd, wake_badge: badge, bite_tick: c.bite_tick };
             (c, ev)
         } else {
-            let fc = rules::cast_fish(&mut self.rng, tick, first, zone, eff[rules::STAT_LUCK], eff[rules::STAT_BITE], d_hot <= w.hotspot_radius, on_structure(x, y));
+            let fc = rules::cast_fish(&mut self.rng, tick, first, zone, eff[rules::STAT_LUCK], eff[rules::STAT_BITE], d_hot <= w.wake_cast_radius, on_structure(x, y));
             let c = TitansCast { x, y, kind: 0, zone, phase: 0, species_id: fc.species_id, titan_id: 0xFF, cast_tick: tick, bite_tick: fc.bite_tick, deadline_tick: 0, window_ms: fc.window_ms, wake_crowd: 0, wake_badge: String::new(), wake_promote_band: 0, nibbles: fc.nibbles, nib_idx: 0, period, weight_hundredths: fc.weight_hundredths, band: fc.band, difficulty: fc.difficulty, atoll_index: 0xFF, wake_bounty_mult: 1.0 };
             let ev = TitansEvt::CastOk { kind: 0, x, y, zone, titan_id: 0xFF, wake_crowd: 0, wake_badge: String::new(), bite_tick: c.bite_tick };
             (c, ev)
@@ -184,8 +183,8 @@ impl World {
         };
         self.emit_titans(slot, &ev);
     }
-    pub(super) fn step_titans_player(&mut self, slot: usize, tp: &mut TitansPlayer, tick: u32, hush: bool) {
-        if hush {
+    pub(super) fn step_titans_player(&mut self, slot: usize, tp: &mut TitansPlayer, tick: u32, wake_closed: bool) {
+        if wake_closed {
             if let Some(c) = tp.cast.as_ref().filter(|c| c.kind == 1) { let tid = c.titan_id; tp.cast = None; push_evt(&mut self.views[slot].events, &TitansEvt::ReelIn { reason: 1, titan_id: tid }); }
         }
         if let Some(c) = tp.cast.as_mut() {

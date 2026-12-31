@@ -69,7 +69,8 @@ fn golden_rules_parity() {
         let (seed, tick, first) = (u(v, "seed"), u(v, "tick") as u32, b(v, "firstCastDone")); let eff = fs(&v["player"]["eff"]);
         let mut rng = game_rng(seed); assert_eq!(rng.0.to_string(), s(v, "rngInitialState"));
         let (cx, cy) = (n(&v["cast"], "x"), n(&v["cast"], "y")); let (cs, (hx, hy, atoll)) = (&v["castState"], hotspot(&g, seed));
-        let in_wake = ((cx - hx).powi(2) + (cy - hy).powi(2)).sqrt() <= d.gameplay.world.hotspot_radius; let zone = zone_at(cx, cy);
+        let in_wake = ((cx - hx).powi(2) + (cy - hy).powi(2)).sqrt() <= d.gameplay.world.wake_cast_radius;
+        let zone = effective_zone(v["player"]["launchLevel"].as_u64().unwrap_or(0) as u8, zone_at(cx, cy));
         assert_eq!(u(cs, "zone") as u8, zone);
         if s(cs, "kind") == "fish" {
             let c = cast_fish(&mut rng, tick, first, zone, eff[STAT_LUCK], eff[STAT_BITE], in_wake, false);
@@ -180,6 +181,8 @@ fn economy_launches_rank_and_timer_edges() {
     assert_eq!(buy_launch(&mut p, true, 1).unwrap_err().reason, RejectReason::AlreadyOwned);
     assert_eq!(buy_launch(&mut p, true, 0).unwrap_err().reason, RejectReason::AlreadyOwned);
     assert_eq!((hold_cap(0), hold_cap(2)), (6, 30)); assert!(zone_allowed(1, 1) && !zone_allowed(0, 1) && zone_allowed(2, 2));
+    assert_eq!((effective_zone(0, 0), effective_zone(0, 1), effective_zone(0, 2), effective_zone(1, 2), effective_zone(2, 2)), (0, 0, 0, 1, 2));
+    assert_eq!(crate::titans::clock::wake_close_tick(), 1140);
     assert_eq!((compute_rank(18, 0).rank_index, compute_rank(18, 0).full_almanac, compute_rank(17, 0).rank_index, compute_rank(17, 0).full_almanac), (7, true, 6, false));
     assert_eq!((stamp_tier_index(1), stamp_bonus_cents(0), stamp_bonus_cents(1), stamp_bonus_cents(2)), (0, 2500, 5000, 10000));
     assert_eq!((stamp_tier_index(0), stamp_bonus_cents(-1), stamp_name(-1)), (-1, 0, None));

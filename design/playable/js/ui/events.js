@@ -9,7 +9,7 @@ const STAMP_NAMES = ['Sighted', 'Documented', 'Certified'];
 
 const REASONS = {
   BAD_STATE: 'Not right now.', BAD_INPUT: 'That didn’t go through. Try again.',
-  OUT_OF_RANGE: 'Too far. Cast within 80 m.', NOT_WATER: 'That’s not fishable water.',
+  OUT_OF_RANGE: 'Too far. Cast within 160 m.', NOT_WATER: 'That’s not fishable water.',
   ZONE_LOCKED: 'Needs a bigger launch for that water.', COOLER_FULL: 'Hold full — dock at a station to sell.',
   STOP_TO_CAST: 'Stop to cast.', NOT_AT_TOWN: 'Dock within 140 m of a station to trade.',
   EMPTY: 'Your hold is empty. The Quartermaster is not offended.', NO_MONEY: 'Not enough cash.',

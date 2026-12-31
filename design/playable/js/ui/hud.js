@@ -90,7 +90,8 @@ export function primaryInfo(app) {
   const near = nearestStation(v, app.data.atolls);
   const holdFull = p.holdCount >= p.holdCap;
   const hs = v.hotspot;
-  const wakeLive = v.phase !== 'hush' && !p.taggedThisPeriod && Math.hypot(p.x - hs.x, p.y - hs.y) <= hs.radius + app.data.gameplay.world.castRange;
+  const world = app.data.gameplay.world;
+  const wakeLive = v.periodTick < (world.wakeCloseTick ?? app.data.gameplay.tidebook.lockTick) && !p.taggedThisPeriod && Math.hypot(p.x - hs.x, p.y - hs.y) <= (world.wakeCastRadius ?? hs.radius) + world.castRange;
   if (app.client && app.client.pin) return { label: 'Set course', icon: 'arrow-ne', act: 'course', caption: 'Course pin set', disabled: false };
   if (wakeLive && !p.moving) return { label: 'Cast', icon: 'rod', act: 'cast', caption: `Wake in reach · ${v.titan.name}`, disabled: false };
   if (near.dist <= app.data.gameplay.world.dockRadius) {

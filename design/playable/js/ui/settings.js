@@ -16,8 +16,8 @@ function seg(app, key, label, options, sub) {
 }
 
 const HOWTO = [
-  ['Sail', 'Use the left stick, WASD or arrows. Tap water beyond 80 m (or right-click) to set a pin, then Set course. Opening a sheet cancels it.'],
-  ['Cast, Hook & Reel', 'Stop and cast within 80 m. Tap Hook on “Bite!”, then hold to keep the fish in your line and release to drop. Moving or Reel in cancels a waiting cast.'],
+  ['Sail', 'Use the left stick, WASD or arrows. Tap water beyond 160 m (or right-click) to set a pin, then Set course. Opening a sheet cancels it.'],
+  ['Cast, Hook & Reel', 'Stop and cast within 160 m. Tap Hook on “Bite!”, then hold to keep the fish in your line and release to drop. Moving or Reel in cancels a waiting cast.'],
   ['Dredge', 'Press Dredge (T) for a find and Tide Marks. It has a one-second cooldown.'],
   ['Wake & Titans', 'Cast inside the gold Wake before 0:50. Hold through the phases, then tap Tag. One tag per tide. The Bureau tags titans; it never kills them.'],
   ['Tidebook & chits', 'One slip per tide. Chits are play money with no cash value. Books close at 0:50 and slips settle at the Turn. A courtesy chit arrives at the Turn if your balance is under one chit.'],

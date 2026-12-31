@@ -122,8 +122,10 @@ test('tide cues fire at Hush five seconds and on fight phase changes; boot retry
     globalThis.document = { getElementById: (id) => id === 'boot-layer' ? layer : null }; globalThis.window = { location: { reload: () => { reloads += 1; } } }; console.error = () => {};
     const { bootError } = await import('../js/main.js'); bootError(new Error('offline')); assert.match(layer.innerHTML, /data-act="retry-boot"/); onClick(); assert.equal(reloads, 1);
   } finally { console.error = prevErr; globalThis.document = prevD; globalThis.window = prevW; }
-  const app = createApp({ root: null, data: DATA }), cast = []; app.client = { castAt: (x, y) => cast.push([x, y]) }; app.view = { phase: 'open', player: { x: 0, y: 0, taggedThisPeriod: false, dirX: 1, dirY: 0 }, hotspot: { x: 280, y: 0, radius: 200, atollName: 'Wake' } };
-  app.performPrimary({ act: 'cast' }); assert.deepEqual(cast, [[80, 0]], 'Wake-in-reach cast clamps at 80 m');
+  const app = createApp({ root: null, data: DATA }), cast = []; app.client = { castAt: (x, y) => cast.push([x, y]) }; app.view = { phase: 'open', periodTick: 100, wakeCloseTick: 1140, player: { x: 0, y: 0, taggedThisPeriod: false, dirX: 1, dirY: 0 }, hotspot: { x: 280, y: 0, radius: 200, wakeCastRadius: 280, atollName: 'Wake' } };
+  app.performPrimary({ act: 'cast' }); assert.deepEqual(cast, [[160, 0]], 'Wake-in-reach cast clamps at 160 m');
+  cast.length = 0; app.view = { ...app.view, periodTick: 1140 };
+  app.performPrimary({ act: 'cast' }); assert.deepEqual(cast, [[70, 0]], 'wake closed at 1140 falls back to 70 m cast');
 });
 test('fresh sheet render drops stale <details open> while non-fresh rerenders preserve it', () => {
   const prevDoc = globalThis.document;

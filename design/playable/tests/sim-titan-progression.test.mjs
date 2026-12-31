@@ -62,21 +62,25 @@ function fightCurrentTitan(adapter, events, { tag = true, maxTicks = 90 } = {}) 
   return { castOk, bite, fightStart, win, tagReady, tagResult };
 }
 
-test('pending Titan bite at 0:50 cancels calmly at the Hush; Hush casts near the Wake are ordinary fish', () => {
+test('pending Titan bite at 0:57 cancels calmly at wake close; Hush casts near the Wake are ordinary fish', () => {
   const { adapter, events } = makeAdapter({ seed: 42 });
   join(adapter);
-  advanceTicks(adapter, 975);
+  // at the Hush (tick 1000) the books lock, but the Wake stays live until 1140
+  advanceTicks(adapter, 1000);
+  assert.ok(events.some((e) => e.type === 'S_PHASE' && e.phase === 'hush' && e.tickInPeriod === 1000));
+  assert.ok(events.some((e) => e.type === 'S_TIDE_LOCKED' && e.hadSlip === false));
+  assert.equal(adapter.getView().phase, 'hush');
+  advanceTicks(adapter, 125); // tick 1125, inside lockTick..wakeCloseTick
   const hs = teleportToWake(adapter);
   clearEvents(events);
   adapter.send({ type: 'C_CAST', x: hs.x, y: hs.y });
   const ok = lastOf(events, 'S_CAST_OK');
   assert.equal(ok.kind, 'titan');
-  // advance to the Hush (tick 1000)
-  while (adapter.getView().tick < 1000) adapter.advance(50);
+  // advance to wake close (tick 1140)
+  while (adapter.getView().tick < 1140) adapter.advance(50);
   const hushEvs = events.slice();
-  assert.ok(hushEvs.some((e) => e.type === 'S_PHASE' && e.phase === 'hush' && e.tickInPeriod === 1000));
   const reel = hushEvs.find((e) => e.type === 'S_REEL_IN');
-  assert.ok(reel, 'pending titan line is reeled in at the Hush');
+  assert.ok(reel, 'pending titan line is reeled in at wake close');
   assert.equal(reel.reason, 'hush');
   assert.equal(reel.isTitan, true);
   assert.equal(hushEvs.some((e) => e.type === 'S_SPOOKED' || e.type === 'S_MISSED'), false, 'no spook, no miss, no lockout');
@@ -84,10 +88,9 @@ test('pending Titan bite at 0:50 cancels calmly at the Hush; Hush casts near the
   assert.equal(adapter.getView().cast, null);
   assert.equal(adapter.getView().fight, null);
   assert.equal(adapter.getView().phase, 'hush');
-  assert.equal(adapter.getView().secondsToTurn, 10);
-  assert.ok(hushEvs.some((e) => e.type === 'S_TIDE_LOCKED' && e.hadSlip === false));
+  assert.equal(adapter.getView().secondsToTurn, 3);
 
-  // Casting at the Wake in the Hush is ordinary fishing.
+  // Casting at the Wake after wake close is ordinary fishing.
   clearEvents(events);
   adapter.send({ type: 'C_CAST', x: hs.x, y: hs.y });
   const hushCast = lastOf(events, 'S_CAST_OK');
@@ -97,7 +100,7 @@ test('pending Titan bite at 0:50 cancels calmly at the Hush; Hush casts near the
 
   // Next tide: titan fishing is open again (new titan, no lockout carried).
   clearEvents(events);
-  advanceTicks(adapter, 1200 - 1000);
+  advanceTicks(adapter, 1200 - 1140);
   const v = adapter.getView();
   assert.equal(v.period, 1);
   assert.ok(allOf(events, 'S_TURN').some((e) => e.period === 1));

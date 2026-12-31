@@ -55,6 +55,8 @@ pub struct World {
     pub hotspot_max_jump: f64,
     pub hotspot_radius: f64,
     pub cast_range: f64,
+    pub wake_cast_radius: f64,
+    pub wake_close_tick: u32,
     pub dock_radius: f64,
     pub wake_crowd_radius: f64,
     pub phase_ticks: PhaseTicks,
@@ -352,6 +354,8 @@ fn validate(data: &TitansData) {
             species.id
         );
     }
+    assert!(data.gameplay.world.wake_cast_radius >= data.gameplay.world.hotspot_radius, "wakeCastRadius must cover hotspotRadius");
+    assert!(data.gameplay.tidebook.lock_tick <= data.gameplay.world.wake_close_tick && data.gameplay.world.wake_close_tick <= data.gameplay.world.period_ticks, "wakeCloseTick must sit between lockTick and periodTicks");
     assert!(data.gameplay.tidebook_ranks.is_empty(), "tidebookRanks must stay empty until typed");
     assert_eq!(data.gameplay.titan_fight.per_titan.len(), 6, "expected 6 perTitan entries");
     assert!(data.gameplay.titan_fight.per_titan.keys().copied().eq(0u8..6), "perTitan keys must be 0..6");
