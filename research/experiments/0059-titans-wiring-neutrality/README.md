@@ -1,4 +1,4 @@
-# 0059 — G2-13 M4: Titans wiring fair-play audit, zero-extension-byte proof & V5.3 ABBA neutrality gate
+# 0059 — G2-13 M4 (PR #256): Titans wiring fair-play audit, zero-added-Titans-extension-byte proof & V5.3 ABBA neutrality gate
 
 **Status:** decided — neutrality gate **kept** (no production runtime change;
 fair-play tests + evidence only)
@@ -10,10 +10,13 @@ mixed human+bot workloads (hot-path CPU and allocation pressure, not TX).
 
 ## Hypothesis
 > Enabling `TIDE_GAMEPLAY=titans` with core-only bots emits 0 `S_TITANS`
-> (`0xB1`/extension) bytes, allocates 0 `TitansPlayer` structs, stays bounded in
-> RSS/allocs under mixed human+bot load, stays `CONFORMANT` on both terrains,
-> and holds `<= 2%` p50/p99 tick regression vs `TIDE_GAMEPLAY=tidepool` in
-> paired ABBA `bench_fanout` runs.
+> (`0xB1`) frames/bytes and 0 extra extension bytes (`>= 0xA0`) vs
+> `TIDE_GAMEPLAY=tidepool` (byte-identical bot `events` and `bcast` buffers;
+> pre-existing Tidepool baseline extension frames `S_WALLET`/`S_WORLD`/`S_FEED`
+> unchanged), allocates 0 `TitansPlayer` structs, stays bounded in RSS/allocs
+> under mixed human+bot load, stays `CONFORMANT` on both terrains, and holds
+> `<= 2%` p50/p99 tick regression vs `TIDE_GAMEPLAY=tidepool` in paired ABBA
+> `bench_fanout` runs.
 
 ## Independent variable
 `TIDE_GAMEPLAY=tidepool` (control A) vs `TIDE_GAMEPLAY=titans` (treatment B) on
@@ -43,12 +46,14 @@ Raw per-rep JSON/logs under `research/runs-cpu/0059/` (gitignored).
 2. **Alloc neutrality:** `count-allocs` sample on the identical workload shows
    matching `allocs_per_tick` / `alloc_bytes_per_tick` for A and B (0
    `TitansPlayer` allocations on bots-only).
-3. **Fair-play audit (Rust tests):** bots-only emits 0 `S_TITANS` frames and
-   0 extension bytes on both terrains across lock/turn; 0 `TitansPlayer`
-   allocations and all `player_bits == 0`; mixed human+bot load never leaks
-   `S_TITANS` to core-only bots; disconnects reclaim state; history/results
-   stay strictly bounded (`hotspot_history.len() <= 12`,
-   `tidebook.results.len() <= 18`).
+3. **Fair-play audit (Rust tests):** bots-only emits 0 `S_TITANS` (`0xB1`)
+   frames/bytes and 0 extra extension bytes (`>= 0xA0`) vs
+   `TIDE_GAMEPLAY=tidepool` (byte-identical bot `events` and `bcast` on both
+   terrains; pre-existing Tidepool baseline extension frames
+   `S_WALLET`/`S_WORLD`/`S_FEED` unchanged); 0 `TitansPlayer` allocations and
+   all `player_bits == 0`; mixed human+bot load never leaks `S_TITANS` to
+   core-only bots; disconnects reclaim state; history/results stay strictly
+   bounded (`hotspot_history.len() <= 12`, `tidebook.results.len() <= 18`).
 4. **Mixed loopback soak:** release `tide-server` (`TIDE_GAMEPLAY=titans`) +
    64 real `tide-bot` clients + concurrent human-like WS Titans clients
    (sync/cast/fight/chat/disconnect) for ~60–90 s: RSS growth bounded, no
@@ -62,7 +67,7 @@ Raw per-rep JSON/logs under `research/runs-cpu/0059/` (gitignored).
 
 ## Patch
 No production code change; only fair-play tests
-(`crates/server/src/game/titans/fairplay_tests.rs`, new 345 lines) and the test
+(`crates/server/src/game/titans/fairplay_tests.rs`, new 394 lines) and the test
 module declaration (`crates/server/src/game/titans/mod.rs`). Base commit:
 `1528b9c`.
 
@@ -174,26 +179,45 @@ the fair-play tests below.
 
 ### 3. Fair-play & mixed-load Rust tests
 
-New `crates/server/src/game/titans/fairplay_tests.rs` (345 lines) with two
+New `crates/server/src/game/titans/fairplay_tests.rs` (394 lines) with two
 release tests, both green:
 
-- `bots_only_zero_extension_bytes_and_zero_titans_allocs_both_terrains`: runs
-  1201 ticks spanning lock tick 1000 and turn 1200 on both
-  `data/archipelago_terrain.txt` and `TerrainMap::open()`, with 24 core-only
-  bots executing `MOVE`/`USE`/`LAYER`/`CHAT` plus JOIN (twice) and LEAVE.
-  Every drained tick decodes `views[slot].events` and `views[slot].out` with
-  the exact framing decoder (`op == S_TITANS == 0xB1`) and asserts 0 frames /
-  0 extension bytes to every bot, 0 in broadcast, `titans.players.is_empty()`
-  and every `player_bits == 0`.
+- `bots_only_zero_added_titans_bytes_and_allocs_both_terrains`: builds
+  **both** `World::new_seeded_mode(1, map, GameplayMode::Tidepool)` control and
+  `World::new_seeded_mode(1, map, GameplayMode::Titans)` treatment side-by-side
+  on both `data/archipelago_terrain.txt` and `TerrainMap::open()`, and runs
+  1201 ticks spanning lock tick 1000 and turn 1200 with 24 core-only bots
+  executing core opcodes `MOVE`/`USE`/`LAYER` plus JOIN (twice) and LEAVE.
+  `CMsg::Chat` (`C_CHAT = 0xA8`) is **not** a core opcode; it and `S_CHAT`
+  (`0xA3`) are legacy Tidepool extension opcodes and are not sent by these
+  bots. Every tick **including the join tick** (no clearing after
+  `add_player`) the test asserts `views[slot].events` **and** `w.bcast` are
+  **byte-for-byte identical** between Tidepool and Titans on every bot slot,
+  with exact framing decode showing 0 `S_TITANS` (`0xB1`) frames/bytes and
+  0 extra extension bytes (`>= 0xA0`) vs Tidepool; pre-existing Tidepool
+  baseline extension frames `S_WALLET` (`0xA2`)/`S_WORLD` (`0xA5`)/`S_FEED`
+  (`0xA4`) are unchanged in both worlds. It also asserts
+  `titans.players.is_empty()` and all `player_bits == 0` every tick. There is
+  no vacuous `views[s].out` check: these tests inspect pre-fanout `events` +
+  `bcast`, while ABBA `bench_fanout` proves `0.000%` post-fanout wire-byte
+  drift. `simulate_titans()` early-returns with 0 human players, so
+  `advance_titans_clock()`/`TideLocked`/turn pruning are exercised by the
+  24-period mixed test rather than this bots-only test. JOIN/LEAVE use direct
+  `add_player`/`remove_player` test helpers rather than `World::drain`
+  (`NetEv::Close` / `CMsg::Hello`).
 - `mixed_load_bots_stay_clean_and_disconnects_reclaim_state`: 16 core-only
-  bots within 10u of human-like clients (and within 150u of nearby Titan chat)
-  run for 24 Tide periods (0..=23) concurrently with human `SYNC`, nearby
-  `CHAT`, Tidebook `SIGN`/`SETTLE`, full Titan `CAST`→`BITE`→`HOOK`→
-  `FIGHT_END`→`TAG`, mid-cast disconnects, mid-fight disconnects, dock `SELL`,
-  and `OPEN_CRATE`/`PICK_CRATE`. Bots always receive 0 `S_TITANS` bytes and
-  never own player bit/state; disconnects clear player state and `player_bits`;
+  bots 10–24u from the main human (all within 150u of nearby Titan chat) run
+  for 24 Tide periods (0..=23) concurrently with human `SYNC`, nearby `CHAT`,
+  Tidebook `SIGN`/`SETTLE`, full Titan `CAST`→`BITE`→`HOOK`→`FIGHT_END`→`TAG`,
+  mid-cast disconnects, mid-fight disconnects, dock `SELL`, and
+  `OPEN_CRATE`/`PICK_CRATE`. Bots always receive 0 `S_TITANS` bytes and never
+  own player bit/state; disconnects clear player state and `player_bits`;
   `hotspot_history.len() <= 12` and per-player `tidebook.results.len() <= 18`
   hold every period and at the end; after all humans leave `players.is_empty()`.
+  Ticks in this action-focused test are set to the action timestamps rather
+  than walked monotonically through every intermediate tick, so `TideLocked`
+  and turn pruning are exercised across 24 period boundaries but not as a
+  contiguous 28,800-tick replay.
 
 ### 4. Mixed loopback soak (real `tide-server` + 64 `tide-bot` + WS humans)
 
@@ -209,26 +233,32 @@ taskset -c 2-3 ./target/release/tide-bot --host 127.0.0.1 --port 7710 --ports 4 
   --seed 16 --terrain data/archipelago_terrain.txt --threads 2 --transport udp \
   --mode hold --warmup instant --count 64 --bot-seed 12345 --secs 120
 WIRE_URL="file://$PWD/design/playable/js/sim/wire.js" node /tmp/opencode/human_titans_soak.mjs \
-  "ws://127.0.0.1:8710/ws" 85000 8
+  "ws://127.0.0.1:8710/ws" 56000 8
 ```
 
-`VmRSS` from `/proc/<server-pid>/status` (post-warmup / mid / end, 85 s):
+Fresh ~60 s soak (node client duration 56 s; samples 6 s post-warmup / +25 s /
++25 s). `VmRSS` from `/proc/<server-pid>/status`:
 
-- start: `8592 kB` = **8.39 MiB**
-- mid: `8616 kB` = **8.41 MiB**
+- start: `8608 kB` = **8.41 MiB**
+- mid: `8632 kB` = **8.43 MiB**
 - end: `8636 kB` = **8.43 MiB**
-- growth end−start: **+44 kB = +0.04 MiB** (bounded; `server_alive=1`,
+- growth end−start: **+28 kB = +0.03 MiB** (bounded; `server_alive=1`,
   `panics=0` across server/bridge/bot logs, no fatal/error lines).
 
 8 node WS human clients using `design/playable/js/sim/wire.js` over
-`tide-bridge` produced: 66 connection cycles, 66 `HELLO`/`SYNC`, 34 accepted
-casts (all fish casts; no boat in this client), 12 bites, 12 hooks, 12 fights,
-10 `FIGHT_END`, 10 escapes, 287 chat events, 65 `TIDE_SIGNED`, 47
-`TIDE_RESULT`, 59 disconnects (20 mid-cast, 20 mid-fight), 15,161 frames; 7
-client-side WS error callbacks occurred during mid-flight closes (server log
-clean). Earlier soak iterations (including one before the client sailed into
-zone 0 with 0 accepted casts, and one with RSS 8572/8600/8628 kB) were also
-clean; final values above are the canonical run.
+`tide-bridge` produced: 45 connection cycles, 45 `HELLO`/`SYNC`, 29 accepted
+casts (all fish casts; no boat in this client), 10 bites, 10 hooks, 10 fights,
+9 `FIGHT_END`, 9 escapes, 186 chat events, 42 `TIDE_SIGNED`, 0 `TIDE_RESULT`
+(the 60 s run ended before the first turn at tick 1200), 0 crates, 9,920
+frames, and 38 disconnects — **18 mid-cast (`discMidCast`, only when
+`inCast === true` at close), 1 mid-fight (`discMidFight`, only when
+`inFight === true` at close), 18 idle/timeout (`discIdle`), 1 completed-cycle
+normal close (`discNormal`)**. Client assertions `discMidCast <= castsOk`
+(18 <= 29) and `discMidFight <= fights` (1 <= 10) both passed
+(`assertionFail=false`). 7 client-side WS error callbacks occurred during
+mid-flight closes (server log clean). The earlier round-1 soak mislabeled
+mode/timeout closes as mid-action; that script was fixed and this is the
+fresh canonical run.
 
 ### 5. Conformance (`TIDE_GAMEPLAY=titans`, 200 bots × 60 s, seed 42)
 
@@ -244,18 +274,28 @@ clean; final values above are the canonical run.
   `--terrain none`: exit 0, **CONFORMANT**, **24/24 rows PASS** (199/200
   connected, meets 99% gate), tick jitter p95 **1 ms** / p99 **2 ms**, input
   p95 45 ms, visibility 100.000%, chasers 34%.
+- Release `tide-server` + `tide-bot --mode check --count 200 --secs 60` on
+  `data/tidepool_terrain.txt`: exit 0, **CONFORMANT**, **25/25 rows PASS**
+  (200/200 connected), including `locked LAYER rejected (17)` — 0 accepted or
+  wrong reason of 95 probes (want REJECT 17); tick jitter p95 **1 ms** /
+  p99 **2 ms**, input p95 45 ms, visibility 100.000%.
 
-(Current `tide-bot check` emits 24 core check rows on both terrains; all 24
-PASS, matching the archipelago applicable-row count in earlier experiments.)
+Why archipelago/open show **24/24** instead of 25/25: `data/archipelago_terrain.txt`
+has only layers 0/1 free (`free 3`, cell masks `1`/`3`) and `--terrain none` has
+1 layer, so no cell allows a locked layer; `Nav::lock == None`
+(`crates/bot/src/nav.rs:60-64`) and `checklist(..., locks=None)` omit the 25th
+row `locked LAYER rejected (17)`. All 24 emitted applicable rows PASS;
+`data/tidepool_terrain.txt` has 4 layers with locked-layer cells and emits all
+**25/25** rows, all PASS.
 
 ### 6. CSV & gates
 
 `research/cpu_results.csv` received 10 new `exp=0059` rows (6 ABBA rows with
 CV backfilled 0.21/0.90, 4 count-allocs rows); a `python3 csv.reader` check
-confirmed the header and **every row has exactly 73 columns**. All Step 6
-gates were run before opening the PR (see PR / worker report): file limits,
-`check_pr_size.sh origin/main HEAD`, release tests (incl. bench example and
-lib bench tests), node playable tests, empty `submissions/` diff and no orphan
+confirmed the header and **every row has exactly 73 columns**. Round-2 gates
+were re-run before pushing: file limits OK, `check_pr_size.sh origin/main HEAD`
+= **396 changed code LOC (≤500)**, release tests, bench example/lib bench
+tests, node playable tests, empty `submissions/` diff, and no orphan
 `tide-server`/`tide-bridge`/`tide-bot` processes.
 
 ## Bottleneck addressed / mechanism
@@ -282,12 +322,16 @@ represented in the synthetic 20k `bench_fanout` bots-only workload; official
 ## Verdict
 **kept** — neutrality gate passed: p50 +0.83% and p99 −1.34% (both `<= 2%`
 regression), CV 0.21%/0.90% (`< 5%` powersave), traffic/neighbor drift exactly
-0.000%, allocs/tick exact 6/6 (bytes within ±3 B/tick noise), 0 bot-visible
-`S_TITANS` bytes/allocs in both Rust tests, bounded mixed soak RSS
-(8.39→8.43 MiB, +0.04 MiB, 0 panics), and CONFORMANT 24/24 on both terrains.
-The p50 `cpu_verdict.py` JSON says `NO-WIN` only because of its win-hunting
-per-pair sign rule (1/3 faster), not a gate failure; the p99-primary run is
-PASS and the pre-registered neutrality criteria all pass. No runtime code
-changed; rollback is simply dropping the test file/module line. Next
-experiment this unblocks: M5 cutover (`TIDE_GAMEPLAY=titans` default) with
-official 8-vCPU benchmark confirmation.
+0.000%, allocs/tick exact 6/6 (bytes within ±3 B/tick noise), 0 `S_TITANS`
+(`0xB1`) frames/bytes and 0 extra extension bytes (`>= 0xA0`) vs Tidepool
+(byte-identical bot `events`+`bcast` on both terrains; baseline Tidepool
+`S_WALLET`/`S_WORLD`/`S_FEED` unchanged) with 0 `TitansPlayer` allocations in
+both Rust tests, bounded mixed soak RSS (8.41→8.43 MiB, +0.03 MiB, 0 panics;
+18 actual mid-cast / 1 actual mid-fight disconnects among 38 closes, assertions
+pass), CONFORMANT 24/24 on archipelago and open, and **25/25** CONFORMANT on
+Tidepool terrain including the locked-layer check. The p50 `cpu_verdict.py`
+JSON says `NO-WIN` only because of its win-hunting per-pair sign rule (1/3
+faster), not a gate failure; the p99-primary run is PASS and the pre-registered
+neutrality criteria all pass. No runtime code changed; rollback is simply
+dropping the test file/module line. Next experiment this unblocks: M5 cutover
+(`TIDE_GAMEPLAY=titans` default) with official 8-vCPU benchmark confirmation.

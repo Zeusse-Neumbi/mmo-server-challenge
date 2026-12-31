@@ -1,11 +1,16 @@
-//! M4 fair-play tests: bots-only zero extension bytes/allocations across both
+//! M4 fair-play tests: bots-only zero added Titans extension (`S_TITANS` 0xB1)
+//! frames/bytes with byte-identical bot `events`+`bcast` vs Tidepool on both
 //! terrains, and mixed human+bot load with mid-action disconnects and pruning.
+//! Pre-fanout buffers are inspected here; post-fanout wire bytes are covered by
+//! the ABBA `bench_fanout` 0.000% drift proof. JOIN/LEAVE use direct
+//! `add_player`/`remove_player` helpers rather than `World::drain`
+//! (`NetEv::Close` / `CMsg::Hello`).
 use super::HoldFish;
 use crate::game::tests::peer;
 use crate::game::types::{GameplayMode, World};
 use tide::archipelago::ATOLLS;
 use tide::map::TerrainMap;
-use tide::proto::{for_each_frame, CMsg, S_TITANS};
+use tide::proto::{for_each_frame, CMsg, EXT_FIRST, S_TITANS};
 use tide::sim::FightParams;
 use tide::titans::clock::{Hotspot, PERIOD_TICKS};
 use tide::titans::fight::{TitanFight, TitanFightOpts, TitanOutcome, TitanPhase};
@@ -17,20 +22,19 @@ fn load_terrain(path: &str) -> TerrainMap {
     TerrainMap::load(p.to_str().unwrap()).expect("load terrain file")
 }
 
-/// Exact framing decode: count S_TITANS (0xB1) frames and their wire bytes.
-fn titans_wire(buf: &[u8]) -> (usize, usize) {
-    let (mut frames, mut bytes) = (0usize, 0usize);
+/// Exact framing decode over a complete frame stream: returns
+/// `(S_TITANS frames, S_TITANS bytes, extension(>=0xA0) frames, extension bytes)`.
+fn wire_stats(buf: &[u8]) -> (usize, usize, usize, usize) {
+    let (mut tf, mut tb, mut ef, mut eb) = (0usize, 0usize, 0usize, 0usize);
     let consumed = for_each_frame(buf, |op, payload| {
-        if op == S_TITANS {
-            assert_eq!(op, 0xB1, "S_TITANS opcode constant");
-            frames += 1;
-            bytes += payload.len() + 3;
-        }
+        let n = payload.len() + 3;
+        if op == S_TITANS { tf += 1; tb += n; }
+        if op >= EXT_FIRST { ef += 1; eb += n; }
         true
     })
     .expect("well-formed framed stream");
     assert_eq!(consumed, buf.len(), "stray trailing bytes");
-    (frames, bytes)
+    (tf, tb, ef, eb)
 }
 
 fn evs_of(buf: &[u8]) -> Vec<TitansEvt> {
@@ -59,28 +63,64 @@ fn tick_at(w: &mut World, slot: usize, tick: u32) -> Vec<TitansEvt> {
     evs_of(&w.views[slot].events)
 }
 
-fn add_human(w: &mut World, conn: u32, name: &str, x: f32, y: f32) -> usize {
+/// Direct JOIN helper (does NOT clear `views[s].events`, so join frames remain
+/// observable; note this bypasses `World::drain` / `CMsg::Hello`).
+fn add_at(w: &mut World, conn: u32, name: &str, x: f32, y: f32) -> usize {
     w.add_player(conn, peer(), name);
     let s = *w.conn_slot.get(&conn).expect("new player slot");
     w.xs[s] = x;
     w.ys[s] = y;
-    w.views[s].events.clear();
     s
 }
 
-/// Core-only bots must never receive S_TITANS bytes and never own Titans state.
+/// Add the same bot to both worlds and assert join-tick events are identical.
+fn add_both(ctrl: &mut World, treat: &mut World, conn: u32, name: &str, x: f32, y: f32, label: &str) -> usize {
+    let sc = add_at(ctrl, conn, name, x, y);
+    let st = add_at(treat, conn, name, x, y);
+    assert_eq!(sc, st, "{label}: slot parity");
+    assert_eq!(ctrl.views[sc].events, treat.views[st].events, "{label}: join events differ for {name}");
+    sc
+}
+
+/// Mixed-load check: core-only bots must never receive S_TITANS frames/bytes.
+/// Inspects pre-fanout `events` + `bcast`; baseline Tidepool extension opcodes
+/// (`S_WALLET`/`S_WORLD`/`S_FEED`/`S_CHAT`) are allowed and unchanged.
 fn assert_bots_clean(w: &World, bots: &[usize], ctx: &str) {
     let tw = w.titans.as_ref().expect("titans enabled");
     for &s in bots {
         assert!(!tw.has_player(s), "{ctx}: bot slot {s} set player_bits");
         assert!(!tw.players.contains_key(&s), "{ctx}: bot slot {s} allocated TitansPlayer");
-        let (f, b) = titans_wire(&w.views[s].events);
-        assert_eq!((f, b), (0, 0), "{ctx}: S_TITANS to bot slot {s}");
-        let (of, ob) = titans_wire(&w.views[s].out);
-        assert_eq!((of, ob), (0, 0), "{ctx}: S_TITANS queued to bot slot {s}");
+        let (tf, tb, _, _) = wire_stats(&w.views[s].events);
+        assert_eq!((tf, tb), (0, 0), "{ctx}: S_TITANS to bot slot {s}");
     }
-    let (f, b) = titans_wire(&w.bcast);
-    assert_eq!((f, b), (0, 0), "{ctx}: S_TITANS in broadcast");
+    let (tf, tb, _, _) = wire_stats(&w.bcast);
+    assert_eq!((tf, tb), (0, 0), "{ctx}: S_TITANS in broadcast");
+}
+
+/// Differential check: bot events + bcast byte-identical between Tidepool
+/// control and Titans treatment, 0 S_TITANS bytes, 0 added extension bytes,
+/// 0 TitansPlayer allocations / player_bits.
+fn assert_diff_clean(ctrl: &World, treat: &World, bots: &[usize], label: &str, tick: u32) {
+    assert_eq!(ctrl.bcast, treat.bcast, "{label} @tick {tick}: bcast differs");
+    let (ctf, ctb, cef, ceb) = wire_stats(&ctrl.bcast);
+    let (ttf, ttb, tef, teb) = wire_stats(&treat.bcast);
+    assert_eq!((ttf, ttb), (0, 0), "{label} @tick {tick}: S_TITANS in bcast");
+    assert_eq!((cef, ceb), (tef, teb), "{label} @tick {tick}: bcast extension bytes differ");
+    assert_eq!((ctf, ctb), (0, 0), "{label} @tick {tick}: ctrl bcast S_TITANS");
+    for &s in bots {
+        let ce = &ctrl.views[s].events;
+        let te = &treat.views[s].events;
+        assert_eq!(ce, te, "{label} @tick {tick}: bot slot {s} events differ");
+        let (ctf, ctb, cef, ceb) = wire_stats(ce);
+        let (ttf, ttb, tef, teb) = wire_stats(te);
+        assert_eq!((ttf, ttb), (0, 0), "{label} @tick {tick}: S_TITANS to bot slot {s}");
+        assert_eq!((ctf, ctb), (0, 0), "{label} @tick {tick}: ctrl S_TITANS to bot slot {s}");
+        assert_eq!((cef, ceb), (tef, teb), "{label} @tick {tick}: extension bytes differ on bot slot {s}");
+    }
+    let tw = treat.titans.as_ref().expect("titans enabled");
+    assert!(ctrl.titans.is_none(), "{label}: control must be Tidepool");
+    assert!(tw.players.is_empty(), "{label} @tick {tick}: TitansPlayer allocated");
+    assert!(tw.player_bits.iter().all(|&b| b == 0), "{label} @tick {tick}: player_bits set");
 }
 
 fn win_titan(seed: u32, p: FightParams, phases: Vec<TitanPhase>, pause: bool) -> Vec<u16> {
@@ -100,24 +140,30 @@ fn win_titan(seed: u32, p: FightParams, phases: Vec<TitanPhase>, pause: bool) ->
 }
 
 fn bots_only_case(map: TerrainMap, label: &str) {
-    let mut w = World::new_seeded_mode(1, map, GameplayMode::Tidepool);
-    w.enable_titans(7);
-    w.udp = true;
+    let mut ctrl = World::new_seeded_mode(1, map.clone(), GameplayMode::Tidepool);
+    let mut treat = World::new_seeded_mode(1, map, GameplayMode::Titans);
+    ctrl.udp = true;
+    treat.udp = true;
     let mut bots = Vec::new();
     for i in 0..24u32 {
-        let s = add_human(&mut w, 2000 + i, &format!("bot{i}"), 500.0 + (i % 6) as f32 * 10.0, 500.0 + (i / 6) as f32 * 10.0);
-        bots.push(s);
+        let conn = 2000 + i;
+        let name = format!("bot{i}");
+        let x = 500.0 + (i % 6) as f32 * 10.0;
+        let y = 500.0 + (i / 6) as f32 * 10.0;
+        bots.push(add_both(&mut ctrl, &mut treat, conn, &name, x, y, label));
     }
+    assert_diff_clean(&ctrl, &treat, &bots, label, 0);
     let mut joined: Option<usize> = None;
     for tick in 0..=PERIOD_TICKS as u32 {
         if tick == 50 {
-            let s = add_human(&mut w, 9001, "latejoin", 520.0, 520.0);
+            let s = add_both(&mut ctrl, &mut treat, 9001, "latejoin", 520.0, 520.0, label);
             joined = Some(s);
             bots.push(s);
         }
         if tick == 620 {
             if let Some(s) = joined.take() {
-                w.remove_player(s);
+                ctrl.remove_player(s);
+                treat.remove_player(s);
                 bots.retain(|&b| b != s);
             }
         }
@@ -126,37 +172,43 @@ fn bots_only_case(map: TerrainMap, label: &str) {
                 continue;
             }
             let seq = tick.wrapping_mul(31).wrapping_add(idx as u32).wrapping_add(1);
-            let msg = match (tick / 3 + idx as u32) % 5 {
+            // Core-only opcodes (MOVE/USE/LAYER); CMsg::Chat is C_CHAT=0xA8,
+            // a legacy Tidepool extension opcode, so it is not sent here.
+            let msg = match (tick / 3 + idx as u32) % 4 {
                 0 => CMsg::Move { seq, dx: 1.0, dy: 0.0 },
                 1 => CMsg::Use { seq },
                 2 => CMsg::Layer { seq, layer: (idx & 1) as u8 },
-                3 => CMsg::Chat { text: format!("bot{idx} tick {tick}") },
                 _ => CMsg::Move { seq, dx: 0.0, dy: -1.0 },
             };
-            w.handle(s, msg);
+            ctrl.handle(s, msg.clone());
+            treat.handle(s, msg);
         }
         if tick == 700 {
             // A second core-only JOIN after the first LEAVE (slot reuse).
-            let s = add_human(&mut w, 9002, "rejoin", 530.0, 530.0);
+            let s = add_both(&mut ctrl, &mut treat, 9002, "rejoin", 530.0, 530.0, label);
             bots.push(s);
         }
-        w.simulate();
-        assert_bots_clean(&w, &bots, label);
-        let tw = w.titans.as_ref().unwrap();
-        assert!(tw.players.is_empty(), "{label}: titans.players allocated @tick {tick}");
-        assert!(tw.player_bits.iter().all(|&b| b == 0), "{label}: player_bits set @tick {tick}");
-        for v in &mut w.views {
-            v.events.clear();
-            v.out.clear();
+        ctrl.simulate();
+        treat.simulate();
+        assert_diff_clean(&ctrl, &treat, &bots, label, tick);
+        for w in [&mut ctrl, &mut treat] {
+            for v in &mut w.views {
+                v.events.clear();
+                v.out.clear();
+            }
+            w.bcast.clear();
+            w.end_tick();
         }
-        w.bcast.clear();
-        w.end_tick();
     }
-    assert!(w.tick > PERIOD_TICKS as u32, "{label}: ran past turn boundary");
+    assert_eq!(ctrl.tick, treat.tick, "{label}: tick parity");
+    assert!(treat.tick > PERIOD_TICKS as u32, "{label}: ran past turn boundary");
+    // Note: with 0 human Titans players, simulate_titans() early-returns before
+    // advance_titans_clock(), so lock/TideLocked/turn pruning are exercised by
+    // the 24-period mixed test below rather than this bots-only test.
 }
 
 #[test]
-fn bots_only_zero_extension_bytes_and_zero_titans_allocs_both_terrains() {
+fn bots_only_zero_added_titans_bytes_and_allocs_both_terrains() {
     bots_only_case(load_terrain("data/archipelago_terrain.txt"), "archipelago");
     bots_only_case(TerrainMap::open(), "open");
 }
@@ -170,11 +222,11 @@ fn mixed_load_bots_stay_clean_and_disconnects_reclaim_state() {
 
     let mut bots = Vec::new();
     for i in 0..16u32 {
-        let s = add_human(&mut w, 2000 + i, &format!("bot{i}"), 510.0 + (i % 8) as f32 * 2.0, 500.0 + (i / 8) as f32 * 4.0);
+        let s = add_at(&mut w, 2000 + i, &format!("bot{i}"), 510.0 + (i % 8) as f32 * 2.0, 500.0 + (i / 8) as f32 * 4.0);
         bots.push(s);
     }
-    let h_main = add_human(&mut w, 1000, "Ada", 500.0, 500.0);
-    let h_dock = add_human(&mut w, 1001, "Dock", ATOLLS[0].1 as f32, ATOLLS[0].2 as f32);
+    let h_main = add_at(&mut w, 1000, "Ada", 500.0, 500.0);
+    let h_dock = add_at(&mut w, 1001, "Dock", ATOLLS[0].1 as f32, ATOLLS[0].2 as f32);
     send(&mut w, h_main, TitansCmd::Sync { call_sign: String::new() });
     send(&mut w, h_dock, TitansCmd::Sync { call_sign: String::new() });
     assert_bots_clean(&w, &bots, "initial sync");
@@ -185,11 +237,10 @@ fn mixed_load_bots_stay_clean_and_disconnects_reclaim_state() {
         w.tick = base;
         for (idx, &s) in bots.iter().enumerate() {
             let seq = p * 100 + idx as u32;
-            let msg = match (p as usize + idx) % 4 {
+            let msg = match (p as usize + idx) % 3 {
                 0 => CMsg::Move { seq, dx: 1.0, dy: 0.0 },
                 1 => CMsg::Use { seq },
-                2 => CMsg::Layer { seq, layer: (idx & 1) as u8 },
-                _ => CMsg::Chat { text: format!("bot {idx} p {p}") },
+                _ => CMsg::Layer { seq, layer: (idx & 1) as u8 },
             };
             w.handle(s, msg);
         }
@@ -263,8 +314,7 @@ fn mixed_load_bots_stay_clean_and_disconnects_reclaim_state() {
         // Mid-cast disconnect: clean removal of player and player_bits.
         if p % 3 == 1 {
             w.tick = base + 30;
-            let conn = 6000 + p;
-            let s = add_human(&mut w, conn, "castdisc", 503.0, 500.0);
+            let s = add_at(&mut w, 6000 + p, "castdisc", 503.0, 500.0);
             send(&mut w, s, TitansCmd::Sync { call_sign: String::new() });
             assert_bots_clean(&w, &bots, &format!("p{p} castdisc sync"));
             let cast = send(&mut w, s, TitansCmd::Cast { x: 503.0, y: 500.0 });
@@ -279,8 +329,7 @@ fn mixed_load_bots_stay_clean_and_disconnects_reclaim_state() {
         // Mid-fight disconnect: clean removal of player and player_bits.
         if p % 3 == 2 {
             w.tick = base + 40;
-            let conn = 7000 + p;
-            let s = add_human(&mut w, conn, "fightdisc", 504.0, 500.0);
+            let s = add_at(&mut w, 7000 + p, "fightdisc", 504.0, 500.0);
             send(&mut w, s, TitansCmd::Sync { call_sign: String::new() });
             let cast = send(&mut w, s, TitansCmd::Cast { x: 504.0, y: 500.0 });
             let bite = match cast.last().unwrap() {
