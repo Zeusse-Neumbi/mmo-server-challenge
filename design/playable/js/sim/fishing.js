@@ -3,12 +3,13 @@
 // from the session seed). Fight replay + tag live in landing.js.
 //
 // Cast target -> outcome
-//   * Titan cast: target within hotspotRadius (200 u) of the hotspot,
-//     tickInPeriod < lockTick (1,000), not tagged this period, and not in
-//     the 3 s Titan spook lockout. Allowed even when the hold is full.
-//   * Fish cast: weighted species roll for the target zone. Wake-adjacent
-//     targets and structure targets bite faster; the first cast after join
-//     is capped at firstCastBiteCapS.
+//   * Titan cast: target within wakeCastRadius (280 u) of the hotspot,
+//     tickInPeriod < wakeCloseTick (1,140), not tagged this period, and not
+//     in the 3 s Titan spook lockout. Allowed even when the hold is full.
+//   * Fish cast: weighted species roll for the target zone, clamped to the
+//     owned launch's zoneMax. Wake-adjacent (wakeCastRadius) targets and
+//     structure targets bite faster; the first cast after join is capped at
+//     firstCastBiteCapS.
 
 import {
   STAT, speciesWeight, rollWeight, fightDifficulty, hookWindowMs, fightParams,
@@ -120,17 +121,9 @@ export function castLine(state, ctx, msg, emit, reject) {
   const dy = y - p.y;
   if (Math.sqrt(dx * dx + dy * dy) > ctx.castRange) return rej('OUT_OF_RANGE', 'Out of casting range.');
   if (!(x >= 0 && y >= 0 && x <= ctx.size && y <= ctx.size)) return rej('NOT_WATER', 'Cast at fishable water.');
-  const zone = zoneAt(ctx, x, y);
   const launch = ctx.launches[p.launchLevel] || ctx.launches[0];
   const zoneMax = launch.zoneMax ?? p.launchLevel;
-  if (zone > zoneMax) {
-    let needed = null;
-    for (let l = p.launchLevel + 1; l < ctx.launches.length; l++) {
-      needed = ctx.launches[l];
-      if ((needed.zoneMax ?? l) >= zone) break;
-    }
-    return rej('ZONE_LOCKED', `Needs ${needed ? needed.name : 'a bigger launch'}.`);
-  }
+  const zone = Math.min(zoneAt(ctx, x, y), zoneMax);
   const hs = state.hotspots[state.period];
   const periodTick = state.tick % ctx.periodTicks;
   const titan = titanForPeriod(ctx, state.period);
@@ -138,8 +131,8 @@ export function castLine(state, ctx, msg, emit, reject) {
   const tagged = p.taggedPeriods.includes(state.period);
   const titanEligible =
     ctx.titans.length > 0 &&
-    dHot <= ctx.hotspotRadius &&
-    periodTick < ctx.lockTick &&
+    dHot <= ctx.wakeCastRadius &&
+    periodTick < ctx.wakeCloseTick &&
     !tagged &&
     state.tick >= state.titanLockoutUntilTick;
   if (p.hold.length >= launch.hold && !titanEligible) {
@@ -195,7 +188,7 @@ function castFish(state, ctx, emit, x, y, zone, hs) {
   const combat = ctx.combat;
   const luck = p.eff[STAT.LUCK];
   const dHot = Math.sqrt((x - hs.x) * (x - hs.x) + (y - hs.y) * (y - hs.y));
-  const inWake = dHot <= ctx.hotspotRadius;
+  const inWake = dHot <= ctx.wakeCastRadius;
   let sp = null;
   let bestK = Infinity;
   for (const s of ctx.speciesList) {
@@ -335,8 +328,8 @@ export function tickCast(state, ctx, emit) {
 }
 
 /**
- * Hush (tickInPeriod === lockTick): a not-yet-hooked Titan line cancels
- * calmly with S_REEL_IN {reason:'hush'} — no lockout, no spook, no missed.
+ * Wake close (tickInPeriod === wakeCloseTick): a not-yet-hooked Titan line
+ * cancels calmly with S_REEL_IN {reason:'hush'} — no lockout, no spook, no missed.
  */
 export function cancelTitanAtHush(state, emit) {
   const c = state.cast;

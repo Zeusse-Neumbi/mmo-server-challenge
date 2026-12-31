@@ -3,11 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { DATA, makeAdapter, join } from './sim-helpers.mjs';
+import { DATA, makeAdapter, join, advanceTicks } from './sim-helpers.mjs';
 import { GameClient } from '../js/client.js';
 import { handleSimEvent, syncTideCues } from '../js/ui/events.js';
 import { createInput } from '../js/ui/input.js';
-import { updateFightUi, hudRootHtml } from '../js/ui/hud.js';
+import { updateFightUi, updateHud, hudRootHtml } from '../js/ui/hud.js';
 import { renderHudOverlays } from '../js/ui/hud-overlays.js';
 import * as radio from '../js/ui/radio.js';
 import { patchSheetClock } from '../js/ui/sheet-live.js';
@@ -122,8 +122,37 @@ test('tide cues fire at Hush five seconds and on fight phase changes; boot retry
     globalThis.document = { getElementById: (id) => id === 'boot-layer' ? layer : null }; globalThis.window = { location: { reload: () => { reloads += 1; } } }; console.error = () => {};
     const { bootError } = await import('../js/main.js'); bootError(new Error('offline')); assert.match(layer.innerHTML, /data-act="retry-boot"/); onClick(); assert.equal(reloads, 1);
   } finally { console.error = prevErr; globalThis.document = prevD; globalThis.window = prevW; }
-  const app = createApp({ root: null, data: DATA }), cast = []; app.client = { castAt: (x, y) => cast.push([x, y]) }; app.view = { phase: 'open', player: { x: 0, y: 0, taggedThisPeriod: false, dirX: 1, dirY: 0 }, hotspot: { x: 280, y: 0, radius: 200, atollName: 'Wake' } };
-  app.performPrimary({ act: 'cast' }); assert.deepEqual(cast, [[80, 0]], 'Wake-in-reach cast clamps at 80 m');
+  const app = createApp({ root: null, data: DATA }), cast = []; app.client = { castAt: (x, y) => cast.push([x, y]) }; app.view = { phase: 'open', periodTick: 100, wakeCloseTick: 1140, player: { x: 0, y: 0, taggedThisPeriod: false, dirX: 1, dirY: 0 }, hotspot: { x: 280, y: 0, radius: 200, wakeCastRadius: 280, atollName: 'Wake' } };
+  app.performPrimary({ act: 'cast' }); assert.deepEqual(cast, [[160, 0]], 'Wake-in-reach cast clamps at 160 m');
+  cast.length = 0; app.view = { ...app.view, periodTick: 1140 };
+  app.performPrimary({ act: 'cast' }); assert.deepEqual(cast, [[70, 0]], 'wake closed at 1140 falls back to 70 m cast');
+});
+test('HUD wake chip and hush audio switch at wake close 1140, not at Tidebook close 1000', () => {
+  const prevDoc = globalThis.document; globalThis.document = { getElementById: () => null };
+  try {
+    const { adapter } = makeAdapter({ seed: 42 }); join(adapter);
+    const hs = adapter.getView().hotspot;
+    adapter.devSetPosition(hs.x > 8000 ? hs.x - 2000 : hs.x + 2000, hs.y);
+    advanceTicks(adapter, 1050);
+    const chip = { hidden: true, className: '', innerHTML: '', setAttribute() {} };
+    const app = { data: DATA, layout: 'phone', screen: 'world', view: adapter.getView(), client: { getFightView: () => null }, root: { dataset: {} }, hudEls: { 'wake-chip': chip }, prefs: {}, ui: {}, hint: null, sfx() {}, haptic() {}, invalidate() {} };
+    const hushCalls = []; app.sound = { setHush: (on) => hushCalls.push(on) };
+    assert.equal(app.view.periodTick, 1050);
+    updateHud(app);
+    assert.equal(chip.hidden, false);
+    assert.match(chip.innerHTML, /THE WAKE · LAST CASTS/);
+    assert.match(chip.innerHTML, /Wardens/);
+    assert.doesNotMatch(chip.innerHTML, /TITAN DIVING/);
+    assert.doesNotMatch(chip.className, /is-hush/);
+    syncTideCues(app, null); assert.equal(hushCalls.at(-1), false, 'last-casts window keeps hush audio off');
+    handleSimEvent(app, { type: 'S_PHASE', phase: 'hush', tickInPeriod: 1000 }); assert.equal(hushCalls.at(-1), false, 'Hush phase at 1000 does not duck audio');
+    advanceTicks(adapter, 90); app.view = adapter.getView();
+    assert.equal(app.view.periodTick, 1140);
+    updateHud(app);
+    assert.match(chip.innerHTML, /TITAN DIVING/);
+    assert.match(chip.className, /is-hush/);
+    syncTideCues(app, null); assert.equal(hushCalls.at(-1), true, 'wake close turns hush audio on');
+  } finally { globalThis.document = prevDoc; }
 });
 test('fresh sheet render drops stale <details open> while non-fresh rerenders preserve it', () => {
   const prevDoc = globalThis.document;

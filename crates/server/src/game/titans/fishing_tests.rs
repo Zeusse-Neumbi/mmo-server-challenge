@@ -117,17 +117,61 @@ fn core_move_cancels_cast_and_fight() {
     assert!(w.titans.as_ref().unwrap().players[&slot].fight.is_none());
 }
 #[test]
-fn hush_calm_cancels_titan_cast_without_lockout_spook_or_missed() {
-    let (mut w, slot) = titan_world(); w.tick = 999; assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
-    let evs = tick_at(&mut w, slot, 1000); assert!(matches!(evs.as_slice(), [TitansEvt::TideLocked { .. }, TitansEvt::ReelIn { reason: 1, titan_id: 0 }]), "{evs:?}");
+fn wake_close_calm_cancels_titan_cast_without_lockout_spook_or_missed() {
+    let (mut w, slot) = titan_world(); w.tick = 999;
+    assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
+    let evs = tick_at(&mut w, slot, 1000);
+    assert!(evs.iter().any(|e| matches!(e, TitansEvt::TideLocked { .. })), "Tidebook locks at 1000: {evs:?}");
+    assert!(!evs.iter().any(|e| matches!(e, TitansEvt::ReelIn { .. })), "Titan cast survives tick 1000: {evs:?}");
+    assert!(w.titans.as_ref().unwrap().players[&slot].cast.is_some());
+    send(&mut w, slot, &TitansCmd::ReelIn);
+    w.tick = 1050;
+    assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })), "Titan cast succeeds between lockTick 1000 and wakeCloseTick 1140");
+    send(&mut w, slot, &TitansCmd::ReelIn);
+    w.tick = 1135; assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
+    let evs = tick_at(&mut w, slot, 1139);
+    assert!(!evs.iter().any(|e| matches!(e, TitansEvt::ReelIn { .. })), "Titan line stays out until wake close: {evs:?}");
+    assert!(w.titans.as_ref().unwrap().players[&slot].cast.is_some());
+    let evs = tick_at(&mut w, slot, 1140);
+    assert_eq!(evs, vec![TitansEvt::ReelIn { reason: 1, titan_id: 0 }]);
     let tp = &w.titans.as_ref().unwrap().players[&slot]; assert!(tp.cast.is_none() && tp.titan_lockout_until == 0 && tp.fight.is_none());
 }
 #[test]
-fn hush_tick_hook_calm_cancels_before_simulate() {
-    let (mut w, slot) = titan_world(); w.tick = 999; assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
-    { let c = w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap().cast.as_mut().unwrap(); c.phase = 1; c.deadline_tick = 1005; } w.tick = 1000;
+fn wake_close_skipped_tick_still_cancels_on_1141() {
+    let (mut w, slot) = titan_world(); w.tick = 1135;
+    assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
+    let evs = tick_at(&mut w, slot, 1139);
+    assert!(evs.iter().any(|e| matches!(e, TitansEvt::TideLocked { .. })) && !evs.iter().any(|e| matches!(e, TitansEvt::ReelIn { .. })));
+    let evs = tick_at(&mut w, slot, 1141);
+    assert_eq!(evs, vec![TitansEvt::ReelIn { reason: 1, titan_id: 0 }]);
+    let tp = &w.titans.as_ref().unwrap().players[&slot]; assert!(tp.cast.is_none() && tp.titan_lockout_until == 0 && tp.fight.is_none());
+}
+#[test]
+fn wake_close_tick_hook_calm_cancels_before_simulate() {
+    let (mut w, slot) = titan_world(); w.tick = 1135; assert!(matches!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }).last(), Some(TitansEvt::CastOk { kind: 1, .. })));
+    { let c = w.titans.as_mut().unwrap().players.get_mut(&slot).unwrap().cast.as_mut().unwrap(); c.phase = 1; c.deadline_tick = 1145; } w.tick = 1140;
     assert_eq!(send(&mut w, slot, &TitansCmd::Hook), vec![TitansEvt::ReelIn { reason: 1, titan_id: 0 }]);
     let tp = &w.titans.as_ref().unwrap().players[&slot]; assert!(tp.cast.is_none() && tp.fight.is_none() && tp.titan_lockout_until == 0);
+}
+#[test]
+fn wake_cast_radius_and_close_tick_boundaries() {
+    let (mut w, slot) = titan_world(); w.tick = 100; w.xs[slot] = 670.0; w.ys[slot] = 500.0;
+    let evs = send(&mut w, slot, &TitansCmd::Cast { x: 770.0, y: 500.0 });
+    assert!(matches!(evs.last(), Some(TitansEvt::CastOk { kind: 1, .. })), "d_hot 270 is inside wakeCastRadius: {evs:?}");
+    let (mut w2, s2) = titan_world(); w2.tick = 100; w2.xs[s2] = 690.0; w2.ys[s2] = 500.0;
+    let evs = send(&mut w2, s2, &TitansCmd::Cast { x: 790.0, y: 500.0 });
+    assert!(matches!(evs.last(), Some(TitansEvt::CastOk { kind: 0, .. })), "d_hot 290 falls back to fish: {evs:?}");
+    let (mut w3, s3) = titan_world(); w3.tick = 1140;
+    let evs = send(&mut w3, s3, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    assert!(matches!(evs.last(), Some(TitansEvt::CastOk { kind: 0, .. })), "wake close tick 1140 falls back to fish: {evs:?}");
+}
+#[test]
+fn cast_range_boundaries_155_and_165() {
+    let (mut w, slot) = fish_world(); w.tick = 100;
+    let evs = send(&mut w, slot, &TitansCmd::Cast { x: 655.0, y: 500.0 });
+    assert!(matches!(evs.last(), Some(TitansEvt::CastOk { kind: 0, zone: 0, .. })), "155 u cast accepted: {evs:?}");
+    send(&mut w, slot, &TitansCmd::ReelIn);
+    assert_eq!(send(&mut w, slot, &TitansCmd::Cast { x: 665.0, y: 500.0 }), vec![TitansEvt::Reject { cmd_kind: 1, reason: TitansReject::OutOfRange, message: String::new() }]);
 }
 #[test]
 fn open_map_cast_uses_archipelago_water() {
@@ -172,7 +216,9 @@ fn fail_closed_casts_reel_and_toggles_reject() {
     w.xs[slot] = 10.0; w.ys[slot] = 500.0;
     assert_eq!(send(&mut w, slot, &TitansCmd::Cast { x: -5.0, y: 500.0 }), vec![rej(1, TitansReject::NotWater)]);
     w.xs[slot] = 940.0; w.ys[slot] = 500.0;
-    assert_eq!(send(&mut w, slot, &TitansCmd::Cast { x: 1000.0, y: 500.0 }), vec![rej(1, TitansReject::ZoneLocked)]);
+    let clamped = send(&mut w, slot, &TitansCmd::Cast { x: 1000.0, y: 500.0 });
+    assert!(matches!(clamped.last(), Some(TitansEvt::CastOk { kind: 0, zone: 0, .. })), "Skiff zone-1 cast clamps to zone 0: {clamped:?}");
+    assert_eq!(send(&mut w, slot, &TitansCmd::ReelIn), vec![TitansEvt::ReelIn { reason: 0, titan_id: 0xFF }]);
     w.xs[slot] = 500.0; w.ys[slot] = 500.0; w.dirs[slot] = (1.0, 0.0);
     assert_eq!(send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 }), vec![rej(1, TitansReject::BadState)]);
     w.dirs[slot] = (0.0, 0.0);

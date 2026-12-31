@@ -199,14 +199,14 @@ test('C_MOVE: unit direction, fixed 5 u/tick, stop, clamp to world, world-view f
   adapter.send({ type: 'C_MOVE', dx: 0, dy: 0 });
 });
 
-test('casting rejects: OUT_OF_RANGE, BAD_STATE (moving/line out), NOT_WATER, ZONE_LOCKED, BAD_INPUT, COOLER_FULL', () => {
+test('casting rejects: OUT_OF_RANGE, BAD_STATE (moving/line out), NOT_WATER, BAD_INPUT, COOLER_FULL; zones clamp', () => {
   const { adapter, events } = makeAdapter({ seed: 42 });
   join(adapter);
   const rej = () => lastOf(events, 'S_REJECT');
   const cast = (x, y) => { clearEvents(events); adapter.send({ type: 'C_CAST', x, y }); return lastOf(events, 'S_REJECT'); };
   let p = adapter.getView().player;
 
-  assert.equal(cast(p.x + 81, p.y).reason, 'OUT_OF_RANGE');
+  assert.equal(cast(p.x + 161, p.y).reason, 'OUT_OF_RANGE');
   assert.equal(cast('x', p.y).reason, 'BAD_INPUT');
   assert.equal(cast(p.x + 40, p.y), null, 'valid cast accepted');
   assert.equal(lastOf(events, 'S_CAST_OK').kind, 'fish');
@@ -224,15 +224,18 @@ test('casting rejects: OUT_OF_RANGE, BAD_STATE (moving/line out), NOT_WATER, ZON
   assert.equal(cast(p.x + 40, p.y).reason, 'BAD_STATE', 'stop to cast');
   adapter.send({ type: 'C_MOVE', dx: 0, dy: 0 });
 
-  // not water: within 80 u but outside the world bounds
+  // not water: within cast range but outside the world bounds
   adapter.devSetPosition(10, 10);
   assert.equal(cast(-5, 10).reason, 'NOT_WATER');
 
-  // zone locked: zone 1 water (600 u from atoll centre) needs the Bay Survey Launch
+  // open-water zones clamp to the Skiff's zone 0 instead of locking casts
   adapter.devSetPosition(500 + 600, 500);
-  const zr = cast(500 + 630, 500);
-  assert.equal(zr.reason, 'ZONE_LOCKED');
-  assert.match(zr.message, /Bay Survey Launch/);
+  clearEvents(events);
+  adapter.send({ type: 'C_CAST', x: 500 + 630, y: 500 });
+  const zc = lastOf(events, 'S_CAST_OK');
+  assert.equal(zc.kind, 'fish');
+  assert.equal(zc.zone, 0);
+  adapter.send({ type: 'C_REEL_IN' });
 
   // hold full blocks an ordinary cast
   adapter.devSetPosition(760, 760);
@@ -242,6 +245,14 @@ test('casting rejects: OUT_OF_RANGE, BAD_STATE (moving/line out), NOT_WATER, ZON
   assert.equal(cast(800, 760), null);
 });
 
+test('wakeCastRadius boundary: dHot 270 is a Titan cast, 290 is ordinary fishing', () => {
+  for (const [d, kind] of [[270, 'titan'], [290, 'fish']]) {
+    const { adapter, events } = makeAdapter({ seed: 42 }); join(adapter);
+    const hs = adapter.getView().hotspot; adapter.devSetPosition(hs.x + d - 100, hs.y); clearEvents(events);
+    adapter.send({ type: 'C_CAST', x: hs.x + d, y: hs.y });
+    const ok = lastOf(events, 'S_CAST_OK'); assert.ok(ok && ok.kind === kind && adapter.getView().cast.zone === 0, `dHot ${d} -> ${kind}`);
+  }
+});
 test('fish cast → nibbles → bite → hook → replayed fight → S_CAUGHT → dock & sell', () => {
   const { adapter, events } = makeAdapter({ seed: 42 });
   join(adapter);

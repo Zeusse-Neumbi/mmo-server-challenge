@@ -1,5 +1,5 @@
 // Sim event → app side effects (toasts, live-region copy, cards, onboarding).
-import { announce, money, fmtChits, fmtLb, fmtClock, esc } from './dom.js';
+import { announce, money, fmtChits, fmtLb, fmtClock, esc, wakeDiving } from './dom.js';
 import { settlementSentence } from './hud-overlays.js';
 import { nearestStation, updateRadioStrip } from './hud.js';
 import { appendLive as appendRadioLine } from './radio.js';
@@ -9,7 +9,7 @@ const STAMP_NAMES = ['Sighted', 'Documented', 'Certified'];
 
 const REASONS = {
   BAD_STATE: 'Not right now.', BAD_INPUT: 'That didn’t go through. Try again.',
-  OUT_OF_RANGE: 'Too far. Cast within 80 m.', NOT_WATER: 'That’s not fishable water.',
+  OUT_OF_RANGE: 'Too far. Cast within 160 m.', NOT_WATER: 'That’s not fishable water.',
   ZONE_LOCKED: 'Needs a bigger launch for that water.', COOLER_FULL: 'Hold full — dock at a station to sell.',
   STOP_TO_CAST: 'Stop to cast.', NOT_AT_TOWN: 'Dock within 140 m of a station to trade.',
   EMPTY: 'Your hold is empty. The Quartermaster is not offended.', NO_MONEY: 'Not enough cash.',
@@ -76,7 +76,8 @@ export function handleSimEvent(app, ev) {
       if (app.screen === 'join') app.enterWorld();
       break;
     case 'S_PHASE': {
-      if (app.sound && app.sound.setHush) app.sound.setHush(ev.phase === 'hush');
+      const wakeClose = app.data.gameplay.world.wakeCloseTick ?? app.data.gameplay.tidebook.lockTick;
+      if (app.sound && app.sound.setHush) app.sound.setHush(ev.phase === 'hush' && (ev.tickInPeriod ?? 0) >= wakeClose);
       if (ev.phase === 'lastcall') { app.sfx('phase'); announce('Last call. Books close in 5 seconds.'); }
       else if (ev.phase === 'hush') { app.sfx('lock'); app.haptic('tick'); }
       break;
@@ -232,7 +233,7 @@ export function handleSimEvent(app, ev) {
 
 export function syncTideCues(app, fv) {
   const v = app.view;
-  if (app.sound && app.sound.setHush) app.sound.setHush(!!(v && v.phase === 'hush'));
+  if (app.sound && app.sound.setHush) app.sound.setHush(wakeDiving(v, app.data));
   if (v && v.phase === 'hush' && v.secondsToTurn <= 5 && v.secondsToTurn > 0) {
     const key = `${v.period}:5`;
     if (app._fiveSecPeriod !== key) { app._fiveSecPeriod = key; app.sfx('tick2'); app.haptic('tick2'); announce('Five seconds.'); }

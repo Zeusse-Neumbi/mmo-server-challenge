@@ -1,7 +1,7 @@
 // S4 Archipelago Chart — live positions, Wake, candidates and Set course.
 import { icon } from './icons.js';
 import { crest } from './marks.js';
-import { esc, fmtClock, fmtTide } from './dom.js';
+import { esc, fmtClock, fmtTide, wakeDiving } from './dom.js';
 import { surface, scrim, sheetClock } from './surface.js';
 import { nearestStation } from './hud.js';
 
@@ -12,7 +12,7 @@ export const maxPan = (z) => Math.max(0, ((Number(z) || 1) - 1) / 2) * 100;
 const clampPan = (x, z) => { const lim = maxPan(z); return Math.max(-lim, Math.min(lim, Number(x) || 0)); };
 
 function mapSvg(app) {
-  const v = app.view, p = v.player, hs = v.hotspot, hush = v.phase === 'hush';
+  const v = app.view, p = v.player, hs = v.hotspot, diving = wakeDiving(v, app.data);
   const sel = app.sheet.sel;
   const cands = v.tidebook.candidates || [];
   const visited = p.stationsVisited;
@@ -24,7 +24,7 @@ function mapSvg(app) {
   // candidate rays
   for (const c of cands) {
     const a = app.data.atolls[c.atoll];
-    s += `<line x1="${mx(hs.x)}" y1="${my(hs.y)}" x2="${mx(a.cx)}" y2="${my(a.cy)}" stroke="${hush ? 'rgba(201,197,184,0.22)' : 'rgba(231,184,92,0.5)'}" stroke-width="1.3" stroke-dasharray="4 5"/>`;
+    s += `<line x1="${mx(hs.x)}" y1="${my(hs.y)}" x2="${mx(a.cx)}" y2="${my(a.cy)}" stroke="${diving ? 'rgba(201,197,184,0.22)' : 'rgba(231,184,92,0.5)'}" stroke-width="1.3" stroke-dasharray="4 5"/>`;
   }
   // course / pin line
   const course = app.client && app.client.course, pin = app.client && app.client.pin;
@@ -46,8 +46,8 @@ function mapSvg(app) {
   }
   // Wake
   const wx = mx(hs.x), wy = my(hs.y);
-  s += `<g opacity="${hush ? 0.55 : 1}"><circle cx="${wx}" cy="${wy}" r="21" fill="none" stroke="${hush ? '#9A968A' : '#E7B85C'}" stroke-width="2" stroke-dasharray="${hush ? '3 5' : '6 4'}"/><circle cx="${wx}" cy="${wy}" r="12" fill="rgba(231,184,92,0.22)"/>
-    <text x="${wx}" y="${wy - 27}" text-anchor="middle" fill="${hush ? '#C9C5B8' : '#E7B85C'}" font-family="IBM Plex Mono, monospace" font-size="9" font-weight="600">${hush ? 'THE HUSH' : 'WAKE · ' + esc(v.titan.name).toUpperCase()}</text></g>`;
+  s += `<g opacity="${diving ? 0.55 : 1}"><circle cx="${wx}" cy="${wy}" r="21" fill="none" stroke="${diving ? '#9A968A' : '#E7B85C'}" stroke-width="2" stroke-dasharray="${diving ? '3 5' : '6 4'}"/><circle cx="${wx}" cy="${wy}" r="12" fill="rgba(231,184,92,0.22)"/>
+    <text x="${wx}" y="${wy - 27}" text-anchor="middle" fill="${diving ? '#C9C5B8' : '#E7B85C'}" font-family="IBM Plex Mono, monospace" font-size="9" font-weight="600">${diving ? 'THE HUSH' : 'WAKE · ' + esc(v.titan.name).toUpperCase()}</text></g>`;
   // player
   s += `<g><circle cx="${mx(p.x)}" cy="${my(p.y)}" r="8" fill="#F5F4ED" stroke="#141413" stroke-width="2"/><circle cx="${mx(p.x)}" cy="${my(p.y)}" r="2.5" fill="#E7B85C"/><text x="${mx(p.x) + 11}" y="${my(p.y) + 3}" fill="#F5F4ED" font-family="Public Sans, sans-serif" font-size="10" font-weight="600">You</text></g>
     </svg>`;
@@ -55,11 +55,11 @@ function mapSvg(app) {
 }
 
 function legend() {
-  return `<ul class="legend-list"><li><span class="lg-glyph lg-wake" aria-hidden="true"></span> Wake · gold ring</li><li><span class="lg-glyph lg-you" aria-hidden="true">▲</span> You</li><li><span class="lg-glyph lg-warden" aria-hidden="true"></span> Warden fleet</li><li><span class="lg-glyph lg-station" aria-hidden="true">3</span> Station medallion</li><li><span class="lg-glyph lg-vis" aria-hidden="true">1</span> Visited</li><li><span class="lg-glyph lg-unvis" aria-hidden="true">9</span> Not yet visited</li><li><span class="lg-glyph lg-range" aria-hidden="true"></span> 200 m Wake · 250 m crowd · 140 m dock</li></ul>`;
+  return `<ul class="legend-list"><li><span class="lg-glyph lg-wake" aria-hidden="true"></span> Wake · gold ring</li><li><span class="lg-glyph lg-you" aria-hidden="true">▲</span> You</li><li><span class="lg-glyph lg-warden" aria-hidden="true"></span> Warden fleet</li><li><span class="lg-glyph lg-station" aria-hidden="true">3</span> Station medallion</li><li><span class="lg-glyph lg-vis" aria-hidden="true">1</span> Visited</li><li><span class="lg-glyph lg-unvis" aria-hidden="true">9</span> Not yet visited</li><li><span class="lg-glyph lg-range" aria-hidden="true"></span> 200 m Wake (280 m cast) · 250 m crowd · 140 m dock</li></ul>`;
 }
 
 function info(app) {
-  const v = app.view, p = v.player, hs = v.hotspot, hush = v.phase === 'hush';
+  const v = app.view, p = v.player, hs = v.hotspot, diving = wakeDiving(v, app.data);
   const sel = app.sheet.sel != null ? app.sheet.sel : nearestStation(v, app.data.atolls).index;
   const a = app.data.atolls[sel] || app.data.atolls[0];
   const dist = Math.hypot(a.cx - p.x, a.cy - p.y), ang = COMP(a.cx - p.x, a.cy - p.y);
@@ -69,7 +69,7 @@ function info(app) {
       <div class="cs-main"><span class="dossier-kicker">Selected station · REF ${String(sel + 1).padStart(2, '0')}/16</span><b>${esc(a.name)} · ${esc(a.station)}</b><span>${dist <= app.data.gameplay.world.dockRadius ? 'You are docked here' : `${Math.round(dist)} m ${ang} from you`}${v.player.stationsVisited[sel] ? ' · visited' : ' · not yet visited'}</span></div>
       <button type="button" class="btn btn--primary" data-act="chart-course" data-fkey="chart-course" data-atoll="${sel}">Set course</button>
     </div>
-    <p class="chart-nearest">${icon('pin', 'ic ic--sm')} <span>Nearest station: ${esc(near.atoll.name)} · ${Math.round(near.dist)} m ${COMP(near.atoll.cx - p.x, near.atoll.cy - p.y)}. ${hush ? `The Hush — tide turns in <span data-live="turn">${fmtClock(v.secondsToTurn)}</span>.` : `Wake at ${esc(hs.atollName)} · ${esc(v.titan.name)} · ${v.wakeCrowd} Wardens.`}</span></p>
+    <p class="chart-nearest">${icon('pin', 'ic ic--sm')} <span>Nearest station: ${esc(near.atoll.name)} · ${Math.round(near.dist)} m ${COMP(near.atoll.cx - p.x, near.atoll.cy - p.y)}. ${diving ? `The Hush — tide turns in <span data-live="turn">${fmtClock(v.secondsToTurn)}</span>.` : `Wake at ${esc(hs.atollName)} · ${esc(v.titan.name)} · ${v.wakeCrowd} Wardens.`}</span></p>
     <p class="chart-cands"><b>Tidebook candidates:</b> ${cands.length ? cands.map((c) => `${esc((app.data.atolls[c.atoll] || {}).name || '')} ${c.percent}% · ${Number(c.multiplier).toFixed(2)}×`).join(' · ') : '—'}</p>`;
 }
 

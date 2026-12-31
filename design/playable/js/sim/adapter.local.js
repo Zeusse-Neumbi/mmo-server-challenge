@@ -69,7 +69,7 @@
 //
 // Events emitted between ticks (send) or during a tick (advance) are queued
 // and delivered synchronously, in order, before send()/advance() returns.
-// At the Hush (tickInPeriod 1000) a Titan line that is not hooked yet is
+// At wake close (tickInPeriod 1140) a Titan line that is not hooked yet is
 // cancelled calmly with S_REEL_IN {reason:'hush'} (no spook, no lockout).
 // view.bots is the live bot fleet array for the renderer; every other view
 // field is a fresh snapshot. A dev:true option adds test-only helpers
@@ -259,13 +259,13 @@ export function createLocalAdapter(options = {}) {
     } else if (periodTick === ctx.lockTick) {
       emit({ type: 'S_PHASE', period: state.period, phase: 'hush', tickInPeriod: periodTick, label: phaseLabel('hush') });
       tideOnLock(state, ctx, emit);
-      cancelTitanAtHush(state, emit);
       const n = Math.ceil((ctx.periodTicks - periodTick) / ctx.tickHz);
       feedEmit('HUSH', { n });
       feedEmit('TIDEBOOK_CLOSED', { n });
     } else if (periodTick === ctx.standByTick) {
       feedEmit('STAND_BY', { n: 3 });
     }
+    if (periodTick >= ctx.wakeCloseTick) cancelTitanAtHush(state, emit);
 
     // 2. Player movement (fixed core speed, f32 like core::step_terrain).
     if (p.dirX !== 0 || p.dirY !== 0) {

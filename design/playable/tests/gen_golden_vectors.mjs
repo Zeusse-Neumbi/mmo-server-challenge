@@ -256,9 +256,10 @@ function economyFamily(ctx) {
   ];
   return { gating, revealPick, pity };
 }
-function castTimerCase(ctx, label, { seed = DATA.gameplay.demoSeed, tick = 0, firstCastDone = false, player = null, cast }) {
+function castTimerCase(ctx, label, { seed = DATA.gameplay.demoSeed, tick = 0, firstCastDone = false, launchLevel = 0, player = null, cast }) {
   const state = createInitialState(ctx, { seed, callSign: 'Warden 27' });
   state.tick = tick; state.firstCastDone = firstCastDone;
+  state.player.launchLevel = launchLevel;
   if (player) { state.player.x = player.x; state.player.y = player.y; }
   const rngInitialState = state.rng.s.toString();
   castLine(state, ctx, cast, () => {}, () => {});
@@ -330,8 +331,10 @@ function rulesFamily(ctx) {
     castTimerCase(ctx, 'fish-first-cast', { cast: { x: 760, y: 760 } }),
     castTimerCase(ctx, 'fish-repeat-cast', { tick: 100, firstCastDone: true, cast: { x: 760, y: 760 } }),
     castTimerCase(ctx, 'fish-nibbles', { seed: 42, cast: { x: 760, y: 760 } }),
+    castTimerCase(ctx, 'fish-zone2-clamped-skiff', { launchLevel: 0, player: { x: 2000, y: 2000 }, cast: { x: 2000, y: 2000 } }),
     castTimerCase(ctx, 'titan-first-cast', { player: { x: hs.x + 10, y: hs.y + 10 }, cast: { x: hs.x, y: hs.y } }),
   ];
+  if (biteTimers.find((v) => v.label === 'fish-zone2-clamped-skiff').castState.zone !== 0) throw new Error('Skiff Zone-2 cast must clamp to zone 0');
   return { statEff, statEffs, fightDifficulty, fightParams, hookWindowMs, speciesWeight, pickSpecies, rollWeight, fishValueCents, bountyCents, wakeRows, rollTitanWeight, boxPriceCents, boxOdds, tierFromU, rollBand, boostAmount, biteTimers };
 }
 export function generateGoldenVectors() {

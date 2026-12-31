@@ -5268,6 +5268,42 @@
         }
       },
       {
+        "label": "fish-zone2-clamped-skiff",
+        "seed": 45,
+        "tick": 0,
+        "firstCastDone": false,
+        "player": {
+          "x": 2000,
+          "y": 2000,
+          "launchLevel": 0,
+          "eff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "cast": {
+          "x": 2000,
+          "y": 2000
+        },
+        "rngInitialState": "1734438216",
+        "rngAfterState": "7681369317645958724",
+        "castState": {
+          "kind": "fish",
+          "zone": 0,
+          "speciesId": 0,
+          "weightHundredths": 160,
+          "band": 0,
+          "difficulty": 0.15,
+          "windowMs": 1350,
+          "biteTick": 50,
+          "nibbles": []
+        }
+      },
+      {
         "label": "titan-first-cast",
         "seed": 45,
         "tick": 0,

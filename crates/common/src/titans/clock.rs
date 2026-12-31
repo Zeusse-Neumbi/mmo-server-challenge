@@ -11,6 +11,7 @@ pub fn hotspot_margin() -> f64 { titans_data().gameplay.world.hotspot_margin }
 pub fn hotspot_max_jump() -> f64 { titans_data().gameplay.world.hotspot_max_jump }
 pub fn world_size() -> f64 { titans_data().gameplay.world.size }
 pub fn lock_tick() -> i64 { titans_data().gameplay.tidebook.lock_tick as i64 }
+pub fn wake_close_tick() -> i64 { titans_data().gameplay.world.wake_close_tick as i64 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase { Surfacing, Open, LastCall, Hush }
 impl Phase {

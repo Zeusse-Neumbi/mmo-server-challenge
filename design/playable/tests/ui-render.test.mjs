@@ -149,10 +149,21 @@ test('Tide Forecast shows the hook rule, gated crowd line and tagged state', () 
   join(adapter);
   const app = makeApp(adapter);
   let html = forecast.render(app);
-  assert.match(html, /Titan hooks close at 0:50\./);
-  assert.match(html, /Gold ring · 200 m\./);
+  assert.match(html, /Titan hooks close at 0:57\./);
+  assert.match(html, /Tidebook books close at 0:50/);
+  assert.match(html, /200 m Wake · 280 m cast ring\./);
   assert.doesNotMatch(html, /Wardens at the Wake · /);
   assert.doesNotMatch(html, /Tagged this tide/);
+
+  // Last casts (1000..1139) keep the Wake live; only from wake close (1140) is it quiet.
+  app.view = { ...app.view, phase: 'hush', periodTick: 1050, wakeCloseTick: 1140 };
+  html = forecast.render(app);
+  assert.match(html, /THE WAKE · LAST CASTS/);
+  assert.doesNotMatch(html, /Wake is quiet/);
+  app.view = { ...app.view, periodTick: 1140 };
+  html = forecast.render(app);
+  assert.match(html, /The Hush — the Wake is quiet\./);
+  app.view = adapter.getView();
 
   const hs = app.view.hotspot;
   adapter.devSetPosition(hs.x + 20, hs.y + 20);

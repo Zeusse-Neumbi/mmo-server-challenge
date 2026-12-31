@@ -42,14 +42,17 @@ test('launches: docked, strictly next tier, price in cents, hold cap, zone unloc
   assert.equal(send({ type: 'C_BUY_LAUNCH', level: 1 }).reason, 'ALREADY_OWNED');
   assert.equal(send({ type: 'C_BUY_LAUNCH', level: 2 }).reason, 'NO_MONEY');
 
-  // zone 1 is now open for casting, zone 2 is not
+  // launch 1 opens zone 1; zone 2 casts clamp to the owned launch's zoneMax
   adapter.devSetPosition(500 + 600, 500);
   clearEvents(events);
   adapter.send({ type: 'C_CAST', x: 500 + 630, y: 500 });
   assert.equal(lastOf(events, 'S_CAST_OK').zone, 1);
   adapter.send({ type: 'C_REEL_IN' });
   adapter.devSetPosition(500 + 1200, 500);
-  assert.equal(send({ type: 'C_CAST', x: 500 + 1230, y: 500 }).reason, 'ZONE_LOCKED');
+  clearEvents(events);
+  adapter.send({ type: 'C_CAST', x: 500 + 1230, y: 500 });
+  assert.equal(lastOf(events, 'S_CAST_OK').zone, 1);
+  adapter.send({ type: 'C_REEL_IN' });
 
   // buy tier 2
   docked(adapter);

@@ -64,6 +64,10 @@ pub fn hold_cap(launch_level: u8) -> u32 {
 pub fn zone_allowed(launch_level: u8, zone: u8) -> bool {
     let ls = &titans_data().crates.launches; zone <= ls.get(launch_level as usize).unwrap_or(&ls[0]).zone_max
 }
+/// Castable zone after clamping open water to the owned launch's zoneMax.
+pub fn effective_zone(launch_level: u8, water_zone: u8) -> u8 {
+    let ls = &titans_data().crates.launches; water_zone.min(ls.get(launch_level as usize).unwrap_or(&ls[0]).zone_max)
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SellResult { pub count: usize, pub total_cents: u64, pub cash_cents: u64 }
 /// Sell the whole hold (docked only).

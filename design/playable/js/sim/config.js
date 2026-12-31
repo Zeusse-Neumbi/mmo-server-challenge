@@ -88,6 +88,7 @@ export function buildContext(data) {
   const surfacingEnd = phaseTicks.surfacingEnd ?? SURFACING_END_TICK;
   const openEnd = phaseTicks.openEnd ?? OPEN_END_TICK;
   const lastCallEnd = phaseTicks.lastCallEnd ?? LOCK_TICK;
+  const lockTick = Math.min(lastCallEnd, tbCfg.lockTick ?? lastCallEnd);
 
   const ctx = {
     data,
@@ -101,13 +102,15 @@ export function buildContext(data) {
     fightHz: world.fightHz ?? 60,
     size,
     stepPerTick: (world.speed ?? 100) / tickHz,
-    castRange: world.castRange ?? 80,
+    castRange: world.castRange ?? 160,
     dockRadius: world.dockRadius ?? 140,
     hotspotRadius: world.hotspotRadius ?? 200,
+    wakeCastRadius: world.wakeCastRadius ?? world.hotspotRadius ?? 200,
+    wakeCloseTick: world.wakeCloseTick ?? lockTick,
     wakeCrowdRadius: world.wakeCrowdRadius ?? 250,
     surfacingEnd,
     openEnd,
-    lockTick: Math.min(lastCallEnd, tbCfg.lockTick ?? lastCallEnd),
+    lockTick,
     standByTick: Math.max(0, periodTicks - 3 * tickHz),
     geo,
     atolls,

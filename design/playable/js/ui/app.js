@@ -297,13 +297,13 @@ function makeMethods() {
       const c = this.client, v = this.view, p = v.player;
       switch (pi.act) {
         case 'cast': {
-          const hs = v.hotspot;
+          const hs = v.hotspot, world = this.data.gameplay.world;
           const toX = hs.x - p.x, toY = hs.y - p.y, toL = Math.hypot(toX, toY);
-          const wakeLive = v.phase !== 'hush' && !p.taggedThisPeriod && toL <= hs.radius + this.data.gameplay.world.castRange;
+          const wakeLive = v.periodTick < (world.wakeCloseTick ?? this.data.gameplay.tidebook.lockTick) && !p.taggedThisPeriod && toL <= (world.wakeCastRadius ?? hs.radius) + world.castRange;
           const len = Math.hypot(this.aimX || 0, this.aimY || 0);
           const dx = wakeLive ? (toL > 0.01 ? toX / toL : (p.dirX || 1)) : (len > 0.01 ? this.aimX / len : (p.dirX || 1));
           const dy = wakeLive ? (toL > 0.01 ? toY / toL : (p.dirY || 0)) : (len > 0.01 ? this.aimY / len : (p.dirY || 0));
-          const step = wakeLive ? Math.max(24, Math.min(80, toL || 60)) : 70;
+          const step = wakeLive ? Math.max(24, Math.min(world.castRange, toL || 60)) : 70;
           c.castAt(p.x + dx * step, p.y + dy * step);
           break;
         }

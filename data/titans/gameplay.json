@@ -10,7 +10,9 @@
     "hotspotMargin": 500,
     "hotspotMaxJump": 3000,
     "hotspotRadius": 200,
-    "castRange": 80,
+    "castRange": 160,
+    "wakeCastRadius": 280,
+    "wakeCloseTick": 1140,
     "dockRadius": 140,
     "wakeCrowdRadius": 250,
     "phaseTicks": {

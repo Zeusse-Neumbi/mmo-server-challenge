@@ -8,6 +8,7 @@ fn canonical_values_load_from_all_six_files() {
     assert_eq!(d.gameplay.demo_seed, 45);
     assert_eq!(d.gameplay.world.period_ticks, 1200);
     assert_eq!(d.gameplay.world.phase_ticks.open_end, 900);
+    assert_eq!((d.gameplay.world.cast_range, d.gameplay.world.wake_cast_radius, d.gameplay.world.wake_close_tick), (160.0, 280.0, 1140));
     assert_eq!(d.gameplay.tidebook.candidates_rays, 4096);
     assert_eq!((d.gameplay.tidebook.allowance_tenths, d.gameplay.tidebook.max_stake), (200, 25));
     assert!((d.gameplay.tidebook.return_rate - 0.95).abs() < 1e-12);
