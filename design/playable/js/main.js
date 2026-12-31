@@ -3,6 +3,26 @@ import { createApp } from './ui/app.js';
 
 const DATA = ['gameplay', 'species', 'atolls', 'titans', 'crates', 'feed'];
 
+export function resolveServerUrl(loc) {
+  if (!loc || !loc.host) return null;
+  const params = new URLSearchParams(loc.search || '');
+  if (params.get('local') === '1') return null;
+  const raw = params.get('server');
+  const wsBase = `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}`;
+  if (raw) {
+    let url;
+    try {
+      url = raw.startsWith('/') && !raw.startsWith('//') ? new URL(raw, wsBase) : new URL(raw);
+    } catch { return null; }
+    if ((url.protocol !== 'ws:' && url.protocol !== 'wss:') || !url.host) return null;
+    if (loc.protocol === 'https:' && url.protocol === 'ws:') return null;
+    return url.href;
+  }
+  const path = loc.pathname || '';
+  if (path === '/playable' || path.startsWith('/playable/')) return `${wsBase}/ws`;
+  return null;
+}
+
 async function loadData() {
   const pairs = await Promise.all(DATA.map(async (name) => {
     const res = await fetch(`./data/${name}.json`, { cache: 'no-store' });
@@ -42,6 +62,7 @@ async function run() {
   }
   const root = document.getElementById('app');
   const app = createApp({ root, data, seedOverride, debug: params.get('debug') === '1' });
+  app.serverUrl = resolveServerUrl(location);
   if (app.debug) {
     window.__oott = {
       app,
