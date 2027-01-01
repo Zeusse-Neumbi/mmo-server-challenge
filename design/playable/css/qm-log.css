@@ -141,12 +141,15 @@
 .log-standings { margin-bottom: 12px; border: 1px solid var(--brass-deep); border-radius: 6px; overflow: hidden; }
 .log-standings .zone-band { border: 0; border-bottom: 1px solid var(--brass-deep); border-radius: 0; }
 .standing-list { list-style: none; margin: 0; padding: 0; background: var(--paper-ivory); }
-.standing-row { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 10px; border-bottom: 1px solid var(--paper-edge); font-size: 13px; }
+.standing-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 40px; padding: 4px 10px; border-bottom: 1px solid var(--paper-edge); font-size: 13px; }
 .standing-row:last-child { border-bottom: 0; }
-.standing-pos { font-family: var(--font-mono); font-weight: 600; width: 20px; }
-.standing-name { flex: 1; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.standing-meta { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
+.standing-row .rank-badge { width: 24px; height: 24px; flex-shrink: 0; font-size: 9px; }
+.standing-pos { font-family: var(--font-mono); font-weight: 600; width: 20px; flex-shrink: 0; }
+.standing-name { flex: 1 1 80px; min-width: 0; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.standing-meta { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); white-space: normal; overflow-wrap: anywhere; }
 .log-standings .foot-note { margin: 6px 10px; }
+@media (max-width: 420px) { .standing-meta { flex-basis: 100%; } }
+.screen--narrow .standing-meta { flex-basis: 100%; }
 .zone-block { margin-bottom: 14px; }
 .zone-band { background: var(--paper-manila); border: 1px solid var(--paper-edge); border-radius: 6px; padding: 8px 10px; }
 .zone-band b { font-size: 14px; font-weight: 600; color: var(--ink); }

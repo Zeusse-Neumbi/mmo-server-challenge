@@ -76,6 +76,15 @@ test('wire codec: frames, client commands, server decoders, sync reassembly and 
   assert.equal(tp(25, (w) => { const e = (n) => { w.str('Ada').u8(0).u16(0).u32(0).u32(0); }; w.u8(6); for (let i = 0; i < 6; i++) e(i); w.u16(1).u16(1); }), null);
   assert.equal(tp(25, (w) => w.u8(1).str('Ada').u8(8).u16(0).u32(0).u32(0).u16(1).u16(1)), null);
   assert.equal(tp(25, (w) => w.u8(1).str('bad!').u8(0).u16(0).u32(0).u32(0).u16(1).u16(1)), null);
+  assert.equal(tp(25, (w) => w.u8(1).str('bad\n').u8(0).u16(0).u32(0).u32(0).u16(1).u16(1)), null);
+  assert.equal(tp(25, (w) => w.u8(1).str('a'.repeat(17)).u8(0).u16(0).u32(0).u32(0).u16(1).u16(1)), null);
+  assert.equal(tp(24, (w) => w.u32(7).str('bad\n').u8(2).u8(1).u32(1).u8(0).u32(4)), null);
+  assert.equal(tp(24, (w) => w.u32(7).str('a'.repeat(17)).u8(2).u8(1).u32(1).u8(0).u32(4)), null);
+  assert.deepEqual(tp(25, (w) => w.u8(0).u16(0).u16(0)), { op: 'S_TITANS', type: 'S_STANDINGS', entries: [], yourRank: 0, totalWardens: 0 });
+  assert.equal(tp(25, (w) => { w.u8(5); for (let i = 0; i < 5; i++) w.str('W' + i).u8(i).u16(i).u32(i).u32(i); w.u16(5).u16(5); }).entries.length, 5);
+  assert.equal(tp(25, (w) => w.u8(0).u16(3).u16(2)), null);
+  assert.equal(tp(25, (w) => w.u8(0).u16(0).u16(2)), null);
+  assert.equal(tp(25, (w) => { w.u8(2); for (let i = 0; i < 2; i++) w.str('A').u8(0).u16(0).u32(0).u32(0); w.u16(1).u16(1); }), null);
   const ra = new SyncReassembler(), p1 = new Uint8Array([1, 2, 3]), p2 = new Uint8Array(1200).fill(7), p3 = new Uint8Array([9]);
   assert.equal(ra.push(5, 1, 3, p2), null); assert.equal(ra.push(5, 2, 3, p3), null);
   const done = ra.push(5, 0, 3, p1); assert.equal(done.length, 1204); assert.equal(done[0], 1); assert.equal(done[3], 7);

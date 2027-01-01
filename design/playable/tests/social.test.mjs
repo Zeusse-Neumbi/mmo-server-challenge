@@ -18,12 +18,32 @@ class MockWS {
   push(b) { const u = b instanceof Uint8Array ? b : new Uint8Array(b); this.onmessage({ data: u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) }); }
 }
 
-test('local adapter C_STANDINGS returns the player own one-entry standing', () => {
+test('local adapter C_STANDINGS throttles rapid requests and invalidates logbook standings', () => {
   const { adapter } = makeAdapter({ seed: 1 }); join(adapter);
+  const sent = []; const send = adapter.send.bind(adapter); adapter.send = (m) => { sent.push(m.type); return send(m); };
   const client = new GameClient({ adapter, data: DATA, callSign: 'Tester' });
+  const invalidated = [];
+  const app = { data: DATA, layout: 'phone', screen: 'world', view: client.view, ui: { logFilter: 'all' }, sheet: { kind: 'log', tab: 'titans' }, client, invalidate: (r) => invalidated.push(r) };
+  client.subscribe((ev) => handleSimEvent(app, ev));
   assert.equal(client.standings, null);
-  client.requestStandings();
+  client.requestStandings(); client.requestStandings();
+  assert.equal(sent.filter((t) => t === 'C_STANDINGS').length, 1, 'rapid reopen skips duplicate C_STANDINGS');
   assert.deepEqual(client.standings, { type: 'S_STANDINGS', entries: [{ callSign: 'Tester', rankIndex: 0, stamps: 0, points: 0, bestTitanWh: 0 }], yourRank: 1, totalWardens: 1 });
+  assert.deepEqual(invalidated, ['S_STANDINGS']);
+  assert.match(logbook.render(app, app.sheet), /Your watch rank: #1 of 1/);
+});
+
+test('S_REJECT C_STANDINGS RATE is silent', () => {
+  const prevD = globalThis.document, prevW = globalThis.window;
+  const regions = { 'sr-status': { textContent: '' }, 'sr-alert': { textContent: '' } };
+  globalThis.document = { getElementById: (id) => regions[id] || null }; globalThis.window = { setTimeout: (fn) => { fn(); return 0; } };
+  const calls = { toasts: [], sfx: [], haptics: [], invalids: [] };
+  const app = { data: DATA, view: { tick: 0 }, ui: {}, toast: (...a) => calls.toasts.push(a), sfx: (x) => calls.sfx.push(x), haptic: (x) => calls.haptics.push(x), invalidate: (r) => calls.invalids.push(r) };
+  try {
+    handleSimEvent(app, { type: 'S_REJECT', op: 'C_STANDINGS', reason: 'RATE' });
+    assert.deepEqual(calls, { toasts: [], sfx: [], haptics: [], invalids: [] });
+    assert.equal(regions['sr-status'].textContent, ''); assert.equal(regions['sr-alert'].textContent, '');
+  } finally { globalThis.document = prevD; globalThis.window = prevW; }
 });
 
 test('ws adapter encodes C_STANDINGS and enriches peer tag and standings events', () => {
@@ -62,7 +82,7 @@ test('peer Titan tag always adds radio/feed line, toasts idle and stays quiet du
   assert.equal(idle.app.lastFeedLine.text, text);
   assert.equal(idle.inserted.length, 1); assert.match(idle.inserted[0], /Mira tagged Old Perigee/);
   assert.deepEqual(idle.toasts, [[text, 'good']]);
-  assert.equal(idle.invalids.length, 1);
+  assert.equal(idle.invalids.length, 0, 'idle peer tag does not invalidate sheets');
   const fighting = peerHarness({}); handleSimEvent(fighting.app, ev);
   assert.equal(fighting.app.client.feed.length, 1); assert.equal(fighting.inserted.length, 1, 'radio line still appended');
   assert.equal(fighting.toasts.length, 0, 'no toast during an active fight');

@@ -101,11 +101,13 @@ Notes:
 
 ## 3. Server replies (`S_TITANS`, kind `0..=25`)
 
-All 26 messages below are actor-only (sent through `views[slot].events` →
-`RelArena`; never fan-out scanned). The frozen schema contains **26 distinct
-`S_TITANS` kinds** `0..=25`, plus the **reassembled `SYNC` snapshot document**
-carried inside `SYNC_CHUNK` bytes (§4) — the 27th server→client structure counted
-by the Epic/Issue wording.
+All replies below **except kind `24` (`TITAN_TAGGED_PEER`)** are actor-only (sent
+through `views[slot].events` → `RelArena`; never fan-out scanned). Kind `24`
+fans out strictly to other alive human Titans views (all when `≤ 128` tracked
+players, else within `2500 u`), never to bots and never to `w.bcast`. The frozen
+schema contains **26 distinct `S_TITANS` kinds** `0..=25`, plus the **reassembled
+`SYNC` snapshot document** carried inside `SYNC_CHUNK` bytes (§4) — the 27th
+server→client structure counted by the Epic/Issue wording.
 
 | kind | Reply | Payload (exact order) |
 |---|---|---|
@@ -191,13 +193,22 @@ Field semantics and bounds:
   `atoll >= 16`), `period` is the tide of first visit, `bonus_cents` is the
   discovery award, and `cash_cents` is the player's resulting cash.
 - `TITAN_TAGGED_PEER`: sent only on a fresh peer Titan tag to other alive human
-  players (never bots, never broadcast). `call_sign` follows §1.2;
-  `titan_id < 6`, `band < 3`, `atoll < 16` or `atoll = 0xFF` (none); all
-  invalid values fail closed in both decoders.
+  players (never bots, never `w.bcast`). If the tagging view tracks `≤ 128`
+  players it goes to all other alive humans; above `128` it goes only to alive
+  humans within `2500.0` world units (inclusive, squared distance). `call_sign`
+  follows §1.2; `titan_id < 6`, `band < 3`, `atoll < 16` or `atoll = 0xFF`
+  (none); all invalid values fail closed in both decoders.
 - `STANDINGS`: actor-only reply to `STANDINGS`, top-5 entries sorted by stamps
-  desc, points desc, best Titan weight desc, call sign asc. `count ≤ 5`;
-  `call_sign` follows §1.2; `rank_index < 8`; `your_rank` and `total_wardens`
-  are the requester's 1-based rank and the alive human warden count.
+  desc, points desc, best Titan weight desc, call sign asc, then `slot asc` as
+  the final deterministic tie-break. `count ≤ 5`; `call_sign` follows §1.2;
+  `rank_index < 8`; `entries_len ≤ total_wardens`; `total_wardens == 0` requires
+  `your_rank == 0`, otherwise `1 ≤ your_rank ≤ total_wardens` (all symmetric and
+  fail-closed in both decoders). `your_rank` and `total_wardens` are the
+  requester's 1-based rank and the alive human warden count. The server caches
+  the standings snapshot per `TitansWorld` and invalidates it on player
+  insert/rename/disconnect, first species sighting, and fresh Titan tag, so
+  repeat requests are O(1) with zero N-scan, zero sort, and zero N-string clone
+  on a cache hit.
 
 ## 4. Chunked `SYNC` framing and snapshot document
 

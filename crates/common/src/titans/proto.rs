@@ -307,7 +307,9 @@ pub fn decode_server(raw: &[u8]) -> Result<TitansEvt, TitansDecodeErr> {
                 if rank_index >= 8 { return bad(); }
                 entries.push(StandingEntry { call_sign, rank_index, stamps: r.r16()?, points: r.r32()?, best_titan_wh: r.r32()? });
             }
-            TitansEvt::Standings { entries, your_rank: r.r16()?, total_wardens: r.r16()? }
+            let (your_rank, total_wardens) = (r.r16()?, r.r16()?);
+            if entries.len() > total_wardens as usize || (total_wardens == 0 && your_rank != 0) || (total_wardens > 0 && (your_rank == 0 || your_rank > total_wardens)) { return bad(); }
+            TitansEvt::Standings { entries, your_rank, total_wardens }
         }
         _ => return Err(TitansDecodeErr::UnknownKind),
     };

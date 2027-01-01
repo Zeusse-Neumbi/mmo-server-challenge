@@ -311,6 +311,8 @@ fn fresh_titan_tag_fanfares_to_other_humans_only_and_cached_retry_is_silent() {
     };
     send(&mut w, slot, &TitansCmd::FightEnd { toggles: win_titan(seed, params, phases, pause) });
     let atoll = w.titans.as_ref().unwrap().players[&slot].fight.as_ref().unwrap().atoll_index;
+    send(&mut w, slot, &TitansCmd::Standings);
+    assert!(!w.titans.as_ref().unwrap().standings_dirty);
     for v in &mut w.views { v.events.clear(); } w.bcast.clear();
     let tag = send(&mut w, slot, &TitansCmd::Tag { period: u32::MAX });
     let TitansEvt::TagResult { band, weight_hundredths, .. } = tag.last().unwrap().clone() else { panic!("{tag:?}") };
@@ -322,6 +324,10 @@ fn fresh_titan_tag_fanfares_to_other_humans_only_and_cached_retry_is_silent() {
     let retry = send(&mut w, slot, &TitansCmd::Tag { period: u32::MAX });
     assert_eq!(retry, tag, "cached Tag retry replays TagResult");
     assert!(w.views[other].events.is_empty(), "cached Tag retry must not re-fanfare");
+    assert!(w.titans.as_ref().unwrap().standings_dirty, "fresh tag invalidates cached standings");
+    w.tick = 40 + TICK_HZ;
+    let st = send(&mut w, other, &TitansCmd::Standings);
+    assert!(matches!(st.last(), Some(TitansEvt::Standings { entries, total_wardens: 2, your_rank: 2, .. }) if entries[0].call_sign == "Ada" && entries[0].stamps == 1), "standings reflect fresh tag: {st:?}");
 }
 #[test]
 fn watch_standings_tiebreak_top5_ranks_rate_limit_and_zero_bot_bytes() {
@@ -342,11 +348,50 @@ fn watch_standings_tiebreak_top5_ranks_rate_limit_and_zero_bot_bytes() {
     for v in &mut w.views { v.events.clear(); } w.bcast.clear();
     let entry = |call: &str, stamps: u32, seen: u32, best: u32| { let r = rules::compute_rank(stamps, seen); StandingEntry { call_sign: call.into(), rank_index: r.rank_index as u8, stamps: stamps as u16, points: r.points, best_titan_wh: best } };
     let expected = vec![entry("Eve", 4, 0, 10), entry("Dan", 3, 0, 50), entry("Bea", 2, 4, 100), entry("Cid", 2, 0, 200), entry("Ada", 2, 0, 100)];
-    w.tick = 100;
-    assert_eq!(send(&mut w, slot, &TitansCmd::Standings), vec![TitansEvt::Standings { entries: expected, your_rank: 6, total_wardens: 7 }]);
+    assert_eq!(send(&mut w, slot, &TitansCmd::Standings), vec![TitansEvt::Standings { entries: expected, your_rank: 6, total_wardens: 7 }], "tick 0 first request works");
     assert_eq!(send(&mut w, slot, &TitansCmd::Standings), vec![TitansEvt::Reject { cmd_kind: 15, reason: TitansReject::Rate, message: String::new() }]);
-    w.tick = 100 + TICK_HZ;
+    w.tick = TICK_HZ;
     assert!(matches!(send(&mut w, slot, &TitansCmd::Standings).last(), Some(TitansEvt::Standings { your_rank: 6, total_wardens: 7, .. })), "standings recover at +TICK_HZ");
     for &b in &bots { assert!(w.views[b].events.is_empty(), "bot slot {b} got standings bytes"); }
     assert!(w.bcast.is_empty(), "standings never writes broadcast");
+}
+#[test]
+fn standings_cache_hits_ties_identical_call_signs_by_slot_and_invalidates_on_disconnect() {
+    let (mut w, slot) = titan_world();
+    w.add_player(8000, peer(), "Ada"); let s1 = w.alive.len() - 1; w.xs[s1] = 520.0; w.ys[s1] = 500.0;
+    w.ensure_titans_player(s1);
+    w.titans.as_mut().unwrap().players.get_mut(&s1).unwrap().call_sign = "Ada".into();
+    let r0 = send(&mut w, slot, &TitansCmd::Standings);
+    assert!(matches!(r0.as_slice(), [TitansEvt::Standings { entries, your_rank: 1, total_wardens: 2 }] if entries.len() == 2 && entries[0].call_sign == "Ada" && entries[1].call_sign == "Ada"), "{r0:?}");
+    let top_ptr = w.titans.as_ref().unwrap().cached_standings.as_ref().unwrap().top.as_ptr();
+    assert!(!w.titans.as_ref().unwrap().standings_dirty);
+    let r1 = send(&mut w, s1, &TitansCmd::Standings);
+    assert!(matches!(r1.as_slice(), [TitansEvt::Standings { your_rank: 2, total_wardens: 2, .. }]), "same-tick second requester gets cached accurate rank: {r1:?}");
+    assert_eq!(w.titans.as_ref().unwrap().cached_standings.as_ref().unwrap().top.as_ptr(), top_ptr, "cache hit does not rebuild");
+    w.remove_player(s1);
+    w.tick = TICK_HZ;
+    let r2 = send(&mut w, slot, &TitansCmd::Standings);
+    assert!(matches!(r2.as_slice(), [TitansEvt::Standings { entries, your_rank: 1, total_wardens: 1, .. }] if entries.len() == 1), "disconnect invalidates cache: {r2:?}");
+}
+#[test]
+fn over_128_humans_peer_tag_uses_2500u_radius_and_skips_dead() {
+    let (mut w, slot) = titan_world(); w.tick = 40;
+    let mut humans = Vec::new();
+    for i in 0..129u32 { let s = w.alive.len(); w.add_player(7000 + i, peer(), "h"); w.xs[s] = 5000.0; w.ys[s] = 500.0; w.ensure_titans_player(s); humans.push(s); }
+    let (near, far, dead, gone) = (humans[0], humans[1], humans[2], humans[3]);
+    w.xs[near] = 3000.0; w.xs[far] = 3000.5; w.xs[dead] = 3000.0; w.xs[gone] = 3000.0; w.alive[dead] = false;
+    w.remove_player(gone);
+    let evs = send(&mut w, slot, &TitansCmd::Cast { x: 500.0, y: 500.0 });
+    let bite = match evs.last().unwrap() { TitansEvt::CastOk { bite_tick, .. } => *bite_tick, e => panic!("{e:?}") };
+    tick_at(&mut w, slot, bite);
+    let evs = send(&mut w, slot, &TitansCmd::Hook);
+    let (seed, params, phases, pause) = match evs.last().unwrap() { TitansEvt::FightStart { seed, h, fill, drain, sc, rs, style, max_ticks, phases, pause_on_phase_change, .. } => (*seed, FightParams { h: *h, fill: *fill, drain: *drain, sc: *sc, rs: *rs, style: *style, max_ticks: *max_ticks }, phases.iter().map(|p| TitanPhase { style: p.style, threshold: p.threshold }).collect::<Vec<_>>(), *pause_on_phase_change != 0), e => panic!("{e:?}") };
+    send(&mut w, slot, &TitansCmd::FightEnd { toggles: win_titan(seed, params, phases, pause) });
+    assert!(w.titans.as_ref().unwrap().players.len() > 128);
+    for v in &mut w.views { v.events.clear(); } w.bcast.clear();
+    send(&mut w, slot, &TitansCmd::Tag { period: u32::MAX });
+    assert!(matches!(events(&w.views[near].events).as_slice(), [TitansEvt::TitanTaggedPeer { .. }]), "2500u boundary human receives fanfare");
+    assert!(w.views[far].events.is_empty(), "out-of-range human gets no fanfare");
+    assert!(w.views[dead].events.is_empty(), "dead human gets no fanfare");
+    assert!(w.views[gone].events.is_empty(), "disconnected human gets no fanfare");
 }

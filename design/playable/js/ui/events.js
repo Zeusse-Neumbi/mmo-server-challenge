@@ -218,8 +218,7 @@ export function handleSimEvent(app, ev) {
       updateRadioStrip(app);
       if (app.sheet && app.sheet.kind === 'radio') appendRadioLine(app, { ...feedEv, ch: 'bureau' });
       if (!app.client || !app.client.fight) app.toast(text, 'good');
-      if (app.client && app.client.fight) return;
-      break;
+      return;
     }
     case 'S_STANDINGS':
       break;
@@ -235,6 +234,7 @@ export function handleSimEvent(app, ev) {
       return;
     }
     case 'S_REJECT': {
+      if (ev.op === 'C_STANDINGS' && ev.reason === 'RATE') return;
       const msg = rejectMessage(app, ev);
       const wasPending = !!(app.ui && app.ui.radioPending);
       app.toast(msg, 'error'); app.sfx('error'); app.haptic('error');

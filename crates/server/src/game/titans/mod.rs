@@ -70,15 +70,17 @@ impl TitansPlayer {
         }
     }
 }
+pub(crate) struct StandingsCache { pub top: Vec<StandingEntry>, pub ranks: HashMap<usize, u16>, pub total: u16, pub player_len: usize }
 pub(crate) struct TitansWorld {
     pub players: HashMap<usize, TitansPlayer>, pub player_bits: Vec<u64>,
     pub hotspot: TitansHotspotPath, pub hotspot_history: BTreeMap<u32, Hotspot>, pub last_period: u32, pub last_locked_period: Option<u32>,
     pub next_sync_id: u32, pub cached_candidates: (u32, Vec<Candidate>), pub cached_wake_crowd: (u32, u32, u64, u64, u16),
+    pub cached_standings: Option<StandingsCache>, pub standings_dirty: bool,
 }
 impl TitansWorld {
     pub(crate) fn new(seed: u64) -> Self {
         let hotspot = TitansHotspotPath::new(seed); let mut hotspot_history = BTreeMap::new(); hotspot_history.insert(0, Hotspot::at(hotspot.x, hotspot.y));
-        Self { players: HashMap::new(), player_bits: Vec::new(), hotspot, hotspot_history, last_period: 0, last_locked_period: None, next_sync_id: 1, cached_candidates: (u32::MAX, Vec::new()), cached_wake_crowd: (u32::MAX, u32::MAX, 0, 0, 0) }
+        Self { players: HashMap::new(), player_bits: Vec::new(), hotspot, hotspot_history, last_period: 0, last_locked_period: None, next_sync_id: 1, cached_candidates: (u32::MAX, Vec::new()), cached_wake_crowd: (u32::MAX, u32::MAX, 0, 0, 0), cached_standings: None, standings_dirty: true }
     }
     #[inline] pub(crate) fn has_player(&self, slot: usize) -> bool { self.player_bits.get(slot >> 6).is_some_and(|&w| (w >> (slot & 63)) & 1 != 0) }
     pub(crate) fn set_player_bit(&mut self, slot: usize) {
@@ -113,6 +115,7 @@ impl World {
             let mut tp = TitansPlayer::new(default_call_sign(&self.names[slot]));
             tp.tidebook.tick = tick; tp.tidebook.period = cur; tp.titan_sighted[titan_id_for_period(cur) as usize] = true;
             tw.players.insert(slot, tp);
+            tw.standings_dirty = true;
         }
         tw.set_player_bit(slot);
     }

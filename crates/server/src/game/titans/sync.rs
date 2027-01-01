@@ -177,9 +177,11 @@ impl World {
             let key = period.max(0) as u32;
             if tw.cached_candidates.0 != key { tw.cached_candidates = (key, candidates(hx, hy)); }
             let tp = tw.players.get_mut(&slot).unwrap();
-            if !call_sign.is_empty() { tp.call_sign = call_sign.to_string(); }
+            let mut renamed = false;
+            if !call_sign.is_empty() && tp.call_sign != call_sign { tp.call_sign = call_sign.to_string(); renamed = true; }
             tp.tidebook.tick = tick; tp.tidebook.period = period; tp.tidebook.set_hotspot(period, hx, hy); tp.tidebook.hotspots.retain(|&p, _| p <= period && p + 9 >= period);
             tp.sync_ready_tick = now.saturating_add(TICK_HZ);
+            if renamed { tw.standings_dirty = true; }
             id
         };
         let payload = encode_snapshot(self, slot);

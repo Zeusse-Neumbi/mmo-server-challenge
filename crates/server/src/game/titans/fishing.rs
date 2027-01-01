@@ -150,6 +150,7 @@ impl World {
             if !tp.sea_zone_rewards_paid[zone] && d.species.species.iter().filter(|s| s.zone == sp.zone).all(|s| tp.seen[s.id as usize]) { tp.sea_zone_rewards_paid[zone] = true; dex = d.species.zones[zone].reward_cents; core.cents = core.cents.saturating_add(dex); }
             if first { flags |= 1; } if pb { flags |= 2; } if release { flags |= 4; } if f.band == 1 { flags |= 8; } if f.band == 2 { flags |= 16; }
             let hold_count = tp.hold.len().min(u16::MAX as usize) as u16; tp.fight = None;
+            if first { titans.as_mut().unwrap().standings_dirty = true; }
             (value, bounty, dex, hold_count, economy::hold_cap(boat_lv[slot]) as u16, core.cents)
         };
         self.set_activity(slot, ACT_IDLE);
@@ -192,6 +193,7 @@ impl World {
             while tp.tag_cache.len() > 8 { let oldest = *tp.tag_cache.keys().next().unwrap(); tp.tag_cache.remove(&oldest); }
             (ev, tp.call_sign.clone(), out.band as u8, out.weight_hundredths)
         };
+        self.titans.as_mut().unwrap().standings_dirty = true;
         self.set_activity(slot, ACT_IDLE);
         self.emit_titans(slot, &ev);
         let peer_evt = TitansEvt::TitanTaggedPeer { from_id: self.ids[slot], call_sign, titan_id: f.titan_id, band, weight_hundredths, atoll: f.atoll_index, period: f.period };

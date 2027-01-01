@@ -49,6 +49,8 @@ fn round_trip_every_event() {
     evt(TitansEvt::StationDiscovered { atoll: 5, period: 7, bonus_cents: 1500, cash_cents: 4200 });
     evt(TitansEvt::TitanTaggedPeer { from_id: 7, call_sign: "Ada".into(), titan_id: 2, band: 1, weight_hundredths: 12_345, atoll: 0xFF, period: 4 });
     evt(TitansEvt::Standings { entries: vec![StandingEntry { call_sign: "Ada".into(), rank_index: 3, stamps: 2, points: 4, best_titan_wh: 12_345 }], your_rank: 1, total_wardens: 7 });
+    evt(TitansEvt::Standings { entries: vec![], your_rank: 0, total_wardens: 0 });
+    evt(TitansEvt::Standings { entries: (0..5).map(|i| StandingEntry { call_sign: format!("W{i}"), rank_index: i as u8, stamps: i as u16, points: i as u32, best_titan_wh: i as u32 }).collect(), your_rank: 5, total_wardens: 5 });
     let rejects = [TitansReject::BadState, TitansReject::OutOfRange, TitansReject::NotWater, TitansReject::ZoneLocked, TitansReject::CoolerFull, TitansReject::NotAtTown, TitansReject::Empty, TitansReject::NoMoney, TitansReject::AlreadyOwned, TitansReject::NeedBoat, TitansReject::SoldOut, TitansReject::PendingBox, TitansReject::Locked, TitansReject::BadInput, TitansReject::Rate, TitansReject::NoSlip, TitansReject::NotReady];
     for (i, reason) in rejects.into_iter().enumerate() { assert_eq!(reason.code(), i as u8); evt(TitansEvt::Reject { cmd_kind: 0, reason, message: String::new() }); }
 }
@@ -137,10 +139,15 @@ fn malformed_payloads_fail_closed() {
     mal(decode_server(&[TITANS_PROTO_VERSION, 22, 0, 17, 0]));
     for atoll in [16u8, 255] { mal(decode_server(&encode_server(&TitansEvt::StationDiscovered { atoll, period: 0, bonus_cents: 1500, cash_cents: 1500 }))); }
     let peer = |call_sign: &str, titan_id: u8, band: u8, atoll: u8| TitansEvt::TitanTaggedPeer { from_id: 7, call_sign: call_sign.into(), titan_id, band, weight_hundredths: 1, atoll, period: 0 };
-    for (call_sign, titan_id, band, atoll) in [("bad!", 0, 0, 0), ("Ada", 6, 0, 0), ("Ada", 0, 3, 0), ("Ada", 0, 0, 16)] { mal(decode_server(&encode_server(&peer(call_sign, titan_id, band, atoll)))); }
+    for (call_sign, titan_id, band, atoll) in [("bad!", 0, 0, 0), ("bad\n", 0, 0, 0), ("Ada", 6, 0, 0), ("Ada", 0, 3, 0), ("Ada", 0, 0, 16)] { mal(decode_server(&encode_server(&peer(call_sign, titan_id, band, atoll)))); }
+    mal(decode_server(&encode_server(&peer(&"a".repeat(17), 0, 0, 0))));
     let st = |entries: Vec<StandingEntry>| TitansEvt::Standings { entries, your_rank: 1, total_wardens: 1 };
     let entry = |call_sign: &str, rank_index: u8| StandingEntry { call_sign: call_sign.into(), rank_index, stamps: 1, points: 1, best_titan_wh: 0 };
     mal(decode_server(&encode_server(&st(vec![entry("Ada", 0); 6]))));
     mal(decode_server(&encode_server(&st(vec![entry("Ada", 8)]))));
     mal(decode_server(&encode_server(&st(vec![entry("bad!", 0)]))));
+    mal(decode_server(&encode_server(&st(vec![entry("bad\n", 0)]))));
+    mal(decode_server(&encode_server(&st(vec![entry(&"a".repeat(17), 0)]))));
+    for (entries, your_rank, total_wardens) in [(vec![], 1u16, 0u16), (vec![entry("Ada", 0)], 3, 2), (vec![], 0, 1), (vec![entry("Ada", 0), entry("Bo", 0)], 1, 1)] {
+        mal(decode_server(&encode_server(&TitansEvt::Standings { entries, your_rank, total_wardens }))); }
 }
