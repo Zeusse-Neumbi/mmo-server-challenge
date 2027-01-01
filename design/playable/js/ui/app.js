@@ -143,7 +143,7 @@ function makeMethods() {
       this._sheetFresh = true;
       this._sheetOpener = document.activeElement && this.root.contains(document.activeElement) ? document.activeElement : null;
       this.overlayRoot.inert = false;
-      if (kind === 'tidebook') this.client.glance();
+      if (kind === 'tidebook') this.client.glance(); else if (kind === 'log') this.client.requestStandings();
       this.invalidate('open-sheet');
     },
     closeSheet(force = false) {

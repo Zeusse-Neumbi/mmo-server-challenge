@@ -210,6 +210,18 @@ export function handleSimEvent(app, ev) {
       updateRadioStrip(app);
       if (app.sheet && app.sheet.kind === 'radio') appendRadioLine(app, { ...ev, ch: 'bureau' });
       return;
+    case 'S_TITAN_TAGGED_PEER': {
+      const text = `${ev.callSign || 'A Warden'} tagged ${ev.titanName || titanFor(app, ev).name} (${ev.bandName || 'Ordinary'}, ${fmtLb(ev.weightHundredths)} lb) at ${ev.atollName || 'the Wake'}!`;
+      const feedEv = { type: 'S_FEED', id: 'PEER_TAG', voice: 'Bureau', kind: 'bureau', text, tick: app.view?.tick ?? 0 };
+      if (app.client) { if (!Array.isArray(app.client.feed)) app.client.feed = []; app.client.feed.push(feedEv); if (app.client.feed.length > 120) app.client.feed.shift(); }
+      app.lastFeedLine = feedEv;
+      updateRadioStrip(app);
+      if (app.sheet && app.sheet.kind === 'radio') appendRadioLine(app, { ...feedEv, ch: 'bureau' });
+      if (!app.client || !app.client.fight) app.toast(text, 'good');
+      return;
+    }
+    case 'S_STANDINGS':
+      break;
     case 'S_CHAT': {
       if (app.client) app.view = app.client.view;
       const ownAck = ev.from === 'own' && app.ui && !!app.ui.radioPending;
@@ -222,6 +234,7 @@ export function handleSimEvent(app, ev) {
       return;
     }
     case 'S_REJECT': {
+      if (ev.op === 'C_STANDINGS' && ev.reason === 'RATE') return;
       const msg = rejectMessage(app, ev);
       const wasPending = !!(app.ui && app.ui.radioPending);
       app.toast(msg, 'error'); app.sfx('error'); app.haptic('error');

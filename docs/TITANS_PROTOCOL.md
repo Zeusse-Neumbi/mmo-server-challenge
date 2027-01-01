@@ -67,7 +67,7 @@ Decoding is **fail-closed** and rejects the whole message with
 - `call_sign` is `0..=16` UTF-8 bytes (empty allowed = leave default/current) and,
   when non-empty, consists only of ASCII `[A-Za-z0-9 _.-]`.
 
-## 2. Client commands (`C_TITANS`, kind `0..=14`)
+## 2. Client commands (`C_TITANS`, kind `0..=15`)
 
 | kind | Command | Payload (exact order) | Units / bounds |
 |---|---|---|---|
@@ -86,6 +86,7 @@ Decoding is **fail-closed** and rejects the whole message with
 | 12 | `TIDE_SIGN` | `u8 atoll, u16 stake` | atoll `0..=15`; whole chits `1..=25` |
 | 13 | `TIDE_TEAR` | *(empty)* | — |
 | 14 | `TIDE_SETTLE` | `u32 period` | tide period whose slip is settled |
+| 15 | `STANDINGS` | *(empty)* | request top-5 Watch Standings (1 s rate limit) |
 
 Notes:
 
@@ -98,13 +99,15 @@ Notes:
   only the `≤ 7200` bound and exact `u16` integer encoding. Range/monotonicity
   against `max_ticks` remains a server rule (`REJECT BAD_INPUT`).
 
-## 3. Server replies (`S_TITANS`, kind `0..=23`)
+## 3. Server replies (`S_TITANS`, kind `0..=25`)
 
-All 24 messages below are actor-only (sent through `views[slot].events` →
-`RelArena`; never fan-out scanned). The frozen schema contains **24 distinct
-`S_TITANS` kinds** `0..=23`, plus the **reassembled `SYNC` snapshot document**
-carried inside `SYNC_CHUNK` bytes (§4) — the 25th server→client structure counted
-by the Epic/Issue wording.
+All replies below **except kind `24` (`TITAN_TAGGED_PEER`)** are actor-only (sent
+through `views[slot].events` → `RelArena`; never fan-out scanned). Kind `24`
+fans out strictly to other alive human Titans views (all when `≤ 128` tracked
+players, else within `2500 u`), never to bots and never to `w.bcast`. The frozen
+schema contains **26 distinct `S_TITANS` kinds** `0..=25`, plus the **reassembled
+`SYNC` snapshot document** carried inside `SYNC_CHUNK` bytes (§4) — the 27th
+server→client structure counted by the Epic/Issue wording.
 
 | kind | Reply | Payload (exact order) |
 |---|---|---|
@@ -132,6 +135,8 @@ by the Epic/Issue wording.
 | 21 | `CHAT` | `u32 from_id, str voice, str text, u32 tick` |
 | 22 | `REJECT` | `u8 cmd_kind, u8 reason, str message` |
 | 23 | `STATION_DISCOVERED` | `u8 atoll, u32 period, u64 bonus_cents, u64 cash_cents` |
+| 24 | `TITAN_TAGGED_PEER` | `u32 from_id, str call_sign, u8 titan_id, u8 band, u32 weight_hundredths, u8 atoll, u32 period` |
+| 25 | `STANDINGS` | `u8 count (≤ 5), count × (str call_sign, u8 rank_index, u16 stamps, u32 points, u32 best_titan_wh), u16 your_rank, u16 total_wardens` |
 
 Field semantics and bounds:
 
@@ -179,7 +184,7 @@ Field semantics and bounds:
   `pick_atoll = 0xFF` when there was no slip. `courtesy` is `0`/`1`.
 - `CHAT.from_id`: `0` = own echo; otherwise the core player id of the speaker
   (core ids start at 1). `text` obeys the 1..=120 byte/no-control rule.
-- `REJECT`: `cmd_kind` is the rejected `C_TITANS` kind `0..=14` (or `0xFF` for a
+- `REJECT`: `cmd_kind` is the rejected `C_TITANS` kind `0..=15` (or `0xFF` for a
   non-`C_TITANS`/core action); `reason` is a `TitansReject` code; `message` is
   optional human text (0..=120 bytes, no control chars). Core actions keep the
   core `S_REJECT` (`0x88`) path.
@@ -187,6 +192,23 @@ Field semantics and bounds:
   within `dockRadius` of an unvisited atoll; `atoll < 16` (decode rejects
   `atoll >= 16`), `period` is the tide of first visit, `bonus_cents` is the
   discovery award, and `cash_cents` is the player's resulting cash.
+- `TITAN_TAGGED_PEER`: sent only on a fresh peer Titan tag to other alive human
+  players (never bots, never `w.bcast`). If the tagging view tracks `≤ 128`
+  players it goes to all other alive humans; above `128` it goes only to alive
+  humans within `2500.0` world units (inclusive, squared distance). `call_sign`
+  follows §1.2; `titan_id < 6`, `band < 3`, `atoll < 16` or `atoll = 0xFF`
+  (none); all invalid values fail closed in both decoders.
+- `STANDINGS`: actor-only reply to `STANDINGS`, top-5 entries sorted by stamps
+  desc, points desc, best Titan weight desc, call sign asc, then `slot asc` as
+  the final deterministic tie-break. `count ≤ 5`; `call_sign` follows §1.2;
+  `rank_index < 8`; `entries_len ≤ total_wardens`; `total_wardens == 0` requires
+  `your_rank == 0`, otherwise `1 ≤ your_rank ≤ total_wardens` (all symmetric and
+  fail-closed in both decoders). `your_rank` and `total_wardens` are the
+  requester's 1-based rank and the alive human warden count. The server caches
+  the standings snapshot per `TitansWorld` and invalidates it on player
+  insert/rename/disconnect, first species sighting, and fresh Titan tag, so
+  repeat requests are O(1) with zero N-scan, zero sort, and zero N-string clone
+  on a cache hit.
 
 ## 4. Chunked `SYNC` framing and snapshot document
 
@@ -407,7 +429,7 @@ codes. Unknown reason codes decode as `Malformed`.
 
 Core `USE`/`MOVE`/`LAYER` rule violations keep using core `S_REJECT` (`0x88`)
 with core reasons (`15` USE cooldown, `16` LAYER not allowed, `17` LAYER locked).
-`S_TITANS` `REJECT.cmd_kind` identifies the rejected `C_TITANS` kind `0..=14`.
+`S_TITANS` `REJECT.cmd_kind` identifies the rejected `C_TITANS` kind `0..=15`.
 
 ## 6. Unknown version / kind and malformed payload policy
 
@@ -436,9 +458,9 @@ Semantics for the server (M2) and clients:
 
 - Constants: `TITANS_PROTO_VERSION`, `SYNC_CHUNK_MAX_DATA`, `MAX_SYNC_CHUNKS`,
   `MAX_SYNC_BYTES`, `MAX_TOGGLES`, `MAX_CHAT_BYTES`.
-- Types: `TitansCmd` (15 client variants), `TitansEvt` (24 server variants),
-  `Phase`, `Card`, `GlanceSplit`, `TitansReject`, `TitansDecodeErr`,
-  `SyncReassembler`.
+- Types: `TitansCmd` (16 client variants), `TitansEvt` (26 server variants),
+  `Phase`, `Card`, `GlanceSplit`, `StandingEntry`, `TitansReject`,
+  `TitansDecodeErr`, `SyncReassembler`.
 - Functions: `encode_client`, `decode_client`, `encode_server`, `decode_server`,
   `split_sync_chunks`; `SyncReassembler::{new, push}`.
 - `proto.rs` adds `C_TITANS = 0xB0`, `S_TITANS = 0xB1`, `CMsg::Titans(Vec<u8>)`;

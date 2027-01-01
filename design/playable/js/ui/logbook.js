@@ -21,6 +21,13 @@ function header(app) {
     <div class="log-progress"><div class="bar" role="meter" aria-valuemin="0" aria-valuemax="${next ? next.threshold : p.points}" aria-valuenow="${p.points}" aria-label="Rank progress: ${p.points} points"><i style="width:${pct}%"></i></div><span class="small muted">${label}</span></div>`;
 }
 
+function standingsBlock(app) {
+  const st = app.client?.standings;
+  if (!st) return `<section class="log-standings"><div class="zone-band"><b>Watch Standings · Top 5</b></div><p class="foot-note">Waiting for standings…</p></section>`;
+  const rows = st.entries.map((e, i) => `<li class="standing-row"><span class="standing-pos">#${i + 1}</span><span class="rank-badge" aria-hidden="true">${'▲'.repeat(Math.max(0, Math.min(4, e.rankIndex)))}</span><span class="standing-name">${esc(e.callSign)}</span><span class="standing-meta">${e.stamps} stamps · ${e.points} pts · ${e.bestTitanWh ? fmtLb(e.bestTitanWh) + ' lb' : '—'}</span></li>`).join('');
+  return `<section class="log-standings"><div class="zone-band"><b>Watch Standings · Top 5</b></div><ul class="standing-list">${rows}</ul><p class="foot-note">Your watch rank: #${st.yourRank} of ${st.totalWardens}</p></section>`;
+}
+
 function titansPane(app) {
   const p = app.view.player, filter = app.ui.logFilter || 'all';
   const chips = [['all', 'All'], ['stamped', 'Stamped'], ['unrecorded', 'Unrecorded']];
@@ -128,7 +135,7 @@ export function render(app, sheet) {
   let pane; let body;
   if (tab === 'titans') pane = titansPane(app); else if (tab === 'sealife') pane = sealifePane(app); else if (tab === 'tidebook') pane = tidebookPane(app); else pane = stationsPane(app);
   const tabs = `<div class="log-tabs" role="tablist" aria-label="Captain’s Log tabs">${TABS.map(([k, l]) => `<button type="button" role="tab" class="log-tab" id="log-tab-${k}" data-act="log-tab" data-fkey="log-tab-${k}" data-tab="${k}" aria-selected="${tab === k}">${l}</button>`).join('')}</div>`;
-  body = `${header(app)}${tabs}<div class="log-panel" role="tabpanel" aria-labelledby="log-tab-${tab}">${pane}</div>`;
+  body = `${header(app)}${standingsBlock(app)}${tabs}<div class="log-panel" role="tabpanel" aria-labelledby="log-tab-${tab}">${pane}</div>`;
   return scrim() + surface(device, {
     label: 'Captain’s Log', kicker: 'Bureau of Titanology · L-1', title: 'Captain’s Log', cls: 'sheet--page',
     chip: sheetClock(app), body,

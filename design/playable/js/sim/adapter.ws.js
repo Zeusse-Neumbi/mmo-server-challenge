@@ -2,7 +2,7 @@
 import { buildContext } from './config.js'; import { createInitialState } from './state.js'; import { buildView, buildRenderState } from './view.js'; import { createFeed } from './feed.js';
 import { phaseAtTickInPeriod, phaseLabel, periodOf } from './clock.js'; import { hotspotAtoll } from '../engine/hotspot.js'; import { CORE_USE } from './economy.js'; import { encodeHello, encodeMove, encodeUse, encodeLayer, encodeTitansCmd, createFrameDecoder, decodeServerFrame, SyncReassembler, decodeSnapshot, REJECT_NAMES, CMD_NAMES } from './wire.js';
 const CALLSIGN_RE = /^[A-Za-z0-9 _.-]+$/;
-const TITANS_CMDS = new Set(['C_CAST', 'C_REEL_IN', 'C_HOOK', 'C_FIGHT_END', 'C_TAG', 'C_SELL', 'C_BUY_LAUNCH', 'C_OPEN_CRATE', 'C_PICK_CRATE', 'C_CHAT', 'C_TIDE_GLANCE', 'C_TIDE_SIGN', 'C_TIDE_TEAR', 'C_TIDE_SETTLE']);
+const TITANS_CMDS = new Set(['C_CAST', 'C_REEL_IN', 'C_HOOK', 'C_FIGHT_END', 'C_TAG', 'C_SELL', 'C_BUY_LAUNCH', 'C_OPEN_CRATE', 'C_PICK_CRATE', 'C_CHAT', 'C_TIDE_GLANCE', 'C_TIDE_SIGN', 'C_TIDE_TEAR', 'C_TIDE_SETTLE', 'C_STANDINGS']);
 const CORE_OPS = { 1: 'C_HELLO', 2: 'C_MOVE', 3: 'C_USE', 4: 'C_LAYER' }, CORE_REJECTS = { 15: 'RATE', 16: 'BAD_STATE', 17: 'LOCKED' };
 export function createWsAdapter(options = {}) {
   const { data, url, WebSocketImpl = globalThis.WebSocket } = options, ctx = buildContext(data);
@@ -107,7 +107,10 @@ export function createWsAdapter(options = {}) {
         const s = tb.session; if (s && fresh) { s.settled += 1; s.stakedChits += ev.stake; if (outcome === 'win') { s.wins += 1; s.streak += 1; s.bestStreak = Math.max(s.bestStreak, s.streak); const wa = held ? held.atoll : pickAtoll; if (wa != null) s.landingBook[wa] = (s.landingBook[wa] || 0) + 1; if (held && (!s.bestCall || held.multiplier > s.bestCall.multiplier)) s.bestCall = { atoll: held.atoll, atollName: held.atollName || atollName(held.atoll), multiplier: held.multiplier }; } else if (outcome === 'lose') { s.losses += 1; s.streak = 0; } s.netTenths += ev.creditTenths - ev.stakeTenths; }
         emit({ ...res }); break; }
       case 'S_CHAT': { const c = { type: 'S_CHAT', from: ev.fromId === 0 ? 'own' : ev.fromId, voice: ev.voice, text: ev.text, tick: ev.tick }; if (ev.fromId === 0) { state.lastChat = c; state.chatReadyTick = Math.max(state.chatReadyTick, ev.tick + ctx.chat.cooldownTicks); } emit({ ...c }); break; }
-      case 'S_REJECT': { const op = ev.cmdKind === 0xff ? 'CORE' : CMD_NAMES[ev.cmdKind] || 'C_TITANS'; emit({ type: 'S_REJECT', op, reason: REJECT_NAMES[ev.reason], ...(ev.message ? { message: ev.message } : {}) }); break; } default: break;
+      case 'S_REJECT': { const op = ev.cmdKind === 0xff ? 'CORE' : CMD_NAMES[ev.cmdKind] || 'C_TITANS'; emit({ type: 'S_REJECT', op, reason: REJECT_NAMES[ev.reason], ...(ev.message ? { message: ev.message } : {}) }); break; }
+      case 'S_TITAN_TAGGED_PEER': emit({ type: 'S_TITAN_TAGGED_PEER', fromId: ev.fromId, callSign: ev.callSign, titanId: ev.titanId, titanName: titanById(ev.titanId).name, band: ev.band, bandName: ctx.bands[ev.band]?.name ?? String(ev.band), weightHundredths: ev.weightHundredths, atoll: ev.atoll === 0xff ? null : ev.atoll, atollName: ev.atoll === 0xff ? null : atollName(ev.atoll), period: ev.period }); break;
+      case 'S_STANDINGS': emit({ type: 'S_STANDINGS', entries: ev.entries.map((e) => ({ ...e })), yourRank: ev.yourRank, totalWardens: ev.totalWardens }); break;
+      default: break;
     }
   }
   function rebuildFleet() { fleet.list.length = 0; for (const b of fleetMap.values()) fleet.list.push(b); }

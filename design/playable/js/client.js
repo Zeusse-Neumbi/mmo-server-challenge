@@ -21,6 +21,8 @@ export class GameClient {
     this.feed = [];
     this.chat = [];
     this.lastFeedLine = null;
+    this.standings = null;
+    this._standingsReqAt = 0;
     this.fight = null;
     this.tagReady = false;
     this.reelDown = false;
@@ -137,6 +139,9 @@ export class GameClient {
       case 'S_TIDE_RESULT':
         this.signedPeriods.delete(ev.period);
         break;
+      case 'S_STANDINGS':
+        this.standings = ev;
+        break;
       case 'S_REJECT':
         if (ev.op === 'C_MOVE' && this._movePrev) { this.lastMoveSent = this._movePrev; this._movePrev = null; }
         break;
@@ -147,8 +152,8 @@ export class GameClient {
   }
 
   // ── commands ─────────────────────────────────────────────────────────
-  join() { this.send({ type: 'C_HELLO', callSign: this.callSign }); }
-  sync() { this.send({ type: 'C_SYNC', callSign: this.callSign }); }
+  join() { this._standingsReqAt = 0; this.send({ type: 'C_HELLO', callSign: this.callSign }); }
+  sync() { this._standingsReqAt = 0; this.send({ type: 'C_SYNC', callSign: this.callSign }); }
   castAt(x, y) { this.pin = null; this.pendingAutoCast = null; this.send({ type: 'C_CAST', x, y }); }
   reelIn() { this.send({ type: 'C_REEL_IN' }); }
   hook() { this.send({ type: 'C_HOOK' }); }
@@ -161,6 +166,7 @@ export class GameClient {
   signSlip(atoll, stake) { this.send({ type: 'C_TIDE_SIGN', atoll, stake }); }
   tearSlip() { this.send({ type: 'C_TIDE_TEAR' }); }
   glance() { this.send({ type: 'C_TIDE_GLANCE' }); }
+  requestStandings() { const now = Date.now(); if (this.standings && now - this._standingsReqAt < 1100) return; this._standingsReqAt = now; this.send({ type: 'C_STANDINGS' }); }
   sendChat(text) { this.send({ type: 'C_CHAT', text }); }
   settle(period) { this.send({ type: 'C_TIDE_SETTLE', period }); }
 
